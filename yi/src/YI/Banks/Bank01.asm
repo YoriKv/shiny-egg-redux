@@ -8360,6 +8360,8 @@ CODE_01C260:
 	LDA.w #!Define_YI_SoundID58_LoseStarsTimerUnder10
 CODE_01C27B:
 	JSL.l CODE_push_sound_queue
+	; The Baby Mario tutorial, message $2C: once, while _BabyMarioLost (bit 7)
+	; is clear, and only in world-map slot 0 (1-1) or Welcome's.
 	LDY.w !RAM_YI_Level_TutorialMessageFlagsLo
 	BMI.b CODE_01C29D
 	LDY.w !RAM_YI_Level_CurrentLevelFromMapLo

@@ -2090,6 +2090,11 @@ class LevelEditor(QObject):
             return False
         return True
 
+    def ask_start(self, cell: Cell) -> None:
+        """R over ``cell``, asked without the key; refused under a lock."""
+        if not self._refused():
+            self.start_asked.emit(cell)
+
     # -- what is drawn ---------------------------------------------------------
 
     def _tints(self) -> list[Tint]:

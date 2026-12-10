@@ -137,7 +137,6 @@ LEVEL_CANVAS: tuple[tuple[str, str], ...] = (
     ("Place it and keep it in hand", "Shift + click"),
     ("Put down what is in hand", "Esc, or right-click over nothing"),
     ("Clear the selection", "Esc, or click bare level"),
-    ("Place the test start, feet in the cell under the pointer; over it, remove", "R"),
 )
 
 MINIMAP: tuple[tuple[str, str], ...] = (

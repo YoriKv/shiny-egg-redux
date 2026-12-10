@@ -338,6 +338,24 @@ def carry(core: MesenCore, eggs: int, keys: int) -> None:
     core.write(MemoryType.SNES_WORK_RAM, INVENTORY, inventory(eggs, keys))
 
 
+# -- the tutorial messages ---------------------------------------------------------
+
+#: Which automatic tutorial messages have been shown: each writer shows its
+#: message only while its bit is clear, then sets it. Only the save file's
+#: load writes the byte otherwise (``CODE_load_save_file``), which no run's
+#: route passes through.
+TUTORIAL_FLAGS = ram.wram("RAM_YI_Level_TutorialMessageFlagsLo")
+#: ``!Define_YI_TutorialMessage_FirstMidpoint``, ``_FirstFlower`` and
+#: ``_BabyMarioLost``: the byte's only bits.
+TUTORIALS_SHOWN = bytes((0x20 | 0x40 | 0x80,))
+
+
+def skip_tutorials(core: MesenCore) -> None:
+    """Have every automatic tutorial message count as shown, so none is:
+    written any time before play, and held from then on."""
+    core.write(MemoryType.SNES_WORK_RAM, TUTORIAL_FLAGS, TUTORIALS_SHOWN)
+
+
 def _leave(core: MesenCore, record: int) -> None:
     """Ask for the exit whose record is at offset ``record`` of the exit
     table, by the game's own routine."""

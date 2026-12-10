@@ -68,6 +68,7 @@ class RunSupervisor(Protocol):
         clean: bool = False,
         eggs: int = 0,
         keys: int = 0,
+        no_tutorials: bool = False,
     ) -> Entry: ...
 
     def prepare(
@@ -80,6 +81,7 @@ class RunSupervisor(Protocol):
         clean: bool = False,
         eggs: int = 0,
         keys: int = 0,
+        no_tutorials: bool = False,
     ) -> Entry: ...
 
     def enter_map(
@@ -245,6 +247,7 @@ class PlayController(QObject):
                 clean=run.clean,
                 eggs=run.eggs,
                 keys=run.keys,
+                no_tutorials=run.no_tutorials,
             )
         except Exception as error:  # noqa: BLE001 - quiet: the entry asked next meets it
             log_unreported(_log, error, "level $%02X was not prepared", run.level)
@@ -284,6 +287,7 @@ class PlayController(QObject):
                     clean=run.clean,
                     eggs=run.eggs,
                     keys=run.keys,
+                    no_tutorials=run.no_tutorials,
                 )
         except EmulatorError as error:
             if isinstance(error, WorkerLost):

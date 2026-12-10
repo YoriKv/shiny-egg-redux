@@ -1,6 +1,7 @@
-"""Test > Test Options: what Yoshi carries into Test Level, and how much of
-the world map Test World Map opens. The person's, not a project's, so the
-dialog keeps them in the preference store (:mod:`shiny_egg.ui.test_options_dialog`).
+"""Test > Test Options: what Yoshi carries into Test Level, whether its
+tutorial messages are shown, and how much of the world map Test World Map
+opens. The person's, not a project's, so the dialog keeps them in the
+preference store (:mod:`shiny_egg.ui.test_options_dialog`).
 
 Qt-free. ``docs/editor/test-level.md`` is the design.
 """
@@ -15,12 +16,16 @@ from yi_tools.level_data import WORLDS
 
 @dataclass(frozen=True)
 class TestOptions:
-    """Green eggs and keys following Yoshi as a level's run begins, and the
-    worlds a world map's run opens: 1 to ``worlds``."""
+    """Green eggs and keys following Yoshi as a level's run begins, whether
+    the run shows the game's automatic tutorial messages, and the worlds a
+    world map's run opens: 1 to ``worlds``."""
 
     eggs: int = 0
     keys: int = 0
     worlds: int = WORLDS
+    #: A level's run begins with every automatic tutorial counted as shown
+    #: (:func:`yi_tools.emu.game.skip_tutorials`).
+    no_tutorials: bool = True
 
     @classmethod
     def read(cls, eggs: int, keys: int, worlds: int) -> TestOptions:

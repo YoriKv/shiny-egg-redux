@@ -13,8 +13,8 @@ the ROM through :mod:`shiny_egg.run_layout`.
 harness beside it (``resources/harness``), which dials back to a localhost
 port and runs one program of WRITE and WAIT lines: :func:`program`, the play
 worker's entry spelled for a script -- for a level, from power-on to the base
-level, then the run's world, seed and inventory, an exit record to the
-tested level at its start, the iris ended unless the run is clean, and the
+level, then the run's world, seed, inventory and tutorials, an exit record to
+the tested level at its start, the iris ended unless the run is clean, and the
 seeded code put back once the level is loaded; for the world map, from
 power-on to the map with its worlds unlocked. Then the editor lets go and
 the person plays.
@@ -204,6 +204,11 @@ def program(laid: LaidOut, run: Run | MapRun) -> str:
         write(game.CURRENT_WORLD, _word((run.world - 1) * 2)),
         write(game.RANDOM_SEED, _word(run.seed & 0xFFFF)),
         write(game.INVENTORY, game.inventory(run.eggs, run.keys)),
+        *(
+            [write(game.TUTORIAL_FLAGS, game.TUTORIALS_SHOWN)]
+            if run.no_tutorials
+            else []
+        ),
         write(game.SCREEN_EXIT_TABLE, bytes((run.level, x, y, state))),
         write(game.SCREEN_EXIT, _word(0)),
         write(game.ENTRANCE_TYPE, _word(1)),

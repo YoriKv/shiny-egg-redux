@@ -61,15 +61,24 @@ class PlaySupervisor(Supervisor):
         clean: bool = False,
         eggs: int = 0,
         keys: int = 0,
+        no_tutorials: bool = False,
     ) -> Entry:
         """Enter ``levels[0]`` in ``world`` and leave it running, every one
         of ``levels`` as held, over the built ROM with ``patches`` shown; at
         the exit cell ``start``, or where the canvas's load enters the
         level; without the entry's short cuts when ``clean``; ``eggs`` green
-        eggs and ``keys`` keys following Yoshi."""
+        eggs and ``keys`` keys following Yoshi; no automatic tutorial message
+        when ``no_tutorials``."""
         return self._level(
             protocol.EnterLevel(
-                world, seed, tuple(levels), _cell(start), clean, eggs, keys
+                world,
+                seed,
+                tuple(levels),
+                _cell(start),
+                clean,
+                eggs,
+                keys,
+                no_tutorials,
             ),
             patches,
         )
@@ -84,13 +93,21 @@ class PlaySupervisor(Supervisor):
         clean: bool = False,
         eggs: int = 0,
         keys: int = 0,
+        no_tutorials: bool = False,
     ) -> Entry:
         """Do what :meth:`enter` does up to keeping the state the run starts
         from, and leave the child halted: the same run entered next is a
         restore. The answer's ``reused`` says the state was kept already."""
         return self._level(
             protocol.PrepareLevel(
-                world, seed, tuple(levels), _cell(start), clean, eggs, keys
+                world,
+                seed,
+                tuple(levels),
+                _cell(start),
+                clean,
+                eggs,
+                keys,
+                no_tutorials,
             ),
             patches,
         )

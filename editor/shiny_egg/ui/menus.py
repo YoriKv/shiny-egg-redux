@@ -60,6 +60,7 @@ class Actions:
     #: Each enabled while the current tab has its picture.
     reroll: QAction
     export_png: QAction
+    place_start: QAction
     #: Test's rows that test the current tab's level.
     test_level: QAction
     clean_test_level: QAction
@@ -330,6 +331,15 @@ def build(window: MainWindow) -> Actions:
     # The editor's own emulator, then the person's, then what both use.
     test_menu = window.menuBar().addMenu("&Test")
     testing = window.testing
+    # Named and not bound, as Bring Forward is: R is the canvas's key.
+    place_start = _action(
+        test_menu, "Place Test &Start\tR", None, pane.place_start_mid_view
+    )
+    place_start.setProperty(
+        "guideLabel",
+        "Place the test start, feet in the cell under the pointer; over it, remove",
+    )
+    test_menu.addSeparator()
     test_level = _action(test_menu, "&Test Level", "Ctrl+R", testing.test_level)
     clean_test_level = _action(
         test_menu,
@@ -576,6 +586,7 @@ def build(window: MainWindow) -> Actions:
         revert_level=revert_level,
         reroll=reroll,
         export_png=export_png,
+        place_start=place_start,
         test_level=test_level,
         clean_test_level=clean_test_level,
         test_level_externally=test_level_externally,
@@ -658,5 +669,6 @@ def build(window: MainWindow) -> Actions:
             zoom_in,
             zoom_out,
             actual_size,
+            place_start,
         ),
     )

@@ -246,10 +246,15 @@ def _codec_digest() -> str:
     """What a compiled stream depends on besides its inputs: the code that
     made it."""
     digest = hashlib.sha1()
-    for module in (lz2, lz16):
-        digest.update(Path(module.__file__).read_bytes())
-    digest.update(Path(__file__).read_bytes())
+    for source in CODEC_SOURCES:
+        digest.update(source.read_bytes())
     return digest.hexdigest()
+
+
+#: The source files :func:`_codec_digest` reads. A frozen app keeps its modules
+#: compiled in an archive, so its build ships these beside it
+#: (``packaging/build.py``).
+CODEC_SOURCES = (Path(lz2.__file__), Path(lz16.__file__), Path(__file__))
 
 
 @dataclass(frozen=True)

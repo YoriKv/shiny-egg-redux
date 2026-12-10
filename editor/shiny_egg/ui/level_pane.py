@@ -1161,6 +1161,12 @@ class LevelPane(QTabWidget):
         entrance."""
         return from_text(load_str_setting(start_key(self._project, level)))
 
+    def place_start_mid_view(self) -> None:
+        """Test > Place Test Start: R over the cell in the middle of the
+        view, the menu having no pointer over the canvas."""
+        x, y = self.view.centre
+        self.editor.ask_start(cell_at(int(x), int(y)))
+
     def _start_asked(self, tab: LevelTab, cell: tuple[int, int]) -> None:
         """R over ``cell``: the player starts standing in it, or the test
         start goes away when its indicator is drawn over it. Not an edit: the

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.1 - 2026-12-10
+
+- Test > Place Test Start menu item, use R to place it under the mouse pointer
+- Test > Test Options added Disable tutorial messages
+- Patch catalog added Red Coins, Improved SFX and No Crying (from Trisma), and Disable Tutorial Messages
+- Fixed the released build
+
 ## v0.1.0 - 2026-12-10
 
 - Custom tiles feature: Level > Custom Tiles paints your own tiles from a level's graphics

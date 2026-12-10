@@ -153,7 +153,8 @@ class EnterLevel:
     drawn from ``seed``, through an exit record at ``start`` (cells) or at
     the level's own entry, every one of ``levels`` placed for the run;
     without the entry's short cuts when ``clean``; ``eggs`` green eggs and
-    ``keys`` keys following Yoshi."""
+    ``keys`` keys following Yoshi; no automatic tutorial message when
+    ``no_tutorials``."""
 
     world: int
     seed: int
@@ -162,6 +163,7 @@ class EnterLevel:
     clean: bool = False
     eggs: int = 0
     keys: int = 0
+    no_tutorials: bool = False
 
 
 @dataclass(frozen=True)
@@ -297,6 +299,7 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
             "clean": request.clean,
             "eggs": request.eggs,
             "keys": request.keys,
+            "no_tutorials": request.no_tutorials,
         }
         return header, _held_blobs(request.levels)
     if isinstance(request, EnterMap):
@@ -363,6 +366,7 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             header["clean"],
             header["eggs"],
             header["keys"],
+            header["no_tutorials"],
         )
     if header["op"] == "map":
         return EnterMap(
@@ -425,7 +429,8 @@ def describe(request: Request) -> str:
         return (
             f"{doing} level ${tested:02X} at {where} (world {request.world}, "
             f"seed {request.seed}, {len(request.levels)} held, "
-            f"{request.eggs} eggs, {request.keys} keys)"
+            f"{request.eggs} eggs, {request.keys} keys"
+            f"{', no tutorials' if request.no_tutorials else ''})"
         )
     if isinstance(request, EnterMap):
         return (

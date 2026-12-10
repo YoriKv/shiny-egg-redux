@@ -133,6 +133,7 @@ class _Held:
                     request.clean,
                     request.eggs,
                     request.keys,
+                    request.no_tutorials,
                 )
             )
         if isinstance(request, protocol.EnterMap):

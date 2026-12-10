@@ -53,6 +53,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QPixmap,
+    QShortcut,
     QStandardItem,
     QStandardItemModel,
 )
@@ -106,6 +107,10 @@ READING = "Reading..."
 UNREAD = "The source files could not be read: {reason}"
 UNINCLUDED = "Not included by the build"
 HELD_TIP = "The project's overlay holds this file."
+#: Open and close the current row's whole branch.
+EXPAND_ALL_KEY = "Alt+Right"
+COLLAPSE_ALL_KEY = "Alt+Left"
+TREE_TIP = f"{EXPAND_ALL_KEY} opens a row's whole branch, {COLLAPSE_ALL_KEY} closes it."
 COLUMNS = ("File", "Status")
 GAME_DATA = "Game data"
 #: Each kind's button: the window that edits it, or the overlay's folder.
@@ -244,6 +249,14 @@ class SourceFilesWindow(ProjectWindow):
         self.tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setUniformRowHeights(True)
+        self.tree.setToolTip(TREE_TIP)
+        for key, slot in (
+            (EXPAND_ALL_KEY, self.expand_all),
+            (COLLAPSE_ALL_KEY, self.collapse_all),
+        ):
+            QShortcut(key, self.tree, slot).setContext(
+                Qt.ShortcutContext.WidgetShortcut
+            )
         column.addWidget(self.tree, 1)
         self.copy_button = push_button(COPY_TO_OVERLAY, self.copy_to_overlay, COPY_TIP)
         column.addLayout(button_row(None, (self.copy_button,)))
@@ -484,10 +497,11 @@ class SourceFilesWindow(ProjectWindow):
             index = index.parent()
         return tuple(reversed(found))
 
-    def _indexes(self) -> list[QModelIndex]:
-        """Every tree row, parents before their children."""
+    def _indexes(self, top: QModelIndex | None = None) -> list[QModelIndex]:
+        """Every tree row under ``top``, the whole tree's without one, parents
+        before their children."""
         found: list[QModelIndex] = []
-        pending = [QModelIndex()]
+        pending = [top or QModelIndex()]
         while pending:
             parent = pending.pop(0)
             for row in range(self.tree_model.rowCount(parent)):
@@ -505,6 +519,26 @@ class SourceFilesWindow(ProjectWindow):
         for index in self._indexes():
             if self._key(index) in keys:
                 self.tree.expand(index)
+
+    def expand_all(self) -> None:
+        """Open the current row's whole branch: a title's is its section. The
+        whole tree, with no current row."""
+        current = self.tree.currentIndex()
+        if current.isValid():
+            self.tree.expandRecursively(current)
+        else:
+            self.tree.expandAll()
+        self.gutter.update()
+
+    def collapse_all(self) -> None:
+        """Close the current row's whole branch, or the whole tree."""
+        current = self.tree.currentIndex()
+        if current.isValid():
+            for index in (current, *self._indexes(current)):
+                self.tree.collapse(index)
+        else:
+            self.tree.collapseAll()
+        self.gutter.update()
 
     def _expand_first(self) -> None:
         """The steps open, and every branch down to a file the overlay holds."""

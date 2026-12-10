@@ -69,6 +69,8 @@ class Run:
     #: Green eggs and keys following Yoshi as play begins, the keys on top.
     eggs: int = 0
     keys: int = 0
+    #: Every automatic tutorial message counted as shown, so none is.
+    no_tutorials: bool = False
 
     @property
     def level(self) -> int:

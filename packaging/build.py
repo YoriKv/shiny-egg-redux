@@ -60,6 +60,10 @@ APP_NAME = "shiny-egg"
 # the native interpreter and a Windows one driven from WSL read the same way: a
 # POSIX absolute path means nothing to uv.exe.
 ENTRY_POINT = "editor/shiny_egg/__main__.py"
+# The yi_tools modules the build reads as source at run time, to key its cache
+# of compiled streams (`yi_tools.packed.CODEC_SOURCES`). PyInstaller keeps a
+# module compiled in its archive, so these ship as files as well.
+CODEC_SOURCES = ("lz2", "lz16", "packed")
 VERSION_FILE = REPO_ROOT / "editor" / "shiny_egg" / "__init__.py"
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 
@@ -352,7 +356,8 @@ def pyinstaller_command(target: Target, uv: str, *, clean: bool = False) -> list
     ``REPOSITORY`` are both the bundle's data root (``sys._MEIPASS``), so
     ``src/``, the assembler and ``mesen-cores/<os>-<arch>/`` sit there as they
     sit beside ``yi_tools`` and at the repository root in a checkout. Nothing
-    under ``yi/assets`` is named: game data never ships.
+    under ``yi/assets`` is named: game data never ships. ``CODEC_SOURCES`` land
+    in ``yi_tools/``, where each module's ``__file__`` points in a frozen app.
 
     asar and the core come in with --add-binary: asar for the execute bit, which
     a data file does not keep, and the core for the dependency analysis that
@@ -387,6 +392,8 @@ def pyinstaller_command(target: Target, uv: str, *, clean: bool = False) -> list
         "--collect-data",
         "shiny_egg",
     ]
+    for module in CODEC_SOURCES:
+        cmd += ["--add-data", f"yi/yi_tools/{module}.py{sep}yi_tools"]
     if target.icon:
         cmd += ["--icon", target.icon]
     cmd.append(ENTRY_POINT)

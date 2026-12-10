@@ -14,7 +14,8 @@ the ROM is known to be current, so the press is a kept state's restore.
 
 **A run carries what the editor holds** (:meth:`Testing.run_of`): the tested
 level and every other open level with unsaved edits, the level's world and
-seed, its test start, the canvas's patch set, and the eggs and keys of
+seed, its test start, the canvas's patch set, and the eggs, keys and
+tutorials of
 Test > Test Options. It plays the project's built ROM, built first when the
 canvas's own load would build it. Test World Map (:meth:`Testing.map_run`)
 carries the open levels with unsaved edits and the patch set to the world
@@ -206,7 +207,8 @@ class Testing(QObject):
         """A run of ``level`` as the editor holds it: the level first, then
         every other open level with unsaved edits, so an exit to one loads it
         as held; its world, its seed, its test start, the patch set the
-        canvas shows, and the eggs and keys of the test options."""
+        canvas shows, and the eggs, keys and tutorials of the test
+        options."""
         pane = self._pane
         start = pane.test_start(level)
         chosen = options()
@@ -218,6 +220,7 @@ class Testing(QObject):
             pane.patches,
             eggs=chosen.eggs,
             keys=chosen.keys,
+            no_tutorials=chosen.no_tutorials,
         )
 
     def map_run(self) -> MapRun:

@@ -113,13 +113,15 @@ class PlaySession(Session):
         clean: bool = False,
         eggs: int = 0,
         keys: int = 0,
+        no_tutorials: bool = False,
     ) -> Entry:
         """Enter ``levels[0]`` and leave it running. Every one of ``levels``
         is placed in the free room with its row of the pointer table pointed
         at it, so an exit to one of them loads it as held. The tested level
         is entered through an exit record at ``start``, or where the canvas's
         load enters it; its decorations are drawn from ``seed``; ``eggs``
-        green eggs and ``keys`` keys follow Yoshi.
+        green eggs and ``keys`` keys follow Yoshi; no automatic tutorial
+        message is shown when ``no_tutorials``.
 
         The cartridge's own code runs the run: the seeded decorations are put
         back once the tested level is loaded, so a level reached through an
@@ -127,7 +129,9 @@ class PlaySession(Session):
         that is not ``clean`` takes two short cuts on the way in
         (:meth:`_reach_play`)."""
         began = time.perf_counter()
-        reused = self._ready(world, seed, levels, start, clean, eggs, keys)
+        reused = self._ready(
+            world, seed, levels, start, clean, eggs, keys, no_tutorials
+        )
         return self._go(began, reused)
 
     def enter_map(self, world: int, worlds: int, levels: Sequence[HeldLevel]) -> Entry:
@@ -192,13 +196,16 @@ class PlaySession(Session):
         clean: bool = False,
         eggs: int = 0,
         keys: int = 0,
+        no_tutorials: bool = False,
     ) -> Entry:
         """Do what :meth:`enter` does up to keeping the state the run starts
         from, and leave the machine halted, the pad released and the sound
         off: the same run entered next is a restore. ``reused`` says the
         state was kept already."""
         began = time.perf_counter()
-        reused = self._ready(world, seed, levels, start, clean, eggs, keys)
+        reused = self._ready(
+            world, seed, levels, start, clean, eggs, keys, no_tutorials
+        )
         return Entry(time.perf_counter() - began, reused, game.game_mode(self._core))
 
     def _ready(
@@ -210,6 +217,7 @@ class PlaySession(Session):
         clean: bool,
         eggs: int,
         keys: int,
+        no_tutorials: bool,
     ) -> bool:
         """Halt, lay the held levels out and reach the run's first frame of
         play at maximum speed, by a kept state or by entering; keep the state
@@ -225,7 +233,7 @@ class PlaySession(Session):
             eggs,
             keys,
         )
-        key = self._key(world, seed, levels, start, clean, eggs, keys)
+        key = self._key(world, seed, levels, start, clean, eggs, keys, no_tutorials)
         core = self._core
         self._hurry()
         self._lay_out(levels)
@@ -240,7 +248,9 @@ class PlaySession(Session):
                 if start
                 else self._entries.get(levels[0].level, DEFAULT_ENTRY)
             )
-            kept = self._reach_play(world, seed, levels, entry, clean, eggs, keys)
+            kept = self._reach_play(
+                world, seed, levels, entry, clean, eggs, keys, no_tutorials
+            )
         _keep(self._kept, key, kept, READY_STATES)
         return reused
 
@@ -253,15 +263,18 @@ class PlaySession(Session):
         clean: bool,
         eggs: int,
         keys: int,
+        no_tutorials: bool,
     ) -> bytes:
         """Enter ``levels[0]`` at ``entry`` (X, Y, arrival state) to its first
-        frame of play, ``eggs`` and ``keys`` following Yoshi; the state there.
+        frame of play, ``eggs`` and ``keys`` following Yoshi, every automatic
+        tutorial counted as shown when ``no_tutorials``; the state there.
 
         The machine at the object loader's return is kept apart from the
-        start and the inventory (:meth:`_loaded_key`), and the player's
-        position and the inventory written for this run whether the state was
-        kept or just made: up to there the start has touched nothing else,
-        and the level's player setup reads the inventory after the loader. A
+        start, the inventory and the tutorials (:meth:`_loaded_key`), and the
+        player's position, the inventory and the tutorials written for this
+        run whether the state was kept or just made: up to there the start
+        has touched nothing else, the level's player setup reads the
+        inventory after the loader, and only play reads the tutorials. A
         level whose mode places the camera first (``docs/yi/level-canvas.md``)
         keeps its state by the start, and the position its load left is not
         written over. A run not ``clean``
@@ -282,6 +295,8 @@ class PlaySession(Session):
                 core.restore(loaded)
             _keep(self._loaded, loaded_key, loaded, LOADED_STATES)
             game.carry(core, eggs, keys)
+            if no_tutorials:
+                game.skip_tutorials(core)
             if not self._start_bound(levels):
                 game.place_player(core, x, y)
             game.wait_for_mode(core, game.MODE_LEVEL_LOADED, game.LEVEL_FRAMES)
@@ -332,11 +347,15 @@ class PlaySession(Session):
         clean: bool = False,
         eggs: int = 0,
         keys: int = 0,
+        no_tutorials: bool = False,
     ) -> bytes:
         """Everything that changes what loads, the patch set shown with it,
-        whether the run is clean, and what follows Yoshi: a kept state under
-        this key is this run already entered."""
-        return self._digest_of(("ready", world, seed, start, clean, eggs, keys), levels)
+        whether the run is clean, what follows Yoshi and whether the
+        tutorials are shown: a kept state under this key is this run already
+        entered."""
+        return self._digest_of(
+            ("ready", world, seed, start, clean, eggs, keys, no_tutorials), levels
+        )
 
     def _loaded_key(
         self,

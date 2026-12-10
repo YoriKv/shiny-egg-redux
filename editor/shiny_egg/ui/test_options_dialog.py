@@ -1,5 +1,5 @@
-"""Test > Test Options: the eggs and keys Test Level starts with, and the
-worlds Test World Map unlocks.
+"""Test > Test Options: the eggs and keys Test Level starts with, whether its
+tutorial messages are shown, and the worlds Test World Map unlocks.
 
 The options are the person's, so they live in the preference store;
 :func:`options` is how the Test menu reads them. Yoshi carries at most
@@ -10,7 +10,10 @@ copy and stores it on OK. ``docs/editor/test-level.md`` is the design.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -22,7 +25,12 @@ from PySide6.QtWidgets import (
 from shiny_egg import APP_NAME
 from shiny_egg.test_options import TestOptions
 from shiny_egg.ui.messages import note, ok_cancel_box
-from shiny_egg.ui.settings import load_int_setting, save_int_setting
+from shiny_egg.ui.settings import (
+    load_bool_setting,
+    load_int_setting,
+    save_bool_setting,
+    save_int_setting,
+)
 from yi_tools.emu.game import INVENTORY_SLOTS
 from yi_tools.level_data import WORLDS
 
@@ -31,30 +39,37 @@ TITLE = "Test Options"
 EGGS_KEY = "test/eggs"
 KEYS_KEY = "test/keys"
 WORLDS_KEY = "test/worlds"
+NO_TUTORIALS_KEY = "test/no-tutorials"
 #: A stored number that does not read; :meth:`TestOptions.read` makes it the
 #: shipped value.
 _UNREAD = -1
 
 NOTE = (
     f"Yoshi carries at most {INVENTORY_SLOTS} eggs and keys together, the "
-    "keys on top. Test World Map opens every stage, Extra and bonus of the "
-    "worlds unlocked; the later worlds stay closed."
+    "keys on top. Disabled tutorial messages are the ones the game shows on "
+    "its own the first time Baby Mario is lost, a flower is collected or a "
+    "middle ring is passed; hint blocks still show theirs. Test World Map "
+    "opens every stage, Extra and bonus of the worlds unlocked; the later "
+    "worlds stay closed."
 )
 
 
 def options() -> TestOptions:
     """The stored options, the shipped ones where a value does not read."""
-    return TestOptions.read(
+    counts = TestOptions.read(
         load_int_setting(EGGS_KEY, _UNREAD),
         load_int_setting(KEYS_KEY, _UNREAD),
         load_int_setting(WORLDS_KEY, _UNREAD),
     )
+    shipped = TestOptions().no_tutorials
+    return replace(counts, no_tutorials=load_bool_setting(NO_TUTORIALS_KEY, shipped))
 
 
 def save(chosen: TestOptions) -> None:
     save_int_setting(EGGS_KEY, chosen.eggs)
     save_int_setting(KEYS_KEY, chosen.keys)
     save_int_setting(WORLDS_KEY, chosen.worlds)
+    save_bool_setting(NO_TUTORIALS_KEY, chosen.no_tutorials)
 
 
 def worlds_label(worlds: int) -> str:
@@ -63,7 +78,7 @@ def worlds_label(worlds: int) -> str:
 
 
 class TestOptionsDialog(QDialog):
-    """Two counts and a choice of worlds, stored on OK."""
+    """Two counts, a switch and a choice of worlds, stored on OK."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -79,6 +94,8 @@ class TestOptionsDialog(QDialog):
             self.worlds.addItem(worlds_label(worlds), worlds)
         form.addRow("&Eggs:", self.eggs)
         form.addRow("&Keys:", self.keys)
+        self.no_tutorials = QCheckBox("&Disable tutorial messages")
+        form.addRow(self.no_tutorials)
         form.addRow("&Worlds unlocked:", self.worlds)
         layout.addLayout(form)
         layout.addWidget(note(NOTE))
@@ -90,13 +107,17 @@ class TestOptionsDialog(QDialog):
         self._limit()
         self.eggs.valueChanged.connect(self._limit)
         self.keys.valueChanged.connect(self._limit)
+        self.no_tutorials.setChecked(stored.no_tutorials)
         self.worlds.setCurrentIndex(self.worlds.findData(stored.worlds))
 
     @property
     def shown(self) -> TestOptions:
         """The options on screen, which OK stores."""
         return TestOptions(
-            self.eggs.value(), self.keys.value(), self.worlds.currentData()
+            self.eggs.value(),
+            self.keys.value(),
+            self.worlds.currentData(),
+            self.no_tutorials.isChecked(),
         )
 
     def _limit(self) -> None:
