@@ -1,0 +1,208 @@
+Run the 65816 alone, on the caller's thread, with the debugger detached.
+
+Shiny Egg draws a level by running the cartridge's object loader and keeping
+which buffer cells each record wrote. Under the debugger that costs the whole
+console: every cycle steps the PPU, the event clock, the IRQ counters and the
+coprocessor sync, and every access goes through the debugger's hooks. The
+loader needs none of it -- it is 65816 code reading ROM and writing work RAM --
+and a level with a large floor object spends most of a second there.
+
+`RunCpuOnly(stops, stopCount, markAddress, maxCycles, logStart, logEnd)` runs
+`SnesCpu::Exec` in a loop on the calling thread until the 65816 is about to
+execute one of `stops` (returns its index), or `maxCycles` of its cycles pass
+or it executes `STP` (-1). It refuses with -2 when no SNES game is loaded, and
+with -3 unless the debugger is attached and has execution stopped: the
+emulation thread must be parked at an instruction boundary, as for
+`SetCpuState`. While it runs, `Emulator::SetDebuggerDisabled` (upstream's own
+switch, used for the secondary consoles) keeps every debugger hook out, and
+`SnesMemoryManager::Exec` advances the master clock and nothing else: no
+H-clock events, DRAM refresh, HDMA, PPU, IRQ counters or coprocessor, and the
+sound CPU catches up only when the 65816 touches its ports. So no interrupt
+fires, and the machine afterwards is good for reading memory and loading a
+savestate, not for running on.
+
+Two logs replace the debugger's: each write into the 65816 bus range
+`[logStart, logEnd)` appends `(masterClock, address)` (`GetCpuOnlyWrites`, two
+`uint64_t` per write), and each pass through `markAddress` appends the master
+clock (`GetCpuOnlyMarks`). Both return the count and copy only when `capacity`
+holds it, so a caller asks with 0 first. A mark of 0xFFFFFFFF never matches,
+and logStart == logEnd logs nothing. The flags and the debugger are put back
+on every exit from the loop.
+
+Outside a run the only cost is one flag test per memory-manager clock step and
+per write.
+
+diff --git a/Core/SNES/SnesMemoryManager.cpp b/Core/SNES/SnesMemoryManager.cpp
+index 3f69cdd..79291f9
+--- a/Core/SNES/SnesMemoryManager.cpp
++++ b/Core/SNES/SnesMemoryManager.cpp
+@@ -206,6 +206,9 @@ void SnesMemoryManager::IncrementMasterClockValue(uint16_t cyclesToRun)
+ void SnesMemoryManager::Exec()
+ {
+ 	_masterClock += 2;
++	if(_cpuOnly) {
++		return;
++	}
+ 	_hClock += 2;
+ 
+ 	if(_hClock == _nextEventClock) {
+@@ -345,6 +348,10 @@ void SnesMemoryManager::PeekBlock(uint32_t addr, uint8_t* dest)
+ void SnesMemoryManager::Write(uint32_t addr, uint8_t value, MemoryOperationType type)
+ {
+ 	(this->*_execWrite)();
++	if(_cpuOnly && addr >= _cpuOnlyLogStart && addr < _cpuOnlyLogEnd) {
++		_cpuOnlyWrites.push_back(_masterClock);
++		_cpuOnlyWrites.push_back(addr);
++	}
+ 
+ 	if(_emu->ProcessMemoryWrite<CpuType::Snes>(addr, value, type)) {
+ 		IMemoryHandler* handler = _mappings.GetHandler(addr);
+@@ -470,6 +477,16 @@ uint32_t SnesMemoryManager::GetWramPosition()
+ 	return _registerHandlerB->GetWramPosition();
+ }
+ 
++void SnesMemoryManager::SetCpuOnly(bool enabled, uint32_t logStart, uint32_t logEnd)
++{
++	_cpuOnly = enabled;
++	_cpuOnlyLogStart = logStart;
++	_cpuOnlyLogEnd = logEnd;
++	if(enabled) {
++		_cpuOnlyWrites.clear();
++	}
++}
++
+ void SnesMemoryManager::Serialize(Serializer& s)
+ {
+ 	SV(_masterClock);
+diff --git a/Core/SNES/SnesMemoryManager.h b/Core/SNES/SnesMemoryManager.h
+index 02ee053..6f4595e
+--- a/Core/SNES/SnesMemoryManager.h
++++ b/Core/SNES/SnesMemoryManager.h
+@@ -59,6 +59,13 @@ private:
+ 	vector<unique_ptr<IMemoryHandler>> _workRamHandlers;
+ 	uint8_t _masterClockTable[0x800] = {};
+ 
++	//Set by SetCpuOnly: Exec advances the master clock alone, and Write logs
++	//(master clock, bus address) per write into [_cpuOnlyLogStart, _cpuOnlyLogEnd).
++	bool _cpuOnly = false;
++	uint32_t _cpuOnlyLogStart = 0;
++	uint32_t _cpuOnlyLogEnd = 0;
++	vector<uint64_t> _cpuOnlyWrites;
++
+ 	typedef void (SnesMemoryManager::*Func)();
+ 	Func _execRead = nullptr;
+ 	Func _execWrite = nullptr;
+@@ -112,5 +119,8 @@ public:
+ 
+ 	uint32_t GetWramPosition();
+ 
++	void SetCpuOnly(bool enabled, uint32_t logStart, uint32_t logEnd);
++	vector<uint64_t>& GetCpuOnlyWrites() { return _cpuOnlyWrites; }
++
+ 	void Serialize(Serializer& s) override;
+ };
+diff --git a/InteropDLL/DebugApiWrapper.cpp b/InteropDLL/DebugApiWrapper.cpp
+index 59094ad..383de1f
+--- a/InteropDLL/DebugApiWrapper.cpp
++++ b/InteropDLL/DebugApiWrapper.cpp
+@@ -1,4 +1,7 @@
+ #include "Common.h"
++#include "Core/SNES/SnesConsole.h"
++#include "Core/SNES/SnesCpu.h"
++#include "Core/SNES/SnesMemoryManager.h"
+ #include "Core/Shared/Emulator.h"
+ #include "Core/Shared/DebuggerRequest.h"
+ #include "Core/Debugger/Debugger.h"
+@@ -51,6 +54,43 @@ void WrapDebuggerCall(std::function<void(Debugger* debugger)> func)
+ #define WithTool(t, x, f) WrapDebuggerCall<t>([&](Debugger* dbg) -> t { if(dbg->x) { return dbg->x->f; } else { return {}; } });
+ #define WithToolVoid(x, f) WrapDebuggerCall<void>([&](Debugger* dbg) -> void { if(dbg->x) { return dbg->x->f; } });
+ 
++//What the last RunCpuOnly saw: (master clock, bus address) per logged write,
++//and the master clock at each pass through the mark address.
++static vector<uint64_t> _cpuOnlyWrites;
++static vector<uint64_t> _cpuOnlyMarks;
++
++//The 65816 runs alone while this lives: no debugger hook runs, and the memory
++//manager advances the master clock and nothing else.
++class CpuOnlyScope
++{
++private:
++	SnesMemoryManager* _memoryManager;
++
++public:
++	CpuOnlyScope(SnesMemoryManager* memoryManager, uint32_t logStart, uint32_t logEnd) : _memoryManager(memoryManager)
++	{
++		_cpuOnlyMarks.clear();
++		_memoryManager->SetCpuOnly(true, logStart, logEnd);
++		_emu->SetDebuggerDisabled(true);
++	}
++
++	~CpuOnlyScope()
++	{
++		_emu->SetDebuggerDisabled(false);
++		_memoryManager->SetCpuOnly(false, 0, 0);
++		_cpuOnlyWrites.swap(_memoryManager->GetCpuOnlyWrites());
++	}
++};
++
++static uint32_t CopyCpuOnlyLog(vector<uint64_t>& log, uint32_t width, uint64_t* out, uint32_t capacity)
++{
++	uint32_t count = (uint32_t)(log.size() / width);
++	if(out != nullptr && count > 0 && count <= capacity) {
++		memcpy(out, log.data(), (size_t)count * width * sizeof(uint64_t));
++	}
++	return count;
++}
++
+ extern "C"
+ {
+ 	//Debugger wrapper
+@@ -324,6 +364,48 @@ extern "C"
+ 		return count;
+ 	}
+ 
++	DllExport int32_t __stdcall RunCpuOnly(uint32_t* stops, uint32_t stopCount, uint32_t markAddress, uint64_t maxCycles, uint32_t logStart, uint32_t logEnd)
++	{
++		shared_ptr<IConsole> console = _emu->GetConsole();
++		if(!console || _emu->GetConsoleType() != ConsoleType::Snes) {
++			return -2;
++		}
++		DebuggerRequest request = _emu->GetDebugger();
++		if(!request.GetDebugger() || !request.GetDebugger()->IsExecutionStopped()) {
++			return -3;
++		}
++
++		SnesConsole* snes = (SnesConsole*)console.get();
++		SnesCpu* cpu = snes->GetCpu();
++		SnesCpuState& state = cpu->GetState();
++		SnesMemoryManager* memoryManager = snes->GetMemoryManager();
++		CpuOnlyScope scope(memoryManager, logStart, logEnd);
++		uint64_t limit = state.CycleCount + maxCycles;
++		while(state.CycleCount < limit && state.StopState != SnesCpuStopState::Stopped) {
++			uint32_t pc = ((uint32_t)state.K << 16) | state.PC;
++			for(uint32_t i = 0; i < stopCount; i++) {
++				if(stops[i] == pc) {
++					return (int32_t)i;
++				}
++			}
++			if(pc == markAddress) {
++				_cpuOnlyMarks.push_back(memoryManager->GetMasterClock());
++			}
++			cpu->Exec();
++		}
++		return -1;
++	}
++
++	DllExport uint32_t __stdcall GetCpuOnlyWrites(uint64_t* out, uint32_t capacity)
++	{
++		return CopyCpuOnlyLog(_cpuOnlyWrites, 2, out, capacity);
++	}
++
++	DllExport uint32_t __stdcall GetCpuOnlyMarks(uint64_t* out, uint32_t capacity)
++	{
++		return CopyCpuOnlyLog(_cpuOnlyMarks, 1, out, capacity);
++	}
++
+ 	DllExport CdlStatistics __stdcall GetCdlStatistics(MemoryType memoryType)
+ 	{
+ 		return WithDebugger(CdlStatistics, GetCdlManager()->GetCdlStatistics(memoryType));

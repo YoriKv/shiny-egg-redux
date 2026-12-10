@@ -1,0 +1,228 @@
+"""The patch set every load of the open project shows, and the set each
+level's picture was loaded with.
+
+Four gathers make it: the ASM data edited since the build
+(:class:`~shiny_egg.preview.Gather`), the level settings
+(:class:`~shiny_egg.settings_preview.SettingsGather`) and the custom tiles
+(:class:`~shiny_egg.custom_tiles_preview.TilesGather`), gathered on the UI
+thread as what is pending changes, and the graphics and tilemap files
+(:class:`~shiny_egg.asset_preview.AssetGather`), gathered off it as the
+inputs or the staged assets change. :attr:`PreviewSet.patches` lays the ASM
+data's over the custom tiles', over the settings', over the assets'. A set
+that cannot be gathered is said on :attr:`PreviewSet.warned`; a set that
+changes from what is pending or an asset gather landing is said on
+:attr:`PreviewSet.changed`, while a gather the owner asks for itself answers
+whether it changed. The asset set's refusal stands in
+:attr:`PreviewSet.asset_refusal` until a gather makes the set, for the
+editor windows to show.
+``docs/editor/preview.md`` is the design.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+from PySide6.QtCore import QObject, Signal
+
+from shiny_egg.asset_preview import (
+    AssetGather,
+    AssetPreviewError,
+    Held,
+    held_assets,
+)
+from shiny_egg.custom_tiles_preview import TilesGather, TilesPreviewError
+from shiny_egg.preview import Gather, PreviewError, SourceTable, layer
+from shiny_egg.settings_preview import SettingsGather, SettingsPreviewError
+from shiny_egg.ui.messages import failure_text
+from shiny_egg.ui.reader import Reader
+from shiny_egg.workspace import Workspace
+
+
+class PreviewSet(QObject):
+    #: The set differs, from a pending change or an asset gather landing.
+    changed = Signal()
+    #: A sentence for the status bar that is an error: a set that cannot be
+    #: gathered, and is not shown.
+    warned = Signal(str)
+    #: :attr:`asset_refusal` changed: its sentence, or ``""`` once a gather
+    #: makes the asset set.
+    refusal_changed = Signal(str)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._workspace: Workspace | None = None
+        #: The ASM data edited since the build.
+        self._gather = Gather()
+        #: The Advanced level settings edited since the build.
+        self._settings = SettingsGather()
+        #: The custom tiles edited since the build.
+        self._tiles = TilesGather()
+        #: The graphics and tilemap files edited since the build, saved or
+        #: staged, gathered off the UI thread.
+        self._asset_reader = Reader(self)
+        self._assets: AssetGather | None = None
+        self._asset_patches: dict[int, bytes] = {}
+        #: The staged graphics and tilemaps the last asset gather was asked
+        #: with.
+        self._held: Held = ()
+        self._refusal = ""
+        self._patches: dict[int, bytes] = {}
+        #: The set each open level's picture was loaded with.
+        self._drawn: dict[int, Mapping[int, bytes]] = {}
+
+    @property
+    def patches(self) -> dict[int, bytes]:
+        """The set every load shows."""
+        return self._patches
+
+    @property
+    def gathering_assets(self) -> bool:
+        """The asset set asked for has not landed yet."""
+        return self._asset_reader.reading
+
+    @property
+    def asset_refusal(self) -> str:
+        """Why the last asset gather landed could not make the set, in the
+        build's own words; ``""`` while it made it."""
+        return self._refusal
+
+    def set_workspace(self, workspace: Workspace | None) -> None:
+        """Gather for ``workspace``'s project from now on: every set empty,
+        and nothing asked before landing. The first gathers are asked for
+        by :meth:`regather` and :meth:`gather_assets`."""
+        self._workspace = workspace
+        self._gather = Gather()
+        self._settings = SettingsGather()
+        self._tiles = TilesGather()
+        self._asset_reader.forget()
+        self._assets = None if workspace is None else AssetGather(workspace.project)
+        self._asset_patches = {}
+        self._refuse("")
+        self._combine()
+
+    def built(self, rebuilt: bool) -> bool:
+        """A build left the project's ROM current: the tables and the
+        settings are gathered against it, read anew, and the assets asked
+        for again. One that ``rebuilt`` it wrote the assets, so their set is
+        empty until a gather against the new ROM says otherwise. Whether
+        the set changed."""
+        self._gather.forget()
+        self._settings.forget()
+        self._tiles.forget()
+        if rebuilt:
+            self._asset_patches = {}
+        shown = self.regather()
+        self.gather_assets()
+        return shown
+
+    def regather(self) -> bool:
+        """Gather the tables, the settings and the custom tiles again;
+        whether the set changed. One that cannot be gathered is said, and
+        none is shown."""
+        before = self._patches
+        project = self._workspace.project
+        rom = project.rom if project.built else None
+        try:
+            self._gather.gather(self._workspace.read_file, rom)
+        except PreviewError as error:
+            self.warned.emit(f"The edited ASM data is not shown: {error}")
+        try:
+            self._settings.gather(self._workspace.read_file, rom)
+        except SettingsPreviewError as error:
+            self.warned.emit(f"The edited level settings are not shown: {error}")
+        try:
+            self._tiles.gather(self._workspace.read_file, rom)
+        except TilesPreviewError as error:
+            self.warned.emit(f"The edited custom tiles are not shown: {error}")
+        self._combine()
+        return self._patches != before
+
+    def gather_assets(self) -> None:
+        """Gather the asset set again off the UI thread, of the workspace as
+        it stands: the set shown stays until the new one lands, and a gather
+        a newer one overtakes is dropped."""
+        view = self._workspace.view()
+        self._held = held_assets(view.changes)
+        assets = self._assets
+        self._asset_reader.ask(
+            lambda: (assets.gather(view), assets.refused),
+            self._assets_gathered,
+            self._assets_refused,
+        )
+
+    def sources_changed(self) -> None:
+        """What is pending changed: the asset set is gathered again when the
+        staged graphics or tilemaps moved, any other change costing their
+        comparison, and :attr:`changed` says when the tables' or the
+        settings' set changed."""
+        if held_assets(self._workspace.view().changes) != self._held:
+            self.gather_assets()
+        if self.regather():
+            self.changed.emit()
+
+    def drew(self, level: int, patches: Mapping[int, bytes]) -> None:
+        """``level``'s picture shown was loaded with ``patches``."""
+        self._drawn[level] = patches
+
+    def forget_drawn(self, level: int) -> None:
+        """``level``'s tab is gone."""
+        self._drawn.pop(level, None)
+
+    def drawn_patches(self, level: int) -> Mapping[int, bytes] | None:
+        """The set ``level``'s picture was loaded with; ``None`` before its
+        first picture."""
+        return self._drawn.get(level)
+
+    def drawn_data(self, level: int, table: SourceTable) -> bytes | None:
+        """``table``'s bytes as ``level``'s picture was loaded with them;
+        ``None`` before its first picture, or with no built ROM."""
+        patches = self._drawn.get(level)
+        return None if patches is None else self._gather.shown(table, patches)
+
+    def tables_shown(
+        self, tables: Iterable[SourceTable], patches: Mapping[int, bytes]
+    ) -> tuple[bytes, ...] | None:
+        """``tables``' bytes under ``patches``, over the built ROM the
+        tables were last gathered against
+        (:meth:`~shiny_egg.preview.Gather.tables_shown`)."""
+        return self._gather.tables_shown(tables, patches)
+
+    def close(self) -> None:
+        """End the asset gather's thread, waiting for a gather in flight."""
+        self._asset_reader.close()
+
+    def _combine(self) -> None:
+        below = layer(self._asset_patches, self._settings.patches)
+        self._patches = layer(layer(below, self._tiles.patches), self._gather.patches)
+
+    def _assets_gathered(
+        self, found: tuple[dict[int, bytes], AssetPreviewError | None]
+    ) -> None:
+        """A gather landed with the asset set, or with the refusal it raised
+        before, which still stands for the same inputs."""
+        patches, refused = found
+        self._refuse("" if refused is None else str(refused))
+        self._show_assets(patches)
+
+    def _assets_refused(self, error: Exception) -> None:
+        """The asset set cannot be gathered: said, standing, and no asset
+        patch is shown."""
+        sentence = failure_text(error, AssetPreviewError)
+        self.warned.emit(f"The edited graphics and tilemaps are not shown: {sentence}")
+        self._refuse(sentence)
+        self._show_assets({})
+
+    def _refuse(self, sentence: str) -> None:
+        """:attr:`asset_refusal` is ``sentence``, said when it changed."""
+        if sentence != self._refusal:
+            self._refusal = sentence
+            self.refusal_changed.emit(sentence)
+
+    def _show_assets(self, patches: dict[int, bytes]) -> None:
+        """:attr:`changed` says when ``patches`` differs from the asset set
+        shown."""
+        if patches == self._asset_patches:
+            return
+        self._asset_patches = patches
+        self._combine()
+        self.changed.emit()

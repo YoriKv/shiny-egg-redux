@@ -1,0 +1,44 @@
+"""The stock cartridge's image, built on a thread where it must be, with its
+progress on screen: what File > Export BPS Patch... makes its patch against.
+
+A :class:`~shiny_egg.ui.job_dialog.JobDialog` over
+:func:`shiny_egg.stock_build.stock`, which reuses the build on disk while its
+inputs are unchanged, so after the first time the dialog barely shows. A
+failure stays on screen with the reason.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtWidgets import QDialogButtonBox, QWidget
+
+from shiny_egg.build import BuildError
+from shiny_egg.project import Project
+from shiny_egg.stock_build import stock
+from shiny_egg.ui.job_dialog import JobDialog
+
+
+class StockDialog(JobDialog):
+    refusal = BuildError
+
+    def __init__(self, project: Project, parent: QWidget | None = None) -> None:
+        super().__init__(
+            QDialogButtonBox.StandardButton.Close,
+            "Stock Cartridge",
+            "Reading the stock cartridge, built the first time.",
+            parent,
+        )
+        self._project = project
+
+    def work(self, on_progress: Callable[[str], None]) -> bytes:
+        return stock(self._project, on_progress).image
+
+    def show_failure(self, message: str, error: Exception) -> None:
+        self._say(f"The stock cartridge could not be built.\n\n{message}")
+
+    @classmethod
+    def run(cls, project: Project, parent: QWidget | None = None) -> bytes | None:
+        """The stock cartridge's image, or ``None`` if its build failed and
+        the failure has been read."""
+        return cls(project, parent).outcome_of_run()

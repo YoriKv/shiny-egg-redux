@@ -1,0 +1,79 @@
+# Changelog
+
+## v0.1.0 - 2026-12-10
+
+- Custom tiles feature: Level > Custom Tiles paints your own tiles from a level's graphics
+- Project > Files shows the source files each build step includes beside the project's overlay
+- Project > World Map added Edit Level Icons
+- Combined the Tilemap Editor and the Pixel Editor into one window
+- Advanced level settings, you can now choose a world map entrance's Arrival (jump in from left/right, appear, pipe, etc)
+- Project > Graphics added a Description field that's editable for each file
+
+## v0.0.7 - 2026-12-08
+
+- Advanced level settings feature allows picking every file that goes in every level's graphics slot
+- Canvas badges and labels for additional object interaction hints, more info in properties
+- Mode 7 character sets, palettes and maps are viewed and edited in Project > Graphics, Palettes and Tilemaps
+- Edit Level Area and the Tilemap Editor's Edit Pixels paint a layer's graphics as the level draws them
+- Project > Graphics file management improvements
+- Project > Graphics and Project > Tilemaps add the ability to delete files to make extra room
+- View > Collision, Render Only and Camera Preview
+- The world map's stage entrances and checkpoints are flags on the level canvas, moved by a drag
+- File > Export BPS Patch, Level > Revert Level, and Level > Statistics with a validation report that links each problem
+- A nicknamed level's nickname is used everywhere in the editor
+- Level > Export as PNG saves the whole level rendered as a PNG
+- Project > Sprite Properties editor
+- Lots of other improvements and bug fixes
+
+## v0.0.6 - 2026-12-07
+
+- File > Import ROM brings a hack's levels and other content into the open project
+- Level > Exits Map lays out a stage's rooms and the warps between them
+- Project > Levels has a search box and level nicknames
+- Expandable levels reach the free bytes in other banks and after the compressed graphics; Remove unused assets frees more
+- Project > Graphics picks the palette row the level draws a file with, and From Selected Object finds the file that draws a selection
+- Fixes to the Pixel Editor, the Tilemap Editor, Project > Strings and IPS import
+
+## v0.0.5 - 2026-12-06
+
+- Project > Graphics and the Pixel Editor view, import, export and paint the game's graphics
+- Project > Tilemaps and the Tilemap Editor view and edit the world maps' and levels' tilemaps
+- Project > World Map edits each world's stages, Yoshi positions, unlocks and colors
+- Project > Strings edits the messages, level names, intro, ending and credits, with Expandable strings to grow them
+- Project > Patches adds ASM patches, a few built in
+- Testing in Mesen or BizHawk, Test World Map and Test Options
+- Edited graphics, palettes and tilemaps show in the editor and in a test without a build
+- Object and sprite previews on mouse over, and sprites drawn against the level's real tiles
+
+## v0.0.4 - 2026-12-04
+
+- Project > Palettes edits the game's colors, and a selection shows the colors it uses
+- A Log button in the status bar shows the message history
+- Test Level enters much faster; Test Level Clean trades speed for an accurate load
+- Undo improvements
+
+## v0.0.3 - 2026-12-03
+
+- Level > Test Level (Ctrl+R) plays the current level in a window from a placed test start
+- A Search dock finds every use of an object or sprite across the levels
+- Screen exits and the warps into a level are shown, edited and followed on the canvas, with Level > Back and Forward
+- The object and sprite lists share one dock, with filters for what the level can draw and already uses
+- View options for the grid, canvas colors and editing modes, keys for the layer switches, and a Panels menu with Reset Layout
+
+## v0.0.2 - 2026-12-03
+
+- Sprites are shown over the level and edited beside the objects, with a searchable Sprite List
+- Level > Level Header edits a level's header fields by name
+- Expandable levels let a level outgrow its bank; Project > Levels lists each level's size and deletes or restores levels
+- Project > Memory Map shows the last build bank by bank
+- Level > Reroll Decorations gives a level new random decorations
+- File > Close Project returns to the project list, and opening a project builds it when its ROM is out of date
+- A level redraws several times faster after an edit
+
+## v0.0.1 - 2026-12-03
+
+- The first run extracts the game data from a USA V1.0 cartridge image; Project > Features switches optional parts of the build, Expandable graphics among them
+- Levels open as tabs and show Layers 1 to 3 and the background, with zoom, pan, a screen grid and a minimap
+- Layer 1 objects are selected, moved, resized, reordered, added and deleted, with undo, cut, copy, paste and duplicate
+- An object list names every object, and a Properties panel edits the selected one
+- Light and dark themes, Help > Shortcuts, and a window layout that is remembered

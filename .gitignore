@@ -1,0 +1,66 @@
+# Build output
+build/
+build-*/
+
+# Reference artifacts -- cart dumps, imported memory maps, anything sourced
+# from elsewhere. Never commit game data. Users supply their own ROM.
+reference/
+*.sfc
+*.smc
+
+# ROM-derived game assets, extracted from the user's own cart. Copyrighted and
+# regenerable, so never committed. The directories survive via .gitkeep.
+# (The directory re-include is required: git cannot un-ignore a file whose
+# parent directory is itself excluded, so `**` alone would drop the .gitkeep.)
+/yi/assets/**
+!/yi/assets/**/
+!/yi/assets/**/.gitkeep
+
+# Scratch space for one-off scripts and diagnostics
+tmp/
+
+# This machine's facts. CLAUDE.local.md.example is the committed template.
+CLAUDE.local.md
+.claude/settings.local.json
+
+# --- Python / uv ---
+# One venv per OS, side by side:
+#   .venv        -> Windows (default name, so PyCharm auto-detects it)
+#   .venv-linux  -> WSL/Linux (selected via UV_PROJECT_ENVIRONMENT=.venv-linux)
+# Never commit either -- recreate with `uv sync`. (uv.lock IS committed.)
+.venv/
+.venv-linux/
+venv/
+.uv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+
+# direnv's local state, not the checked-in .envrc
+.direnv/
+
+# --- Editor release builds ---
+dist/
+*.spec
+
+# --- Qt ---
+# Generated resource/UI modules, if we ever use pyside6-rcc / pyside6-uic.
+*_rc.py
+ui_*.py
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+# The checkout lives on a Windows drive, so Explorer's droppings can appear.
+Thumbs.db
+desktop.ini
+*.swp
+node_modules/
+
+# mesen-cores/ is committed: the Mesen cores the release bundles, refreshed by
+# the "Mesen core" workflow (docs/development.md).

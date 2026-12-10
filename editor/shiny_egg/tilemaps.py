@@ -1,0 +1,559 @@
+"""A tilemap file drawn as a screen shows it: on the layer that reads it,
+over the graphics its screen's load leaves in VRAM.
+
+A :class:`~shiny_egg.tilemap_catalog.Scene` is a load: its
+``DATA_scene_gfx_layout`` program writes graphics (and tilemaps) to VRAM, and
+its ``DATA_scene_register_layout`` row sets the BG mode and where each layer
+reads its tilemap and characters; an HDMA table may set some of them again
+part-way down the screen (:attr:`~shiny_egg.tilemap_catalog.Scene.bands`).
+:func:`placement` finds the layer whose tilemap address, by the row or a
+band, is where the scene writes the file; :func:`render` builds the
+scene's VRAM from the project's own files, the file last, and draws it with
+:class:`shiny_egg.background.Layer`. VRAM the scene's program does not write
+is zero, so a tile number that reaches it draws blank.
+
+A Mode 7 map is drawn alone at its own size on BG1, from the characters its
+scene's load unpacks into VRAM's high lane and the scene's Mode 7 colors
+(:attr:`~shiny_egg.tilemap_catalog.Scene.colors`), with
+:class:`shiny_egg.mode7.Mode7Layer`.
+
+Qt-free; ``docs/editor/tilemaps.md`` is the design.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from shiny_egg import graphics, graphics_catalog, palette_map
+from shiny_egg.asset_loading import Loading, loading
+from shiny_egg.background import Layer, first_color
+from shiny_egg.graphics_catalog import GraphicsFile, scene_entries
+from shiny_egg.graphics_layouts import MODE7, MODE7_PIXELS, mode7_lane
+from shiny_egg.header import BG2_PALETTE, BG2_TILESET, BG3_PALETTE, BG3_TILESET
+from shiny_egg.header import fields as header_fields
+from shiny_egg.header_guide import saved_headers
+from shiny_egg.level_settings import LevelSettingsError, every_loaded_graphics
+from shiny_egg.mode7 import Mode7Layer, write_characters, write_map
+from shiny_egg.palette_map import PaletteTables
+from shiny_egg.ppu import DEPTHS, character_base, screen
+from shiny_egg.project import Project
+from shiny_egg.raster import Raster
+from shiny_egg.tilemap_catalog import (
+    MODE7_MAP,
+    MODE7_MAP_SIZE,
+    RAW,
+    Group,
+    Kind,
+    LevelTables,
+    Scene,
+    TilemapFile,
+    by_name,
+    catalogue,
+    level_placements,
+    level_scene,
+    level_tables,
+    level_tilemaps,
+    lz2_name,
+    program_tilemaps,
+)
+from shiny_egg.tiles import (
+    CHARACTER_SIDE,
+    H_FLIP,
+    PRIORITY,
+    TILE_NUMBER,
+    V_FLIP,
+    VRAM_BYTES,
+    palette_row,
+)
+from shiny_egg.workspace import Reads, saved
+
+#: A ``DATA_scene_register_layout`` row: its length, and where BGMODE and
+#: then BG1SC, BG2SC, BG3SC, BG12NBA and BG34NBA start
+#: (``CODE_init_scene_regs`` copies from byte 5 in ``DATA_reg_mirror_mapping``'s
+#: order).
+ROW_BYTES = 20
+BGMODE = 5
+#: The PPU registers a row sets from :data:`BGMODE` on, as far as they are
+#: read here, in ``DATA_reg_mirror_mapping``'s order.
+ROW_REGISTERS = (0x2105, 0x2107, 0x2108, 0x2109, 0x210B, 0x210C)
+#: Mode 7: its one layer's mode, and its bits a pixel.
+MODE7_MODE = 7
+MODE7_DEPTH = 8
+#: The depths :class:`shiny_egg.tiles.Tiles` draws.
+DRAWN_DEPTHS = (2, 4)
+#: A screen of tilemap words is 32 by 32.
+SCREEN = 32
+#: The world a level's representative is loaded in.
+WORLD = 1
+#: The header field that picks the palette a level's BG2 or BG3 file is
+#: drawn under.
+LEVEL_PALETTES = {Group.LEVEL_BG2: BG2_PALETTE, Group.LEVEL_BG3: BG3_PALETTE}
+
+
+@dataclass(frozen=True)
+class Shown:
+    """Where a scene puts a file and how its layer reads it."""
+
+    scene: Scene
+    layer: int
+    mode: int
+    #: The tilemap's VRAM byte address.
+    address: int
+    #: The file's cells drawn, wide by tall (:func:`drawn_size`).
+    size: tuple[int, int]
+    #: The tile side in pixels, 8 or 16.
+    side: int
+    characters: int
+    depth: int
+    #: For a Mode 7 map, how many characters its scene's load unpacks, from
+    #: character 0.
+    loaded: int = 0
+
+    @property
+    def mode7(self) -> bool:
+        return self.mode == MODE7_MODE
+
+    @property
+    def first(self) -> int:
+        return first_color(self.mode, self.layer)
+
+    @property
+    def palette_colors(self) -> int:
+        return 1 << self.depth
+
+
+@dataclass(frozen=True)
+class NotDrawn:
+    """Why a file is not drawn on a scene, as a person reads it."""
+
+    reason: str
+
+    def __str__(self) -> str:
+        return self.reason
+
+
+def register_row(tables: PaletteTables, scene: Scene) -> bytes:
+    """``scene``'s ``DATA_scene_register_layout`` row."""
+    start = tables.scene_layouts[scene.row]
+    return tables.scene_registers[start : start + ROW_BYTES]
+
+
+def register_rows(tables: PaletteTables, scene: Scene) -> list[bytes]:
+    """``scene``'s register row, then the row as each of its HDMA bands
+    (:attr:`Scene.bands`) leaves it, top band first."""
+    row = register_row(tables, scene)
+    found = [row]
+    for band in scene.bands:
+        changed = bytearray(row)
+        for register, value in band:
+            changed[BGMODE + ROW_REGISTERS.index(register)] = value
+        found.append(bytes(changed))
+    return found
+
+
+def addresses(file: TilemapFile, scene: Scene, read: Loading) -> list[int]:
+    """The VRAM byte addresses ``scene`` writes ``file`` to, in order."""
+    found = []
+    if file.id is not None:
+        found += [
+            address
+            for _, address in program_tilemaps(scene, read, frozenset([file.id]))
+        ]
+    found += [address for name, address in scene.placements if name == file.name]
+    return [address * 2 for address in found]
+
+
+def placement(file: TilemapFile, scene: Scene, known: Sources) -> Shown | NotDrawn:
+    """How ``scene`` shows ``file``: the first place it writes the file that
+    a layer's tilemap covers, by the register row or one of its HDMA bands
+    (:func:`register_rows`), the file drawn from there. Else why it is not
+    drawn. A Mode 7 map is shown on BG1 where the scene first writes it, at
+    its own size."""
+    found = addresses(file, scene, known.read)
+    if not found:
+        raise ValueError(f"{scene.screen} does not load {file.name}")
+    if file.kind is Kind.MODE7:
+        return Shown(
+            scene,
+            1,
+            MODE7_MODE,
+            found[0],
+            file_size(file),
+            CHARACTER_SIDE,
+            0,
+            MODE7_DEPTH,
+            loaded_characters(scene, known),
+        )
+    rows = register_rows(known.tables, scene)
+    for address in found:
+        for row in rows:
+            for layer in (1, 2, 3):
+                base, wide, tall = screen(row[BGMODE + layer])
+                if base <= address < base + wide * tall * 2:
+                    return _shown(file, scene, row, layer, address, wide, tall)
+    where = ", ".join(f"${address // 2:04X}" for address in found)
+    return NotDrawn(
+        f"no layer of {scene.screen} reads VRAM {where}, where its load writes "
+        f"this file: what moves a layer there after the load is not followed yet"
+    )
+
+
+def _shown(
+    file: TilemapFile,
+    scene: Scene,
+    row: bytes,
+    layer: int,
+    address: int,
+    wide: int,
+    tall: int,
+) -> Shown | NotDrawn:
+    mode = row[BGMODE] & 7
+    depth = DEPTHS[mode][layer - 1]
+    if depth not in DRAWN_DEPTHS:
+        shown = "not shown" if depth is None else f"{depth} bits a pixel"
+        return NotDrawn(f"BG{layer} in mode {mode} is {shown}: not drawn yet")
+    nba = row[BGMODE + 4 + (layer == 3)]
+    large = bool(row[BGMODE] >> (3 + layer) & 1)
+    return Shown(
+        scene,
+        layer,
+        mode,
+        address,
+        drawn_size(file.cells, wide, tall),
+        CHARACTER_SIDE * (2 if large else 1),
+        character_base(nba, layer),
+        depth,
+    )
+
+
+def drawn_size(cells: int, wide: int, tall: int) -> tuple[int, int]:
+    """The cells of a file of ``cells`` words a ``wide`` by ``tall`` layer
+    shows: the whole layer, or as much of it as the file fills, its first
+    screen's rows, its first screen, or its first row of screens."""
+    if cells >= wide * tall:
+        return wide, tall
+    screens, rest = divmod(cells, SCREEN * SCREEN)
+    if screens == 0:
+        return SCREEN, rest // SCREEN
+    if rest == 0 and screens == 1:
+        return SCREEN, SCREEN
+    if rest == 0 and screens * SCREEN == wide:
+        return wide, SCREEN
+    raise ValueError(
+        f"a tilemap of {cells} words on a {wide} by {tall} layer: not a "
+        f"screen's rows, a screen or a row of screens"
+    )
+
+
+def file_size(file: TilemapFile) -> tuple[int, int] | None:
+    """A file's cells wide by tall as a loader copies it, where that is not
+    the layer's (:func:`placement`): a Mode 7 map's."""
+    if file.id == MODE7_MAP:
+        return MODE7_MAP_SIZE
+    if file.id is None:
+        return RAW[file.name][1]
+    return None
+
+
+def inferred_size(file: TilemapFile) -> tuple[int, int]:
+    """A file's cells from its length alone: 32 wide, as many rows as it
+    holds. Only a guess where nothing places it."""
+    return SCREEN, file.cells // SCREEN
+
+
+# -- the scenes a file is shown on --------------------------------------------
+
+
+@dataclass(frozen=True)
+class Sources:
+    """What drawing a tilemap reads besides the files, read once: the
+    tilemap and graphics catalogues, the loaders' tables, the palette tables,
+    every saved level's header fields and the graphics setting a load of it
+    lays over them (:func:`shiny_egg.level_settings.every_loaded_graphics`).
+    Read again (:func:`sources`) when the project's source, extraction or
+    saved levels move."""
+
+    files: tuple[TilemapFile, ...]
+    graphics: tuple[GraphicsFile, ...]
+    read: Loading
+    tables: PaletteTables
+    levels: LevelTables
+    headers: Mapping[int, tuple[int, ...]]
+    settings: Mapping[int, tuple[int | None, ...]]
+
+
+def sources(project: Project) -> Sources:
+    """``project``'s :class:`Sources`, as saved. A records file that cannot
+    be read lays no graphics setting over a level: the level pane's gather
+    says why (``docs/editor/level-graphics.md``)."""
+    tables = palette_map.read_tables(project.read)
+    try:
+        settings = every_loaded_graphics(saved(project))
+    except LevelSettingsError:
+        settings = {}
+    return Sources(
+        catalogue(project),
+        graphics_catalog.catalogue(project),
+        loading(project),
+        tables,
+        level_tables(project),
+        {
+            level: header_fields(header, tables.header_bits)
+            for level, header in saved_headers(project).items()
+        },
+        settings,
+    )
+
+
+def representative(file: TilemapFile, known: Sources) -> Scene | None:
+    """For a level's BG2 or BG3 file, the saved level that shows it with the
+    palette the levels showing it pair it with most, the first by number;
+    where no level shows it, a stand-in (:func:`_stand_in`). ``None`` for
+    any other file."""
+    palette = LEVEL_PALETTES.get(file.group)
+    if palette is None:
+        return None
+    using = [
+        (level, values)
+        for level, values in sorted(known.headers.items())
+        if file.name in dict(level_placements(known.levels, values))
+    ]
+    if not using:
+        return _stand_in(file, known)
+    common = Counter(values[palette] for _, values in using).most_common(1)[0][0]
+    number, values = next(
+        (level, values) for level, values in using if values[palette] == common
+    )
+    return level(known, values, WORLD, level_screen(number), known.settings.get(number))
+
+
+def _stand_in(file: TilemapFile, known: Sources) -> Scene:
+    """For a level's file no saved level shows: the first saved level that
+    loads a BG2 and BG3 tilemap, its tileset field set to the file's first
+    tileset, so its graphics are that tileset's row's."""
+    tileset = (
+        (BG2_TILESET, file.bg2_tilesets)
+        if file.group is Group.LEVEL_BG2
+        else (BG3_TILESET, file.bg3_tilesets)
+    )
+    field, tilesets = tileset
+    for number, values in sorted(known.headers.items()):
+        if level_placements(known.levels, values):
+            changed = list(values)
+            changed[field] = tilesets[0]
+            noun = "BG2" if field == BG2_TILESET else "BG3"
+            screen = (
+                f"{level_screen(number)} with {noun} tileset ${tilesets[0]:02X}, "
+                f"which no level uses"
+            )
+            return level(known, changed, WORLD, screen, None)
+    raise ValueError("no saved level loads a BG2 tilemap")
+
+
+def level_screen(level: int) -> str:
+    return f"level ${level:02X}"
+
+
+def level(
+    known: Sources,
+    values: Sequence[int],
+    world: int,
+    screen: str,
+    graphics: Sequence[int | None] | None,
+) -> Scene:
+    """The scene of a level whose header holds ``values``, in ``world``,
+    under its graphics setting ``graphics``."""
+    return level_scene(
+        known.read,
+        known.tables,
+        known.levels,
+        values,
+        world,
+        screen,
+        graphics=graphics,
+    )
+
+
+def scenes(
+    file: TilemapFile,
+    known: Sources,
+    shown: tuple[int, Sequence[int], int, Sequence[int | None] | None] | None = None,
+) -> tuple[Scene, ...]:
+    """The scenes ``file`` is shown on, the one to draw it on first: the
+    level on show (its number, header fields, world and graphics setting,
+    :attr:`~shiny_egg.level_colors.OnShow.scene_key`) where it loads the
+    file, a level's file's :func:`representative`, then the screens of
+    :attr:`TilemapFile.scenes`."""
+    found = []
+    if shown is not None:
+        number, values, world, graphics = shown
+        if file in level_tilemaps((file,), known.read, known.levels, values):
+            found.append(level(known, values, world, level_screen(number), graphics))
+    picked = representative(file, known)
+    if picked is not None and picked.screen not in [one.screen for one in found]:
+        found.append(picked)
+    return (*found, *file.scenes)
+
+
+# -- drawing -------------------------------------------------------------------
+
+
+def _entries(scene: Scene, known: Sources):
+    """``scene``'s program entries, each with its one file
+    (:func:`~shiny_egg.graphics_catalog.scene_entries`), ``None`` for a
+    tilemap."""
+    placed = {byte: [number] for byte, number in scene.direct_page}
+    return [
+        (entry, loaded[0])
+        for entry, loaded in scene_entries(
+            known.graphics, known.read, scene.program, placed
+        )
+    ]
+
+
+def loaded_characters(scene: Scene, known: Sources) -> int:
+    """How many Mode 7 characters ``scene``'s load unpacks, from character
+    0: to the end of the last Mode 7 file it writes."""
+    ends = [
+        (entry.destination + 2 * file.size) // MODE7_PIXELS
+        for entry, file in _entries(scene, known)
+        if file is not None and file.layout is MODE7
+    ]
+    if not ends:
+        raise ValueError(f"{scene.screen} unpacks no Mode 7 characters")
+    return max(ends)
+
+
+def vram(reads: Reads, known: Sources, file: TilemapFile, shown: Shown) -> bytes:
+    """VRAM as ``shown``'s scene leaves it, as far as its load is read here:
+    every file its program writes, then the tilemaps it places, then
+    ``file`` where it is shown, graphics and tilemaps alike as ``reads``
+    has them -- a workspace or its view for the edits staged, as Save would
+    leave them; :func:`~shiny_egg.workspace.saved` for the disk. A Mode 7
+    character set is unpacked into the high lane, the rows its unpack ORs in
+    with it (:func:`~shiny_egg.graphics_layouts.mode7_lane`), and a Mode 7
+    map copied into the low lane a row of the plane at a time
+    (:func:`~shiny_egg.mode7.write_map`). Everything else is zero."""
+    tilemap = reads.read_file
+    scene = shown.scene
+    named = by_name(known.files)
+    image = bytearray(VRAM_BYTES)
+    for entry, graphic in _entries(scene, known):
+        if graphic is None:
+            _place(
+                image,
+                entry.destination * 2,
+                named[lz2_name(scene.byte(entry.number))],
+                tilemap,
+            )
+        elif graphic.layout is MODE7:
+            lane = mode7_lane(graphics.raw(reads, graphic), graphic.rows)
+            write_characters(image, entry.destination, lane)
+        elif entry.lz16:
+            write_wrapped(
+                image, entry.destination * 2, graphics.raw(reads, graphic)[: entry.size]
+            )
+        else:
+            write_wrapped(image, entry.destination * 2, graphics.raw(reads, graphic))
+    for name, address in scene.placements:
+        _place(image, address * 2, named[name], tilemap)
+    _place(image, shown.address, file, tilemap)
+    return bytes(image)
+
+
+def _place(image: bytearray, address: int, file: TilemapFile, tilemap) -> None:
+    """``file``, as ``tilemap`` reads it, into ``image`` from byte
+    ``address``: a Mode 7 map a row of the plane at a time, any other
+    whole."""
+    data = tilemap(file.relative)
+    if file.kind is Kind.MODE7:
+        write_map(image, address, data, file_size(file)[0])
+    else:
+        write_wrapped(image, address, data)
+
+
+def write_wrapped(image: bytearray, address: int, data: bytes) -> None:
+    """``data`` into ``image`` from ``address``, wrapping at its end as VRAM
+    addresses do."""
+    for start in range(0, len(data), VRAM_BYTES):
+        chunk = data[start : start + VRAM_BYTES]
+        at = (address + start) % VRAM_BYTES
+        head = chunk[: VRAM_BYTES - at]
+        image[at : at + len(head)] = head
+        image[: len(chunk) - len(head)] = chunk[len(head) :]
+
+
+def tilemap_layer(
+    reads: Reads, known: Sources, file: TilemapFile, shown: Shown, cgram: bytes
+) -> Layer | Mode7Layer:
+    """``shown``'s layer over the VRAM its scene leaves with ``file`` in
+    it, as ``reads`` has the files (:func:`vram`), colored from ``cgram``,
+    the 512 bytes of CGRAM."""
+    return shown_layer(vram(reads, known, file, shown), cgram, shown)
+
+
+def shown_layer(image: bytes, cgram: bytes, shown: Shown) -> Layer | Mode7Layer:
+    """``shown``'s layer over the VRAM ``image``, colored from ``cgram``."""
+    if shown.mode7:
+        return Mode7Layer(image, cgram, shown.address, shown.size)
+    return Layer(
+        image,
+        cgram,
+        shown.address,
+        shown.size,
+        shown.side,
+        shown.characters,
+        shown.depth,
+        shown.first,
+    )
+
+
+def render(
+    reads: Reads, known: Sources, file: TilemapFile, shown: Shown, cgram: bytes
+) -> Raster:
+    """``file`` as ``shown``'s layer draws it under ``cgram``, the 512
+    bytes of CGRAM, every word whatever its priority: 16 by 16 tiles as
+    four characters, flips applied, color 0 of every palette transparent."""
+    return tilemap_layer(reads, known, file, shown, cgram).render()
+
+
+# -- a cell ----------------------------------------------------------------------
+
+
+def cell_index(size: tuple[int, int], column: int, row: int) -> int:
+    """The cell at ``column``, ``row`` of a tilemap ``size`` cells wide and
+    tall, as an index into its file: a 32 by 32 screen after another, left
+    to right then down."""
+    wide, tall = size
+    if not (0 <= column < wide and 0 <= row < tall):
+        raise ValueError(f"no cell {column}, {row} in a {wide} by {tall} tilemap")
+    across = max(wide // SCREEN, 1)
+    screen_number = row // SCREEN * across + column // SCREEN
+    return screen_number * SCREEN * SCREEN + row % SCREEN * SCREEN + column % SCREEN
+
+
+def describe(
+    file: TilemapFile, data: bytes, size: tuple[int, int], column: int, row: int
+) -> str:
+    """The cell at ``column``, ``row`` of ``data``, ``file``'s bytes, as the
+    line under a preview says it: a word's tile number, palette, priority
+    and flips, or a Mode 7 cell's character."""
+    if file.kind is Kind.MODE7:
+        wide, tall = size
+        if not (0 <= column < wide and 0 <= row < tall):
+            raise ValueError(f"no cell {column}, {row} in a {wide} by {tall} map")
+        return f"cell {column}, {row}: character ${data[row * wide + column]:02X}"
+    at = cell_index(size, column, row) * 2
+    word = data[at] | data[at + 1] << 8
+    parts = [
+        f"cell {column}, {row}: tile ${word & TILE_NUMBER:03X}",
+        f"palette {palette_row(word)}",
+    ]
+    if word & PRIORITY:
+        parts.append("priority")
+    flips = [name for bit, name in ((H_FLIP, "across"), (V_FLIP, "down")) if word & bit]
+    if flips:
+        parts.append("flipped " + " and ".join(flips))
+    return ", ".join(parts)

@@ -1,0 +1,434 @@
+"""Data edited in ASM source shown before a build puts it in the ROM.
+
+A **patch set** is a plain mapping of headerless ROM offset to the bytes to
+write there. :func:`source_patches` makes one from :data:`TABLES`: each is a
+run of literal data in a source file, read as the workspace would save it and
+compared with what the built ROM holds at the run's labels, so after a build
+the set is empty by construction. :class:`Gather` keeps one project's set
+between gathers. :func:`layer` merges two sets. The tables are the palette
+blob, the world map's Yoshi colors, map positions, walk points, and
+entrance and midway tables, and the sprites' property tables.
+``docs/editor/preview.md`` is the design.
+
+Qt-free.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from yi_tools import asm_data
+from yi_tools.rom_map import labels_beside, rom_offset
+
+
+class PreviewError(ValueError):
+    """A table whose source no longer lays out the bytes the ROM holds."""
+
+
+@dataclass(frozen=True)
+class SourceTable:
+    """A run of literal data the layer previews: an overlay-relative source
+    file and the labels the run lies between."""
+
+    path: Path
+    start: str
+    end: str
+    #: The overlay-relative constants file the run's ``!Name`` values are
+    #: read from; ``None`` for a run written in numbers only.
+    constants: Path | None = None
+    #: The ``namespace`` the source puts the labels in, which the symbols
+    #: spell ``<namespace>_<label>``; empty for none.
+    namespace: str = ""
+    #: The labels are the SuperFX pass's, read from its symbol file.
+    superfx: bool = False
+    #: For a table file, which holds its run and nothing after it: the bank
+    #: file that includes it, overlay-relative, whose label after the
+    #: include is ``end``. The run is then read to the end of :attr:`path`,
+    #: and ``end`` only in the built ROM's symbols. ``None`` for a run that
+    #: ends at ``end`` in its own file.
+    bank: Path | None = None
+
+    @property
+    def symbols(self) -> tuple[str, str]:
+        """The run's two labels as the built ROM's symbols spell them."""
+        if not self.namespace:
+            return self.start, self.end
+        return f"{self.namespace}_{self.start}", f"{self.namespace}_{self.end}"
+
+    @property
+    def files(self) -> tuple[Path, ...]:
+        """The files the run is read from: its own, then its constants."""
+        return (self.path,) if self.constants is None else (self.path, self.constants)
+
+    def defines(self, read: Callable[[Path], bytes]) -> dict[str, int]:
+        """The values of the run's ``!Name`` defines, its constants file as
+        ``read`` gives it."""
+        if self.constants is None:
+            return {}
+        return asm_data.defines(
+            read(self.constants).decode("utf-8"), self.constants.as_posix()
+        )
+
+    def run(self, text: str, known: Mapping[str, int]) -> asm_data.Run:
+        """The run in ``text``, its file's, its ``!Name`` values ``known``'s."""
+        return asm_data.run(text, self.start, self.run_end, self.path.as_posix(), known)
+
+    @property
+    def run_end(self) -> str | None:
+        """The end label the run is read to in its file: ``None`` for the end
+        of a table file (:attr:`bank`)."""
+        return None if self.bank is not None else self.end
+
+    def data(self, read: Callable[[Path], bytes]) -> bytes:
+        """The bytes the run emits, its files as ``read`` gives them."""
+        return self.run(read(self.path).decode("utf-8"), self.defines(read)).data
+
+
+#: Where the table files the banks include lie: each holds one table's run
+#: and nothing after it.
+TABLES_DIR = Path("YI/Tables")
+_BANKS = Path("YI/Banks")
+
+
+def _table_file(
+    path: str, bank: Path, start: str, end: str, superfx: bool = False
+) -> SourceTable:
+    return SourceTable(TABLES_DIR / path, start, end, bank=bank, superfx=superfx)
+
+
+#: ``DATA_master_palette_rom_blob``, every color the game loads by offset:
+#: up to the bank's label after it, ``DATA_5FFA5E``, which a boss key's glow
+#: reads.
+PALETTE_BLOB = _table_file(
+    "MasterPalette.asm",
+    _BANKS / "Bank57.asm",
+    "DATA_master_palette_rom_blob",
+    "DATA_5FFA5E",
+)
+
+# The world map's tables the game reads from ROM on the map or as a level is
+# chosen (``docs/editor/world-map.md``). Each run ends where the bank puts
+# the address label of the next table.
+_BANK02 = _BANKS / "Bank02.asm"
+_BANK17 = _BANKS / "Bank17.asm"
+
+
+def _world_map(file: str, bank: Path, start: str, end: str) -> SourceTable:
+    return _table_file(f"WorldMap/{file}.asm", bank, start, end)
+
+
+YOSHI_COLORS = _world_map(
+    "YoshiLevelColors", _BANK02, "DATA_yoshi_level_colors", "CODE_028048"
+)
+MAP_YOSHI_COLORS = _world_map(
+    "MapYoshiLevelColors", _BANK17, "DATA_map_yoshi_level_colors", "DATA_17C6D8"
+)
+DOTS_X = _world_map(
+    "YoshiDotsX", _BANK17, "DATA_worldmap_yoshi_xcoords_by_world", "DATA_17BE0E"
+)
+DOTS_Y = _world_map(
+    "YoshiDotsY", _BANK17, "DATA_worldmap_yoshi_ycoords_by_world", "DATA_17BE6E"
+)
+WALK_X = _world_map(
+    "YoshiWalkX", _BANK17, "DATA_worldmap_yoshi_walk_xcoords", "DATA_17B901"
+)
+WALK_Y = _world_map(
+    "YoshiWalkY", _BANK17, "DATA_worldmap_yoshi_walk_ycoords", "DATA_17BA81"
+)
+
+# The entrance and midway tables and their index tables, which the game reads
+# from ROM as a level is chosen. The records' last byte is written as a
+# ``!Define_YI_LevelID_*``, and the file's labels are in a namespace.
+ENTRANCES_FILE = Path("YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm")
+#: The values of the ``!Define_YI_LevelID_*`` the entrance records are
+#: written with.
+LEVEL_IDS = Path("YI/Constants/LevelIDs.asm")
+_ENTRANCES_NAMESPACE = "YI_LevelDataPtrsAndEntranceData"
+
+
+def _entrances(start: str, end: str) -> SourceTable:
+    return SourceTable(ENTRANCES_FILE, start, end, LEVEL_IDS, _ENTRANCES_NAMESPACE)
+
+
+ENTRANCE_INDEXES = _entrances("DATA_level_entrance_indexes", "DATA_17F471")
+ENTRANCES = _entrances("DATA_map_level_entrances", "DATA_17F551")
+MIDWAY_INDEXES = _entrances("DATA_level_midway_entrance_indexes", "DATA_17F5DB")
+MIDWAYS = _entrances("DATA_map_level_midway_entrances", "Ptrs")
+#: The tables the stages are grouped and named by
+#: (:func:`shiny_egg.stages.read_stage_map`).
+STAGE_TABLES = (ENTRANCE_INDEXES, ENTRANCES, MIDWAY_INDEXES, MIDWAYS)
+
+# The per-sprite property tables the SuperFX program's bank $0A includes, a
+# word per normal sprite, each up to the bank's ``_end`` label after it: the
+# SuperFX pass's labels (``docs/editor/sprite-properties.md``).
+#: The bank file that includes them, and holds what else the editor reads
+#: beside them (:data:`shiny_egg.sprite_properties.HITBOX_SHAPES`).
+SPRITE_PROPERTIES_BANK = Path("YI/SuperFX/Banks/Bank0A.asm")
+
+
+def _sprite_table(file: str, start: str) -> SourceTable:
+    return _table_file(
+        f"Sprites/{file}.asm",
+        SPRITE_PROPERTIES_BANK,
+        start,
+        f"{start}_end",
+        superfx=True,
+    )
+
+
+SPRITE_COLLISION = _sprite_table("CollisionFlags", "DATA_sprite_collision_flags_table")
+SPRITE_TERRAIN = _sprite_table("TerrainFlags", "DATA_sprite_terrain_flags_table")
+SPRITE_RENDER = _sprite_table("RenderControl", "DATA_sprite_render_control_table")
+SPRITE_PRIORITY = _sprite_table("PriorityAttr", "DATA_sprite_priority_attr_table")
+SPRITE_GRAVITY = _sprite_table("Gravity", "DATA_sprite_gravity_table")
+SPRITE_GFX_FILE = _sprite_table("GfxFile", "DATA_sprite_gfx_file_table")
+SPRITE_SPIT_GRAPHIC = _sprite_table("SpitGraphic", "DATA_sprite_spit_graphic_table")
+#: The tables :mod:`shiny_egg.sprite_properties` edits.
+SPRITE_TABLES = (
+    SPRITE_COLLISION,
+    SPRITE_TERRAIN,
+    SPRITE_RENDER,
+    SPRITE_PRIORITY,
+    SPRITE_GRAVITY,
+    SPRITE_GFX_FILE,
+    SPRITE_SPIT_GRAPHIC,
+)
+
+#: The source data the layer previews.
+TABLES: tuple[SourceTable, ...] = (
+    PALETTE_BLOB,
+    YOSHI_COLORS,
+    MAP_YOSHI_COLORS,
+    DOTS_X,
+    DOTS_Y,
+    WALK_X,
+    WALK_Y,
+    ENTRANCE_INDEXES,
+    ENTRANCES,
+    MIDWAY_INDEXES,
+    MIDWAYS,
+    *SPRITE_TABLES,
+)
+
+
+def labels(tables: Iterable[SourceTable] = TABLES) -> set[str]:
+    """The labels :func:`source_patches` needs the addresses of, as the
+    symbols spell them."""
+    return {name for table in tables for name in table.symbols}
+
+
+def names_beside(rom: Path, tables: Iterable[SourceTable] = TABLES) -> dict[str, int]:
+    """The addresses of ``tables``' labels, each read from its pass's symbol
+    file beside ``rom``: what :func:`source_patches` is given."""
+    tables = tuple(tables)
+    names = labels_beside(rom, labels(table for table in tables if not table.superfx))
+    superfx = labels(table for table in tables if table.superfx)
+    if superfx:
+        names |= labels_beside(rom, superfx, superfx=True)
+    return names
+
+
+def constants(path: Path) -> set[Path]:
+    """The constants files :data:`TABLES`' runs in the file at ``path`` read
+    their ``!Name`` values from: what :func:`masked` reads beside it."""
+    return {
+        table.constants
+        for table in TABLES
+        if table.path == path and table.constants is not None
+    }
+
+
+def masked(read: Callable[[Path], bytes], path: Path) -> str:
+    """The file at ``path`` as ``read`` gives it, with every value of each
+    of :data:`TABLES`' runs in it, a number or a define, written as ``#``:
+    two texts that mask alike differ only in values the layer shows, so
+    neither needs a build to be seen. A run that cannot be read, under its
+    constants file as ``read`` gives it, leaves the text whole, since its
+    change is layout the layer does not show."""
+    text = read(path).decode("utf-8", errors="replace")
+    spans: list[tuple[int, int]] = []
+    for table in TABLES:
+        if table.path != path:
+            continue
+        try:
+            found = table.run(text, table.defines(read))
+        except asm_data.AsmDataError:
+            return text
+        spans += [(value.start, value.end) for value in found.values]
+    pieces, at = [], 0
+    for start, end in sorted(spans):
+        pieces += [text[at:start], "#"]
+        at = end
+    return "".join([*pieces, text[at:]])
+
+
+def source_patches(
+    read: Callable[[Path], bytes],
+    rom: bytes,
+    names: Mapping[str, int],
+    tables: Iterable[SourceTable] = TABLES,
+) -> dict[int, bytes]:
+    """Each table's bytes as ``read`` gives its file, where they differ from
+    ``rom``'s at the table's labels in ``names``: one patch per run of
+    differing bytes. A table whose source is no longer the length the ROM
+    has between its labels is refused by name."""
+    patches: dict[int, bytes] = {}
+    for table in tables:
+        data = table.data(read)
+        start, end = (names[name] for name in table.symbols)
+        at = rom_offset(start)
+        length = end - start
+        if len(data) != length:
+            raise PreviewError(
+                f"{table.path.as_posix()} lays out {len(data)} bytes from "
+                f"{table.start} to {table.end}, and the ROM {length}: build "
+                f"the project to see it"
+            )
+        patches.update(differing(rom, at, data))
+    return patches
+
+
+def differing(rom: bytes, at: int, data: bytes) -> dict[int, bytes]:
+    """``data`` as patches over ``rom`` from offset ``at``: one per run of
+    bytes that differ, none where they agree."""
+    built = rom[at : at + len(data)]
+    if built == data:
+        return {}
+    patches: dict[int, bytes] = {}
+    first = None
+    for index in range(len(data) + 1):
+        differs = index < len(data) and data[index] != built[index]
+        if differs and first is None:
+            first = index
+        elif not differs and first is not None:
+            patches[at + first] = data[first:index]
+            first = None
+    return patches
+
+
+class Gather:
+    """One project's patch set, :attr:`patches`, kept between gathers: the
+    built ROM's bytes and labels are read once per build (:meth:`forget`),
+    and a file's tables again only when it, or a constants file they read,
+    reads otherwise than at the last gather, so a change to anything else
+    costs a read and no parse."""
+
+    def __init__(self, tables: Iterable[SourceTable] = TABLES) -> None:
+        self._tables = tuple(tables)
+        #: Each table file, by the files its tables are read from.
+        self._inputs: dict[Path, tuple[Path, ...]] = {}
+        for table in self._tables:
+            held = self._inputs.get(table.path, ())
+            self._inputs[table.path] = tuple(dict.fromkeys([*held, *table.files]))
+        self._built: tuple[bytes, dict[str, int]] | None = None
+        #: Each table file's inputs as the last gather read them, and its
+        #: tables' patches; ``None`` for tables that could not be previewed.
+        self._files: dict[Path, tuple[tuple[bytes, ...], dict[int, bytes] | None]] = {}
+        self.patches: dict[int, bytes] = {}
+
+    def forget(self) -> None:
+        """The built ROM was replaced, or is another project's: the next
+        gather reads it and the tables again."""
+        self._built = None
+        self._files = {}
+
+    def gather(self, read: Callable[[Path], bytes], rom: Path | None) -> None:
+        """Make :attr:`patches` the tables as ``read`` gives their files
+        against the ROM at ``rom`` and its symbol files, or empty for no
+        built ROM (``None``). A table that cannot be previewed leaves the
+        set empty and raises :class:`PreviewError`, once for each reading
+        of its file."""
+        if rom is None:
+            self._files = {}
+            self.patches = {}
+            return
+        if self._built is None:
+            self._built = rom.read_bytes(), names_beside(rom, self._tables)
+        refused = None
+        for path, inputs in self._inputs.items():
+            source = tuple(read(one) for one in inputs)
+            held = self._files.get(path)
+            if held is not None and held[0] == source:
+                continue
+            tables = [table for table in self._tables if table.path == path]
+            given = dict(zip(inputs, source, strict=True))
+            try:
+                found = source_patches(given.__getitem__, *self._built, tables)
+            except asm_data.AsmDataError as error:
+                found, refused = None, PreviewError(str(error))
+                refused.__cause__ = error
+            except PreviewError as error:
+                found, refused = None, error
+            self._files[path] = source, found
+        sets = [found for _, found in self._files.values()]
+        self.patches = (
+            {} if None in sets else {at: run for one in sets for at, run in one.items()}
+        )
+        if refused is not None:
+            raise refused
+
+    def shown(self, table: SourceTable, patches: Mapping[int, bytes]) -> bytes | None:
+        """``table``'s bytes as a load that carried ``patches`` read them:
+        the built ROM's with ``patches`` written over; ``None`` while no
+        built ROM has been read."""
+        if self._built is None:
+            return None
+        rom, names = self._built
+        start, end = (names[name] for name in table.symbols)
+        at = rom_offset(start)
+        return patched(rom[at : at + end - start], at, patches)
+
+    def tables_shown(
+        self, tables: Iterable[SourceTable], patches: Mapping[int, bytes]
+    ) -> tuple[bytes, ...] | None:
+        """Each of ``tables``' bytes as :meth:`shown` gives them: two sets
+        that give the same show those tables alike. ``None`` while no built
+        ROM has been read."""
+        if self._built is None:
+            return None
+        return tuple(self.shown(table, patches) for table in tables)
+
+
+def patched(window: bytes, at: int, patches: Mapping[int, bytes]) -> bytes:
+    """``window``, the ROM's bytes from offset ``at``, with each run of
+    ``patches`` (by ROM offset) written over the part of it that falls
+    inside."""
+    end = at + len(window)
+    data = bytearray(window)
+    for offset, run in patches.items():
+        low, high = max(offset, at), min(offset + len(run), end)
+        if low < high:
+            data[low - at : high - at] = run[low - offset : high - offset]
+    return bytes(data)
+
+
+def layer(patches: Mapping[int, bytes], over: Mapping[int, bytes]) -> dict[int, bytes]:
+    """``patches`` with every run of ``over`` written over it, later winning
+    where they overlap. A run wholly inside an earlier one is spliced into
+    it, keeping its key; any other overlap trims the earlier run back to the
+    bytes the later one leaves and adds the later one beside it."""
+    out = dict(patches)
+    for at, run in over.items():
+        run = bytes(run)
+        end = at + len(run)
+        held = [
+            (base, data)
+            for base, data in out.items()
+            if base < end and at < base + len(data)
+        ]
+        if len(held) == 1 and held[0][0] <= at and held[0][0] + len(held[0][1]) >= end:
+            base, data = held[0]
+            spliced = bytearray(data)
+            spliced[at - base : end - base] = run
+            out[base] = bytes(spliced)
+            continue
+        for base, data in held:
+            del out[base]
+            if base < at:
+                out[base] = data[: at - base]
+            if base + len(data) > end:
+                out[end] = data[end - base :]
+        out[at] = run
+    return out

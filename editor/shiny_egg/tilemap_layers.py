@@ -1,0 +1,393 @@
+"""The Tilemap Editor's three layers: which file each shows, each drawn over
+its own scene's VRAM and changed a cell at a time, and the three laid
+together.
+
+A :class:`Slot` is a file on a layer as one scene shows it (a
+:class:`~shiny_egg.tilemaps.Shown`). Opening on a file fills its layer's
+slot and the others from the files the same scene places on them
+(:func:`slots_for`); each slot offers the files some scene places on its
+layer (:func:`offers`). Slots are independent: each layer is drawn from its
+own scene's VRAM, so a mix of scenes still draws each right.
+
+A Mode 7 map is the only layer of its scene: its slot is BG1's, and opening
+on it leaves BG2 and BG3 empty, Mode 7 having no others
+(:func:`slots_for`).
+
+A :class:`LayerPicture` holds one slot's layer as a picture and its file's
+bytes, read and written through its :class:`~shiny_egg.tilemap_edit.CellCodec`
+-- a word a cell, or a Mode 7 map's byte -- and
+:meth:`~LayerPicture.set_words` repaints only the cells that change, which
+the layer's cache of a cell's pixels makes cheap. :func:`composite` lays
+rasters over a backdrop as the PPU's priorities order them, here and for
+the world map's picture (:func:`shiny_egg.world_map.map_picture`).
+
+A :class:`CharacterSource` is what the picker
+(:class:`~shiny_egg.ui.tilemap_picker.CharacterPicker`) offers characters
+from: a :class:`LayerPicture`, or a level's Layer 1 for the Custom Tiles
+window (:class:`shiny_egg.custom_tiles_sheet.LevelCharacters`).
+
+``docs/editor/tilemap-editor.md`` is the design. Qt-free.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from shiny_egg.background import Layer
+from shiny_egg.mode7 import Mode7Layer, write_map
+from shiny_egg.raster import BYTES_PER_PIXEL, Raster
+from shiny_egg.tilemap_catalog import Scene, TilemapFile
+from shiny_egg.tilemap_edit import CellCodec
+from shiny_egg.tilemap_rows import first_placement
+from shiny_egg.tilemap_stamps import Cell, Stamp, word_of
+from shiny_egg.tilemaps import (
+    Shown,
+    Sources,
+    addresses,
+    placement,
+    shown_layer,
+    write_wrapped,
+)
+from shiny_egg.tiles import CHARACTER_SIDE, TILE_NUMBER, VRAM_BYTES, Tiles
+
+#: The layers the editor has a slot for.
+LAYERS = (1, 2, 3)
+#: The characters a word can name, and how many the picker shows a row.
+CHARACTERS = TILE_NUMBER + 1
+PICKER_COLUMNS = 16
+#: The colors a row of the picker's palette view holds on a Mode 7 map,
+#: whose character sets are of sixteen.
+MODE7_ROW = 16
+#: The planes laid together, back to front, as mode 1 orders them with
+#: BG3's priority bit clear: BG3's low words and its high, BG2's low,
+#: BG1's low, BG2's high, BG1's high.
+ORDER = ((3, False), (3, True), (2, False), (1, False), (2, True), (1, True))
+
+
+@dataclass(frozen=True)
+class Slot:
+    """A file on a layer, as a scene shows it."""
+
+    file: TilemapFile
+    shown: Shown
+
+    @property
+    def layer(self) -> int:
+        return self.shown.layer
+
+    @property
+    def scene(self) -> Scene:
+        return self.shown.scene
+
+
+@dataclass(frozen=True)
+class EditRequest:
+    """The editor asked for on ``slot``, read from ``known``, under the
+    colors named ``chosen`` (a palette choice's name, or Automatic)."""
+
+    known: Sources
+    slot: Slot
+    chosen: str
+
+
+def placed_on(scene: Scene, known: Sources) -> list[Slot]:
+    """The files ``scene`` places on a layer, in the catalogue's order."""
+    found = []
+    for file in known.files:
+        if not addresses(file, scene, known.read):
+            continue
+        shown = placement(file, scene, known)
+        if isinstance(shown, Shown):
+            found.append(Slot(file, shown))
+    return found
+
+
+def slots_for(
+    slot: Slot, known: Sources, readable: Callable[[TilemapFile], bool]
+) -> dict[int, Slot]:
+    """``slot`` on its layer, and on each other layer the first file
+    ``slot``'s scene places there that is ``readable``; a Mode 7 map
+    alone."""
+    found = {slot.layer: slot}
+    if slot.shown.mode7:
+        return found
+    for other in placed_on(slot.scene, known):
+        if other.shown.mode7:
+            continue
+        if other.layer not in found and readable(other.file):
+            found[other.layer] = other
+    return found
+
+
+def offers(
+    known: Sources, scene: Scene, readable: Callable[[TilemapFile], bool]
+) -> dict[int, tuple[Slot, ...]]:
+    """What each layer's slot offers: every ``readable`` file some scene
+    places on it, under ``scene`` where that places it, else under the
+    first scene it is drawn on (:func:`first_placement`)."""
+    here = {slot.file: slot for slot in placed_on(scene, known)}
+    found: dict[int, list[Slot]] = {layer: [] for layer in LAYERS}
+    for file in known.files:
+        if not readable(file):
+            continue
+        slot = here.get(file)
+        if slot is None:
+            _, shown = first_placement(file, known)
+            if not isinstance(shown, Shown):
+                continue
+            slot = Slot(file, shown)
+        found[slot.layer].append(slot)
+    return {layer: tuple(slots) for layer, slots in found.items()}
+
+
+class CharacterSource(Protocol):
+    """What the picker offers characters from, and draws its palette rows
+    of."""
+
+    @property
+    def side(self) -> int:
+        """A cell's side in pixels: a right drag in the picker takes a word
+        every ``side // 8`` characters across and down."""
+
+    @property
+    def attributes(self) -> bool:
+        """Whether a cell is a word with a palette, priority and flips."""
+
+    @property
+    def cgram(self) -> bytes:
+        """The 512 bytes of CGRAM the characters are drawn under."""
+
+    @property
+    def palette_rows(self) -> tuple[int, int]:
+        """The first CGRAM color of palette row 0, and the colors a row."""
+
+    def characters(self, row: int, flags: int) -> Raster:
+        """Every character offered, :data:`PICKER_COLUMNS` a row, each drawn
+        as a word under palette ``row`` with ``flags`` draws it."""
+
+
+def character_sheet(tiles: Tiles, row: int, flags: int) -> Raster:
+    """Every character a word can name, as ``tiles`` draws it,
+    :data:`PICKER_COLUMNS` a row, each a word under palette ``row`` with
+    ``flags``."""
+    side = CHARACTER_SIDE
+    raster = Raster.blank(PICKER_COLUMNS * side, CHARACTERS // PICKER_COLUMNS * side)
+    pixels, stride = raster.pixels, raster.stride
+    span = side * BYTES_PER_PIXEL
+    for number in range(CHARACTERS):
+        line, column = divmod(number, PICKER_COLUMNS)
+        start = line * side * stride + column * span
+        for rows in tiles.tile(word_of(number, row, flags)):
+            pixels[start : start + span] = rows
+            start += stride
+    return raster
+
+
+class LayerPicture:
+    """One slot's layer drawn: its file's words over ``vram``, colored from
+    ``cgram``. The file's bytes are ``data``, written into a copy of
+    ``vram`` where the scene shows it, so the picture is the file's
+    whatever ``vram`` held there."""
+
+    def __init__(self, slot: Slot, vram_image: bytes, data: bytes, cgram: bytes):
+        shown = slot.shown
+        self.slot = slot
+        self.codec = CellCodec.of(shown)
+        self._vram = bytearray(vram_image)
+        self._data = bytearray(data)
+        if shown.mode7:
+            write_map(self._vram, shown.address, data, shown.size[0])
+        else:
+            write_wrapped(self._vram, shown.address, data)
+        self._cgram = cgram
+        self._layer = self._layer_of(cgram)
+        self.raster = self._layer.render()
+
+    def _layer_of(self, cgram: bytes) -> Layer | Mode7Layer:
+        # The layer reads the cells from this VRAM as it stands, so a cell
+        # set here is the one it draws.
+        return shown_layer(self._vram, cgram, self.slot.shown)
+
+    @property
+    def layer(self) -> Layer | Mode7Layer:
+        """The layer as it is drawn now, over the file's words as they
+        stand."""
+        return self._layer
+
+    @property
+    def size(self) -> tuple[int, int]:
+        """The layer's cells, wide by tall."""
+        return self.slot.shown.size
+
+    @property
+    def side(self) -> int:
+        return self.slot.shown.side
+
+    @property
+    def cgram(self) -> bytes:
+        """The 512 bytes of CGRAM the layer is drawn under."""
+        return self._cgram
+
+    @property
+    def data(self) -> bytes:
+        """The file's bytes as the picture shows them."""
+        return bytes(self._data)
+
+    @property
+    def palette_rows(self) -> tuple[int, int]:
+        """The first CGRAM color of palette row 0, and the colors a row: the
+        depth's, or :data:`MODE7_ROW` on a Mode 7 map."""
+        shown = self.slot.shown
+        return shown.first, MODE7_ROW if shown.mode7 else shown.palette_colors
+
+    @property
+    def attributes(self) -> bool:
+        """Whether a cell is a word with a palette, priority and flips: all
+        but a Mode 7 map's."""
+        return not self.slot.shown.mode7
+
+    def word(self, cell: Cell) -> int:
+        """``cell``'s value: its word, or a Mode 7 map's character."""
+        return self.codec.value(self._data, cell)
+
+    def cell(self, word: int) -> tuple[bytes, ...]:
+        """``word``'s rows of pixels as this layer draws it."""
+        return self._layer.cell(word)
+
+    def recolor(self, cgram: bytes) -> None:
+        """Draw the layer again under ``cgram``."""
+        self._cgram = cgram
+        self._layer = self._layer_of(cgram)
+        self.raster = self._layer.render()
+
+    def set_words(self, words: Mapping[Cell, int]) -> list[Cell]:
+        """Put each cell's word of ``words`` in the file and the picture,
+        repainting only those cells; the cells that changed."""
+        changed = []
+        codec, side = self.codec, self.side
+        address = self.slot.shown.address
+        pixels, stride = self.raster.pixels, self.raster.stride
+        span = side * BYTES_PER_PIXEL
+        for cell, word in words.items():
+            if self.word(cell) == word:
+                continue
+            held = word.to_bytes(codec.width, "little")
+            at = codec.offset(cell)
+            self._data[at : at + codec.width] = held
+            where = address + codec.vram_offset(cell)
+            for n, byte in enumerate(held):
+                self._vram[(where + n) % VRAM_BYTES] = byte
+            x, y = cell
+            start = y * side * stride + x * span
+            for line in self._layer.cell(word):
+                pixels[start : start + span] = line
+                start += stride
+            changed.append(cell)
+        return changed
+
+    def sync(self, data: bytes) -> list[Cell]:
+        """Make the picture ``data``'s, the file's bytes as they now read;
+        the cells that changed."""
+        return self.set_words(self.codec.differing(self._data, data))
+
+    def render(self, priority: bool | None = None) -> Raster:
+        return self._layer.render(priority)
+
+    def stamp(self, stamp: Stamp) -> Raster:
+        """``stamp`` drawn as this layer would lay it: the hand's ghost."""
+        side = self.side
+        raster = Raster.blank(stamp.width * side, stamp.height * side)
+        pixels, stride = raster.pixels, raster.stride
+        span = side * BYTES_PER_PIXEL
+        for dx, dy, word in stamp.cells():
+            start = dy * side * stride + dx * span
+            for line in self._layer.cell(word):
+                pixels[start : start + span] = line
+                start += stride
+        return raster
+
+    def characters(self, row: int, flags: int) -> Raster:
+        """Every character the layer's words can name, from its character
+        base, :data:`PICKER_COLUMNS` a row, each drawn as a word under
+        palette ``row`` with ``flags`` draws it: what the picker offers. On
+        a Mode 7 map, the characters its scene's load unpacks, as they are
+        drawn."""
+        if self.slot.shown.mode7:
+            return self._mode7_characters()
+        shown = self.slot.shown
+        tiles = Tiles(
+            self._vram, self._cgram, shown.characters, shown.depth, shown.first
+        )
+        return character_sheet(tiles, row, flags)
+
+    def _mode7_characters(self) -> Raster:
+        side = CHARACTER_SIDE
+        count = self.slot.shown.loaded
+        raster = Raster.blank(PICKER_COLUMNS * side, -(-count // PICKER_COLUMNS) * side)
+        pixels, stride = raster.pixels, raster.stride
+        span = side * BYTES_PER_PIXEL
+        for number in range(count):
+            line, column = divmod(number, PICKER_COLUMNS)
+            start = line * side * stride + column * span
+            for rows in self._layer.cell(number):
+                pixels[start : start + span] = rows
+                start += stride
+        return raster
+
+
+# -- laid together --------------------------------------------------------------
+
+
+def composite(backdrop: bytes, planes: Iterable[Raster]) -> Raster:
+    """``planes`` laid over ``backdrop``, one opaque pixel, back to front,
+    each from the top-left corner: an opaque pixel of a plane covers what is
+    under it. As large as the largest plane."""
+    held = list(planes)
+    width = max(plane.width for plane in held)
+    height = max(plane.height for plane in held)
+    size = width * height * BYTES_PER_PIXEL
+    under = int.from_bytes(bytes(backdrop) * (width * height), "little")
+    for plane in held:
+        pixels = _padded(plane, width, height)
+        # Each pixel's alpha, 0 or 255, spread over its four bytes: a mask
+        # of the bytes the plane covers.
+        mask = bytearray(size)
+        alpha = pixels[3::BYTES_PER_PIXEL]
+        for channel in range(BYTES_PER_PIXEL):
+            mask[channel::BYTES_PER_PIXEL] = alpha
+        over = int.from_bytes(pixels, "little")
+        covered = int.from_bytes(mask, "little")
+        under ^= (under ^ over) & covered
+    return Raster(width, height, bytearray(under.to_bytes(size, "little")))
+
+
+def _padded(plane: Raster, width: int, height: int) -> bytes:
+    """``plane``'s pixels in a transparent picture ``width`` by ``height``,
+    from its top-left corner."""
+    if (plane.width, plane.height) == (width, height):
+        return bytes(plane.pixels)
+    out = bytearray(width * height * BYTES_PER_PIXEL)
+    stride, own = width * BYTES_PER_PIXEL, plane.stride
+    for row in range(plane.height):
+        out[row * stride : row * stride + own] = plane.pixels[
+            row * own : (row + 1) * own
+        ]
+    return bytes(out)
+
+
+def layered(backdrop: bytes, render: Mapping[int, Callable[[bool], Raster]]) -> Raster:
+    """The layers ``render`` holds, by number, each drawn a priority at a
+    time, laid over ``backdrop`` in :data:`ORDER`."""
+    return composite(
+        backdrop,
+        [render[layer](priority) for layer, priority in ORDER if layer in render],
+    )
+
+
+def pictures_layered(backdrop: bytes, pictures: Sequence[LayerPicture]) -> Raster:
+    """The pictures of the filled slots laid together."""
+    return layered(
+        backdrop, {picture.slot.layer: picture.render for picture in pictures}
+    )

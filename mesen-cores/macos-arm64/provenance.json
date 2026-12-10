@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/nesdev-org/MesenCE",
+  "ref": "2.2.1",
+  "commit": "20ba206cef5ba207c21203176d02cb9f43dda9fb",
+  "licence": "GPL-3.0-or-later",
+  "why_pinned": "yi_tools.emu calls MesenCore through its internal C++/C# boundary, not a public API: structure layouts and MemoryType numbering may move between revisions. Every core is built from this one commit, and moving it means re-checking the structures the binding mirrors.",
+  "patches": [
+    "0001-dsp-output-buffer-bounds.patch",
+    "0002-memory-write-log.patch",
+    "0003-debugger-log-to-stdout-on-request.patch",
+    "0004-cpu-only-run.patch",
+    "0005-short-paused-wait.patch"
+  ],
+  "built_on": "macOS-26.7.2-arm64-arm-64bit",
+  "platform": "macos-arm64",
+  "stamp": "c89edaeb7a96a37adbcfda8c3a350997ac07036ec1ccf7f3babe63c162a9fa1a"
+}

@@ -1,0 +1,136 @@
+"""Which sprite records of a level still need their art, and in what order.
+
+A record's art costs a run of the cartridge, seconds for a level's worth, so
+it is asked for in parts of :data:`ART_PART` records, those nearest where the
+person is looking first. :class:`ArtPlan` keeps, per uid, what the game last
+drew and for which record over which objects; a record needs asking when it
+has none, when it has changed since, or when the objects or the seed under it
+have. ``docs/editor/sprites.md`` is the design.
+
+Qt-free.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from shiny_egg.edit import PlacedSprite
+from shiny_egg.level import CELL_SIDE
+from shiny_egg.sprite_art import SpriteArt
+from shiny_egg.sprites import LevelSprite
+
+#: How many records one request asks the art of.
+ART_PART = 8
+
+#: What art is drawn over: the object stream the picture was loaded from and
+#: the seed of its decorations.
+type Basis = tuple[bytes, int]
+
+
+@dataclass(frozen=True)
+class Known:
+    """What the game drew for a record, the record as it was then, and what
+    it was drawn over: ``None`` once a new ROM has outdated it."""
+
+    sprite: LevelSprite
+    art: SpriteArt | None
+    basis: Basis | None
+
+
+class ArtPlan:
+    """One level's sprite art, by uid, and what is still to ask."""
+
+    def __init__(self) -> None:
+        self._known: dict[int, Known] = {}
+        #: The basis of the last plan and the records it was made for: one
+        #: not among them as it is now is what an edit since changed.
+        self._planned: tuple[Basis | None, dict[int, LevelSprite]] = (None, {})
+
+    def art(self, placed: PlacedSprite) -> SpriteArt | None:
+        """What ``placed`` is drawn by: the last art the game drew for its
+        uid while that held the same sprite ID, even on another cell;
+        ``None`` draws its glyph. An undo hands a uid out again, and Change
+        Sprite keeps it, so art of another ID is never this record's."""
+        known = self._known.get(placed.uid)
+        if known is None or known.sprite.id != placed.sprite.id:
+            return None
+        return known.art
+
+    def needed(self, sprites: Sequence[PlacedSprite], basis: Basis) -> list[int]:
+        """The uids of ``sprites`` whose art is not of them as they are, over
+        ``basis``, in stream order."""
+        return [
+            placed.uid
+            for placed in sprites
+            if (known := self._known.get(placed.uid)) is None
+            or known.sprite != placed.sprite
+            or known.basis != basis
+        ]
+
+    def part(
+        self,
+        sprites: Sequence[PlacedSprite],
+        basis: Basis,
+        centre: tuple[float, float] | None,
+    ) -> tuple[int, ...]:
+        """The next :data:`ART_PART` records to ask, as indexes into
+        ``sprites``, nearest picture pixel ``centre`` first, or in stream
+        order without one. Those an edit changed or added over this same
+        basis go in a part of their own, as the person is looking at them."""
+        needed = set(self.needed(sprites, basis))
+        before, planned = self._planned
+        self._planned = basis, {placed.uid: placed.sprite for placed in sprites}
+
+        def edited(index: int) -> bool:
+            placed = sprites[index]
+            return before == basis and planned.get(placed.uid) != placed.sprite
+
+        def distance(index: int) -> float:
+            if centre is None:
+                return 0
+            sprite = sprites[index].sprite
+            across = (sprite.x + 0.5) * CELL_SIDE - centre[0]
+            down = (sprite.y + 0.5) * CELL_SIDE - centre[1]
+            return across * across + down * down
+
+        indexes = [
+            index for index, placed in enumerate(sprites) if placed.uid in needed
+        ]
+        # What an edit changed goes alone, so its art is not kept waiting
+        # for a part's worth of others.
+        indexes = [index for index in indexes if edited(index)] or indexes
+        indexes.sort(key=distance)
+        return tuple(indexes[:ART_PART])
+
+    def took(
+        self,
+        sent: Sequence[PlacedSprite],
+        art: Sequence[SpriteArt | None],
+        basis: Basis,
+    ) -> None:
+        """Keep what the game drew over ``basis`` for the first records of
+        ``sent``, one an entry of ``art``: a part may be answered short, and
+        the records it did not reach stay needed."""
+        if not 1 <= len(art) <= len(sent):
+            raise ValueError(
+                f"art for {len(art)} sprite records arrived for a part of {len(sent)}"
+            )
+        for placed, found in zip(sent, art, strict=False):
+            self._known[placed.uid] = Known(placed.sprite, found, basis)
+
+    def give_up(self, sprites: Sequence[PlacedSprite], basis: Basis) -> None:
+        """Ask nothing more for ``sprites`` as they are over ``basis``: each
+        keeps what it is drawn by now. An edit of one, or new objects, asks
+        again."""
+        for uid in self.needed(sprites, basis):
+            placed = next(placed for placed in sprites if placed.uid == uid)
+            self._known[uid] = Known(placed.sprite, self.art(placed), basis)
+
+    def outdate(self) -> None:
+        """A new ROM: every record needs asking again, each drawn by its last
+        art meanwhile."""
+        self._known = {
+            uid: Known(known.sprite, known.art, None)
+            for uid, known in self._known.items()
+        }

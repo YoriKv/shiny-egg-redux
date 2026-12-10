@@ -1,0 +1,732 @@
+"""Yoshi's Island on a :class:`~yi_tools.emu.core.MesenCore`: reaching known states.
+
+Everything here is a frame-counted run from power-on, so it lands on the same
+machine state every time; nothing waits on the wall clock. Work RAM addresses
+are offsets into ``wram`` (``$7E:0118`` is ``0x0118``), read from the
+``!RAM_YI_*`` defines of ``yi/src/YI/Memory/`` by :mod:`yi_tools.emu.ram`.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Generator
+from dataclasses import dataclass
+
+from yi_tools.emu import objects, ram
+from yi_tools.emu.core import MesenCore
+from yi_tools.emu.structs import CpuState, MemoryType
+from yi_tools.level_data import SLOTS_PER_WORLD, WORLDS
+from yi_tools.rom_map import LOROM_BANK, bus_address, rom_offset
+from yi_tools.symbols import SymbolTable
+from yi_tools.symbols_memory import WRAM_BANK
+
+#: What ``CODE_run_current_gamemode`` dispatches on.
+GAME_MODE = ram.wram("RAM_YI_Global_CurrentGameMode")
+#: The world, times two.
+CURRENT_WORLD = ram.wram("RAM_YI_Level_CurrentWorldLo")
+#: The world-map slot ("translevel").
+LEVEL_FROM_MAP = ram.wram("RAM_YI_Level_CurrentLevelFromMapLo")
+#: Where the level fade-in takes the entrance from; zero is the map's
+#: entrance record.
+ENTRANCE_TYPE = ram.wram("RAM_YI_Level_EntranceTypeLo")
+
+#: Game modes this module waits for, by their ``DATA_game_mode_pointers`` entry.
+MODE_INTRO_CUTSCENE = 0x07  # CODE_gm07_cutscene, the "long, long time ago" storybook
+MODE_TITLE = 0x0A  # CODE_gm_fade_to_title_screen, then the title runs in it
+MODE_LEVEL_FADE_IN = 0x0C  # CODE_gm0c_level_fadein_and_name
+MODE_LEVEL_LOADED = 0x0D  # CODE_gm0d_level_fadein_post_pipe_or_door
+MODE_RUN_LEVEL = 0x0F  # CODE_gm0f_run_level
+MODE_PREPARE_OVERWORLD = 0x20  # CODE_gm20_prepare_overworld
+MODE_OVERWORLD = 0x22  # CODE_gm22_overworld
+
+#: The offset of the exit record in use.
+SCREEN_EXIT = ram.wram("RAM_YI_Level_CurrentScreenExitLo")
+#: Four bytes per screen: destination level, X, Y, the player state on
+#: arrival.
+SCREEN_EXIT_TABLE = ram.wram("RAM_YI_Level_ScreenExitTable")
+#: ``CODE_02A4CB``: what the door and pipe states end in. Entered with a
+#: 16-bit A holding the exit record's offset, it asks for the level fade.
+TAKE_SCREEN_EXIT = 0x02A4CB
+#: The player's position in pixels, words of ``gsuram``: an exit's arrival
+#: writes its cell times 16 (``CODE_set_player_entrance_from_exit``).
+PLAYER_X = ram.gsuram("EXRAM_YI_Player_XPosLo")
+PLAYER_Y = ram.gsuram("EXRAM_YI_Player_YPosLo")
+#: The arrival's iris (``CODE_gm0d_level_fadein_post_pipe_or_door``): its
+#: stage, and the progress it steps by 8 a frame to past ``$0100`` per stage.
+IRIS_STAGE = ram.wram("RAM_YI_Level_ArrivalIrisStageLo")
+TRANSITION_PROGRESS = ram.wram("RAM_YI_Level_TransitionProgressLo")
+#: The iris one step from done: its last stage, its last step.
+IRIS_LAST_STAGE = 1
+IRIS_LAST_STEP = 0x0100 - 8
+
+#: Frames from power-on to the intro cutscene, with room to spare.
+BOOT_FRAMES = 600
+#: Frames a level load may take, from the map to control.
+LEVEL_FRAMES = 1200
+
+
+def game_mode(core: MesenCore) -> int:
+    return core.read_byte(MemoryType.SNES_WORK_RAM, GAME_MODE)
+
+
+def set_game_mode(core: MesenCore, mode: int) -> None:
+    core.write(MemoryType.SNES_WORK_RAM, GAME_MODE, bytes((mode,)))
+
+
+def wait_for_mode(core: MesenCore, mode: int, max_frames: int) -> int:
+    """Run until a frame ends with the game mode at ``mode``; return the
+    frames run. Raises once ``max_frames`` have run without it.
+
+    The core runs freely to each write of the game mode, which is some six
+    times faster than stopping it at every frame to look, and lands on the
+    same frame boundary.
+    """
+    return run_out(waiting_for_mode(core, mode, max_frames))
+
+
+def waiting_for_mode(
+    core: MesenCore, mode: int, max_frames: int, step_frames: int | None = None
+) -> Generator[None, None, int]:
+    """:func:`wait_for_mode` in steps: it yields at a frame boundary at
+    least every ``step_frames`` frames (by default only after each write of
+    the game mode), so a caller may stop there, keep the machine as a
+    savestate, and go on later from it restored. A step is a stop and
+    nothing else: the machine it runs is the one an unstepped wait runs."""
+    first = core.frame
+    step = max_frames if step_frames is None else step_frames
+    while game_mode(core) != mode:
+        left = max_frames - (core.frame - first)
+        run = min(left, step)
+        written = run > 0 and core.run_to_write("wram", GAME_MODE, 1, run) is not None
+        if not written and run == left:
+            raise TimeoutError(
+                f"game mode ${mode:02X} was not reached within {max_frames} "
+                f"frames (at frame {core.frame})"
+            )
+        if written:
+            core.run_frames(1)
+        yield
+    return core.frame - first
+
+
+def run_out[T](steps: Generator[None, None, T]) -> T:
+    """Run a stepped route (:func:`waiting_for_mode`) to its end without
+    stopping; what it returns."""
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+def set_world(core: MesenCore, world: int) -> None:
+    """Make ``world`` (1 to 6) the current one: what the level load picks
+    world 6's BG1 graphics and colors by."""
+    if not 1 <= world <= WORLDS:
+        raise ValueError(f"there is no world {world}")
+    core.write_word(MemoryType.SNES_WORK_RAM, CURRENT_WORLD, (world - 1) * 2)
+
+
+def boot(core: MesenCore) -> int:
+    """From power-on, run to the first frame of the intro cutscene (game mode
+    ``$07``), the earliest point every route below starts from. Returns the
+    frame it stopped on."""
+    wait_for_mode(core, MODE_INTRO_CUTSCENE, BOOT_FRAMES)
+    return core.frame
+
+
+def boot_to_title(core: MesenCore) -> int:
+    """From power-on, press Start through the intro and run to the title
+    screen (game mode ``$0A``, the fade-in included). Returns the frame."""
+    boot(core)
+    core.set_buttons("start")
+    core.run_frames(2)
+    core.set_buttons()
+    wait_for_mode(core, MODE_TITLE, BOOT_FRAMES)
+    return core.frame
+
+
+# -- the routes ------------------------------------------------------------------
+
+#: The world-map slot a run enters its base level from: 1-1's.
+BASE_SLOT = 0
+
+
+@dataclass(frozen=True)
+class Write:
+    """A route's write of ``data`` at work RAM offset ``address``."""
+
+    address: int
+    data: bytes
+
+
+@dataclass(frozen=True)
+class Wait:
+    """A route's wait until a frame ends in game mode ``mode``, for at most
+    ``frames`` frames (:func:`waiting_for_mode`)."""
+
+    mode: int
+    frames: int
+
+
+#: A route: its steps in order, which :func:`taking` runs in a core and an
+#: external emulator's harness runs as a program.
+type Route = tuple[Write | Wait, ...]
+
+#: From power-on to the first frame of the intro cutscene, where every route
+#: below starts.
+BOOTING: Route = (Wait(MODE_INTRO_CUTSCENE, BOOT_FRAMES),)
+
+
+def level_route(slot: int) -> Route:
+    """From power-on into the level at world-map ``slot``, until the player
+    has control (game mode ``$0F``).
+
+    The route is the overworld's: from the intro cutscene, prepare the world
+    map; once the map is running, set the slot and ask for the level fade-in,
+    as selecting the level on the map does, in the slot's world. A slot is
+    not a level ID: the slot indexes ``DATA_level_entrance_indexes``, whose
+    record names the level."""
+    return (
+        *BOOTING,
+        *_map_route(slot),
+        Write(LEVEL_FROM_MAP, bytes((slot, 0))),
+        Write(ENTRANCE_TYPE, bytes(4)),
+        Write(GAME_MODE, bytes((MODE_LEVEL_FADE_IN,))),
+        Wait(MODE_RUN_LEVEL, LEVEL_FRAMES),
+    )
+
+
+def map_route(world: int, worlds: int) -> Route:
+    """From the intro cutscene or a running level onto the world map on
+    ``world``'s first slot with worlds 1 to ``worlds`` unlocked
+    (:func:`map_unlocks`), until the map is running (game mode ``$22``)."""
+    return (
+        *(Write(offset, data) for offset, data in map_unlocks(worlds)),
+        *_map_route((world - 1) * SLOTS_PER_WORLD),
+    )
+
+
+def _map_route(slot: int) -> Route:
+    """Prepare the world map on ``slot`` in its world, and wait for it to
+    run."""
+    world = slot // SLOTS_PER_WORLD + 1
+    if not 1 <= world <= WORLDS:
+        raise ValueError(f"there is no world {world}")
+    return (
+        Write(CURRENT_WORLD, ((world - 1) * 2).to_bytes(2, "little")),
+        Write(LEVEL_FROM_MAP, bytes((slot, 0))),
+        Write(ENTRANCE_TYPE, bytes(4)),
+        Write(GAME_MODE, bytes((MODE_PREPARE_OVERWORLD,))),
+        Wait(MODE_OVERWORLD, LEVEL_FRAMES),
+    )
+
+
+def taking(
+    core: MesenCore, route: Route, step_frames: int | None = None
+) -> Generator[None, None, int]:
+    """``route`` run in ``core``, in steps of at most ``step_frames`` frames
+    (:func:`waiting_for_mode`); the frame it ends on."""
+    for step in route:
+        if isinstance(step, Wait):
+            yield from waiting_for_mode(core, step.mode, step.frames, step_frames)
+        else:
+            core.write(MemoryType.SNES_WORK_RAM, step.address, step.data)
+    return core.frame
+
+
+def enter_level(core: MesenCore, slot: int) -> int:
+    """From power-on, enter the level at world-map ``slot``
+    (:func:`level_route`). Returns the frame."""
+    return run_out(entering_level(core, slot))
+
+
+def entering_level(
+    core: MesenCore, slot: int, step_frames: int | None = None
+) -> Generator[None, None, int]:
+    """:func:`enter_level` in steps of at most ``step_frames`` frames
+    (:func:`waiting_for_mode`)."""
+    return (yield from taking(core, level_route(slot), step_frames))
+
+
+# -- the world map unlocked ------------------------------------------------------
+
+#: One byte a slot, ``world × 12 + place``: 0 closed, ``$80`` open, 1 cleared.
+CLEAR_FLAGS = ram.wram("RAM_YI_Map_LevelClearFlags")
+#: One byte a slot: the panel's tile for the place, ``place + 1``, with bit 7
+#: while the place is open and not cleared. ``CODE_gm20_prepare_overworld``
+#: hides places 8 and 9, the Extra and the bonus, unless they hold ``$09 $0A``.
+MAP_TILES = ram.wram("RAM_YI_Map_MapTileGraphics")
+#: An open slot, not cleared: its first clear plays nothing on the map, where
+#: a cleared slot's clear with a better score plays the high score's
+#: sequence (game modes ``$25``, ``$26``).
+OPEN = 0x80
+#: An unlocked world's panel tiles: places 0-7 as the map's preparation
+#: derives them for open slots, then the Extra, the bonus, the score and the
+#: controls.
+_OPEN_TILES = bytes(OPEN | place for place in range(1, 9)) + b"\x09\x0a\x0b\x0c"
+#: A closed world's, as a new game leaves them (``CODE_179845``).
+_CLOSED_TILES = bytes(8) + b"\xf0\xf0\x0b\x0c"
+
+
+def map_unlocks(worlds: int) -> tuple[tuple[int, bytes], ...]:
+    """What unlocks worlds 1 to ``worlds`` and closes the rest, written into
+    work RAM before the map is prepared: each unlocked world's twelve slots
+    open and its panel tiles shown, the Extra and the bonus with them; each
+    closed world's slots closed, so the map's world tabs pass it by. As
+    ``(offset, bytes)`` pairs."""
+    if not 1 <= worlds <= WORLDS:
+        raise ValueError(
+            f"{worlds} worlds cannot be unlocked: the worlds are 1 to {WORLDS}"
+        )
+    flags = b"".join(
+        bytes((OPEN if world <= worlds else 0,)) * SLOTS_PER_WORLD
+        for world in range(1, WORLDS + 1)
+    )
+    tiles = b"".join(
+        _OPEN_TILES if world <= worlds else _CLOSED_TILES
+        for world in range(1, WORLDS + 1)
+    )
+    return ((CLEAR_FLAGS, flags), (MAP_TILES, tiles))
+
+
+def enter_map(core: MesenCore, world: int, worlds: int) -> int:
+    """From the intro cutscene or a running level, open the world map on
+    ``world``'s first slot with worlds 1 to ``worlds`` unlocked
+    (:func:`map_unlocks`), and run until the map is running (game mode
+    ``$22``). Returns the frame.
+
+    The map plays nothing on arrival, and a clear on it opens nothing new,
+    so no walk, world change or high score's sequence follows one."""
+    if not 1 <= world <= worlds:
+        raise ValueError(f"world {world} is not one of the {worlds} unlocked")
+    return run_out(taking(core, map_route(world, worlds)))
+
+
+# -- the egg inventory -------------------------------------------------------------
+
+#: The inventory carried into the next level: its bytes used (two an item),
+#: then a word an item, the sprite ID. ``CODE_take_screen_exit`` and the
+#: victory save Yoshi's trail into it; the level's player setup
+#: (``CODE_restore_egg_inventory``) spawns each item onto the trail after the
+#: object load, and empties it.
+INVENTORY = ram.wram("RAM_YI_Level_BetweenLevelEggInventoryBytesUsedLo")
+#: Items the trail holds: ``CODE_03BEB9`` drops the oldest for a seventh.
+INVENTORY_SLOTS = 6
+#: ``!Define_YI_NorSpr025_GreenEgg`` and ``!Define_YI_NorSpr027_Key``.
+GREEN_EGG = 0x25
+KEY = 0x27
+
+
+def inventory(eggs: int, keys: int) -> bytes:
+    """The carried inventory of ``eggs`` green eggs and ``keys`` keys, the
+    keys last: the top of the trail, which a locked door reads."""
+    if eggs < 0 or keys < 0 or eggs + keys > INVENTORY_SLOTS:
+        raise ValueError(
+            f"{eggs} eggs and {keys} keys: Yoshi carries at most "
+            f"{INVENTORY_SLOTS} items"
+        )
+    items = (GREEN_EGG,) * eggs + (KEY,) * keys
+    return b"".join(value.to_bytes(2, "little") for value in (2 * len(items), *items))
+
+
+def carry(core: MesenCore, eggs: int, keys: int) -> None:
+    """Have the level being loaded start with ``eggs`` green eggs and
+    ``keys`` keys following Yoshi: written over the carried inventory any
+    time before the level's player setup, the object loader's return
+    included."""
+    core.write(MemoryType.SNES_WORK_RAM, INVENTORY, inventory(eggs, keys))
+
+
+def _leave(core: MesenCore, record: int) -> None:
+    """Ask for the exit whose record is at offset ``record`` of the exit
+    table, by the game's own routine."""
+    if core.read("bus", TAKE_SCREEN_EXIT, 3) != b"\x8d\x8e\x03":
+        raise ValueError(f"${TAKE_SCREEN_EXIT:06X} is not CODE_02A4CB in this ROM")
+    core.call(TAKE_SCREEN_EXIT, a=record, p=0x00)
+
+
+def leave_for(core: MesenCore, level: int, x: int, y: int, state: int = 0) -> None:
+    """From a running level, ask for an exit to level-data ID ``level`` at
+    tile ``(x, y)``, ``state`` the exit's last byte: the record is written as
+    the first of the exit table, which the destination's own load replaces."""
+    core.write("wram", SCREEN_EXIT_TABLE, bytes((level, x, y, state)))
+    _leave(core, 0)
+
+
+def _arrive(core: MesenCore, until: int) -> int:
+    """Run an exit asked for until ``until`` (:func:`take_exit`); the frame."""
+    wait_for_mode(core, MODE_LEVEL_FADE_IN, LEVEL_FRAMES)
+    wait_for_mode(core, until, LEVEL_FRAMES)
+    return core.frame
+
+
+def take_exit(core: MesenCore, record: int, until: int = MODE_RUN_LEVEL) -> int:
+    """From a running level, leave through the screen exit whose record is at
+    offset ``record`` of the exit table (four times the screen number), and
+    run until the player has control in the destination. Returns the frame.
+
+    The game's own routine does the leaving, so the rest is the cartridge's:
+    the fade, the level fade-in entered with ``!RAM_YI_Level_EntranceTypeLo``
+    at 1, the arrival. A record whose destination is not a level (a bandit
+    minigame) never reaches a running level, and raises.
+
+    ``until`` stops earlier, at a game mode the arrival passes through:
+    :data:`MODE_LEVEL_LOADED` is the destination loaded, its graphics in VRAM
+    and its header unpacked, with the fade-in still to run.
+    """
+    _leave(core, record)
+    return _arrive(core, until)
+
+
+def enter_through_exit(
+    core: MesenCore,
+    level: int,
+    x: int,
+    y: int,
+    state: int = 0,
+    until: int = MODE_RUN_LEVEL,
+) -> int:
+    """From a running level, enter level-data ID ``level`` at tile ``(x, y)``
+    as a screen exit would, with ``state`` the exit's last byte (how the
+    player arrives). Returns the frame the player has control on, or the
+    frame ``until`` is reached on (:func:`take_exit`).
+
+    This reaches the rooms no map slot enters (:func:`leave_for`).
+    """
+    leave_for(core, level, x, y, state)
+    return _arrive(core, until)
+
+
+def exit_to_object_loader(
+    core: MesenCore,
+    symbols: SymbolTable,
+    level: int,
+    x: int,
+    y: int,
+    state: int = 0,
+) -> int:
+    """:func:`enter_through_exit` as far as the arrival's call of the object
+    loader (:data:`objects.STREAM_LOADER`), stopped at its entry with the
+    level's graphics, colors and header loaded and its stream not yet read.
+    Returns the address the loader returns to.
+
+    ``docs/yi/level-canvas.md`` has what the start's X and Y have touched by
+    the loader's return."""
+    leave_for(core, level, x, y, state)
+    core.run_to(symbols.names[objects.STREAM_LOADER], max_frames=LEVEL_FRAMES)
+    return core.long_return()
+
+
+def place_player(core: MesenCore, x: int, y: int) -> None:
+    """Put the player at cell ``(x, y)`` as an exit's arrival does, before
+    the level's first frame."""
+    core.write_word("gsuram", PLAYER_X, x * 16)
+    core.write_word("gsuram", PLAYER_Y, y * 16)
+
+
+def end_iris(core: MesenCore) -> None:
+    """At the first frame of game mode :data:`MODE_LEVEL_LOADED`, bring the
+    arrival's iris to its last step: the player has control three frames
+    later rather than 67, the picture then the same as after the whole
+    iris."""
+    core.write_word("wram", IRIS_STAGE, IRIS_LAST_STAGE)
+    core.write_word("wram", TRANSITION_PROGRESS, IRIS_LAST_STEP)
+
+
+#: The instructions that read the PPU's beam counters, and what replaces each:
+#: a constant load of the same length, valid with an 8-bit or a 16-bit
+#: accumulator. ``count`` is how many of each the cartridge holds.
+_BEAM_READS = (
+    # LDA.w !REGISTER_HCounter -> LDA #$34 : NOP (16-bit: LDA #$EA34)
+    (bytes((0xAD, 0x3C, 0x21)), bytes((0xA9, 0x34, 0xEA)), 5),
+    # LDA.l !REGISTER_SoftwareLatchForHVCounter : LSR -> the same with CLC, in
+    # CODE_prng: the shift's carry, out of an open-bus read, joins its sum
+    (bytes((0xAF, 0x37, 0x21, 0x00, 0x4A)), bytes((0xAF, 0x37, 0x21, 0x00, 0x18)), 1),
+    # LDA.l !REGISTER_HCounter -> LDA #$34 : NOP : NOP, in CODE_prng
+    (bytes((0xAF, 0x3C, 0x21, 0x00)), bytes((0xA9, 0x34, 0xEA, 0xEA)), 1),
+    # ADC.l !REGISTER_VCounter -> ADC #$12 : NOP : NOP, in CODE_prng
+    (bytes((0x6F, 0x3D, 0x21, 0x00)), bytes((0x69, 0x12, 0xEA, 0xEA)), 1),
+)
+
+
+def pin_random(core: MesenCore) -> None:
+    """Make the game's random numbers independent of timing, until the ROM is
+    loaded again: every read of the PPU's beam counters becomes a constant.
+
+    The cartridge seeds its random numbers from where the beam is
+    (``CODE_random_number_gen``, ``CODE_prng``, the sprite loop at
+    ``CODE_0398C5`` and three more), so two runs that differ by a cycle draw
+    different numbers. The mapped ROM is patched in the emulator; the file is
+    not. A ROM that does not hold exactly the expected reads is refused.
+    """
+    rom = core.dump("rom")
+    sites: list[tuple[int, bytes]] = []
+    for read, constant, count in _BEAM_READS:
+        found = _occurrences(rom, read)
+        if len(found) != count:
+            raise ValueError(
+                f"{len(found)} beam-counter reads {read.hex(' ')} in this ROM, "
+                f"not {count}: already pinned, or not a build this pin knows"
+            )
+        sites += [(at, constant) for at in found]
+    for at, constant in sites:
+        core.write("rom", at, constant)
+
+
+#: A bank of the image as the 65816 maps it: a routine or a stream the game
+#: reads through a pointer stays inside one.
+BANK = LOROM_BANK
+
+
+def free_rom(core: MesenCore) -> tuple[int, int]:
+    """The longest run of ``$FF`` in the mapped ROM that stays inside one
+    bank, as ``(image offset, length)``: where a run-time routine or a made
+    level stream can go. An image without a ``$FF`` byte raises: a built
+    one has free bytes and level streams that end in ``$FF``."""
+    best = (0, 0)
+    for run in re.finditer(rb"\xff+", core.dump("rom")):
+        at = run.start()
+        while at < run.end():
+            end = min(run.end(), (at // BANK + 1) * BANK)
+            if end - at > best[1]:
+                best = (at, end - at)
+            at = end
+    if not best[1]:
+        raise ValueError("the mapped ROM has no $FF byte to find free room in")
+    return best
+
+
+#: The level's seed and the generator's state: two words of ``wram`` the game
+#: does not use from a running level through a level load.
+RANDOM_SEED = 0x2000
+RANDOM_STATE = 0x2002
+#: How ``CODE_prng`` starts: ``PHP : SEP #$20 : LDA.l``.
+_PRNG_ENTRY = bytes((0x08, 0xE2, 0x20, 0xAF))
+#: The ``LSR`` of ``CODE_prng``, which :func:`pin_random` makes a ``CLC``.
+_PRNG_SHIFT = 7
+#: Where the loader has just read a record's three first bytes, in the loop
+#: at ``CODE_108BAF``: ``STA.b $1B : LDA.b $15``, with the cell byte in A and
+#: its stream offset in Y. The four bytes become a call of the restart.
+_RECORD_LOOP = "CODE_108BAF"
+_RECORD_READ = bytes((0x85, 0x1B, 0xA5, 0x15))
+_RECORD_SEARCH = 0x30
+#: Where the loader has read a standard record's size bytes, at
+#: ``CODE_108C81``: ``STY.b $99 : LDA.b $15``, with the record's end in Y and
+#: its start still in ``$99``. The four bytes become a call of the size mix.
+_SIZES_READ_AT = "CODE_108C81"
+_SIZES_READ = bytes((0x84, 0x99, 0xA5, 0x15))
+_SIZES_SEARCH = 8
+_JML, _JSL = 0x5C, 0x22
+#: Generator steps after each byte mixed into a record's start.
+_MIX_STEPS = 2
+
+
+def _seeded_prng(base: int) -> tuple[bytes, int, int, int]:
+    """The run-time routines, assembled at bus address ``base``, with the
+    offsets of the three entries: what ``CODE_prng`` jumps to, what the
+    record loop calls, and what a standard record calls once its size bytes
+    are read.
+
+    The generator is a 16-bit xorshift (7, 9, 8) over :data:`RANDOM_STATE`
+    that returns its new high byte. Like ``CODE_prng``, its entry changes the
+    low byte of A and nothing else. The restart and the size mix each do what
+    the four bytes they replace did, and leave A and the flags as their
+    ``LDA`` does.
+    """
+    seed, seed_high, low, high = (
+        (WRAM_BANK << 16 | offset).to_bytes(3, "little")
+        for offset in (RANDOM_SEED, RANDOM_SEED + 1, RANDOM_STATE, RANDOM_STATE + 1)
+    )
+    lda, eor, sta, adc = b"\xaf", b"\x4f", b"\x8f", b"\x6f"
+
+    def jsr(offset: int) -> bytes:
+        return b"\x20" + (base + offset & 0xFFFF).to_bytes(2, "little")
+
+    step = b"".join(
+        (
+            lda + high + b"\x4a",  # LDA.l high : LSR
+            lda + low + b"\x6a",  # LDA.l low : ROR
+            eor + high + sta + high,  # EOR.l high : STA.l high
+            b"\x6a" + eor + low + sta + low,  # ROR : EOR.l low : STA.l low
+            eor + high + sta + high,  # EOR.l high : STA.l high
+            b"\x60",  # RTS
+        )
+    )
+    prng = len(step)
+    # PHP : SEP #$20 : JSR step : PLP : RTL
+    code = step + b"\x08\xe2\x20" + jsr(0) + b"\x28\x6b"
+    mix = len(code)
+    # CLC : ADC.l low : STA.l low : JSR step (twice) : RTS
+    code += b"\x18" + adc + low + sta + low + jsr(0) * _MIX_STEPS + b"\x60"
+    # LDA.l low : ORA.l high : BNE + : INC : STA.l low : +
+    never_zero = lda + low + b"\x0f" + high + b"\xd0\x05\x1a" + sta + low
+    restart = len(code)
+    code += b"".join(
+        (
+            b"\x85\x1b\x08",  # STA.b $1B : PHP
+            lda + seed + sta + low,  # state = seed, a byte at a time: B is kept
+            lda + seed_high + sta + high,
+            b"\xa5\x15" + jsr(mix),  # LDA.b $15 : mix
+            b"\xa5\x15\xd0\x06",  # LDA.b $15 : BNE standard
+            b"\xc8\xb7\x32\x88\x80\x02",  # INY : LDA.b [$32],y : DEY : BRA +
+            b"\xa9\x00" + jsr(mix),  # standard: LDA.b #$00 ; + mix
+            b"\xa5\x1c" + jsr(mix),  # LDA.b $1C : mix
+            b"\xa5\x1b" + jsr(mix),  # LDA.b $1B : mix
+            never_zero,
+            b"\x28\xa5\x15\x6b",  # PLP : LDA.b $15 : RTL
+        )
+    )
+    sizes = len(code)
+    # Entered with a 16-bit A that the replaced LDA overwrites. The last size
+    # byte is mixed first; a five-byte record has one more before it.
+    code += b"".join(
+        (
+            b"\x08\x5a\x88",  # PHP : PHY : DEY
+            b"\xe2\x20\xb7\x32" + jsr(mix),  # SEP #$20 : LDA.b [$32],y : mix
+            b"\xc2\x20\x98\x3a\x38\xe5\x99",  # REP #$20 : TYA : DEC : SEC : SBC.b $99
+            b"\xc9\x03\x00\xd0\x08",  # CMP.w #$0003 : BNE +
+            b"\x88\xe2\x20\xb7\x32" + jsr(mix),  # DEY : SEP #$20 : LDA.b [$32],y : mix
+            b"\xe2\x20" + never_zero,  # + SEP #$20
+            b"\x7a\x28\x84\x99\xa5\x15\x6b",  # PLY : PLP : STY.b $99 : LDA.b $15 : RTL
+        )
+    )
+    return code, prng, restart, sizes
+
+
+def _step(state: int) -> int:
+    state ^= state << 7 & 0xFFFF
+    state ^= state >> 9
+    return state ^ state << 8 & 0xFFFF
+
+
+def record_numbers(seed: int, record: bytes, count: int) -> list[int]:
+    """The first ``count`` numbers a record's handler draws under ``seed``
+    (:func:`seed_random`): the generator starts from the seed, the record's
+    ID, its extended ID where the ID is zero, its screen and its cell, then
+    a standard record's size bytes, the last first."""
+
+    def mixed(state: int, mixing: bytes) -> int:
+        for byte in mixing:
+            state = state & 0xFF00 | state + byte & 0xFF
+            for _ in range(_MIX_STEPS):
+                state = _step(state)
+        return state or 1
+
+    extended = 0 if record[0] else record[3]
+    state = mixed(seed & 0xFFFF, bytes((record[0], extended, record[1], record[2])))
+    if record[0]:
+        state = mixed(state, record[:2:-1])
+    drawn = []
+    for _ in range(count):
+        state = _step(state)
+        drawn.append(state >> 8)
+    return drawn
+
+
+def seed_random(core: MesenCore, symbols: SymbolTable, seed: int) -> None:
+    """Draw the level's decorations from ``seed``: from here ``CODE_prng``
+    returns a sequence that restarts at each record of the object stream from
+    the seed and the record's ID, position and size (:func:`record_numbers`),
+    whatever the timing and whatever the other records are.
+
+    The first call on a loaded ROM writes the generator at the end of
+    :func:`free_rom`, makes ``CODE_prng`` a jump to it and four bytes each of
+    the loader's record loop and of its size read calls of the restart and
+    the size mix, and pins the other beam reads
+    (:func:`pin_random`) unless that is done; :func:`pin_random` after it
+    finds its reads gone and refuses. All of it lasts until the ROM is loaded
+    again. The seed is work RAM, which power-on clears and a savestate holds:
+    seed after ``restore``. 65,536 seeds differ.
+    """
+    prng = rom_offset(symbols.names["CODE_prng"])
+    if core.read_byte("rom", prng) != _JML:
+        loop = rom_offset(symbols.names[_RECORD_LOOP])
+        read = core.read("rom", loop, _RECORD_SEARCH).find(_RECORD_READ)
+        sized = rom_offset(symbols.names[_SIZES_READ_AT])
+        sizes_read = core.read("rom", sized, _SIZES_SEARCH).find(_SIZES_READ)
+        if (
+            core.read("rom", prng, len(_PRNG_ENTRY)) != _PRNG_ENTRY
+            or read < 0
+            or sizes_read < 0
+        ):
+            raise ValueError(
+                "CODE_prng and the loader's record loop are not the code the "
+                "seeded generator replaces"
+            )
+        if core.read_byte("rom", prng + _PRNG_SHIFT) == 0x4A:
+            pin_random(core)
+        at, room = free_rom(core)
+        size = len(_seeded_prng(0)[0])
+        if room < size:
+            raise ValueError(f"no {size} bytes of free ROM for the seeded generator")
+        at += room - size
+        base = bus_address(at)
+        code, entry, restart, sizes = _seeded_prng(base)
+        core.write("rom", at, code)
+        core.write("rom", prng, bytes((_JML,)) + (base + entry).to_bytes(3, "little"))
+        for at, routine in ((loop + read, restart), (sized + sizes_read, sizes)):
+            core.write(
+                "rom", at, bytes((_JSL,)) + (base + routine).to_bytes(3, "little")
+            )
+    core.write_word("wram", RANDOM_SEED, seed & 0xFFFF)
+
+
+def _occurrences(data: bytes, pattern: bytes) -> list[int]:
+    found = []
+    at = data.find(pattern)
+    while at >= 0:
+        found.append(at)
+        at = data.find(pattern, at + 1)
+    return found
+
+
+# -- the SuperFX ---------------------------------------------------------------
+
+#: ``YI_BeginSuperFXProcessingRt``: the 65816 side of a SuperFX call. It runs
+#: relocated in work RAM, entered with an 8-bit X holding the program bank and
+#: a 16-bit A holding R15, and returns (``RTL``) once the GSU has stopped.
+SUPERFX_CALL = 0x7EDE44
+#: ``P`` for that entry: 16-bit A, 8-bit X and Y.
+SUPERFX_P = 0x10
+#: The work-RAM copies of ``SCBR`` and, in the byte after, ``SCMR``, which
+#: the trampoline loads.
+SCREEN_BASE = ram.wram("RAM_YI_Global_SuperFX_SCBRMirror")
+#: What ``CODE_load_compressed_gfx_files`` sets them to before decompressing:
+#: screen base ``$16``; 160-pixel screen, 16 colors, the GSU owning ROM and RAM.
+DECOMPRESS_SCREEN_BASE = 0x16
+DECOMPRESS_SCREEN_MODE = 0x3D
+
+
+def call_superfx(
+    core: MesenCore,
+    address: int,
+    registers: dict[int, int] | None = None,
+    *,
+    screen_base: int = DECOMPRESS_SCREEN_BASE,
+    screen_mode: int = DECOMPRESS_SCREEN_MODE,
+) -> CpuState:
+    """Run the SuperFX routine at ``address`` (``bank:offset`` as the GSU
+    addresses it) to its ``STOP``, through the game's own trampoline, with
+    ``registers`` (``{n: value}``) loaded into R0-R14 first. Returns the
+    65816's state; :meth:`MesenCore.gsu_state` has the GSU's.
+
+    The registers are set in the GSU's state directly: a debugger write to
+    ``$3000-$301F`` on the 65816's bus does not reach them. ``screen_base``
+    and ``screen_mode`` are the ``SCBR`` and ``SCMR`` the trampoline loads;
+    the defaults are the decompressors' setting.
+    """
+    wram = MemoryType.SNES_WORK_RAM
+    core.write(wram, SCREEN_BASE, bytes((screen_base, screen_mode)))
+    gsu = core.gsu_state()
+    for number, value in (registers or {}).items():
+        if not 0 <= number < 15:
+            raise ValueError(f"R{number} is not an input register")
+        gsu.r[number] = value & 0xFFFF
+    core.set_gsu_state(gsu)
+    return core.call(
+        SUPERFX_CALL,
+        a=address & 0xFFFF,
+        x=(address >> 16) & 0xFF,
+        p=SUPERFX_P,
+    )

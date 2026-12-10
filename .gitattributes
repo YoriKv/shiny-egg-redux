@@ -1,0 +1,35 @@
+# Enforce LF everywhere. This repository is edited from both Windows and WSL;
+# without this, Windows tooling can rewrite files to CRLF and produce noisy,
+# cross-platform diffs.
+* text=auto eol=lf
+
+# Game data is byte-exact input to the assembler. `text=auto` would normally
+# detect these as binary anyway, but a mis-detection would silently change the
+# assembled ROM, so mark them explicitly rather than relying on the guess.
+*.bin  -text
+*.brr  -text
+*.pal  -text
+*.sfc  -text
+*.smc  -text
+*.sym  -text
+*.exe  -text
+
+# Editor assets. Same reasoning: a mis-detection would corrupt them.
+*.png   -text
+*.ico   -text
+*.icns  -text
+
+# Native libraries. `text=auto` has no special knowledge of these extensions.
+*.dll     -text
+*.so      -text
+*.dylib   -text
+
+# Lockfile is managed by uv; keep it as-is.
+uv.lock linguist-generated=true
+
+# The assembler's Linux and macOS binaries have no extension to go by.
+yi/asar        -text
+yi/asar-macos  -text
+
+# MesenCE patches: stored LF, applied with --ignore-whitespace to a CRLF tree.
+*.patch  text eol=lf -whitespace

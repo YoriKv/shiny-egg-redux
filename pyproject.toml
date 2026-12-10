@@ -1,0 +1,83 @@
+[project]
+name = "shiny-egg-redux"
+# Single-sourced from editor/shiny_egg/__init__.py (__version__). The editor is
+# the only artifact this repository publishes, so the project version is the
+# editor's version. See [tool.hatch.version] below.
+dynamic = ["version"]
+description = "Yoshi's Island disassembly, its tooling, and the Shiny Egg editor"
+authors = [{ name = "Epi" }]
+requires-python = ">=3.12"
+# GPL-3.0-only, not "or later": the version is pinned deliberately, so a future
+# GPL revision cannot change this project's terms without a decision here.
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+dependencies = [
+    # The editor's UI toolkit. Qt 6 via PySide6 for its LGPLv3 license, with
+    # wheels for Windows, macOS and Linux.
+    #
+    # A dependency of the *editor* only. `yi_tools` stays standard-library-only
+    # and must never import Qt: it runs in build scripts and CI.
+    "PySide6>=6.10",
+]
+
+[project.scripts]
+# `uv run yi <command>` from anywhere in the repository: one console entry
+# point with subcommands, rather than a list of ad-hoc task names.
+yi = "yi_tools.cli:main"
+# The editor, launchable as `uv run shiny-egg` as well as `python -m shiny_egg`.
+shiny-egg = "shiny_egg.app:main"
+
+[dependency-groups]
+# uv-native dev dependencies (PEP 735). Not shipped in the built wheel.
+dev = [
+    "pytest>=8",
+    "pytest-qt>=4.4",
+    "pytest-xdist>=3.6",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+# Read __version__ straight from the package so pyproject and the runtime agree.
+path = "editor/shiny_egg/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+# Two packages, each beside what it operates on: the tooling next to the
+# assembly, the editor in its own tree.
+packages = ["yi/yi_tools", "editor/shiny_egg"]
+
+[tool.uv]
+# Hardlinking fails when uv's cache (WSL/ext4) and the project's venv (on a
+# mounted Windows drive under /mnt) sit on different filesystems, so uv warns
+# and falls back to copying. Ask for copy up front to silence that.
+link-mode = "copy"
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+# The two package roots. Without them ruff's import sorter cannot tell
+# `yi_tools`/`shiny_egg` from a third-party package.
+src = ["yi", "editor"]
+# One line per finding, no echoed source.
+output-format = "concise"
+
+[tool.ruff.lint]
+# pyflakes/pycodestyle errors, import sorting, pyupgrade, and bugbear. W605 is
+# the one `W` rule taken: an invalid escape in a docstring is a SyntaxWarning
+# on whichever interpreter next compiles the file.
+select = ["E", "F", "I", "UP", "B", "W605"]
+
+[tool.pytest.ini_options]
+testpaths = ["yi/tests", "editor/tests"]
+# Qt tests must never try to open a real window: `offscreen` is forced in
+# editor/tests/conftest.py before Qt is imported.
+#
+# `-n` runs the suite in parallel, capped because every worker is a process
+# and the window tests wait on timers that starve on a crowded host.
+# `--dist loadfile` keeps a module on one worker, so a module-scoped fixture
+# (a booted core, a level) is made once. `-n0` puts everything back in this
+# process, which `-s`, a `pdb` breakpoint and a readable traceback need.
+addopts = "-ra -n auto --maxprocesses=8 --dist loadfile --strict-markers"

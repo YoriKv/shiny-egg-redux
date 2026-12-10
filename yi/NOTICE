@@ -1,0 +1,65 @@
+yi/src — modification notice
+============================
+
+`yi/src/YI/` and `yi/src/Global/` are a MODIFIED version of:
+
+    SNES ROM Framework v1.4.0, and the Yoshi's Island (SMW2) disassembly
+    carried by it
+    Copyright (C) Yoshifanatic
+    https://github.com/Yoshifanatic1/SNES-ROM-Framework
+    Licensed under the GNU General Public License, version 3.
+
+Modifications copyright (C) 2026 Yori Kvitchko.
+
+This repository, including these files, is distributed under the GNU General
+Public License, version 3 only. The full license text is in `LICENSE` at the
+repository root.
+
+As required by GPL-3.0 section 5(a), the changes made to the upstream work are
+recorded below. The files have been modified continuously since 2026-05-23.
+
+
+Changes to the Yoshi's Island disassembly (`yi/src/YI/`)
+--------------------------------------------------------
+
+- **Trimmed.** Only what the Yoshi's Island target needs is retained; support
+  for the other ROMs upstream covers was removed.
+- **Files split and reorganised.** The single routine file,
+  `Routine_Macros_YI.asm`, is split into per-bank files under `Banks/` and
+  shared routines under `Routines/`; the SuperFX program is split per bank
+  under `SuperFX/Banks/`; defines and memory maps are split per topic under
+  `Constants/` and `Memory/`. The original umbrella files remain as thin
+  `incsrc` wrappers.
+- **Symbols renamed.** Upstream's templated labels (`CODE_xxxxxx`,
+  `DATA_xxxxxx`, `YI_NorSpr*`) are supplemented, and in places replaced, with
+  descriptive names taken from what the code does when run. Two corrections of
+  upstream naming: the LC_LZ2 decompressor and its data pointers are
+  `lz2_decompress` / `.lz2` where upstream has `lz1_decompress` / `.lz1`, and
+  the slope-direction constants, which upstream has swapped, are the right way
+  round.
+- **Source comments added.** File headers, block comments above routines and
+  tables, and end-of-line annotations. None of this commentary is upstream's.
+- **Content corrections.** Labels and address annotations that disagreed with
+  the cartridge's behaviour are corrected.
+- **Optional build features added.** `Features/` holds code assembled only
+  when a build asks for it. With none selected, the build is byte-identical to
+  the USA V1.0 cartridge.
+- **Line endings** are LF.
+
+
+Changes to the framework (`yi/src/Global/`)
+-------------------------------------------
+
+- Upstream's `global/` folder, renamed `Global/`, with the include paths that
+  name it changed to match.
+- Trimmed to the subset the Yoshi's Island target uses; comments and
+  cross-references added to match the disassembly's.
+
+
+Beside these files
+------------------
+
+- `yi/yi_tools/` — the build, verification and analysis tooling. Not derived
+  from the framework's own build scripts.
+- `yi/asar`, `yi/asar.exe`, `yi/asar-macos` — the asar assembler, a separate
+  program the build invokes, under its own license (see `yi/asar-licenses/`).

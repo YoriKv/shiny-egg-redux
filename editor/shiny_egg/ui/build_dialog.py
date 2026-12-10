@@ -1,0 +1,87 @@
+"""Building a project's cartridge on a thread, with its progress on screen.
+
+A :class:`~shiny_egg.ui.job_dialog.JobDialog`: the build cannot be dismissed
+while it runs. A failure stays on screen with the reason and, when the
+assembler left one, its log; a success closes the dialog and hands back the
+:class:`~shiny_egg.build.Build`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+from PySide6.QtGui import QFontDatabase
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from shiny_egg import APP_NAME
+from shiny_egg.build import Build, BuildError, build
+from shiny_egg.project import Project
+from shiny_egg.ui.job_dialog import JobDialog
+from shiny_egg.ui.messages import close_box
+
+
+class BuildDialog(JobDialog):
+    refusal = BuildError
+
+    def __init__(self, project: Project, parent: QWidget | None = None) -> None:
+        super().__init__(
+            QDialogButtonBox.StandardButton.Close,
+            f"Building {project.name}",
+            f"Building {project.name}'s cartridge.",
+            parent,
+        )
+        self._project = project
+        #: The assembler's log, once a build has failed and left one.
+        self.log_path: Path | None = None
+
+        self._log_button = QPushButton("Show Log")
+        self._log_button.setAutoDefault(False)
+        self._log_button.setVisible(False)
+        self._log_button.clicked.connect(lambda: self.show_log(self.log_path))
+        self._buttons.addButton(
+            self._log_button, QDialogButtonBox.ButtonRole.ActionRole
+        )
+
+    def work(self, on_progress: Callable[[str], None]) -> Build:
+        return build(self._project, on_progress=on_progress)
+
+    def show_failure(self, message: str, error: Exception) -> None:
+        self.log_path = error.log_path if isinstance(error, BuildError) else None
+        self._say(f"The cartridge could not be built.\n\n{message}")
+        self._log_button.setVisible(self.log_path is not None)
+
+    def show_log(self, path: Path) -> None:
+        LogDialog(path, self).exec()
+
+    @classmethod
+    def run(cls, project: Project, parent: QWidget | None = None) -> Build | None:
+        """Build ``project``: the :class:`Build`, or ``None`` if it failed and
+        the failure has been read."""
+        return cls(project, parent).outcome_of_run()
+
+
+class LogDialog(QDialog):
+    """The assembler's whole output, read-only, in a fixed-pitch box."""
+
+    def __init__(self, path: Path, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"{APP_NAME} - Build Log")
+        self.resize(900, 560)
+        view = QPlainTextEdit(path.read_text(encoding="utf-8", errors="replace"))
+        view.setReadOnly(True)
+        view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        buttons = close_box(self)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(str(path)))
+        layout.addWidget(view)
+        layout.addWidget(buttons)

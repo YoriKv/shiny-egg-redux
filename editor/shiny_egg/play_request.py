@@ -1,0 +1,131 @@
+"""What a test run is asked for, and what it answers: the pad as bits, the
+levels a run carries, the run of a level, of the world map or of the whole
+ROM, an entry and a turn of the pump. Plain data,
+so the window names them without loading a core.
+
+Qt-free.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import IntFlag
+from typing import NamedTuple
+
+#: ``!RAM_YI_Global_CurrentGameMode`` while the player has control
+#: (``CODE_gm0f_run_level``).
+RUN_LEVEL = 0x0F
+#: The same while the world map runs (``CODE_gm22_overworld``).
+OVERWORLD = 0x22
+
+
+class Buttons(IntFlag):
+    """A SNES pad, in the order it shifts its buttons out: a bit position here
+    is the bit position on the wire."""
+
+    NONE = 0
+    B = 1 << 0
+    Y = 1 << 1
+    SELECT = 1 << 2
+    START = 1 << 3
+    UP = 1 << 4
+    DOWN = 1 << 5
+    LEFT = 1 << 6
+    RIGHT = 1 << 7
+    A = 1 << 8
+    X = 1 << 9
+    L = 1 << 10
+    R = 1 << 11
+
+
+class HeldLevel(NamedTuple):
+    """A level a run carries as the editor holds it: its level-data ID, its
+    whole object stream (header, records, exits) and its whole sprite stream
+    (records and their ``$FF $FF``)."""
+
+    level: int
+    objects: bytes
+    sprites: bytes
+
+
+@dataclass(frozen=True)
+class Run:
+    """What a run is asked to enter: the tested level first in ``levels``,
+    then every other level it carries as held."""
+
+    world: int
+    seed: int
+    levels: tuple[HeldLevel, ...]
+    #: The exit cell the run enters at; ``None`` enters where the canvas's
+    #: load does.
+    start: tuple[int, int] | None
+    #: The patch set the run plays the built ROM with: headerless ROM offset
+    #: to the bytes shown there. Empty plays the built ROM.
+    patches: Mapping[int, bytes] = field(default_factory=dict)
+    #: Entered as the cartridge enters it, without the entry's short cuts
+    #: (Test > Clean Test Level).
+    clean: bool = False
+    #: Green eggs and keys following Yoshi as play begins, the keys on top.
+    eggs: int = 0
+    keys: int = 0
+
+    @property
+    def level(self) -> int:
+        """The tested level's level-data ID."""
+        return self.levels[0].level
+
+
+@dataclass(frozen=True)
+class MapRun:
+    """What Test > Test World Map asks: the world map with worlds 1 to
+    ``worlds`` open, every stage, Extra and bonus in them, and every level it
+    carries as held, so a level chosen on the map loads as held."""
+
+    #: The world the map opens on, one of the unlocked.
+    world: int
+    worlds: int
+    levels: tuple[HeldLevel, ...]
+    #: The patch set shown over the built ROM, as :attr:`Run.patches`.
+    patches: Mapping[int, bytes] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RomRun:
+    """What Test > Test ROM asks: the built ROM from power-on, nothing laid
+    out or entered."""
+
+    #: The patch set shown over the built ROM, as :attr:`Run.patches`.
+    patches: Mapping[int, bytes] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Entry:
+    """What entering a run cost and where it left the game."""
+
+    #: Seconds from the request to the run going, in the child.
+    duration: float
+    #: Whether the run was restored from a kept state rather than entered.
+    reused: bool
+    #: ``!RAM_YI_Global_CurrentGameMode`` once the run goes.
+    game_mode: int
+
+
+@dataclass(frozen=True)
+class Pumped:
+    """One turn of the pump: the run's status, and a picture when one newer
+    than the turn's ``seen`` was drawn within the wait."""
+
+    #: The number of the newest picture; it moves only when the picture
+    #: changes.
+    sequence: int
+    #: Frames the emulator has finished since the session opened, identical
+    #: pictures included: its rate is the emulator's health.
+    presented: int
+    paused: bool
+    game_mode: int
+    width: int = 0
+    height: int = 0
+    #: ``width * height`` little-endian ``0xAARRGGBB`` words, which is Qt's
+    #: ``Format_RGB32``; ``None`` on a heartbeat.
+    pixels: bytes | None = None

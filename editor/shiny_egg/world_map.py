@@ -1,0 +1,649 @@
+"""What the world map says about each level, as the source holds it, and the
+map drawn.
+
+**The documents are source files** as the workspace reads them: the
+entrance tables' file, and a table file of ``YI/Tables/WorldMap/`` for each
+of the Yoshi colors and the map tables, which ``Bank02.asm`` and
+``Bank17.asm`` include. Each table is a run of literal data from its label
+(:data:`TABLES`), read with ``asm_data.run`` (:func:`read`) and written in
+place with ``asm_data.rewritten``; the entrance records' last byte is written
+as a ``!Define_YI_LevelID_*``, whose values are read from
+:data:`LEVEL_IDS`. An edit is a function of the files as they read that
+answers the texts it changes (``{path: text}``); :func:`edit` stages them
+and records one step on the workspace's history, and what a project has
+edited is its files' difference from the stock ones (:func:`differences`).
+Every table is a preview table (``shiny_egg.preview``), shown on the canvas
+and in a run before a build.
+
+:func:`map_picture` is a world's map as one picture, through the Tilemaps
+window's own scene, placement and colors.
+
+``docs/editor/world-map.md`` is the design. Qt-free.
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import astuple, dataclass, fields, replace
+from pathlib import Path
+
+from shiny_egg import raster
+from shiny_egg.preview import (
+    DOTS_X,
+    DOTS_Y,
+    ENTRANCE_INDEXES,
+    ENTRANCES,
+    ENTRANCES_FILE,
+    LEVEL_IDS,
+    MAP_YOSHI_COLORS,
+    MIDWAY_INDEXES,
+    MIDWAYS,
+    WALK_X,
+    WALK_Y,
+    YOSHI_COLORS,
+    SourceTable,
+)
+from shiny_egg.project_history import record_files
+from shiny_egg.raster import Raster, colors
+from shiny_egg.stages import (
+    ENTRANCE_LENGTH,
+    EXTRA_PLACE,
+    MIDWAY_LENGTH,
+    entrance_offset,
+    midway_offsets,
+    slot_label,
+)
+from shiny_egg.tilemap_catalog import Group, Scene
+from shiny_egg.tilemap_layers import Slot, layered
+from shiny_egg.tilemap_rows import scene_colors
+from shiny_egg.tilemaps import Shown, Sources, placement, tilemap_layer
+from shiny_egg.workspace import Reads, Workspace
+from yi_tools import asm_data
+from yi_tools.level_data import SLOTS, SLOTS_PER_WORLD
+
+type Read = Callable[[Path], bytes]
+#: An edit: each file it changes, as its new text.
+type Texts = dict[Path, str]
+
+# The tables are the preview layer's, defined there: the entrance tables'
+# runs end at the address label of the next table, the others at the end of
+# their table files.
+#: Every table, by the :class:`WorldMap` field it is read into.
+TABLES: dict[str, SourceTable] = {
+    "entrance_indexes": ENTRANCE_INDEXES,
+    "entrances": ENTRANCES,
+    "midway_indexes": MIDWAY_INDEXES,
+    "midways": MIDWAYS,
+    "yoshi_colors": YOSHI_COLORS,
+    "map_yoshi_colors": MAP_YOSHI_COLORS,
+    "dots_x": DOTS_X,
+    "dots_y": DOTS_Y,
+    "walk_x": WALK_X,
+    "walk_y": WALK_Y,
+}
+#: The files edited: the entrance tables', then each table file.
+DOCUMENTS: tuple[Path, ...] = (
+    ENTRANCES_FILE,
+    *(table.path for table in TABLES.values() if table.path != ENTRANCES_FILE),
+)
+
+#: The places of a world with a map position and walk points: its stages.
+MAP_PLACES = EXTRA_PLACE
+#: A level's walk points after a clear; a point of ``0, 0`` ends them.
+WALK_POINTS = 4
+WORD = 2
+#: The Yoshi colors a level can give: the eight Yoshi palettes, by name
+#: (``docs/yi/world-map.md`` §5).
+YOSHI_COLOR_NAMES = (
+    "Green",
+    "Pink",
+    "Yellow",
+    "Light Blue",
+    "Purple",
+    "Brown",
+    "Red",
+    "Dark Blue",
+)
+YOSHI_COLOR_COUNT = len(YOSHI_COLOR_NAMES)
+#: The map Yoshi's palettes: ``DATA_map_active_yoshi_color_ptr``'s entries,
+#: the palette catalogue's world map Yoshi family.
+MAP_YOSHI_COLOR_COUNT = 10
+
+#: The rows of the map picture the screen's map band shows, top and past the
+#: bottom (``docs/yi/world-map.md`` §1).
+BAND_TOP = 109
+BAND_END = 225
+BAND_HEIGHT = BAND_END - BAND_TOP
+#: A walk point is in the walking Yoshi's own position: the dot less this.
+WALK_OFFSET = (8, 4)
+#: A stage's Yoshi body round its dot: left, top, right and bottom past it.
+BODY = (-8, 4, 8, 20)
+#: The dot x the camera never settles on while odd: the H of
+#: ``x - 8 - $74`` strictly between 0 and 256.
+UNSETTLED = range(0x7D, 0x17C)
+
+# The undo steps, each formatted with the slot's label.
+ENTRANCE_STEP = "Change {}'s Entrance"
+MIDWAY_STEP = "Change {}'s Midway Entrance"
+CLEAR_MIDWAY_STEP = "Clear {}'s Midway Entrance"
+YOSHI_COLOR_STEP = "Change {}'s Yoshi Color"
+MAP_YOSHI_COLOR_STEP = "Change {}'s Map Yoshi Color"
+DOT_STEP = "Move {}'s Map Position"
+WALK_STEP = "Move {}'s Walk Point"
+ADD_WALK_STEP = "Add {}'s Walk Point"
+REMOVE_WALK_STEP = "Remove {}'s Walk Point"
+REVERT_STEP = "Revert {}"
+REVERT_ALL_STEP = "Revert World Map"
+
+
+class Part(enum.Enum):
+    """What a slot holds in the tables."""
+
+    ENTRANCE = "entrance"
+    MIDWAY = "midway entrances"
+    YOSHI_COLOR = "Yoshi color"
+    MAP_YOSHI_COLOR = "map Yoshi color"
+    DOT = "map position"
+    WALK = "walk points"
+
+
+@dataclass(frozen=True)
+class Entrance:
+    """A ``DATA_map_level_entrances`` record."""
+
+    #: The level-data ID played.
+    plays: int
+    #: Where Yoshi enters, in cells.
+    x: int
+    y: int
+    #: The slot a clear advances the map to.
+    unlocks: int
+
+
+@dataclass(frozen=True)
+class Midway:
+    """A ``DATA_map_level_midway_entrances`` record: a level re-entered at a
+    middle ring."""
+
+    plays: int
+    x: int
+    y: int
+    #: The state Yoshi arrives in.
+    state: int
+
+    @property
+    def used(self) -> bool:
+        """An all-zero record is an unused page."""
+        return any(astuple(self))
+
+
+#: A midway record with nothing in it.
+CLEARED = Midway(0, 0, 0, 0)
+
+
+@dataclass(frozen=True)
+class WorldMap:
+    """Every table's bytes as the source emits them, read slot by slot."""
+
+    entrance_indexes: bytes
+    entrances: bytes
+    midway_indexes: bytes
+    midways: bytes
+    yoshi_colors: bytes
+    map_yoshi_colors: bytes
+    dots_x: bytes
+    dots_y: bytes
+    walk_x: bytes
+    walk_y: bytes
+
+    def entrance_offset(self, slot: int) -> int | None:
+        """The byte offset of ``slot``'s entrance record; ``None`` for no
+        record."""
+        return entrance_offset(self.entrance_indexes, _checked(slot))
+
+    def entrance(self, slot: int) -> Entrance | None:
+        at = self.entrance_offset(slot)
+        if at is None:
+            return None
+        return Entrance(*self.entrances[at : at + ENTRANCE_LENGTH])
+
+    def midway_offsets(self, slot: int) -> tuple[int, ...]:
+        """The byte offsets of ``slot``'s midway records, a page each
+        (:func:`stages.midway_offsets`)."""
+        return midway_offsets(self.midway_indexes, len(self.midways), _checked(slot))
+
+    def midways_of(self, slot: int) -> tuple[Midway, ...]:
+        return tuple(
+            Midway(*self.midways[at : at + MIDWAY_LENGTH])
+            for at in self.midway_offsets(slot)
+        )
+
+    def yoshi_color(self, slot: int) -> int | None:
+        """Yoshi's color in ``slot``'s level; ``None`` past the table."""
+        return _byte(self.yoshi_colors, _checked(slot))
+
+    def map_yoshi_color(self, slot: int) -> int | None:
+        """The map Yoshi's palette on ``slot``; ``None`` past the table."""
+        return _byte(self.map_yoshi_colors, _checked(slot))
+
+    def dot(self, slot: int) -> tuple[int, int] | None:
+        """Where ``slot``'s Yoshi stands on the map; ``None`` for a place
+        that is not a stage."""
+        index = _map_index(slot)
+        if index is None:
+            return None
+        return raster.words(self.dots_x)[index], raster.words(self.dots_y)[index]
+
+    def walk(self, slot: int) -> tuple[tuple[int, int], ...] | None:
+        """The :data:`WALK_POINTS` points Yoshi walks through after
+        ``slot``'s clear, the unused ones ``0, 0``; ``None`` for a place
+        that is not a stage."""
+        index = _map_index(slot)
+        if index is None:
+            return None
+        first = index * WALK_POINTS
+        xs = raster.words(self.walk_x)[first : first + WALK_POINTS]
+        ys = raster.words(self.walk_y)[first : first + WALK_POINTS]
+        return tuple(zip(xs, ys, strict=True))
+
+    def with_point(self, slot: int, point: int | None, x: int, y: int) -> WorldMap:
+        """This map with ``slot``'s dot, or its walk point ``point``, at
+        ``x``, ``y``: what a drag shows before it is made."""
+        index = _map_index(slot)
+        if index is None:
+            raise ValueError(f"{slot_label(slot)} has no map position")
+        if point is None:
+            at, xs, ys = index * WORD, "dots_x", "dots_y"
+        else:
+            at, xs, ys = (index * WALK_POINTS + point) * WORD, "walk_x", "walk_y"
+        return replace(
+            self,
+            **{
+                xs: _put(getattr(self, xs), at, x),
+                ys: _put(getattr(self, ys), at, y),
+            },
+        )
+
+    def walk_used(self, slot: int) -> int:
+        """How many of ``slot``'s walk points are walked: each up to the
+        first ``0, 0``. 0 for a place that is not a stage, and for a row
+        whose first point is ``0, 0``: an 8th stage's, which a clear never
+        walks (``docs/yi/world-map.md`` §2)."""
+        points = self.walk(slot)
+        if points is None or points[0] == (0, 0):
+            return 0
+        used = 1
+        while used < WALK_POINTS and points[used] != (0, 0):
+            used += 1
+        return used
+
+
+def _checked(slot: int) -> int:
+    if not 0 <= slot < SLOTS:
+        raise ValueError(f"no world-map slot {slot}")
+    return slot
+
+
+def _put(data: bytes, at: int, word: int) -> bytes:
+    return data[:at] + word.to_bytes(WORD, "little") + data[at + WORD :]
+
+
+def _byte(data: bytes, index: int) -> int | None:
+    return data[index] if index < len(data) else None
+
+
+def _map_index(slot: int) -> int | None:
+    """``slot``'s index into the map position and walk tables, a world's
+    stages after another's; ``None`` for a place that is not a stage."""
+    world, place = divmod(_checked(slot), SLOTS_PER_WORLD)
+    return world * MAP_PLACES + place if place < MAP_PLACES else None
+
+
+def defines(read: Read) -> dict[str, int]:
+    """The level IDs' defines, as ``read`` gives their file."""
+    return asm_data.defines(read(LEVEL_IDS).decode("utf-8"), LEVEL_IDS.as_posix())
+
+
+def read(read_file: Read) -> WorldMap:
+    """Every table, its file as ``read_file`` gives it."""
+    known = defines(read_file)
+    texts = {path: read_file(path).decode("utf-8") for path in DOCUMENTS}
+    return WorldMap(
+        **{
+            field: table.run(texts[table.path], known).data
+            for field, table in TABLES.items()
+        }
+    )
+
+
+# -- edits ---------------------------------------------------------------------
+
+#: Bytes written over a table from an offset.
+type Write = tuple[SourceTable, int, bytes]
+
+
+def written(read_file: Read, writes: Iterable[Write]) -> Texts:
+    """The files ``writes`` change, as their texts with each table's bytes
+    from each offset made those given: every value they reach rewritten in
+    place, a ``dw`` from the bytes around it."""
+    known = defines(read_file)
+    texts: Texts = {}
+    for table, at, data in writes:
+        path = table.path
+        text = texts[path] if path in texts else read_file(path).decode("utf-8")
+        run = table.run(text, known)
+        if at + len(data) > len(run.data):
+            raise ValueError(
+                f"{table.start} has no bytes {at:#x} to {at + len(data):#x}"
+            )
+        patched = bytearray(run.data)
+        patched[at : at + len(data)] = data
+        numbers = {
+            value.offset: int.from_bytes(
+                patched[value.offset : value.offset + value.width], "little"
+            )
+            for value in run.values
+            if value.offset < at + len(data) and at < value.offset + value.width
+        }
+        texts[path] = asm_data.rewritten(
+            text, table.start, table.run_end, numbers, path.as_posix(), known
+        )
+    return texts
+
+
+def _fits(name: str, value: int, limit: int) -> None:
+    if not 0 <= value < limit:
+        raise ValueError(f"{name} {value:#x} is not 0 to {limit - 1:#x}")
+
+
+def _record(record: Entrance | Midway) -> bytes:
+    """An entrance or midway record as its four bytes."""
+    for field in fields(record):
+        _fits(field.name, getattr(record, field.name), 0x100)
+    return bytes(astuple(record))
+
+
+def set_entrance(read_file: Read, slot: int, entrance: Entrance) -> Texts:
+    """``slot``'s entrance record made ``entrance``."""
+    at = read(read_file).entrance_offset(slot)
+    if at is None:
+        raise ValueError(f"{slot_label(slot)} has no entrance record")
+    return written(read_file, [(ENTRANCES, at, _record(entrance))])
+
+
+def set_midway(read_file: Read, slot: int, page: int, midway: Midway) -> Texts:
+    """``slot``'s midway record of ``page`` made ``midway``."""
+    pages = read(read_file).midway_offsets(slot)
+    if not 0 <= page < len(pages):
+        raise ValueError(f"{slot_label(slot)} has no midway page {page}")
+    return written(read_file, [(MIDWAYS, pages[page], _record(midway))])
+
+
+def clear_midway(read_file: Read, slot: int, page: int) -> Texts:
+    """``slot``'s midway record of ``page`` made all zero: an unused page."""
+    return set_midway(read_file, slot, page, CLEARED)
+
+
+def set_yoshi_color(read_file: Read, slot: int, color: int) -> Texts:
+    _fits("Yoshi color", color, YOSHI_COLOR_COUNT)
+    if read(read_file).yoshi_color(slot) is None:
+        raise ValueError(f"{slot_label(slot)} has no Yoshi color")
+    return written(read_file, [(YOSHI_COLORS, slot, bytes([color]))])
+
+
+def set_map_yoshi_color(read_file: Read, slot: int, color: int) -> Texts:
+    _fits("map Yoshi color", color, MAP_YOSHI_COLOR_COUNT)
+    if read(read_file).map_yoshi_color(slot) is None:
+        raise ValueError(f"{slot_label(slot)} has no map Yoshi color")
+    return written(read_file, [(MAP_YOSHI_COLORS, slot, bytes([color]))])
+
+
+def _point(x: int, y: int) -> tuple[bytes, bytes]:
+    _fits("x", x, 0x10000)
+    _fits("y", y, 0x10000)
+    return x.to_bytes(WORD, "little"), y.to_bytes(WORD, "little")
+
+
+def _stage_index(slot: int) -> int:
+    index = _map_index(slot)
+    if index is None:
+        raise ValueError(f"{slot_label(slot)} has no map position")
+    return index
+
+
+def move_dot(read_file: Read, slot: int, x: int, y: int) -> Texts:
+    """Where ``slot``'s Yoshi stands on the map made ``x``, ``y``."""
+    at = _stage_index(slot) * WORD
+    left, top = _point(x, y)
+    return written(read_file, [(DOTS_X, at, left), (DOTS_Y, at, top)])
+
+
+def move_walk_point(read_file: Read, slot: int, point: int, x: int, y: int) -> Texts:
+    """``slot``'s walk point ``point``, a used one, made ``x``, ``y``, which
+    may not be ``0, 0``: that would end the walk before it."""
+    used = read(read_file).walk_used(slot)
+    _fits("walk point", point, WALK_POINTS)
+    if point >= used:
+        raise ValueError(f"{slot_label(slot)}'s walk point {point + 1} is not used")
+    if (x, y) == (0, 0):
+        raise ValueError(
+            f"{slot_label(slot)}'s walk point {point + 1} at 0, 0 would end the walk"
+        )
+    return _walk_point(read_file, slot, point, x, y)
+
+
+def _walk_point(read_file: Read, slot: int, point: int, x: int, y: int) -> Texts:
+    at = (_stage_index(slot) * WALK_POINTS + point) * WORD
+    left, top = _point(x, y)
+    return written(read_file, [(WALK_X, at, left), (WALK_Y, at, top)])
+
+
+def add_walk_point(read_file: Read, slot: int) -> Texts:
+    """A walk point after ``slot``'s last used one, where that one is; the
+    first where the stage's Yoshi walks from."""
+    found = read(read_file)
+    used = found.walk_used(_checked(slot))
+    _stage_index(slot)
+    if used == WALK_POINTS:
+        raise ValueError(f"{slot_label(slot)} walks through all {WALK_POINTS} points")
+    if used:
+        x, y = found.walk(slot)[used - 1]
+    else:
+        dot_x, dot_y = found.dot(slot)
+        x, y = dot_x - WALK_OFFSET[0], dot_y - WALK_OFFSET[1]
+    return _walk_point(read_file, slot, used, x, y)
+
+
+def remove_walk_point(read_file: Read, slot: int) -> Texts:
+    """``slot``'s last used walk point made ``0, 0``; the first is always
+    walked to and stays."""
+    used = read(read_file).walk_used(_checked(slot))
+    _stage_index(slot)
+    if not used:
+        raise ValueError(f"{slot_label(slot)} has no walk point")
+    if used == 1:
+        raise ValueError(f"{slot_label(slot)}'s first walk point is always walked to")
+    return _walk_point(read_file, slot, used - 1, 0, 0)
+
+
+def settled_x(x: int) -> int:
+    """A dot x the camera settles on: an odd one in :data:`UNSETTLED` made
+    even."""
+    return x & ~1 if x in UNSETTLED else x
+
+
+# -- where the tables' points are on the map band ------------------------------
+
+
+def band_pixel(x: int, y: int, walk: bool = False) -> tuple[int, int]:
+    """A dot, or with ``walk`` a walk point, as a pixel of the band
+    :func:`map_picture` draws."""
+    if walk:
+        x, y = x + WALK_OFFSET[0], y + WALK_OFFSET[1]
+    return x, y - BAND_TOP
+
+
+def table_point(x: int, y: int, walk: bool = False) -> tuple[int, int]:
+    """A pixel of the band as a dot, or with ``walk`` a walk point:
+    :func:`band_pixel`'s inverse."""
+    y += BAND_TOP
+    if walk:
+        x, y = x - WALK_OFFSET[0], y - WALK_OFFSET[1]
+    return x, y
+
+
+# -- what a project has edited -------------------------------------------------
+
+
+def spans(
+    found: WorldMap, slot: int
+) -> dict[Part, tuple[tuple[SourceTable, int, int], ...]]:
+    """The bytes of the tables ``slot`` holds, by part: each table, offset
+    and length."""
+    held: dict[Part, tuple[tuple[SourceTable, int, int], ...]] = {}
+    at = found.entrance_offset(slot)
+    if at is not None:
+        held[Part.ENTRANCE] = ((ENTRANCES, at, ENTRANCE_LENGTH),)
+    pages = found.midway_offsets(slot)
+    if pages:
+        held[Part.MIDWAY] = tuple((MIDWAYS, page, MIDWAY_LENGTH) for page in pages)
+    if found.yoshi_color(slot) is not None:
+        held[Part.YOSHI_COLOR] = ((YOSHI_COLORS, slot, 1),)
+    if found.map_yoshi_color(slot) is not None:
+        held[Part.MAP_YOSHI_COLOR] = ((MAP_YOSHI_COLORS, slot, 1),)
+    index = _map_index(slot)
+    if index is not None:
+        held[Part.DOT] = ((DOTS_X, index * WORD, WORD), (DOTS_Y, index * WORD, WORD))
+        walk = WALK_POINTS * WORD
+        held[Part.WALK] = ((WALK_X, index * walk, walk), (WALK_Y, index * walk, walk))
+    return held
+
+
+def _bytes(found: WorldMap, table: SourceTable, at: int, length: int) -> bytes:
+    field = next(name for name, one in TABLES.items() if one == table)
+    return getattr(found, field)[at : at + length]
+
+
+def held(found: WorldMap, slot: int) -> dict[Part, bytes]:
+    """The bytes ``slot`` holds of each part, its spans' one after another."""
+    return {
+        part: b"".join(_bytes(found, *span) for span in where)
+        for part, where in spans(found, slot).items()
+    }
+
+
+def changed(have: WorldMap, stock: WorldMap) -> dict[int, frozenset[Part]]:
+    """Each slot whose bytes ``have`` changes from ``stock``, with the parts
+    changed, each slot's records found by each map's own index tables."""
+    found = {}
+    for slot in range(SLOTS):
+        mine, theirs = held(have, slot), held(stock, slot)
+        parts = frozenset(
+            part for part in {*mine, *theirs} if mine.get(part) != theirs.get(part)
+        )
+        if parts:
+            found[slot] = parts
+    return found
+
+
+def differences(workspace: Workspace) -> dict[int, frozenset[Part]]:
+    """What ``workspace``'s project, as Save would leave it, has edited of
+    the stock tables, by slot."""
+    return changed(read(workspace.read_file), read(workspace.project.stock))
+
+
+def reverted(read_file: Read, stock: Read, slots: Iterable[int]) -> Texts:
+    """Every table's bytes of each of ``slots`` made the stock files', each
+    slot's records found by each file's own index tables."""
+    have, was = read(read_file), read(stock)
+    writes: list[Write] = []
+    for slot in slots:
+        theirs = spans(was, slot)
+        for part, where in spans(have, slot).items():
+            sizes = [length for _, _, length in where]
+            if sizes != [length for _, _, length in theirs.get(part, ())]:
+                raise ValueError(
+                    f"{slot_label(slot)}'s {part.value} are laid out otherwise "
+                    f"than the stock ones"
+                )
+            writes += [
+                (table, at, _bytes(was, *stock_span))
+                for (table, at, _), stock_span in zip(where, theirs[part], strict=True)
+            ]
+    return written(read_file, writes)
+
+
+def edit(workspace: Workspace, changes: Mapping[Path, str], label: str) -> None:
+    """Stage ``changes`` in ``workspace`` as one undo step called ``label``;
+    none when no file reads otherwise."""
+    before = {path: workspace.read_file(path) for path in changes}
+    for path, text in changes.items():
+        workspace.put(path, text.encode("utf-8"))
+    record_files(workspace, before, label)
+
+
+# -- the picture ---------------------------------------------------------------
+
+
+def map_scene(known: Sources, world: int) -> Scene:
+    """The load of world ``world``'s map, 1 to 6."""
+    for file in known.files:
+        for scene in file.scenes:
+            if scene.group is Group.WORLD_MAP and scene.variant == str(world):
+                return scene
+    raise ValueError(f"no file is placed on World {world}'s map")
+
+
+#: The layers a world map's screen draws: BG3 is the parchment behind.
+MAP_LAYERS = (1, 2, 3)
+
+
+def map_slots(known: Sources, world: int) -> dict[int, Slot]:
+    """The file world ``world``'s map shows on each of :data:`MAP_LAYERS`,
+    by layer: what :func:`map_picture` draws and the Tilemap Editor opens
+    on."""
+    scene = map_scene(known, world)
+    slots: dict[int, Slot] = {}
+    for file in known.files:
+        if scene not in file.scenes:
+            continue
+        shown = placement(file, scene, known)
+        if isinstance(shown, Shown) and shown.layer in MAP_LAYERS:
+            slots[shown.layer] = Slot(file, shown)
+    if set(slots) != set(MAP_LAYERS):
+        raise ValueError(f"{scene.screen} places no BG1, BG2 and BG3 file")
+    return slots
+
+
+def map_picture(reads: Reads, known: Sources, world: int, blob: bytes) -> Raster:
+    """World ``world``'s map band, 512 by :data:`BAND_HEIGHT`, as the screen
+    below its level panel shows it under its own colors (``blob``, the
+    palette blob): the backdrop, BG3's parchment, then BG2's and BG1's
+    files, each priority's words over the other's. The graphics and the
+    tilemaps are as ``reads`` has them: a workspace's view for its staged
+    edits, :func:`~shiny_egg.workspace.saved` for the disk."""
+    scene = map_scene(known, world)
+    slots = map_slots(known, world)
+    own = scene_colors(scene, known, blob)
+    if own is None:
+        raise ValueError(f"{scene.screen}'s colors are not read")
+    drawn = {
+        number: tilemap_layer(reads, known, slot.file, slot.shown, own.cgram)
+        for number, slot in slots.items()
+    }
+    width, height = drawn[1].size
+    if any(layer.size != (width, height) for layer in drawn.values()):
+        raise ValueError(f"{scene.screen}'s layers differ in size")
+    # Mode 1, BG3 not raised: BG3 whole, BG2's low words, BG1's, then BG2's
+    # high, BG1's (docs/yi/world-map.md §6).
+    whole = layered(
+        colors(own.cgram[:WORD])[0],
+        {number: layer.render for number, layer in drawn.items()},
+    )
+    stride = whole.stride
+    return Raster(
+        width,
+        BAND_HEIGHT,
+        whole.pixels[BAND_TOP * stride : BAND_END * stride],
+    )

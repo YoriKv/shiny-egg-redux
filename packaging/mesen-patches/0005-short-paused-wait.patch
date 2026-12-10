@@ -1,0 +1,23 @@
+Poll for the resume every 100 microseconds while paused, not every 10 ms.
+
+A stopped emulation thread waits in `Debugger::SleepUntilResume` by sleeping
+and re-reading `_waitForBreakResume`. Upstream sleeps 10 ms a pass, which a
+person resuming from a debugger window never notices. `yi_tools.emu` stops and
+resumes the core twice a game frame while it captures a sprite, so each frame
+waited out most of two such sleeps against about 2 ms of emulation.
+
+Only the interval changes: the loop's condition and everything around it are
+upstream's. A parked core polls more often in exchange.
+
+diff --git a/Core/Debugger/Debugger.cpp b/Core/Debugger/Debugger.cpp
+--- a/Core/Debugger/Debugger.cpp
++++ b/Core/Debugger/Debugger.cpp
+@@ -518,7 +518,7 @@
+ 	}
+ 
+ 	while((_waitForBreakResume && !_suspendRequestCount) || _breakRequestCount) {
+-		std::this_thread::sleep_for(std::chrono::duration<int, std::milli>(_breakRequestCount ? 1 : 10));
++		std::this_thread::sleep_for(std::chrono::microseconds(_breakRequestCount ? 1000 : 100));
+ 	}
+ 
+ 	if(notificationSent) {

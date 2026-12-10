@@ -1,0 +1,299 @@
+"""What is in the project's last build, bank by bank, and where its free bytes
+are.
+
+Read from the build alone: :attr:`Project.rom` and the two symbol files beside
+it. The banks are the ROM map's (:func:`yi_tools.rom_map.banks`), read through
+the project so an overlaid map wins. Four kinds of run are laid over them,
+each from labels the build wrote:
+
+- **level data**: a run of level files back to back, from the first label of
+  the run to the next label that is not a level file's;
+- **graphics**: the run of compressed streams
+  (:data:`yi_tools.packed.RUN_START` to :data:`~yi_tools.packed.RUN_END`);
+- **free**: each run of free bytes either pass labelled
+  (:func:`yi_tools.symbols.free_runs`);
+- **text**: the text Expandable strings moved and the fill it left in each
+  home (:data:`yi_tools.strings_layout.MOVED_TEXT_LABEL`,
+  :data:`~yi_tools.strings_layout.TEXT_FILL_LABEL`).
+
+Everything else is ``other``, and is not materialised: a bank is the ground
+its runs lie on. Runs are measured in image offsets, and one that crosses a
+bank is split there, so every segment lies inside one bank.
+
+Qt-free: :mod:`shiny_egg.ui.memory_map_dialog` paints what this produces.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+from shiny_egg.build import needs_build
+from shiny_egg.project import TARGET, Project
+from yi_tools import rom_map
+from yi_tools.packed import RUN_END, RUN_START
+from yi_tools.paths import GAME_FOLDER
+from yi_tools.strings_layout import (
+    CREDITS_POOL,
+    HOMES,
+    MOVED_TEXT_LABEL,
+    TAIL_FILE,
+    TEXT_FILL_LABEL,
+)
+from yi_tools.symbols import (
+    BANK_MARKER_LABEL,
+    FREE_BYTES_LABEL,
+    SymbolFile,
+    SymbolTable,
+    load_symbol_file,
+)
+
+LEVEL_DATA = "level"
+GRAPHICS = "graphics"
+FREE = "free"
+TEXT = "text"
+OTHER = "other"
+
+#: What each run of moved text holds, by its file's name.
+_MOVED = {
+    TAIL_FILE: "the intro story and the ending",
+    CREDITS_POOL: "the credits pages that left their home",
+}
+
+
+@dataclass(frozen=True)
+class Segment:
+    """One run of the image inside one bank."""
+
+    kind: str
+    #: The label the run starts at.
+    name: str
+    #: Where it starts in the image.
+    offset: int
+    size: int
+    #: A note for the reader, or nothing.
+    detail: str = ""
+
+    @property
+    def end(self) -> int:
+        return self.offset + self.size
+
+
+@dataclass(frozen=True)
+class Bank:
+    """One bank as the source names it, and the runs laid over it."""
+
+    bank: rom_map.Bank
+    #: Lowest first; none overlaps another.
+    segments: tuple[Segment, ...]
+
+    @property
+    def number(self) -> int:
+        return self.bank.number
+
+    @property
+    def offset(self) -> int:
+        return self.bank.offset
+
+    @property
+    def size(self) -> int:
+        return self.bank.size
+
+    @property
+    def label(self) -> str:
+        return f"${self.number:02X}"
+
+    @property
+    def free(self) -> int:
+        return _total(self.segments, FREE)
+
+    def address(self, offset: int) -> int:
+        """The bus address of an image offset in this bank."""
+        return self.bank.address(offset)
+
+    def segment_at(self, offset: int) -> Segment | None:
+        """The run an image offset is in, or ``None`` for ``other``."""
+        return next(
+            (one for one in self.segments if one.offset <= offset < one.end), None
+        )
+
+
+@dataclass(frozen=True)
+class Named:
+    """A label and the address the source gives it."""
+
+    name: str
+    address: int
+
+
+@dataclass(frozen=True)
+class MemoryMap:
+    """Every bank of a project's last build, in image order."""
+
+    banks: tuple[Bank, ...]
+    #: The main pass's labels, less the free bytes' own and the bank markers,
+    #: by which a byte is named (:meth:`named`).
+    names: SymbolTable
+
+    @property
+    def size(self) -> int:
+        return sum(bank.size for bank in self.banks)
+
+    @property
+    def free(self) -> int:
+        return sum(bank.free for bank in self.banks)
+
+    @property
+    def level_data(self) -> int:
+        return _total(self._segments, LEVEL_DATA)
+
+    @property
+    def graphics(self) -> int:
+        return _total(self._segments, GRAPHICS)
+
+    @property
+    def _segments(self) -> Iterable[Segment]:
+        return (one for bank in self.banks for one in bank.segments)
+
+    def bank_at(self, offset: int) -> Bank:
+        found = bisect_right([bank.offset for bank in self.banks], offset) - 1
+        return self.banks[found]
+
+    def named(self, offset: int) -> Named | None:
+        """What an image offset is named by: a free run's own label in a free
+        run, and anywhere else the nearest main-pass label at or below it in
+        its bank; ``None`` when the bank has none below."""
+        bank = self.bank_at(offset)
+        run = bank.segment_at(offset)
+        if run is not None and run.kind == FREE:
+            return Named(run.name, bank.address(run.offset))
+        found = self.names.label_at(bank.address(offset))
+        if found is None:
+            return None
+        return Named(found.name, bank.address(offset) - found.offset)
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What the window shows of a project: its last build's map, or ``None``
+    with no build, and whether the project has changed since."""
+
+    map: MemoryMap | None
+    stale: bool
+
+
+def read(project: Project) -> Reading:
+    """``project``'s last build and whether a build is owed. Seconds of
+    reading on a large tree: the window calls it off the UI thread."""
+    if not project.built:
+        return Reading(None, stale=True)
+    return Reading(memory_map(project), needs_build(project))
+
+
+def memory_map(project: Project) -> MemoryMap:
+    """Lay out ``project``'s last build. The ROM and its symbol files must be
+    there (:func:`read` asks)."""
+    text = project.read(Path(GAME_FOLDER, rom_map.rom_map_file(TARGET)))
+    skeleton = rom_map.banks(text.decode("utf-8"), TARGET.size)
+    main_path, superfx_path = rom_map.symbol_files(project.rom)
+    main, superfx = load_symbol_file(main_path), load_symbol_file(superfx_path)
+    free = [
+        Segment(FREE, one.name, one.start, one.end - one.start)
+        for one in rom_map.free_spans(main, superfx)
+    ]
+    free_at = {one.offset: one for one in free}
+    runs = [
+        *(_level_run(run, free_at.get(run.end)) for run in rom_map.level_runs(main)),
+        _graphics(main),
+        *free,
+        *_text(main),
+    ]
+    names = SymbolTable(
+        SymbolFile(
+            labels=[
+                (name, address)
+                for name, address in main.labels
+                if not FREE_BYTES_LABEL.match(name)
+                and not BANK_MARKER_LABEL.match(name)
+                and not MOVED_TEXT_LABEL.match(name)
+            ]
+        )
+    )
+    return MemoryMap(_by_bank(runs, skeleton), names)
+
+
+def _graphics(main: SymbolFile) -> Segment:
+    found = dict(main.labels)
+    start, end = rom_map.image_span(found[RUN_START], found[RUN_END])
+    return Segment(GRAPHICS, RUN_START, start, end - start)
+
+
+def _text(main: SymbolFile) -> list[Segment]:
+    """The runs of moved text and the homes' fills the build labelled; an
+    empty one is none."""
+    halves: dict[tuple[str, str], dict[str, int]] = {}
+    for name, address in main.labels:
+        for kind, pattern in (("moved", MOVED_TEXT_LABEL), ("fill", TEXT_FILL_LABEL)):
+            if found := pattern.match(name):
+                halves.setdefault((kind, found[1]), {})[found[2]] = address
+    homes = {home.name: home.what for home in HOMES}
+    found = []
+    for (kind, name), pair in sorted(halves.items()):
+        start, end = rom_map.image_span(pair["start"], pair["end"])
+        if end == start:
+            continue
+        size = _count(end - start, "byte")
+        if kind == "moved":
+            label = f"MOVED_TEXT_{name}_start"
+            detail = f"{_MOVED[name]}, moved by Expandable strings, {size}"
+        else:
+            label = f"TEXT_FILL_{name}_start"
+            detail = f"the home {homes[name]} left, filled, {size}"
+        found.append(Segment(TEXT, label, start, end - start, detail))
+    return found
+
+
+def _level_run(run: rom_map.LevelRun, free: Segment | None) -> Segment:
+    """One run of level files, named by its first, saying what follows it
+    when that is free bytes."""
+    files = sum(len(names) for names in run.files)
+    size = run.end - run.start
+    detail = f"{_count(files, 'level file')}, {_count(size, 'byte')}"
+    if free is not None:
+        detail += f", then {_count(free.size, 'free byte')}"
+    return Segment(LEVEL_DATA, run.files[0][0], run.start, size, detail)
+
+
+def _by_bank(
+    runs: list[Segment], skeleton: tuple[rom_map.Bank, ...]
+) -> tuple[Bank, ...]:
+    """Cut the runs into banks, splitting any that crosses one."""
+    rows: dict[int, list[Segment]] = {bank.offset: [] for bank in skeleton}
+    starts = sorted(rows)
+    for one in runs:
+        at = one.offset
+        while at < one.end:
+            bank = skeleton[bisect_right(starts, at) - 1]
+            stop = min(one.end, bank.end)
+            rows[bank.offset].append(
+                Segment(one.kind, one.name, at, stop - at, one.detail)
+            )
+            at = stop
+    made = []
+    for bank in skeleton:
+        segments = sorted(rows[bank.offset], key=lambda one: one.offset)
+        for before, after in zip(segments, segments[1:], strict=False):
+            if before.end > after.offset:
+                raise ValueError(f"{before.name} overlaps {after.name}")
+        made.append(Bank(bank, tuple(segments)))
+    return tuple(made)
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number:,} {noun}" if number == 1 else f"{number:,} {noun}s"
+
+
+def _total(segments: Iterable[Segment], kind: str) -> int:
+    return sum(one.size for one in segments if one.kind == kind)

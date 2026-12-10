@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata for the Linux AppImage. packaging/build.py copies it into
+     the AppDir and adds the <releases> entry for the version being built, so the
+     version is never written twice. Named .appdata.xml, the legacy suffix,
+     because that is the one appimagetool and the AppImage catalog look for. -->
+<component type="desktop-application">
+  <id>io.github.yorikv.shiny_egg_redux</id>
+  <name>Shiny Egg Redux</name>
+  <summary>Yoshi's Island romhack editor</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="io.github.yorikv">
+    <name>YoriKv</name>
+  </developer>
+  <description>
+    <p>
+      Shiny Egg edits Yoshi's Island. Rather than patching a ROM, it assembles
+      the cartridge from a disassembly of the game and the data extracted once
+      from a cartridge you own, with every change kept as a file in the project.
+    </p>
+    <ul>
+      <li>Level editing: Layer 1 objects, with undo, copy and paste</li>
+      <li>Levels drawn by the game itself, through a built-in emulator</li>
+      <li>Optional build features, such as room for larger graphics</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.yorikv.shiny_egg_redux.desktop</launchable>
+  <url type="homepage">https://github.com/YoriKv/shiny-egg-redux</url>
+  <url type="bugtracker">https://github.com/YoriKv/shiny-egg-redux/issues</url>
+  <provides>
+    <binary>shiny-egg</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

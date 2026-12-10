@@ -1,0 +1,177 @@
+"""The sprites a level can be given, to take one in hand.
+
+A filter box and three switches over the catalog's sprites by ID and name,
+under a heading per kind; a heading hides with its last row. As the object
+list's (:mod:`shiny_egg.ui.object_panel`), a row shows while its text holds
+every word typed and it passes each switch that is on: **In this spriteset**
+keeps the sprites whose graphics the level's spriteset loads, under its
+graphics setting, **Used in this
+level** the ones it already places (:mod:`shiny_egg.list_filters`), **Starts
+an exit** the ones that start a screen exit
+(:data:`shiny_egg.exit_triggers.SPRITES`).
+
+Picking a row arms it in the current tab's
+:class:`~shiny_egg.ui.level_editing.LevelEditor`, as the object list does: the
+next click on the canvas places it; Shift+click asks for its uses. A level
+without a sprite file takes none, and the list is disabled there. The names,
+descriptions and kinds are :mod:`shiny_egg.sprite_catalog`'s.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QListWidgetItem, QWidget
+
+from shiny_egg import exit_triggers, sprite_catalog, sprite_neighbors
+from shiny_egg.edit import Item
+from shiny_egg.level_settings import shown_graphics
+from shiny_egg.list_filters import in_spriteset, spriteset, used_sprites
+from shiny_egg.sprite_catalog import SpriteKind
+from shiny_egg.sprites import LevelSprite
+from shiny_egg.ui.catalog_panel import (
+    EXITS_SWITCH,
+    SEEK_TIP,
+    SOUGHT,
+    CatalogPanel,
+    remembered_switch,
+)
+from shiny_egg.ui.editing_kinds import Editors
+from shiny_egg.uses import Target
+
+#: Each kind's heading, in the order the list shows them.
+HEADINGS = {
+    SpriteKind.SPRITE: "Sprites",
+    SpriteKind.GENERATOR: "Generators",
+    SpriteKind.COMMAND: "Commands",
+}
+
+#: Where the switches are remembered.
+IN_SPRITESET_KEY = "sprites/in-spriteset"
+USED_KEY = "sprites/used"
+EXITS_KEY = "sprites/exits"
+
+
+class SpritePanel(CatalogPanel):
+    def __init__(self, editors: Editors, parent: QWidget | None = None) -> None:
+        in_spriteset = remembered_switch(
+            "In this spriteset",
+            "Only the sprites whose graphics the level's spriteset loads",
+            IN_SPRITESET_KEY,
+        )
+        used = remembered_switch(
+            "Used in this level", "Only the sprites the level places", USED_KEY
+        )
+        exits = remembered_switch(
+            EXITS_SWITCH, "Only the sprites that start a screen exit", EXITS_KEY
+        )
+        super().__init__(
+            editors, "Filter by name or ID", in_spriteset, used, exits, parent
+        )
+        self.in_spriteset = in_spriteset
+        #: The graphics setting the list was last narrowed under, while In
+        #: this spriteset is on.
+        self._graphics: tuple[int | None, ...] | None = None
+        self._fill()
+        self._listen()
+
+    def _fill(self) -> None:
+        by_kind: dict[SpriteKind, list[int]] = {kind: [] for kind in HEADINGS}
+        for id in sprite_catalog.offered():
+            by_kind[sprite_catalog.info(id).kind].append(id)
+        bold = QFont(self.list.font())
+        bold.setBold(True)
+        for kind, heading in HEADINGS.items():
+            title = QListWidgetItem(heading)
+            title.setFlags(Qt.ItemFlag.NoItemFlags)
+            title.setFont(bold)
+            self.list.addItem(title)
+            for id in by_kind[kind]:
+                item = QListWidgetItem(sprite_catalog.named(id))
+                needs = sprite_neighbors.summary(id)
+                lines = [item.text(), needs] if needs else [item.text()]
+                item.setToolTip("\n".join([*lines, SEEK_TIP]))
+                item.setData(Qt.ItemDataRole.UserRole, id)
+                item.setData(SOUGHT, item.text())
+                self.list.addItem(item)
+
+    def _follow(self) -> None:
+        """Offer sprites while a level is open, filtered for its document as
+        it stands and, while In this spriteset is on, its graphics setting,
+        which Level > Level Graphics changes with no other document; show no
+        row as picked once no sprite is in hand."""
+        editor = self._editors.editor
+        document = None if editor is None else editor.document
+        graphics = (
+            shown_graphics(self._editors.workspace, self._editors.level)
+            if document is not None and self.in_spriteset.isChecked()
+            else None
+        )
+        if document is not self._document or graphics != self._graphics:
+            self._document = document
+            self._graphics = graphics
+            self._narrow()
+        self.setEnabled(document is not None)
+        self._unpick()
+
+    def _arms(self, armed: Sequence[Item], data: int) -> bool:
+        return tuple(armed) == (LevelSprite(data, 0, 0),)
+
+    def _key(self, item: QListWidgetItem) -> int | None:
+        return item.data(Qt.ItemDataRole.UserRole)  # None for a heading
+
+    def _sift(self) -> None:
+        """Show the rows whose text holds every word typed, a ``$`` being the
+        ID's, and that pass each switch that is on; and the heading of each
+        kind that still has one. Without a document the switches keep
+        everything: the list is disabled then."""
+        wanted = self._wanted()
+        document = self._document
+        files = (
+            spriteset(
+                document,
+                shown_graphics(self._editors.workspace, self._editors.level),
+            )
+            if document is not None and self.in_spriteset.isChecked()
+            else None
+        )
+        used = (
+            used_sprites(document)
+            if document is not None and self.used.isChecked()
+            else None
+        )
+        heading = None
+        shown = False
+        for item in self._items():
+            if item.data(SOUGHT) is None:
+                if heading is not None:
+                    heading.setHidden(not shown)
+                heading, shown = item, False
+                continue
+            id = item.data(Qt.ItemDataRole.UserRole)
+            hidden = (
+                not self._holds_words(item, wanted)
+                or (
+                    files is not None
+                    and not in_spriteset(document.sprite_files, files, id)
+                )
+                or (used is not None and id not in used)
+                or (self.exits.isChecked() and id not in exit_triggers.SPRITES)
+            )
+            item.setHidden(hidden)
+            shown = shown or not hidden
+        if heading is not None:
+            heading.setHidden(not shown)
+
+    def _seek(self, item: QListWidgetItem) -> None:
+        id = item.data(Qt.ItemDataRole.UserRole)
+        if id is not None:  # not a heading
+            self.sought.emit(Target.of_sprite(id))
+
+    def _arm(self, item: QListWidgetItem) -> None:
+        id = item.data(Qt.ItemDataRole.UserRole)
+        if id is None:  # a heading: Qt reports clicks on disabled rows too
+            return
+        self._editors.editor.arm([LevelSprite(id, 0, 0)])

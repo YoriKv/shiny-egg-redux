@@ -1,0 +1,208 @@
+"""The message boxes the window reports and asks through, and what the
+dialogs and panels word, label and close alike."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from enum import Enum
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QPalette
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QWidget,
+)
+
+from shiny_egg import APP_NAME
+
+#: The button a window offers where what was asked needs a feature that is
+#: off: its window's ``features_requested``, which opens Project > Features.
+FEATURES = "Project > &Features..."
+#: What a window beside the level shows while no level is loaded.
+NO_LEVEL_LOADED = "No level loaded."
+
+
+class Choice(Enum):
+    """What to do with unsaved work that is about to be replaced."""
+
+    SAVE = "save"
+    DISCARD = "discard"
+    CANCEL = "cancel"
+
+
+def warn(parent: QWidget | None, message: str, detail: str) -> None:
+    """Say that something did not work, and wait to be acknowledged."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle(APP_NAME)
+    box.setText(message)
+    box.setInformativeText(detail)
+    box.exec()
+
+
+def show_folder(folder: Path, noun: str, warn: Callable[[str, str], None]) -> None:
+    """Show ``folder`` in the desktop's file browser, made first if missing;
+    ``warn`` is told, naming it the ``noun``, if it could not be made or
+    shown."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        warn(f"The {noun} could not be made.", str(error))
+        return
+    if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+        warn(f"The {noun} could not be shown.", str(folder))
+
+
+def ask_to_save(parent: QWidget | None, message: str, detail: str) -> Choice:
+    """Offer to save work about to be replaced. Save is the default and Cancel
+    the escape button, so a reflexive Return or Escape keeps the work; only
+    Discard, which has to be aimed at, loses it."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle(APP_NAME)
+    box.setText(message)
+    box.setInformativeText(detail)
+    buttons = QMessageBox.StandardButton
+    box.setStandardButtons(buttons.Save | buttons.Discard | buttons.Cancel)
+    box.setDefaultButton(buttons.Save)
+    box.setEscapeButton(buttons.Cancel)
+    answered = box.exec()
+    if answered == buttons.Save:
+        return Choice.SAVE
+    return Choice.DISCARD if answered == buttons.Discard else Choice.CANCEL
+
+
+def confirm(parent: QWidget | None, message: str, detail: str, action: str) -> bool:
+    """Ask before a change that reads something differently. ``True`` for
+    the button ``action``; Cancel is the default and the escape button, so
+    a reflexive Return or Escape changes nothing."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle(APP_NAME)
+    box.setText(message)
+    box.setInformativeText(detail)
+    go = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec()
+    return box.clickedButton() is go
+
+
+def choose(
+    parent: QWidget | None, message: str, detail: str, actions: Sequence[str]
+) -> int | None:
+    """Ask which of ``actions`` to take, each a button: the index of the one
+    pressed, ``None`` for Cancel, the default and the escape button."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(APP_NAME)
+    box.setText(message)
+    box.setInformativeText(detail)
+    buttons = [box.addButton(a, QMessageBox.ButtonRole.AcceptRole) for a in actions]
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec()
+    pressed = box.clickedButton()
+    return next((at for at, b in enumerate(buttons) if b is pressed), None)
+
+
+def failure_text(
+    error: Exception, refusal: type[Exception] | tuple[type[Exception], ...]
+) -> str:
+    """``error`` in words for the person: a ``refusal``'s own message, which
+    is written for them; anything else is a bug, shown with its type."""
+    return (
+        str(error) if isinstance(error, refusal) else f"{type(error).__name__}: {error}"
+    )
+
+
+def close_box(dialog: QDialog) -> QDialogButtonBox:
+    """A Close button that rejects ``dialog``."""
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    buttons.rejected.connect(dialog.reject)
+    return buttons
+
+
+def ok_cancel_box(dialog: QDialog, ok_text: str | None = None) -> QDialogButtonBox:
+    """OK, worded ``ok_text`` when given, accepting ``dialog``, and Cancel
+    rejecting it."""
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
+    if ok_text is not None:
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(ok_text)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    return buttons
+
+
+def push_button(text: str, act: Callable[[], object], tip: str = "") -> QPushButton:
+    """A button worded ``text`` that runs ``act``, tipped ``tip``, never a
+    dialog's default."""
+    button = QPushButton(text)
+    button.setAutoDefault(False)
+    button.setToolTip(tip)
+    button.clicked.connect(lambda _=False: act())
+    return button
+
+
+def button_row(dialog: QDialog | None, buttons: Sequence[QPushButton]) -> QHBoxLayout:
+    """A row of ``buttons`` at the left, then, given ``dialog``, Close at the
+    right, rejecting it."""
+    row = QHBoxLayout()
+    for button in buttons:
+        row.addWidget(button)
+    row.addStretch(1)
+    if dialog is not None:
+        row.addWidget(close_box(dialog))
+    return row
+
+
+def note(text: str = "") -> QLabel:
+    """A wrapped line in the palette's faint text, under what it explains."""
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+    return label
+
+
+def filter_line(placeholder: str) -> QLineEdit:
+    """The words a list is filtered by, with a clear button."""
+    line = QLineEdit()
+    line.setPlaceholderText(placeholder)
+    line.setClearButtonEnabled(True)
+    return line
+
+
+def heading(text: str) -> QLabel:
+    """A section's title, in bold."""
+    label = QLabel(text)
+    font = QFont(label.font())
+    font.setBold(True)
+    label.setFont(font)
+    return label
+
+
+def raw_bytes(tip: str) -> QLabel:
+    """A record's bytes in the fixed font, to be selected and copied."""
+    label = QLabel()
+    label.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.setToolTip(tip)
+    return label
+
+
+def bring_forward(window: QWidget) -> None:
+    """Show ``window`` over the others, with the keyboard."""
+    window.show()
+    window.raise_()
+    window.activateWindow()

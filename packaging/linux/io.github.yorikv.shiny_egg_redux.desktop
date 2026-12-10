@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Shiny Egg Redux
+GenericName=Romhack Editor
+Comment=Yoshi's Island romhack editor
+Exec=shiny-egg %f
+Icon=shiny-egg
+Terminal=false
+Categories=Development;
+Keywords=YI;Yoshi's Island;Super Mario World 2;romhacking;level editor;SNES;
+StartupWMClass=shiny-egg

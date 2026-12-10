@@ -1,0 +1,22 @@
+Print the debugger's log to stdout only when OutputToStdout is set.
+
+Debugger::Log writes every message to std::cout, unconditionally. A headless
+host driving the core in its own process gets its stdout filled with lines
+such as "[CPU] Uninitialized memory read", interleaved with its own output.
+The messages stay in the debugger's log either way; the console copy now
+follows EmulationFlags::OutputToStdout, as MessageManager's already does.
+
+diff --git a/Core/Debugger/Debugger.cpp b/Core/Debugger/Debugger.cpp
+--- a/Core/Debugger/Debugger.cpp
++++ b/Core/Debugger/Debugger.cpp
+@@ -1065,7 +1065,9 @@
+ 	}
+ 	_debuggerLog.push_back(message);
+ 
+-	std::cout << message << std::endl;
++	if(_settings->CheckFlag(EmulationFlags::OutputToStdout)) {
++		std::cout << message << std::endl;
++	}
+ }
+ 
+ string Debugger::GetLog()
