@@ -132,8 +132,9 @@
 !RAM_YI_Level_NorSpr_SlimeGeneratorActiveFlagHi = !RAM_YI_Level_NorSpr_SlimeGeneratorActiveFlagLo+$01
 
 ;-----------------------------------------------------------------------------
-; Tongue position (relative to Yoshi), camera shake, falling-wall flag,
-; sprite-state copy table used during camera events ($000C80-$000CB3).
+; Tongue position (relative to Yoshi), camera shake, BG3 sprite flag,
+; sprite-state copy table used during camera events, Big Boo slot bits
+; ($000C80-$000CC5).
 ;-----------------------------------------------------------------------------
 
 !RAM_YI_Player_TongueXPosLo = $000C80
@@ -145,8 +146,14 @@
 
 !RAM_YI_Level_CameraYShakeOffsetLo = $000CB0
 !RAM_YI_Level_CameraYShakeOffsetHi = !RAM_YI_Level_CameraYShakeOffsetLo+$01
-!RAM_YI_Level_NorSpr_FallingWallOnScreenFlagLo = $000CB2
-!RAM_YI_Level_NorSpr_FallingWallOnScreenFlagHi = !RAM_YI_Level_NorSpr_FallingWallOnScreenFlagLo+$01
+; Set while a BG3 sprite (Falling Wall, Grey Rotating Wooden Board, Large Wheel, Large Seesaw, Balloon Pump)
+; is active: each one's Init despawns while it is set, and each clears it going off-screen.
+!RAM_YI_Level_NorSpr_BG3SpriteActiveFlagLo = $000CB2
+!RAM_YI_Level_NorSpr_BG3SpriteActiveFlagHi = !RAM_YI_Level_NorSpr_BG3SpriteActiveFlagLo+$01
+; One bit a Big Boo tail slot: its Init takes the highest clear bit of seven (DATA_0CD4C3) and its despawn
+; clears it (DATA_0CD4D1); nothing sets one, so every Big Boo takes the same slot.
+!RAM_YI_Level_NorSpr_BigBooSlotBitsLo = $000CC4
+!RAM_YI_Level_NorSpr_BigBooSlotBitsHi = !RAM_YI_Level_NorSpr_BigBooSlotBitsLo+$01
 
 !RAM_YI_Player_DamageRecoilTimerLo = $000CCC
 !RAM_YI_Player_DamageRecoilTimerHi = !RAM_YI_Player_DamageRecoilTimerLo+$01
@@ -207,18 +214,30 @@
 !RAM_YI_Player_BabyMarioHoldDownCounterLo = $000DB0
 !RAM_YI_Player_BabyMarioHoldDownCounterHi = !RAM_YI_Player_BabyMarioHoldDownCounterLo+$01
 
+; Set by the Group of Incoming Chomps' Init, which despawns while it is set; nothing clears it in the room.
+!RAM_YI_Level_NorSpr_IncomingChompsPlacedFlagLo = $000DC2
+!RAM_YI_Level_NorSpr_IncomingChompsPlacedFlagHi = !RAM_YI_Level_NorSpr_IncomingChompsPlacedFlagLo+$01
+
 ;-----------------------------------------------------------------------------
-; Wooden-plank sprite count + Red Toadie cluster ($000DF9-$000E58).
+; Wooden-plank sprite count, POW Block hits, Red Toadie cluster, Eggo-Dil
+; ($000DF9-$000EDF).
 ;-----------------------------------------------------------------------------
 
 !RAM_YI_Level_NorSpr_WoodenPlankCountLo = $000DF9		; running count of sprites $5E/$5F
 !RAM_YI_Level_NorSpr_WoodenPlankCountHi = !RAM_YI_Level_NorSpr_WoodenPlankCountLo+$01
+
+!RAM_YI_Level_NorSpr_POWBlockHitsLo = $000E25		; two a POW Block hit; a POW's Init despawns at 6
+!RAM_YI_Level_NorSpr_POWBlockHitsHi = !RAM_YI_Level_NorSpr_POWBlockHitsLo+$01
 
 !RAM_YI_Level_NorSpr_RedToadieGrabbedCount = $000E2F		; how many of the 4 have grabbed Baby Mario
 !RAM_YI_Level_NorSpr_RedToadieActiveCount = $000E31		; how many of the 4 are currently spawned
 !RAM_YI_Level_NorSpr_RedToadieAnyActiveFlag = $000E33		; set if at least one Toadie is active
 !RAM_YI_Level_NorSpr_RedToadieXPosTable = $000E37		; 16 bytes: 4 entries x (subpx,pos,screen,carry)
 !RAM_YI_Level_NorSpr_RedToadieYPosTable = $000E49		; 16 bytes: 4 entries x (subpx,pos,screen,carry)
+
+; The Eggo-Dil: $00 none, $01 one is in the room (its Init despawns unless $00), $FF its face went off-screen,
+; which despawns body and face and clears it.
+!RAM_YI_Level_NorSpr_EggoDilState = $000EDF
 
 ;-----------------------------------------------------------------------------
 ; Spiked-platform frame-counter mirrors ($000FBD-$000FC0).

@@ -28,7 +28,7 @@
 ;#   Raidenthequick bank01.asm -- best descriptive labels (init_hookbill, CODE_hookbill_dive_land_3,
 ;#                                CODE_hookbill_egg_hit_final_wobble, CODE_main_pause, hdma_channel_6_init, ...).
 ;#                                ~240 named labels in this bank (28.3 percent descriptive coverage).
-;#   docs/named_main_labels.txt -- index of those names
+;#   Raidenthequick docs/named_main_labels.txt -- index of those names
 ;#   docs/yi/engine-core.md         -- gamemode dispatcher, DATA_game_mode_pointers table, fade routines
 ;#   docs/yi/boss-engine.md  -- standalone Hookbill / closer / gm$0F deep dive
 ;#   ys_koopa.asm              -- Hookbill ("Koopa") state-machine reference (Init/Main + ~50 states)

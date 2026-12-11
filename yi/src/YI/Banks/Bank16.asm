@@ -5,7 +5,7 @@
 ;#               DATA_16F097 there are the stock table's way to levels $7D and $CB.
 ;#
 ;# Cross-references:
-;#   yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm
+;#   yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm
 ;#   yoshisisland-disassembly/disassembly/bank16.asm
 ;#############################################################################################################
 macro YIBank16Macros(StartBank, EndBank)

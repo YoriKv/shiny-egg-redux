@@ -25,6 +25,16 @@ screen's skies, logo and islands are found through the operands of the code
 that loads them (:data:`TITLE`); the rest are read where the stock cartridge
 has them, the fixed addresses the build also places them at (:data:`AT_HOME`).
 
+**Added files** (``docs/yi/added-graphics.md``) are the Graphics kind's, read
+only from an image that holds Expandable graphics, as the feature tells
+(:func:`yi_tools.added_graphics.identify`), at the rows table it names
+(:func:`read_added`). The plan makes the project's set the image's
+(:func:`shiny_egg.graphics_added.replacing`), keeping a file of the
+project's the image does not hold only while a level's setting names it. An
+image holding part of the feature (a hack's own hook at its site) skips the
+added files as one and leaves the project's as they are; the cartridge's
+files import all the same.
+
 **The plan** makes every file of the kind the image's: one equal to the
 stock cartridge's, one the image's data does not decode for and a dead
 slot's put back a project's edit of it; a changed one lands unless the
@@ -45,15 +55,17 @@ import hashlib
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path, PurePosixPath
 
 from shiny_egg import graphics
 from shiny_egg.asset_preview import incbin_labels
+from shiny_egg.graphics_added import declared_in, naming, replacing
 from shiny_egg.graphics_catalog import (
     MODE7_CHARACTERS,
     GraphicsFile,
+    added_file,
     by_relative,
     file_name,
     left_out,
@@ -61,15 +73,18 @@ from shiny_egg.graphics_catalog import (
 from shiny_egg.graphics_layouts import cells, grey_ramp
 from shiny_egg.graphics_pictures import write_picture
 from shiny_egg.graphics_png import Color, GraphicsError, read_png
+from shiny_egg.level_settings import LevelSettingsError
 from shiny_egg.project import ASSETS_NAME, TARGET, Project
+from shiny_egg.rom_import.identify import identity
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.tilemap_catalog import RAW
-from shiny_egg.wording import quantity
+from shiny_egg.wording import plural, quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools import lz2, lz16
+from yi_tools.added_graphics import KINDS, LZ2, LZ16, ROWS_ROOM, AddedFile, AddedKind
 from yi_tools.assets import read_state
 from yi_tools.features import EXPANDABLE_GRAPHICS, REMOVE_UNUSED_ASSETS, checked
-from yi_tools.foreign import CannotLocate, Range, Rom, Site
+from yi_tools.foreign import CannotLocate, Holding, Range, Rom, Site
 from yi_tools.level_layout import AfterGraphics
 from yi_tools.packed import (
     LZ16_NAMED_LZ2,
@@ -111,14 +126,6 @@ READERS: tuple[tuple[Site, str, int], ...] = (
     (Site("CODE_17CEC1", 0x03), LZ16_TABLE, 0),
     (Site("CODE_17CEC1", 0x0A), LZ16_TABLE, 2),
 )
-#: The readers Expandable graphics' LZ2 hook replaces with a ``JSL
-#: CODE_AddedGraphics_LZ2Source`` and ``NOP``\ s (``docs/yi/added-graphics.md``):
-#: in an image that holds the ``JSL`` at the first, the other LZ2 readers
-#: locate the table.
-HOOKED = (Site("CODE_decompress_lc_lz2", 0x01), Site("CODE_decompress_lc_lz2", 0x08))
-#: The ``JSL`` opcode.
-JSL = 0x22
-
 #: The reader that reaches LZ16 rows (``$6A``, ``$AD``-``$AF``, by
 #: ``DATA_0DF19B``) through the LZ2 table's operand, past its last row.
 THROUGH_LZ2 = Site("CODE_0DF25C", 0x00)
@@ -255,14 +262,14 @@ def names() -> dict[PurePosixPath, str]:
 # -- locating ------------------------------------------------------------------
 
 
-def tables(rom: Rom) -> dict[str, int]:
-    """Where each pointer table is in ``rom``'s image, from its readers
-    (those of :data:`HOOKED` left out where the image holds the hook);
-    :class:`CannotLocate` when one's code is not stock's or they disagree."""
+def tables(rom: Rom, hooked: tuple[Range, ...] = ()) -> dict[str, int]:
+    """Where each pointer table is in ``rom``'s image, from its readers, those
+    inside the ``hooked`` image ranges left out; :class:`CannotLocate` when
+    one's code is not stock's or they disagree."""
     found: dict[str, dict[int, list[str]]] = {table: {} for table in POINTER_TABLES}
-    hooked = rom.image[rom.site_offset(HOOKED[0])] == JSL
     for site, table, byte in READERS:
-        if hooked and site in HOOKED:
+        at = rom.site_offset(site)
+        if any(start <= at < end for start, end in hooked):
             continue
         at = rom.offset(rom.operand(site) - byte)
         found[table].setdefault(at, []).append(str(site))
@@ -316,6 +323,116 @@ def decode(rom: Rom, address: int, format: Format, size: int) -> tuple[bytes, Ra
     return raw, (at, at + end)
 
 
+#: An added file, by its kind and number.
+type AddedKey = tuple[AddedKind, int]
+
+
+class NotThisEncoding(ValueError):
+    """An added LZ16 stream that no legal length's decode re-encodes to."""
+
+
+def added_lz16(rom: Rom, address: int) -> tuple[bytes, Range]:
+    """The added LZ16 file whose stream is at bus ``address``, and the image
+    range of the stream. The stream does not say how many rows it holds, and
+    the build compiles an added file with :func:`yi_tools.lz16.encode` and
+    nothing else, so the file is the largest legal length
+    (:data:`yi_tools.added_graphics.LZ16`) whose decode re-encodes to exactly
+    the image's bytes there: a smaller one may too, when the rows past it
+    encode to nothing its last byte does not already hold, and a larger one
+    reads into what follows. :class:`NotThisEncoding` when none does."""
+    at, data = rom.stream(address)
+    for length in reversed(LZ16.lengths):
+        try:
+            raw, _ = lz16.decode(data, length // lz16.ROW_BYTES)
+        except lz16.CorruptStream:
+            continue
+        again = lz16.encode(raw)
+        if data[: len(again)] == again:
+            return raw, (at, at + len(again))
+    raise NotThisEncoding(
+        f"its stream at ${address:06X} is no length of an added LZ16 file as "
+        f"this editor's build encodes it"
+    )
+
+
+def added_lz2(rom: Rom, address: int) -> tuple[bytes, Range] | None:
+    """The added LZ2 file whose stream is at bus ``address`` and the image
+    range of its stream, or ``None`` where no stream there decodes to a
+    length an added LZ2 file has."""
+    try:
+        at, data = rom.stream(address)
+        raw, end = lz2.decode(data, LZ2_LIMIT)
+    except (CannotLocate, ValueError):
+        return None
+    if not LZ2.legal_length(len(raw)):
+        return None
+    return raw, (at, at + end)
+
+
+def read_added(
+    rom: Rom, at: Mapping[str, int]
+) -> tuple[dict[AddedKey, bytes | str], tuple[Range, ...]]:
+    """The added files of ``rom``, which holds Expandable graphics, each its
+    raw bytes or why it cannot be read, and the ranges read; the pointer
+    tables are at ``at``; :class:`CannotLocate` for an image that holds part
+    of the feature.
+
+    ``DATA_added_lz2_gfx_ptrs`` is where the feature's code names it
+    (:meth:`~shiny_egg.rom_import.identify.Identity.address`). The LZ16 rows
+    run from the LZ16
+    table's last row to it, from ``$BB``: a whole number of rows within
+    :data:`~yi_tools.added_graphics.ROWS_ROOM`, else
+    :class:`CannotLocate`. The image holds no count of the LZ2 rows: they
+    are read from ``$BE`` while a row's stream decodes to a length an added
+    LZ2 file has and the rows of both kinds stay within the room. In a build
+    the rows are followed by the patch freespace's ``$FF`` fill, or by a
+    patch's own code or data, whose bytes lead to no such stream. A row
+    naming its table's row ``$00``'s stream is a gap, no file."""
+    claims: list[Range] = []
+    lz2_rows = rom.offset(identity(rom, EXPANDABLE_GRAPHICS).place(LZ2.rows_table))
+    lz16_rows = at[LZ16_TABLE] + _rows(LZ16_TABLE) * POINTER
+    between = lz2_rows - lz16_rows
+    count = between // POINTER
+    if between < 0 or between % POINTER or count > min(ROWS_ROOM, len(LZ16.numbers)):
+        raise CannotLocate(
+            f"{LZ2.rows_table} is {between:+,} bytes from the end of "
+            f"{LZ16_TABLE}, which is no whole number of added LZ16 rows "
+            f"within the {ROWS_ROOM} the build has"
+        )
+    files: dict[AddedKey, bytes | str] = {}
+    gap = _pointer(rom.image, at[LZ16_TABLE])
+    for index in range(count):
+        row = lz16_rows + index * POINTER
+        claims.append((row, row + POINTER))
+        address = _pointer(rom.image, row)
+        if address == gap:
+            continue
+        key = (LZ16, LZ16.first + index)
+        try:
+            files[key], reached = added_lz16(rom, address)
+        except CannotLocate as error:
+            files[key] = f"its pointer leads nowhere: {error}"
+            continue
+        except NotThisEncoding as error:
+            files[key] = str(error)
+            continue
+        claims.append(reached)
+    gap = _pointer(rom.image, at[LZ2_TABLE])
+    for index in range(min(ROWS_ROOM - count, len(LZ2.numbers))):
+        row = lz2_rows + index * POINTER
+        if row + POINTER > rom.size:
+            break
+        address = _pointer(rom.image, row)
+        if address != gap:
+            found = added_lz2(rom, address)
+            if found is None:
+                break
+            files[(LZ2, LZ2.first + index)], reached = found
+            claims.append(reached)
+        claims.append((row, row + POINTER))
+    return files, tuple(claims)
+
+
 @dataclass(frozen=True)
 class _Shape:
     """The stock cartridge's compressed files: each slot's length, and the
@@ -366,6 +483,14 @@ class _Found:
     shared: tuple[Range, ...]
     #: The stock cartridge's dead streams.
     dead: tuple[Range, ...]
+    #: The added files, of an image with Expandable graphics: each its
+    #: bytes, or why it cannot be read.
+    added: Mapping[AddedKey, bytes | str]
+    #: The ranges reading them claims: the rows, the streams.
+    added_claims: tuple[Range, ...]
+    #: Why the added files cannot be located, which the Graphics kind skips
+    #: alone.
+    added_failure: str
 
 
 _FOUND: OrderedDict[bytes, _Found] = OrderedDict()
@@ -391,7 +516,9 @@ def found(rom: Rom) -> _Found:
 
 def _read(rom: Rom) -> _Found:
     shape = _shape(rom)
-    at = tables(rom)
+    feature = identity(rom, EXPANDABLE_GRAPHICS)
+    hooked = feature.state is not Holding.NONE
+    at = tables(rom, feature.hooks if hooked else ())
     files: dict[PurePosixPath, bytes | str] = {}
     claims: dict[PurePosixPath, tuple[Range, ...]] = {}
     shared: list[Range] = [rom.operand_span(site) for site, _, _ in READERS]
@@ -441,7 +568,17 @@ def _read(rom: Rom) -> _Found:
             continue
         files[relative] = rom.image[start : start + size]
         claims[relative] = (*sites, (start, start + size))
-    return _Found(files, claims, tuple(shared), shape.dead)
+    files_added: dict[AddedKey, bytes | str] = {}
+    added_claims: tuple[Range, ...] = ()
+    failure = ""
+    if hooked:
+        try:
+            files_added, added_claims = read_added(rom, at)
+        except CannotLocate as error:
+            failure = str(error)
+    return _Found(
+        files, claims, tuple(shared), shape.dead, files_added, added_claims, failure
+    )
 
 
 def _title(rom: Rom) -> dict[PurePosixPath, tuple[int | str, tuple[Range, ...]]]:
@@ -491,15 +628,40 @@ class Files:
     or why they cannot be read."""
 
     files: Mapping[PurePosixPath, bytes | str]
+    #: The added files, the Graphics kind's alone, by kind and number.
+    added: Mapping[AddedKey, bytes | str] = field(default_factory=dict)
+    #: Why the added files cannot be located, the image holding part of
+    #: Expandable graphics; ``""`` where they are read, or the image does
+    #: not hold the feature and so no added file.
+    added_failure: str = ""
 
 
 @dataclass(frozen=True)
 class _Payload:
     """What a kind's plan writes, and the files of its folder the project's
-    build leaves out, which it neither imports nor compares."""
+    build leaves out, which it neither imports nor compares; the Graphics
+    kind's, the added files the plan leaves the project with, by kind and
+    number, which a build is compared with."""
 
     staged: dict[Path, bytes | None]
     left_out: frozenset[PurePosixPath]
+    added: Mapping[AddedKey, bytes] | None = None
+
+
+@dataclass(frozen=True)
+class _AddedPlan:
+    """What a plan does to the project's added files."""
+
+    lands: tuple[Item, ...]
+    skipped: tuple[Item, ...]
+    replaces: tuple[Path, ...]
+    staged: dict[Path, bytes | None]
+    #: The added files the project is left with: each one's bytes, by its
+    #: stream, for the room; and by kind and number, for the compare.
+    #: ``None`` where the project's are left as they are.
+    raws: dict[Packed, bytes] | None
+    kept: dict[AddedKey, bytes] | None
+    problems: tuple[str, ...] = ()
 
 
 def _overlay(relative: PurePosixPath) -> Path:
@@ -529,7 +691,11 @@ class _Kind:
         for relative, ranges in reading.claims.items():
             if self.owns(relative):
                 claims += ranges
-        return Reading(Files(mine), tuple(claims), self._homes(reading))
+        if not self.graphics:
+            return Reading(Files(mine), tuple(claims), self._homes(reading))
+        claims += reading.added_claims
+        content = Files(mine, reading.added, reading.added_failure)
+        return Reading(content, tuple(claims), self._homes(reading))
 
     def _homes(self, reading: _Found) -> tuple[Range, ...]:
         return ()
@@ -573,16 +739,33 @@ class _Kind:
             replaces += held
             lands.append(Item(subject, self._detail(view, relative, data)))
         features, problems = (), ()
+        part = self._plan_added(view, mine)
+        raws = None
+        if part is not None:
+            lands += part.lands
+            skipped += part.skipped
+            replaces += part.replaces
+            staged.update(part.staged)
+            raws = part.raws
         if staged:
-            features, problems = needs(view, self.owns, mine.files, cartridge.files)
+            features, problems = needs(
+                view, self.owns, mine.files, cartridge.files, raws
+            )
+        if part is not None:
+            problems = (*part.problems, *problems)
         return KindPlan(
             lands=tuple(lands),
             skipped=tuple(skipped),
             replaces=tuple(replaces),
             features=features,
             problems=problems,
-            payload=_Payload(staged, gone),
+            payload=_Payload(staged, gone, None if part is None else part.kept),
         )
+
+    def _plan_added(self, view: WorkspaceView, theirs: Files) -> _AddedPlan | None:
+        """What the import does to the project's added files: none for a
+        kind that has none."""
+        return None
 
     def apply(self, plan: KindPlan, workspace: Workspace) -> None:
         for path, data in plan.payload.staged.items():  # type: ignore[attr-defined]
@@ -607,6 +790,23 @@ class _Kind:
                 out.append(f"{named[relative]}: the build's cannot be read: {other}")
             elif other != data:
                 out.append(f"{named[relative]}: differs")
+        kept = plan.payload.added  # type: ignore[attr-defined]
+        if kept is None:
+            return tuple(out)
+        found = built.added  # type: ignore[attr-defined]
+        for kind, number in sorted(
+            kept.keys() | found.keys(), key=lambda key: (KINDS.index(key[0]), key[1])
+        ):
+            name = kind.file_name(number)
+            other = found.get((kind, number))
+            if (kind, number) not in kept:
+                out.append(f"{name}: the build has it and the project does not")
+            elif other is None:
+                out.append(f"{name}: the build has none")
+            elif isinstance(other, str):
+                out.append(f"{name}: the build's cannot be read: {other}")
+            elif other != kept[(kind, number)]:
+                out.append(f"{name}: differs")
         return tuple(out)
 
     def _dead(self) -> set[PurePosixPath]:
@@ -680,6 +880,110 @@ class Graphics(_Kind):
         differ = sum(one != other for one, other in zip(theirs, stock, strict=True))
         return f"{quantity(differ, 'tile')} changed"
 
+    def _plan_added(self, view, theirs):
+        """The project's added files made the image's, through
+        :func:`shiny_egg.graphics_added.replacing`: each of the image's that
+        the project does not hold as it is lands, keeping the description
+        the project gives its number; each of the project's the image does
+        not hold is deleted, unless a level's graphics setting names it,
+        and then kept. Added files that cannot be located are skipped as
+        one, and the project's are left as they are."""
+        if theirs.added_failure:
+            item = Item("Added files", f"cannot be located: {theirs.added_failure}")
+            return _AddedPlan((), (item,), (), {}, None, None)
+        try:
+            held = {(one.kind, one.number): one for one in declared_in(view)}
+        except GraphicsError as error:
+            return _AddedPlan((), (), (), {}, {}, {}, (str(error),))
+        lands: list[Item] = []
+        skipped: list[Item] = []
+        replaces: list[Path] = []
+        files: list[AddedFile] = []
+        raws: dict[AddedFile, bytes] = {}
+        kept: dict[AddedKey, bytes] = {}
+        problems: list[str] = []
+        for (kind, number), data in sorted(theirs.added.items(), key=_added_order):
+            name = kind.file_name(number)
+            if isinstance(data, str):
+                skipped.append(Item(name, f"cannot be read: {data}"))
+                continue
+            mine = held.pop((kind, number), None)
+            one = AddedFile(number, len(data), kind, mine.description if mine else "")
+            files.append(one)
+            kept[(kind, number)] = data
+            if mine is not None and mine.length == len(data):
+                if _added_raw(view, mine) == data:
+                    continue
+            raws[one] = data
+            if mine is None:
+                lands.append(Item(name, f"added, {len(data):,} bytes"))
+                continue
+            lands.append(Item(name, f"{len(data):,} bytes, replacing the project's"))
+            replaces += _added_held(view, mine)
+        for mine in held.values():
+            try:
+                levels = naming(view, added_file(mine))
+            except LevelSettingsError as error:
+                problems.append(str(error))
+                continue
+            if not levels:
+                lands.append(Item(mine.name, "deleted: the cartridge has none"))
+                replaces += _added_held(view, mine)
+                continue
+            try:
+                kept[(mine.kind, mine.number)] = graphics.raw(view, added_file(mine))
+            except GraphicsError as error:
+                problems.append(str(error))
+                continue
+            files.append(mine)
+            named = ", ".join(f"${level:02X}" for level in levels)
+            verb = "names" if len(levels) == 1 else "name"
+            skipped.append(
+                Item(
+                    mine.name,
+                    f"the project's, kept: {plural(len(levels), 'level')} "
+                    f"{named} {verb} it",
+                )
+            )
+        staged: dict[Path, bytes | None] = {}
+        if not problems:
+            try:
+                staged = replacing(view, files, raws, lambda file: _palette(view, file))
+            except GraphicsError as error:
+                problems.append(str(error))
+        streams = {
+            Packed.of(one.relative): kept[(one.kind, one.number)] for one in files
+        }
+        return _AddedPlan(
+            tuple(lands),
+            tuple(skipped),
+            tuple(replaces),
+            staged,
+            streams,
+            kept,
+            tuple(problems),
+        )
+
+
+def _added_order(item: tuple[AddedKey, object]) -> tuple[int, int]:
+    (kind, number), _ = item
+    return KINDS.index(kind), number
+
+
+def _added_raw(view: WorkspaceView, one: AddedFile) -> bytes:
+    """The project's added file ``one`` as a build reads it; an unreadable
+    picture is replaced."""
+    try:
+        return graphics.raw(view, added_file(one))
+    except GraphicsError:
+        return b""
+
+
+def _added_held(view: WorkspaceView, one: AddedFile) -> list[Path]:
+    """The overlay files of the project's added file ``one``."""
+    file = added_file(one)
+    return [path for path in (file.picture_relative, file.relative) if view.holds(path)]
+
 
 def _palette(view: WorkspaceView, file: GraphicsFile) -> list[Color]:
     """The palette a picture is written under: that of the picture it
@@ -714,14 +1018,21 @@ def needs(
     owns: Callable[[PurePosixPath], bool],
     theirs: Mapping[PurePosixPath, bytes | str],
     stock: Mapping[PurePosixPath, bytes | str],
+    added: Mapping[Packed, bytes] | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The features the import of ``theirs``, the files of the kind that
     ``owns`` them, needs that the project as ``view`` reads it has off, and
-    why it would not build even with them."""
+    why it would not build even with them. ``added`` is the added files the
+    import leaves the project with, by stream; ``None`` for those ``view``
+    declares. Any added file needs Expandable graphics."""
     project = view.project
-    raws = _after(view, owns, theirs, stock)
+    raws = _after(view, owns, theirs, stock, added)
     on = expandable(project.feature_state)
-    need = room(project, raws, expandable=False).over > 0
+    state = read_state(project.assets).compressed
+    need = (
+        any(one.relative not in state for one in raws)
+        or room(project, raws, expandable=False).over > 0
+    )
     features = (EXPANDABLE_GRAPHICS.id,) if need and not on else ()
     if not (need or on):
         return features, ()
@@ -740,18 +1051,20 @@ def _after(
     owns: Callable[[PurePosixPath], bool],
     theirs: Mapping[PurePosixPath, bytes | str],
     stock: Mapping[PurePosixPath, bytes | str],
+    added: Mapping[Packed, bytes] | None = None,
 ) -> dict[Packed, bytes]:
     """Each compressed file the project would hold after the import, as a
     build reads it: of the kind that ``owns`` it, the image's where it was
     read and changed, every other the cartridge's; elsewhere the project's
-    own edit, and each file the project added (no image has one). Files
-    left the cartridge's are left out."""
+    own edit; and ``added``, the added files by stream, or with ``None``
+    those ``view`` declares. Files left the cartridge's are left out."""
     files = by_relative(view.project)
-    out: dict[Packed, bytes] = {
-        Packed.of(file.stream): graphics.raw(view, file)
-        for file in set(files.values())
-        if file.added
-    }
+    if added is None:
+        added = {
+            Packed.of(one.relative): graphics.raw(view, added_file(one))
+            for one in declared_in(view)
+        }
+    out: dict[Packed, bytes] = dict(added)
     for one in slots():
         relative = one.packed.raw_relative
         if owns(relative):
@@ -838,19 +1151,23 @@ def after_graphics(view: WorkspaceView) -> AfterGraphics:
     would hold them once the kinds planned so far are applied: the build's
     own compile step over the project as saved, with Expandable graphics on
     whether or not it is yet (:func:`shiny_egg.graphics.compiled_with`),
-    each file ``view`` holds measured again as ``view`` reads it."""
+    each file ``view`` holds measured again as ``view`` reads it and the
+    added files those ``view`` declares."""
     project = view.project
     features = (*project.feature_state, EXPANDABLE_GRAPHICS.id)
-    compiled, end = graphics.compiled_with(project, checked(features))
+    compiled, end = graphics.compiled_with(project, checked(features), fill_cold=True)
     state = read_state(project.assets).compressed
     sizes = {}
+    # The added files as ``view`` declares them, in place of those the
+    # project as saved does.
+    grown = 0
     for one, raw in _after(view, lambda _: False, {}, {}).items():
+        if one.relative not in state:
+            grown += _measure(one, raw, None, True)
+            continue
         if one.relative not in compiled.sizes:
             continue
-        if (
-            one.relative in compiled.added
-            or hashlib.sha1(raw).hexdigest() != state[one.relative].sha1
-        ):
+        if hashlib.sha1(raw).hexdigest() != state[one.relative].sha1:
             sizes[one.relative] = _measure(one, raw, None, True)
             continue
         shipped = (
@@ -859,4 +1176,10 @@ def after_graphics(view: WorkspaceView) -> AfterGraphics:
             else None
         )
         sizes[one.relative] = _measure(one, raw, shipped, False)
-    return AfterGraphics.of(compiled.resized(sizes).room, end)
+    resized = compiled.resized(sizes)
+    used = grown + sum(
+        size
+        for relative, (size, _) in resized.sizes.items()
+        if relative not in compiled.added
+    )
+    return AfterGraphics.of(replace(resized.room, used=used), end)

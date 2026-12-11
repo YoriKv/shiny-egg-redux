@@ -1,7 +1,7 @@
 ;#############################################################################################################
 ;# SuperFXCode_YI.asm -- master include for the SuperFX/GSU-2 program. Asar assembles
 ;# the whole tree as a single .bin (SuperFXCode_YI.bin) that the 65816 wrappers then
-;# %InsertNextPreCompiledCodeBlock at each ROM bank (see yi/Banks/Bank08.asm ... Bank0B.asm).
+;# %InsertNextPreCompiledCodeBlock at each ROM bank (see yi/src/YI/Banks/Bank08.asm ... Bank0B.asm).
 ;#
 ;# Include order is load-bearing:
 ;#   - BankDefines.asm     defines !FXBank08 ... !FXBank57 (used by %SuperFXBankStart below)

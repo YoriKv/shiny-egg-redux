@@ -5,7 +5,7 @@
 ;#
 ;# NOTE -- the bank-file list below jumps from Bank17.asm straight to Bank4C.asm.
 ;# Banks $18-$3F intentionally have no per-bank file. Those SNES addresses are emitted via the
-;# SuperFX HiROM-style mapping in yi/Banks/Bank57.asm: that single macro emits the contiguous
+;# SuperFX HiROM-style mapping in yi/src/YI/Banks/Bank57.asm: that single macro emits the contiguous
 ;# $40-$5F SuperFX region (compressed graphics, palette ROM, tilemaps), and the same cart bytes
 ;# are reachable from the 65816 via LoROM at $18-$3F. So when an external reference (SMW Central
 ;# memory map, brunovalads wiki) cites an address like `$3F:A000`, the framework source

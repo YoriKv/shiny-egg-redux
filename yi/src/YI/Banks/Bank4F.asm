@@ -15,9 +15,9 @@
 ;#   $4FFCB2  DATA_4FFCB2        -- first $34E bytes of DATA_4FFCB2.bin (bank-crossing into $50)
 ;#
 ;# Cross-references:
-;#   yi/Banks/Bank4E.asm  -- BowserSampleBank starts here.
-;#   yi/Banks/Bank50.asm  -- DATA_4FFCB2 continues at $500000, immediately before YI_SPCEngine.
-;#   yi/SPC700/SPC700_Engine_YI.bin -- the SPC code that ultimately consumes these samples.
+;#   yi/src/YI/Banks/Bank4E.asm  -- BowserSampleBank starts here.
+;#   yi/src/YI/Banks/Bank50.asm  -- DATA_4FFCB2 continues at $500000, immediately before YI_SPCEngine.
+;#   yi/src/YI/SPC700/SPC700_Engine_YI.asm -- the SPC code that ultimately consumes these samples.
 ;#############################################################################################################
 macro YIBank4FMacros(StartBank, EndBank)
 %BANK_START(<StartBank>)

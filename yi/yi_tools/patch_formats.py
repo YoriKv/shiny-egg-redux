@@ -49,6 +49,11 @@ def has_copier_header(raw: bytes) -> bool:
     return len(raw) % LOROM_BANK == COPIER_HEADER
 
 
+def strip_header(raw: bytes) -> bytes:
+    """``raw`` without the copier header an image may carry."""
+    return raw[COPIER_HEADER:] if has_copier_header(raw) else raw
+
+
 #: The four BPS actions, the low two bits of each action's header.
 SOURCE_READ, TARGET_READ, SOURCE_COPY, TARGET_COPY = range(4)
 

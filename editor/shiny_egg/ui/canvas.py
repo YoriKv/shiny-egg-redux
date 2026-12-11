@@ -390,6 +390,9 @@ class Canvas(QWidget):
     drag_ended = Signal(QPoint)
     #: A right press that did not travel, as :attr:`clicked`.
     right_clicked = Signal(QPoint, Qt.KeyboardModifier)
+    #: A left press in the padding that did not travel, with the modifiers
+    #: held.
+    padding_clicked = Signal(Qt.KeyboardModifier)
     #: A left double-click, at the picture pixel of its second press. Its
     #: first press was a click.
     double_clicked = Signal(QPoint)
@@ -445,6 +448,9 @@ class Canvas(QWidget):
         self._press_pixel = QPoint()
         self._modifiers = Qt.KeyboardModifier.NoModifier
         self._dragging = False
+        #: Where a left press in the padding was made and the modifiers
+        #: held, until it comes up.
+        self._padding_press: tuple[QPointF, Qt.KeyboardModifier] | None = None
         #: Where in this widget the gesture or the hover just said was, in
         #: logical pixels: what a label is hit at (:meth:`label_under_pointer`).
         self._pointer: QPointF | None = None
@@ -887,8 +893,17 @@ class Canvas(QWidget):
     ) -> None:
         """A button went down at ``pos``, a position in this widget. Nothing
         is said yet: whether it is a click or a drag shows as it goes on. A
-        press while another button's gesture runs is not a gesture."""
+        press while another button's gesture runs is not a gesture. A left
+        press in the padding is a click of the padding if it does not
+        travel, and never a drag."""
         pixel = self.picture_pos(pos)
+        if (
+            self._button is None
+            and pixel is None
+            and self.image is not None
+            and button == Qt.MouseButton.LeftButton
+        ):
+            self._padding_press = (QPointF(pos), modifiers)
         if (
             self._button is not None
             or pixel is None
@@ -919,6 +934,13 @@ class Canvas(QWidget):
     def release_at(self, pos: QPointF, button: Qt.MouseButton) -> None:
         """A button came up at ``pos``: the end of a drag, or a click where
         it was pressed."""
+        pressed, self._padding_press = self._padding_press, None
+        if (
+            pressed is not None
+            and button == Qt.MouseButton.LeftButton
+            and not past_drag(pressed[0], pos)
+        ):
+            self.padding_clicked.emit(pressed[1])
         if button != self._button:
             return
         self._button = None
@@ -1509,7 +1531,8 @@ class CanvasView(PictureArea):
         viewport.setPalette(palette)
         #: The middle drag, and the left one while Space is held; the canvas
         #: is passive while the hand is up.
-        self.panner = Panner(self, self.canvas, self._set_passive)
+        self.panner = Panner(self, self.canvas)
+        self.panner.handed.connect(self._set_passive)
         #: The picture pixel at the view's top-left corner, as of the last
         #: scroll made with the canvas and the view at the sizes they were
         #: fitted for: what a refit puts back.

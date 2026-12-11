@@ -14,13 +14,23 @@ with. :attr:`Feature.described` is those words in reading order, which every
 surface renders rather than assembling its own. What switching one costs a
 project is the editor's (``shiny_egg.features``); nothing here knows what a
 project is.
+
+**A feature identifies itself in an image**: the module that defines it
+provides ``identify(rom)``, a :class:`yi_tools.foreign.Identified`, named in
+:data:`IDENTIFIED_BY`; one that cannot be told surely is in
+:data:`IDENTIFIES_NONE` with why (:func:`identification`).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from yi_tools.foreign import Identified, Rom
 
 #: What a feature or patch id may look like: a file name on every platform, a
 #: token in JSON, in generated asm, on a command line and in a message.
@@ -198,6 +208,37 @@ FEATURES: dict[str, Feature] = {
         CUSTOM_TILES,
     )
 }
+
+
+#: The module of each feature that identifies it in an image, by id: the one
+#: its definitions live in, whose ``identify(rom)`` answers.
+IDENTIFIED_BY: dict[str, str] = {
+    EXPANDABLE_GRAPHICS.id: "yi_tools.added_graphics",
+    ADVANCED_LEVEL_SETTINGS.id: "yi_tools.advanced_level_settings",
+    CUSTOM_TILES.id: "yi_tools.custom_tiles",
+}
+#: The features no image tells surely, by id, and why.
+IDENTIFIES_NONE: dict[str, str] = {
+    EXPANDABLE_LEVELS.id: (
+        "it moves level data and re-points the level pointer table's rows, "
+        "which any level hack does; it adds no code"
+    ),
+    EXPANDABLE_STRINGS.id: (
+        "it re-points the intro text's readers, as a hack that moves that text "
+        "does; it adds no code"
+    ),
+    REMOVE_UNUSED_ASSETS.id: (
+        "it writes stand-ins over data no code reads, which leaves no sign in code"
+    ),
+}
+
+
+def identification(found: Feature) -> Callable[[Rom], Identified] | None:
+    """``found``'s identification, or ``None`` for one in
+    :data:`IDENTIFIES_NONE`."""
+    if found.id in IDENTIFIES_NONE:
+        return None
+    return import_module(IDENTIFIED_BY[found.id]).identify
 
 
 def feature(feature_id: str) -> Feature:

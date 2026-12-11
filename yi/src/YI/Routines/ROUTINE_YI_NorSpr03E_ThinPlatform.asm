@@ -26,7 +26,7 @@
 ;#     compute new platform deflection from the player's X/Y position and momentum (REGISTER_SuperFX_R1..R10).
 ;#   - Without Yoshi, the sample points relax toward zero with a simple decay (CODE_thin_platform_relax_to_zero/CODE_00891C).
 ;#
-;# Memory map (s_spr_* are sprite-table per-x offsets; see yi/Memory/):
+;# Memory map (s_spr_* are sprite-table per-x offsets; see yi/src/YI/Memory/):
 ;#     $78,x   (DP)   wildcard_4_lo_dp -- Yoshi-on-platform contact flag / Y-offset transferred to player
 ;#     $7400,x        s_spr_facing_dir -- 0 by Init (the platform has no facing)
 ;#     $7362,x        s_spr_oam_pointer -- where to write the 8 sample OAM-Y offsets

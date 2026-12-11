@@ -24,6 +24,7 @@ from shiny_egg.build import BuildError, roots_digest
 from shiny_egg.project import TARGET, Project, data_dir
 from yi_tools.asar import AsarError
 from yi_tools.assets import AssetError, read_state
+from yi_tools.build import WORKERS as ASSEMBLERS
 from yi_tools.build import build_rom, symbol_files
 from yi_tools.symbols import SymbolFile, load_symbol_file
 
@@ -58,9 +59,14 @@ class Stock:
     superfx: SymbolFile
 
 
-def stock(project: Project, on_progress: Callable[[str], None] | None = None) -> Stock:
-    """The stock cartridge of ``project``'s checkout and assets, built first
-    where the one on disk was built from other inputs or is missing."""
+def stock(
+    project: Project,
+    on_progress: Callable[[str], None] | None = None,
+    workers: int = ASSEMBLERS,
+) -> Stock:
+    """The stock cartridge of ``project``'s checkout and assets, built first,
+    ``workers`` assembler passes at once, where the one on disk was built
+    from other inputs or is missing."""
     try:
         read_state(project.assets)
     except AssetError as error:
@@ -88,6 +94,7 @@ def stock(project: Project, on_progress: Callable[[str], None] | None = None) ->
                 output_dir=folder,
                 on_progress=on_progress,
                 symbols=True,
+                workers=workers,
             )
         except AsarError as error:
             raise BuildError(str(error), error.log_path) from error

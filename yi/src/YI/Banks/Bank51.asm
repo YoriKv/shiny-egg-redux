@@ -20,7 +20,7 @@
 ;#                at DATA_level_name_garbage_sentinel ($51:532F, 25 bytes). Emitted here via
 ;#                %InsertNextPreCompiledCodeBlock -- that macro streams the next chunk of
 ;#                SuperFXCode_YI.bin, which is a contiguous dump, not a code-only blob; the
-;#                readable disassembly of this text region is yi/SuperFX/Banks/Bank51.asm.
+;#                readable disassembly of this text region is yi/src/YI/SuperFX/Banks/Bank51.asm.
 ;#       $515348+ ~44 KB freespace tail.
 ;#
 ;# Level-data blob naming: each DATA_XXxxxx is referenced from the level pointer table emitted
@@ -28,7 +28,7 @@
 ;# adjacent labels are the object-stream + sprite-stream for one level slot.
 ;#
 ;# Cross-references:
-;#   yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm -- consumers.
+;#   yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm -- consumers.
 ;#   docs/yi/level-loader.md S3 -- level pointer table cart-version differences (V1.0 $17:F7C3 vs V1.1 $0F:E822).
 ;#############################################################################################################
 macro YIBank51Macros(StartBank, EndBank)

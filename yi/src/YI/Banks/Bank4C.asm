@@ -12,7 +12,7 @@
 ;#      (Bank10 CODE_init_per_tileset_template_slots), which is JSLed once from CODE_load_level_object_stream
 ;#      (Bank10 CODE_108B61) to populate the sparse WRAM template-slot region
 ;#      $00:19DA-$00:1DFC. See the "PER-TILESET MAP16-ID TEMPLATE SLOTS" header
-;#      at the top of yi/Banks/Bank13.asm for what the slots are used for at runtime.
+;#      at the top of yi/src/YI/Banks/Bank13.asm for what the slots are used for at runtime.
 ;#      Each record is 35 bytes:
 ;#         db  count                                        ; 1B   how many consecutive WRAM slots this family fills
 ;#         dw  ram_slot_addr                                ; 2B   first slot of the family ($19DA..$1DFC)
@@ -22,7 +22,7 @@
 ;#      occupies 2*N bytes starting at ram_slot_addr.
 ;#      NOTE: this is a DIFFERENT structure from the Map16 page tables (#1 above). SMW
 ;#      Central's "MAP16 page tables" entry over-includes these bytes plus part of Bank4D
-;#      enemy data; see yi/SuperFX/Banks/Bank4C.asm header for the full correction.
+;#      enemy data; see yi/src/YI/SuperFX/Banks/Bank4C.asm header for the full correction.
 ;#      See also: ys_unit.asm (RUTDATA), ys_bgsc.asm (RUTSET loader),
 ;#      ys_unit.h (per-family slot-address equates).
 ;#   3. A run of per-level object/sprite data blobs (DATA_4CExxxx, DATA_4CFxxxx). Most of
@@ -33,8 +33,8 @@
 ;#      pads with $FF.
 ;#
 ;# Cross-references:
-;#   yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm -- Ptrs: consumer for the DATA_4CE*, DATA_4CF* blobs.
-;#   yi/SuperFX/                                               -- GSU source that consumes the graphics descriptor table.
+;#   yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm -- Ptrs: consumer for the DATA_4CE*, DATA_4CF* blobs.
+;#   yi/src/YI/SuperFX/                                               -- GSU source that consumes the graphics descriptor table.
 ;#   Bank4D.asm header                                         -- HiROM/SuperFX bank scheme.
 ;#############################################################################################################
 macro YIBank4CMacros(StartBank, EndBank)

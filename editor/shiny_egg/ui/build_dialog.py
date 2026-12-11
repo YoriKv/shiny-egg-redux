@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from shiny_egg import APP_NAME
 from shiny_egg.build import Build, BuildError, build
 from shiny_egg.project import Project
+from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.job_dialog import JobDialog
 from shiny_egg.ui.messages import close_box
 
@@ -40,6 +41,8 @@ class BuildDialog(JobDialog):
             parent,
         )
         self._project = project
+        #: How many assembler passes run at once, as Editor Settings says.
+        self._workers = editor_preferences().build_processes
         #: The assembler's log, once a build has failed and left one.
         self.log_path: Path | None = None
 
@@ -52,7 +55,7 @@ class BuildDialog(JobDialog):
         )
 
     def work(self, on_progress: Callable[[str], None]) -> Build:
-        return build(self._project, on_progress=on_progress)
+        return build(self._project, on_progress=on_progress, workers=self._workers)
 
     def show_failure(self, message: str, error: Exception) -> None:
         self.log_path = error.log_path if isinstance(error, BuildError) else None

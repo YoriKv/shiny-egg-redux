@@ -16,7 +16,8 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
   changed or cleared, and :func:`set_graphics` stages it as one step of the
   project's history; :func:`map_arrival`, :func:`with_map_arrival` and
   :func:`set_map_arrival` are the same for its map arrival. Each keeps the
-  other setting.
+  other setting. :func:`with_settings` and :func:`set_settings` make every
+  level's settings a given set, as File > Import ROM does.
 - A file :func:`~yi_tools.advanced_level_settings.parse` refuses is a
   :class:`LevelSettingsError`, naming the file and its line: the editor does
   not rewrite a file it cannot read.
@@ -26,7 +27,7 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from shiny_egg.exits import ARRIVALS
@@ -56,6 +57,8 @@ type Graphics = tuple[int | None, ...]
 CHANGE_LABEL = "Change Level Graphics"
 #: The undo step a map arrival edit is recorded as.
 ARRIVAL_LABEL = "Change Map Arrival"
+#: The undo step a whole set of settings is written as: File > Import ROM's.
+IMPORT_LABEL = "Import Level Settings"
 #: How a level without a map arrival is entered from the map: the game's own.
 INTRO = "Jumps in from the left"
 #: The map arrivals the cartridge carries, by name.
@@ -227,3 +230,22 @@ def set_map_arrival(workspace: Workspace, level: int, arrival: int | None) -> No
     before = workspace.read_file(RECORDS)
     workspace.put(RECORDS, with_map_arrival(workspace, level, arrival))
     record_files(workspace, {RECORDS: before}, ARRIVAL_LABEL)
+
+
+def with_settings(reads: Reads, settings: Iterable[LevelSettings]) -> bytes:
+    """The records file's bytes holding exactly ``settings``: the stock file
+    for none. Settings the cartridge cannot carry are a
+    :class:`~yi_tools.advanced_level_settings.SettingsError` naming them."""
+    given = advanced_level_settings.checked(settings)
+    if not given:
+        return reads.project.stock(RECORDS)
+    return fragment(given).encode("utf-8")
+
+
+def set_settings(workspace: Workspace, settings: Iterable[LevelSettings]) -> None:
+    """Make every level's settings ``settings`` in ``workspace``, staged for
+    Save, as one step of the project's history called :data:`IMPORT_LABEL`;
+    none when nothing changes."""
+    before = workspace.read_file(RECORDS)
+    workspace.put(RECORDS, with_settings(workspace, settings))
+    record_files(workspace, {RECORDS: before}, IMPORT_LABEL)

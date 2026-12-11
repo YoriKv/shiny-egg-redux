@@ -16,12 +16,13 @@ import time
 from pathlib import Path
 
 from yi_tools.closure import bundle, closure
-from yi_tools.codegraph import CodeGraph, is_memory, load_graph
+from yi_tools.codegraph import CodeGraph, Label, is_memory, load_graph
 from yi_tools.paths import add_tree_arguments
 from yi_tools.rom_versions import DEFAULT_VERSION
 from yi_tools.symbol_build import ensure_symbols, list_sources, load_symbol_table
 from yi_tools.symbols import (
     ADDRESS_GRAMMAR,
+    SUPERFX_FOLDER,
     TARGET_GRAMMAR,
     Located,
     SymbolTable,
@@ -37,9 +38,10 @@ from yi_tools.symbols_memory import MemoryMap, canonical
 BRIEF = 8
 
 _NOTE = (
-    "  note: these are the sites whose operand names this address. An indexed\n"
-    "  access to a table below it, a pointer, or a direct page other than $0000\n"
-    "  reaches it without naming it."
+    "  note: these are the sites whose operand names this address, read under\n"
+    "  the direct page and data bank where known (by DP/DBR), else at direct\n"
+    "  page $0000. An indexed access to a table below it, a pointer, or an\n"
+    "  unknown direct page or data bank reaches it without naming it."
 )
 
 
@@ -78,7 +80,9 @@ def _collapse(graph: CodeGraph, names) -> list[str]:
     return sorted(preferred(group) for group in by_addr.values())
 
 
-def _rows(graph: CodeGraph, title: str, names) -> None:
+def _rows(graph: CodeGraph, title: str, names, at: int | None = None) -> None:
+    """``names`` a row each; with ``at``, each says what its access to that
+    address rests on, when a direct page or data bank (:func:`_based`)."""
     shown = _collapse(graph, names)
     print(f"  {title} ({len(shown)})")
     if not shown:
@@ -87,7 +91,8 @@ def _rows(graph: CodeGraph, title: str, names) -> None:
     width = max(len(n) for n in shown)
     for name in shown:
         rec = graph.labels[name]
-        print(f"    {name:<{width}}  {format_address(rec.addr)}  {rec.where}".rstrip())
+        row = f"    {name:<{width}}  {format_address(rec.addr)}  {rec.where}".rstrip()
+        print(row + _based(rec, at))
 
 
 def _brief(title: str, items: list[str]) -> None:
@@ -97,7 +102,14 @@ def _brief(title: str, items: list[str]) -> None:
     print(f"  {title:<11}({len(items)}) {', '.join(items[:BRIEF])}{more}")
 
 
-def _define_rows(graph: CodeGraph, title: str, names: list[str], at: list[int]):
+def _based(rec: Label, addr: int | None) -> str:
+    """What ``rec``'s access to ``addr`` rests on, as a suffix: the direct
+    page or data bank it was resolved by."""
+    texts = rec.based.get(addr, ()) if addr is not None else ()
+    return f"  (by {', '.join(texts)})" if texts else ""
+
+
+def _define_rows(graph: CodeGraph, rec: Label, title: str, names, at: list[int]):
     """A label's memory accesses: by define, then by address where no define
     names the address."""
     memory = graph.memory()
@@ -106,11 +118,31 @@ def _define_rows(graph: CodeGraph, title: str, names: list[str], at: list[int]):
     for name in named:
         addr = memory.address_of(name)
         shown = format_address(canonical(addr)) if addr is not None else "?"
-        print(f"    !{name}  {shown}")
+        based = _based(rec, canonical(addr) if addr is not None else None)
+        print(f"    !{name}  {shown}{based}")
     bare = [a for a in at if a not in memory.by_addr]
     if bare:
         print(f"  {title}, no define there ({len(bare)})")
-        print("    " + "  ".join(format_address(a) for a in bare))
+        print("    " + "  ".join(format_address(a) + _based(rec, a) for a in bare))
+
+
+def _runs_under(rec: Label) -> list[str]:
+    """The direct page and data bank ``rec`` runs under, and the operands
+    of its routine's tail that rest on one not known."""
+    dp = f"${rec.dp:04X}" if rec.dp is not None else "unknown"
+    dbr = f"${rec.dbr:02X}" if rec.dbr is not None else "unknown"
+    lines = [f"  runs under  direct page {dp}, data bank {dbr}"]
+    if rec.unknown_dp:
+        lines.append(
+            f"    {rec.unknown_dp} direct-page operand(s) under an unknown direct "
+            "page, taken at $0000"
+        )
+    if rec.unknown_dbr:
+        lines.append(
+            f"    {rec.unknown_dbr} absolute operand(s) under an unknown data bank, "
+            "taken in bank $00 (and $7E where no define names bank $00's)"
+        )
+    return lines
 
 
 def _byte_at(addr: int) -> str:
@@ -307,9 +339,11 @@ def _xref_label(graph: CodeGraph, name: str) -> None:
     _rows(graph, "calls", rec.calls)
     _rows(graph, "refs", rec.refs)
     _rows(graph, "referenced by", rec.referenced_by)
-    _define_rows(graph, "reads", rec.reads, rec.reads_at)
-    _define_rows(graph, "writes", rec.writes, rec.writes_at)
-    _define_rows(graph, "rmw", rec.rmw, rec.rmw_at)
+    if rec.code and not (rec.file or "").startswith(SUPERFX_FOLDER):
+        print("\n".join(_runs_under(rec)))
+    _define_rows(graph, rec, "reads", rec.reads, rec.reads_at)
+    _define_rows(graph, rec, "writes", rec.writes, rec.writes_at)
+    _define_rows(graph, rec, "rmw", rec.rmw, rec.rmw_at)
 
 
 def _accessors(
@@ -345,7 +379,7 @@ def _accessors(
             names |= {
                 n for n, r in graph.labels.items() if name in getattr(r, by_name[kind])
             }
-        _rows(graph, title, names)
+        _rows(graph, title, names, canonical(addr) if addr is not None else None)
     print(_NOTE)
 
 
@@ -361,6 +395,15 @@ def _xref_stats(graph: CodeGraph) -> int:
     print(f"  ref edges       {sum(len(r.refs) for r in labels)}")
     print(f"  read addresses  {len(graph.readers)}")
     print(f"  write addresses {len(graph.writers)}")
+    ops = graph.operands
+    print(
+        f"  direct page     {ops['dp']} of {ops['dp'] + ops['dp?']} direct-page "
+        "operands under a known one"
+    )
+    print(
+        f"  data bank       {ops['dbr']} of {ops['dbr'] + ops['dbr?']} absolute "
+        "operands under a known one"
+    )
     print(f"  unresolved      {len(graph.unresolved)} call targets")
     for name in graph.unresolved:
         print(f"    {name}")

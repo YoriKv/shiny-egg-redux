@@ -14,12 +14,17 @@ asks for. A kind that cannot locate its data is a failure named in the plan,
 and the others proceed. When the person turns kinds off, :meth:`Planner.plan`
 plans again from the same readings.
 
+**The features the image was built with** are identified first
+(:mod:`shiny_egg.rom_import.identify`) and said in the plan
+(:attr:`ImportPlan.identified`); identifying switches nothing on.
+
 **What no kind imports** (:class:`Unclaimed`) is the image's differences
 from the stock cartridge less every kind's claims, its homes (its stock
-reading's claims and :attr:`Reading.homes`, where the build writes it) and
-the internal header's checksum: a hack's code changes, and whatever data no
-kind reads. It is listed, by the label at or below each run inside the stock
-image's size and by range beyond it, and never imported.
+reading's claims and :attr:`Reading.homes`, where the build writes it), the
+code of the features the image holds, and the internal header's checksum: a
+hack's code changes, and whatever data no kind reads. It is listed, by the
+label at or below each run inside the stock image's size (a partly held
+feature's code by the feature) and by range beyond it, and never imported.
 
 **Applying** (:func:`apply_import`) switches on the features the kinds need
 and stages each kind whose plan has no problem and that the person left on
@@ -40,6 +45,8 @@ from pathlib import Path
 
 from shiny_egg import features as project_features
 from shiny_egg.project import Project
+from shiny_egg.rom_import import identify
+from shiny_egg.rom_import.identify import Identity
 from shiny_egg.rom_import.kind import Item, Kind, KindPlan, Reading
 from shiny_egg.rom_import.registry import KINDS
 from shiny_egg.stock_build import Stock
@@ -48,6 +55,7 @@ from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.features import checked
 from yi_tools.foreign import (
     CannotLocate,
+    Holding,
     Range,
     Rom,
     check_base,
@@ -131,6 +139,8 @@ class ImportPlan:
     unclaimed: Unclaimed = field(default_factory=Unclaimed)
     #: The kinds, by id, the person chose not to import.
     off: frozenset[str] = frozenset()
+    #: The features the image holds, whole or in part.
+    identified: tuple[Identity, ...] = ()
 
     @property
     def features(self) -> tuple[str, ...]:
@@ -190,6 +200,8 @@ class Planner:
     kinds: tuple[KindRead, ...]
     #: What no kind claims, whether or not it is applied.
     unclaimed: Unclaimed
+    #: The features the image holds, whole or in part.
+    identified: tuple[Identity, ...] = ()
     #: Each kind's plan by its id and the ids of the kinds applied before
     #: it, which are all it depends on; the project as each run of applied
     #: kinds leaves it. Planning again reuses them.
@@ -225,7 +237,9 @@ class Planner:
             if applied not in self._views:
                 self._views[applied] = planned(view, kind, plan)
             view = self._views[applied]
-        return ImportPlan(self.name, tuple(results), self.unclaimed, off=off)
+        return ImportPlan(
+            self.name, tuple(results), self.unclaimed, off, self.identified
+        )
 
 
 def read_import(
@@ -241,7 +255,12 @@ def read_import(
     symbols. ``on_progress`` hears each kind's title as it is read."""
     stock_rom = Rom.stock(stock.image, rom.labels)
     reads: list[KindRead] = []
-    claims: list[Range] = [CHECKSUM]
+    if on_progress:
+        on_progress("telling the features the image was built with")
+    found = tuple(
+        one for one in identify.identities(rom) if one.state is not Holding.NONE
+    )
+    claims: list[Range] = [CHECKSUM, *identify.claims(rom)]
     for kind in kinds:
         if on_progress:
             on_progress(f"reading {kind.title}")
@@ -253,7 +272,21 @@ def read_import(
             continue
         claims += [*theirs.claims, *theirs.homes, *home.claims, *home.homes]
         reads.append(KindRead(kind, theirs, home))
-    return Planner(rom, stock, view, name, tuple(reads), unclaimed(rom, stock, claims))
+    partly = [
+        (span, one.name)
+        for one in found
+        if one.state is Holding.PARTLY
+        for span in one.ranges
+    ]
+    return Planner(
+        rom,
+        stock,
+        view,
+        name,
+        tuple(reads),
+        unclaimed(rom, stock, claims, partly),
+        found,
+    )
 
 
 def plan_import(
@@ -300,8 +333,14 @@ def planned(view: WorkspaceView, kind: Kind, plan: KindPlan) -> WorkspaceView:
     return scratch.view()
 
 
-def unclaimed(rom: Rom, stock: Stock, claims: Iterable[Range]) -> Unclaimed:
-    """What ``rom`` changes outside ``claims``, by place."""
+def unclaimed(
+    rom: Rom,
+    stock: Stock,
+    claims: Iterable[Range],
+    named: Iterable[tuple[Range, str]] = (),
+) -> Unclaimed:
+    """What ``rom`` changes outside ``claims``, by place: a run starting in
+    one of ``named``'s ranges by its name there."""
     found = differences(stock.image, rom.image)
     claims = list(claims)
     spans = tuple(subtract(found.inside, claims))
@@ -310,15 +349,19 @@ def unclaimed(rom: Rom, stock: Stock, claims: Iterable[Range]) -> Unclaimed:
         return Unclaimed(beyond=beyond)
     anchors = Anchors(stock.symbols, stock.superfx)
     free = free_spans(stock.symbols)
-    return Unclaimed(spans, _places(spans, anchors, free), beyond)
+    return Unclaimed(spans, _places(spans, anchors, free, tuple(named)), beyond)
 
 
 def _places(
-    spans: Iterable[Span], anchors: Anchors, free: Iterable[FreeSpan]
+    spans: Iterable[Span],
+    anchors: Anchors,
+    free: Iterable[FreeSpan],
+    named: tuple[tuple[Range, str], ...] = (),
 ) -> tuple[Item, ...]:
     """``spans`` by the label at or below each, with their bytes; one that
     starts in ``free``, the stock cartridge's free bytes, says so: the
-    label is then only what the free bytes follow."""
+    label is then only what the free bytes follow. One that starts in a
+    range of ``named`` is named by it."""
     free = tuple(free)
     by_label: dict[str, list[int]] = {}
     for span in spans:
@@ -326,6 +369,10 @@ def _places(
         where = found[0] if found else f"image offset ${span.offset:X}"
         if any(one.start <= span.offset < one.end for one in free):
             where = f"the free bytes after {where}"
+        for (start, end), name in named:
+            if start <= span.offset < end:
+                where = name
+                break
         held = by_label.setdefault(where, [0, 0])
         held[0] += 1
         held[1] += len(span.data)

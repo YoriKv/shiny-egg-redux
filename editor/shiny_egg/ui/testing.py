@@ -12,6 +12,10 @@ boots its own.
 changes to it rest for :data:`PREPARE_DELAY_MS`, while no window is open and
 the ROM is known to be current, so the press is a kept state's restore.
 
+**Both are Editor Settings' Prepare Test Level in the background**
+(:meth:`Testing.prepare_ahead`). Off, the run asked for boots the session,
+nothing is prepared, and closing the window ends the session.
+
 **A run carries what the editor holds** (:meth:`Testing.run_of`): the tested
 level and every other open level with unsaved edits, the level's world and
 seed, its test start, the canvas's patch set, and the eggs, keys and
@@ -54,6 +58,7 @@ from shiny_egg.play_request import HeldLevel, MapRun, RomRun, Run
 from shiny_egg.project import OUTPUT_DIR, Project
 from shiny_egg.run_layout import Refused
 from shiny_egg.ui.controls_dialog import ControlsDialog
+from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import bring_forward, failure_text, warn
 from shiny_egg.ui.play_controller import PlayController, RunSupervisor
@@ -158,7 +163,9 @@ class Testing(QObject):
         self._external_folder: Path | None = None
         self.session: PlayController | None = None
         self.play: PlayWindow | None = None
-        #: The next level to land boots a session.
+        #: The session is booted and the run prepared before a run is asked.
+        self._ahead = editor_preferences().prepare_ahead
+        #: The next level to land boots a session, while :attr:`_ahead`.
         self._waiting = True
         self._later = QTimer(self)
         self._later.setSingleShot(True)
@@ -166,17 +173,40 @@ class Testing(QObject):
         self._later.timeout.connect(self._prepare)
 
     def landed(self) -> None:
-        """The pane's level changed: a session is booted once a level has
-        its picture, if one is waited for, and the run prepared."""
+        """The pane's level changed: while preparing ahead, a session is
+        booted once a level has its picture, if one is waited for, and the
+        run prepared."""
         tab = self._pane.tab
-        if self._waiting and tab is not None and tab.snapshot is not None:
+        if (
+            self._ahead
+            and self._waiting
+            and tab is not None
+            and tab.snapshot is not None
+        ):
             self._ready()
         self.changed()
 
     def changed(self) -> None:
-        """What Test Level would run may have changed: it is prepared once
-        the changes rest."""
-        self._later.start()
+        """What Test Level would run may have changed: while preparing
+        ahead, it is prepared once the changes rest."""
+        if self._ahead:
+            self._later.start()
+
+    def prepare_ahead(self, on: bool) -> None:
+        """Editor Settings' Prepare Test Level in the background, applied
+        now. Switched on, the current level is taken as just landed; switched
+        off, nothing more is prepared and an idle session ends, one in the
+        window when it closes."""
+        if on == self._ahead:
+            return
+        self._ahead = on
+        if on:
+            self._waiting = True
+            self.landed()
+            return
+        self._later.stop()
+        if self.play is None:
+            self._drop()
 
     def test_level(self, clean: bool = False) -> None:
         """Play the current tab's level in the test window; entered as the
@@ -192,15 +222,17 @@ class Testing(QObject):
         window."""
         self._show(None, False, world_map=True)
 
-    def edit_options(self) -> None:
-        """Test > Test Options; stored options change the run prepared."""
-        if TestOptionsDialog(self._window).exec():
+    def edit_options(self, over: QWidget | None = None) -> None:
+        """Test > Test Options, over ``over`` or the editor; stored options
+        change the run prepared."""
+        if TestOptionsDialog(self._window if over is None else over).exec():
             self.changed()
 
-    def edit_controls(self) -> None:
-        """Test > Edit Test Controls; an open window takes up what is
-        stored."""
-        if ControlsDialog(self._window).exec() and self.play is not None:
+    def edit_controls(self, over: QWidget | None = None) -> None:
+        """Test > Edit Test Controls, over ``over`` or the editor; an open
+        window takes up what is stored."""
+        dialog = ControlsDialog(self._window if over is None else over)
+        if dialog.exec() and self.play is not None:
             self.play.reload_controls()
 
     def run_of(self, level: int) -> Run:
@@ -389,6 +421,9 @@ class Testing(QObject):
             self.play = PlayWindow(self._ready(), self._window)
             self.play.restart_requested.connect(self._enter)
             self.play.closed.connect(self._forget_play)
+            play = self.play
+            play.options_requested.connect(lambda: self.edit_options(play))
+            play.controls_requested.connect(lambda: self.edit_controls(play))
             self.play.show()
         else:
             bring_forward(self.play)
@@ -409,8 +444,10 @@ class Testing(QObject):
 
     def _forget_play(self) -> None:
         """The window closed; the session stays, idle, and the run current
-        now is prepared."""
+        now is prepared; or, not preparing ahead, the session ends."""
         self.play = None
+        if not self._ahead:
+            self._drop()
         self.changed()
 
     def _prepare(self) -> None:

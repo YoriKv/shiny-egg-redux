@@ -78,10 +78,14 @@
 !EXRAM_YI_Level_CameraEventActiveFlagHi = !EXRAM_YI_Level_CameraEventActiveFlagLo+$01
 
 ;-------------------------------------------------------------------------
-; Camera-event Y speed ($1E38), 3D-plank slot ($1E3E), pseudo-3D platform state ($1E40-$1E43)
+; Camera-event Y speed ($1E38), ground push X speed ($1E3A), 3D-plank slot ($1E3E), pseudo-3D platform state ($1E40-$1E43)
 ;-------------------------------------------------------------------------
 !EXRAM_YI_Level_CameraEventYSpeedLo #= $001E38|!SRAMBankBaseAddress
 !EXRAM_YI_Level_CameraEventYSpeedHi = !EXRAM_YI_Level_CameraEventYSpeedLo+$01
+; The X speed the ground pushes the player at: set by tag 19, the waterfall, underfoot (CODE_0BDCB4), added to
+; !EXRAM_YI_Player_XVelocityLo and cleared by CODE_0BCCC8, and carried into a jump.
+!EXRAM_YI_Player_PushXVelocityLo #= $001E3A|!SRAMBankBaseAddress
+!EXRAM_YI_Player_PushXVelocityHi = !EXRAM_YI_Player_PushXVelocityLo+$01
 ; Slot # +1 of spinning 3D plank sprite (ID $039) that Yoshi is standing on; $0000 if none.
 !EXRAM_YI_Level_PlankStoodOnSlotLo #= $001E3E|!SRAMBankBaseAddress
 !EXRAM_YI_Level_PlankStoodOnSlotHi = !EXRAM_YI_Level_PlankStoodOnSlotLo+$01

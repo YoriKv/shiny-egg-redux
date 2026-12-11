@@ -10,6 +10,7 @@ is the design.
 
 from shiny_egg.emu.play_supervisor import PlaySupervisor
 from shiny_egg.emu.supervisor import (
+    CrashError,
     EmulatorError,
     EmulatorSupervisor,
     WorkerLost,
@@ -17,6 +18,7 @@ from shiny_egg.emu.supervisor import (
 )
 
 __all__ = [
+    "CrashError",
     "EmulatorError",
     "EmulatorSupervisor",
     "PlaySupervisor",

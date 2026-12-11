@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QDialogButtonBox, QWidget
 from shiny_egg.build import BuildError
 from shiny_egg.project import Project
 from shiny_egg.stock_build import stock
+from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.job_dialog import JobDialog
 
 
@@ -30,9 +31,11 @@ class StockDialog(JobDialog):
             parent,
         )
         self._project = project
+        #: How many assembler passes run at once, as Editor Settings says.
+        self._workers = editor_preferences().build_processes
 
     def work(self, on_progress: Callable[[str], None]) -> bytes:
-        return stock(self._project, on_progress).image
+        return stock(self._project, on_progress, self._workers).image
 
     def show_failure(self, message: str, error: Exception) -> None:
         self._say(f"The stock cartridge could not be built.\n\n{message}")

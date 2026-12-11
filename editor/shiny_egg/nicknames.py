@@ -5,9 +5,10 @@ over the stage map's name.
 The tab's name and tooltip read it (:func:`short_name`, :func:`long_name`),
 as do the window's title, the Test window's title and its external run's
 messages, the Palettes window's level, the Search rows, Level > Revert
-Level's question, an undo step refused for a level changed since, Level >
-Statistics' level, the Exits Map's titles and heading, and the level on show
-offered as a color source (:func:`shiny_egg.ui.level_on_show.on_show`); so
+Level's question, a duplicate's target picker and question, an undo step
+refused for a level changed since, Level > Statistics' level, the Exits
+Map's titles and heading, and the level on show offered as a color source
+(:func:`shiny_egg.ui.level_on_show.on_show`); so
 does every sentence and label that names an exit's destination or a warp's source
 (:class:`LevelNames`): the canvas's exit labels, arrival markers and status
 bar, the Exits Map's hover, Properties' exit, arrival and landmark rows, and

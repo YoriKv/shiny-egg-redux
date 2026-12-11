@@ -108,16 +108,21 @@ class ArtPlan:
         sent: Sequence[PlacedSprite],
         art: Sequence[SpriteArt | None],
         basis: Basis,
-    ) -> None:
+    ) -> bool:
         """Keep what the game drew over ``basis`` for the first records of
         ``sent``, one an entry of ``art``: a part may be answered short, and
-        the records it did not reach stay needed."""
+        the records it did not reach stay needed. Whether any of them is
+        drawn by other art than before: most parts after an edit bring back
+        what is already shown."""
         if not 1 <= len(art) <= len(sent):
             raise ValueError(
                 f"art for {len(art)} sprite records arrived for a part of {len(sent)}"
             )
+        changed = False
         for placed, found in zip(sent, art, strict=False):
+            changed = changed or self.art(placed) != found
             self._known[placed.uid] = Known(placed.sprite, found, basis)
+        return changed
 
     def give_up(self, sprites: Sequence[PlacedSprite], basis: Basis) -> None:
         """Ask nothing more for ``sprites`` as they are over ``basis``: each

@@ -44,21 +44,26 @@ from yi_tools.emu.frame import Frame, frame_from_savestate
 from yi_tools.emu.structs import (
     BREAK_ON_EXECUTE,
     BREAK_ON_WRITE,
+    BREAK_SOURCES,
     BUTTONS,
     CONTROLLER_SNES,
+    DEBUGGER_FLAG_SNES,
     DEFAULT_FORMATS,
     EXPECTED_SIZES,
     FLAG_CONSOLE_MODE,
     FLAG_MAXIMUM_SPEED,
     NOTIFICATION_CALLBACK,
+    NOTIFY_CODE_BREAK,
     NOTIFY_PPU_FRAME_DONE,
     NOTIFY_REFRESH_SOFTWARE_RENDERER,
     AddressCounters,
     AudioConfig,
+    BreakEvent,
     Breakpoint,
     ControllerState,
     CpuState,
     CpuType,
+    DebugConfig,
     GsuState,
     InstructionProgress,
     MemoryType,
@@ -66,8 +71,10 @@ from yi_tools.emu.structs import (
     PreferencesConfig,
     RendererFrame,
     SnesConfig,
+    StackFrameInfo,
     StepType,
     TraceLoggerOptions,
+    TraceRow,
     WriteLogEntry,
     memory_type,
 )
@@ -121,6 +128,27 @@ class CallStopped(Exception):
         self.state = state
         #: From :meth:`MesenCore.call_cpu_only`: the run to the stop.
         self.run: CpuOnlyCall | None = None
+
+
+class CoreBroke(Exception):
+    """The 65816 reached a ``BRK``, ``COP``, ``WDM`` or ``STP`` with
+    :meth:`MesenCore.watch_for_breaks` on, or a standing breakpoint
+    (:meth:`MesenCore.stand`) was hit: the machine is stopped there, and
+    whatever was running it stops here rather than at the end of its
+    timeout."""
+
+    def __init__(
+        self, state: CpuState, instruction: str, report: object = None
+    ) -> None:
+        super().__init__(f"{instruction} with the 65816 at ${state.address:06X}")
+        #: The 65816's registers at the stop: before the instruction for a
+        #: break. A :meth:`call` puts the machine's own back before this
+        #: reaches its caller, unless the stop is inside an instruction.
+        self.state = state
+        #: The instruction, or the standing breakpoints' cause.
+        self.instruction = instruction
+        #: What :attr:`MesenCore.on_break` made of the stopped machine.
+        self.report = report
 
 
 class CpuOnlyCall(NamedTuple):
@@ -197,6 +225,45 @@ POLL = 0.0001
 #: How long a resume or a step may take to become execution before it is
 #: asked for again: a request issued while a pause is in flight can be lost.
 RESUME_CONFIRM = 0.025
+#: The opcodes :meth:`MesenCore.watch_for_breaks` stops before, and the
+#: ``DebugConfig`` switch of each.
+BREAK_OPCODES = {0x00: "BRK", 0x02: "COP", 0x42: "WDM", 0xDB: "STP"}
+BREAK_SETTINGS = tuple(
+    f"snes_break_on_{name.lower()}" for name in BREAK_OPCODES.values()
+)
+#: How long a stop before one waits for the ``CodeBreak`` that says the
+#: break stopped it: the notification follows the stop on the thread that
+#: stopped, so it is in flight when the stop is first seen.
+BREAK_NOTICE = 0.05
+#: The most frames :meth:`MesenCore.call_stack` reads: Mesen keeps 511.
+CALL_STACK_LIMIT = 512
+#: How a kept trace (:meth:`MesenCore.keep_trace`) words an instruction.
+TRACE_FORMAT = "[Disassembly][EffectiveAddress]"
+#: ``BreakSource::Breakpoint``.
+SOURCE_BREAKPOINT = 0
+#: The first id a standing breakpoint gets (:meth:`MesenCore.stand`): above
+#: the run-to breakpoints', which are 0.
+STANDING_IDS = 0x10000
+#: Work RAM the core's own stubs run in, from :data:`CALL_STUB` to the end
+#: of the free bytes it is in, as first and last offset: a standing
+#: breakpoint on execution in work RAM leaves it out.
+STUB_RAM = (CALL_STUB & 0xFFFF, 0x00FF)
+
+
+class _Stop(NamedTuple):
+    """A ``CodeBreak`` as it arrived: why the machine stopped and the clock
+    it stopped at, read on the thread that stopped it."""
+
+    source: int
+    breakpoint_id: int
+    #: :attr:`MesenCore.ppu_clock` and the 65816's cycle count.
+    clock: tuple[tuple[int, int, int], int]
+    #: The access the breakpoint matched, on its CPU's bus.
+    address: int
+
+
+#: :attr:`MesenCore._stop` between a run's start and its stop's ``CodeBreak``.
+_PENDING = _Stop(-2, 0, ((0, 0, 0), 0), 0)
 
 
 def call_stub(address: int, returns: str = "rtl") -> bytes:
@@ -418,6 +485,24 @@ class MesenCore:
         #: Whether the 65816 is stopped inside an instruction: true after a
         #: frame or scanline stop, or a stop on the GSU's clock.
         self._mid_instruction = False
+        #: Whether :meth:`watch_for_breaks` is on, and the ``CodeBreak`` of
+        #: the stop the machine stands at: :data:`_PENDING` from a run's start
+        #: until it arrives, ``None`` once the machine is set by hand. Set on
+        #: the thread that stopped, read on this one.
+        self._watching_breaks = False
+        self._stop: _Stop | None = None
+        #: The standing breakpoints by cause, and each one's cause and
+        #: breakpoint by id (:meth:`stand`).
+        self._standing: dict[str, list[Breakpoint]] = {}
+        self._standing_ids: dict[int, tuple[str, Breakpoint]] = {}
+        self._next_standing_id = STANDING_IDS
+        #: The CPUs whose last instructions are kept (:meth:`keep_trace`).
+        self._traced: set[CpuType] = set()
+        #: Called with the registers and the instruction when a stop before
+        #: one is noticed, while the machine stands at it; what it returns is
+        #: :attr:`CoreBroke.report`. The core reads nothing of the game
+        #: itself.
+        self.on_break: Callable[[CpuState, str], object] | None = None
 
     def _bind(self) -> None:
         lib, c = self._lib, ctypes
@@ -451,6 +536,10 @@ class MesenCore:
         bind("StartLogTraceToFile", None, c.c_char_p)
         bind("StopLogTraceToFile", None)
         bind(
+            "GetExecutionTrace", c.c_uint32, c.POINTER(TraceRow), c.c_uint32, c.c_uint32
+        )
+        bind("ClearExecutionTrace", None)
+        bind(
             "GetMemoryAccessCounts", None, c.c_uint32, c.c_uint32, c.c_int32, c.c_void_p
         )
         bind("SetWriteLogRange", None, c.c_int32, c.c_uint32, c.c_uint32, c.c_uint32)
@@ -481,6 +570,9 @@ class MesenCore:
         bind("SetPreferences", None, PreferencesConfig)
         bind("SetAudioConfig", None, AudioConfig)
         bind("HasControlDevice", c.c_bool, c.c_int32)
+        bind("SetDebuggerFlag", None, c.c_int32, c.c_bool)
+        bind("SetDebugConfig", None, DebugConfig)
+        bind("GetCallstack", None, c.c_int32, c.c_void_p, c.c_void_p)
         bind("RegisterNotificationCallback", c.c_void_p, NOTIFICATION_CALLBACK)
         bind("UnregisterNotificationCallback", None, c.c_void_p)
 
@@ -505,6 +597,10 @@ class MesenCore:
         break after one instruction (``Emulator::LoadRom``, ``needPause``).
         Everything after that is emulated time this process asked for, which
         is what makes two runs of a script identical.
+
+        The SuperFX RAM is the cartridge's battery RAM, which the core keeps
+        from the last ROM it unloaded: it is zeroed, as the first load finds
+        it, so a load never sees what an earlier run of this core saved.
         """
         rom = Path(rom)
         if not rom.is_file():
@@ -523,6 +619,8 @@ class MesenCore:
         self._lib.SetEmulationFlag(FLAG_MAXIMUM_SPEED, True)
         self._wait(lambda: self.paused, 2.0, "stop after its first instruction")
         verify_memory_sizes(self.memory_size)
+        cartridge = MemoryType.GSU_WORK_RAM
+        self.write(cartridge, 0, bytes(self.memory_size(cartridge)))
         if not self._lib.HasControlDevice(CONTROLLER_SNES):
             raise EmulatorUnavailable(
                 "no SNES pad after configuring one: "
@@ -582,6 +680,9 @@ class MesenCore:
         def clock() -> tuple[tuple[int, int, int], int]:
             return (self.ppu_clock(), self._instruction_start())
 
+        # Running on executes the instruction a break may have stopped the
+        # machine before: its break is over, and the next stop's is awaited.
+        self._stop = _PENDING
         base = clock()
         deadline = time.monotonic() + timeout
         while True:
@@ -606,6 +707,7 @@ class MesenCore:
         self._mid_instruction = not (
             kind == StepType.INSTRUCTION and cpu == CpuType.SNES
         )
+        self.raise_at_break()
 
     def finish_instruction(self, timeout: float = 10.0) -> None:
         """Bring the 65816 to an instruction boundary, if the stop left it
@@ -708,6 +810,182 @@ class MesenCore:
         self.halt()
         self._step(cpu, count, StepType.INSTRUCTION, timeout)
 
+    # -- stopping before a BRK, COP, WDM or STP --------------------------------
+
+    def watch_for_breaks(self) -> None:
+        """From now on, stop the machine before every ``BRK``, ``COP``,
+        ``WDM`` and ``STP`` the 65816 is about to execute, and have every run
+        that waits for the machine raise :class:`CoreBroke` there:
+        :meth:`run_frames`, :meth:`step`, :meth:`call`, the ``run_to``
+        family. A free run (:meth:`run_free`) stops there too, and
+        :meth:`break_state` says so.
+
+        Mesen's breaks on those instructions need its SNES debugger flag as
+        well as their settings (``SnesDebugger::ProcessInstruction``), and
+        the flag costs every instruction a few percent; the debugger itself
+        already runs in every core (:meth:`load_rom`).
+
+        Not seen: an instruction in :meth:`call_cpu_only`, which runs with
+        the debugger detached, nor the first one at a program counter
+        written while stopped: Mesen checks an instruction when it is
+        reached by running."""
+        config = DebugConfig()
+        for name in BREAK_SETTINGS:
+            setattr(config, name, True)
+        self._lib.SetDebugConfig(config)
+        self._lib.SetDebuggerFlag(DEBUGGER_FLAG_SNES, True)
+        self._listen()
+        self._watching_breaks = True
+
+    def stop_watching_breaks(self) -> None:
+        """Undo :meth:`watch_for_breaks`: the instructions execute as on a
+        console, and nothing costs."""
+        self._lib.SetDebugConfig(DebugConfig())
+        self._lib.SetDebuggerFlag(DEBUGGER_FLAG_SNES, False)
+        self._watching_breaks = False
+
+    @property
+    def watching_breaks(self) -> bool:
+        return self._watching_breaks
+
+    def _listen(self) -> None:
+        """A stop is told by its ``CodeBreak``, so a core without video
+        registers a listener for it."""
+        if self._listener is None:
+            self._trampoline = NOTIFICATION_CALLBACK(self._notified)
+            self._listener = self._lib.RegisterNotificationCallback(self._trampoline)
+
+    # -- standing breakpoints --------------------------------------------------
+
+    def stand(self, cause: str, breakpoints: Sequence[Breakpoint]) -> None:
+        """Keep ``breakpoints`` armed from now on, under ``cause``, in place
+        of any kept under it already: through every run, a ``run_to``'s and a
+        :meth:`call`'s included, whose own breakpoints are set beside them.
+        A hit stops the machine there and raises :class:`CoreBroke` with
+        ``cause`` as its instruction, as a watched ``BRK`` does
+        (:meth:`watch_for_breaks`), in a run that waits for the machine or
+        by :meth:`break_state` after a free one; :attr:`break_address` is the
+        access it matched. Their ids are the core's: what is passed in is
+        copied.
+
+        A breakpoint costs every access of its CPU and memory a check while
+        any is set, whether or not it matches: a caller that wants nothing
+        paid stands none. Not seen in :meth:`call_cpu_only`."""
+        self._standing.pop(cause, None)
+        kept = []
+        for given in breakpoints:
+            breakpoint = Breakpoint.from_buffer_copy(bytes(given))
+            breakpoint.id = self._next_standing_id
+            self._next_standing_id += 1
+            kept.append(breakpoint)
+        self._standing[cause] = kept
+        self._standing_ids = {
+            b.id: (named, b) for named, group in self._standing.items() for b in group
+        }
+        self._listen()
+        self._set_breakpoints(())
+
+    def unstand(self, cause: str) -> None:
+        """Disarm the standing breakpoints kept under ``cause``."""
+        del self._standing[cause]
+        self._standing_ids = {
+            b.id: (named, b) for named, group in self._standing.items() for b in group
+        }
+        self._set_breakpoints(())
+
+    @property
+    def standing(self) -> tuple[str, ...]:
+        """The causes standing breakpoints are kept under."""
+        return tuple(self._standing)
+
+    def _set_breakpoints(self, breakpoints: Sequence[Breakpoint]) -> None:
+        """``breakpoints`` and the standing ones, as the core's whole set."""
+        every = [*breakpoints, *(b for g in self._standing.values() for b in g)]
+        if not every:
+            self._lib.SetBreakpoints(None, 0)
+            return
+        self._lib.SetBreakpoints((Breakpoint * len(every))(*every), len(every))
+
+    # -- what the machine stopped at -----------------------------------------------
+
+    def _stop_clock(self) -> tuple[tuple[int, int, int], int]:
+        return (self.ppu_clock(), self.cycles())
+
+    def _cause(self, stop: _Stop) -> str | None:
+        """The break ``stop`` was, or ``None`` for any other stop."""
+        if stop.source == SOURCE_BREAKPOINT:
+            standing = self._standing_ids.get(stop.breakpoint_id)
+            return None if standing is None else standing[0]
+        if self._watching_breaks:
+            return BREAK_SOURCES.get(stop.source)
+        return None
+
+    def break_state(self) -> tuple[CpuState, str] | None:
+        """The 65816's registers and what stopped the machine where it
+        stands -- a watched instruction (``"BRK"``, ``"COP"``, ``"WDM"``,
+        ``"STP"``, before it), or a standing breakpoint's cause -- else
+        ``None``. Running on from there executes on.
+
+        A stop is told by its ``CodeBreak``, which carries why and is sent
+        on the core's thread, where it reads the clock it stopped at: the
+        machine shows stopped before it lands, so it is waited for, and one
+        that landed after the next run began reads another clock."""
+        if not (self._watching_breaks or self._standing) or not self.paused:
+            return None
+        if self._stop is None:
+            return None
+        state = self.cpu_state()
+        if state.address == CALL_RETURN:
+            # The stub's own STP, where every :meth:`call` returns to.
+            return None
+        clock = (self.ppu_clock(), state.cycle_count)
+        deadline = time.monotonic() + BREAK_NOTICE
+        while (stop := self._stop) is _PENDING or stop.clock != clock:
+            if stop is None or time.monotonic() >= deadline:
+                return None
+            time.sleep(POLL)
+        cause = self._cause(stop)
+        return None if cause is None else (state, cause)
+
+    @property
+    def break_address(self) -> int | None:
+        """For a standing breakpoint's stop the machine stands at
+        (:meth:`break_state`), the address of the access it matched on its
+        CPU's bus: the instruction's for an execute breakpoint, the data's
+        for a read or write. ``None`` at any other."""
+        stop = self._stop
+        if stop is None or stop.source != SOURCE_BREAKPOINT:
+            return None
+        return stop.address if stop.breakpoint_id in self._standing_ids else None
+
+    def raise_at_break(self) -> None:
+        """Raise :class:`CoreBroke` when the machine stands stopped by a
+        watched instruction or a standing breakpoint (:meth:`break_state`),
+        with what :attr:`on_break` read of it there."""
+        stopped = self.break_state()
+        if stopped is None:
+            return
+        state, instruction = stopped
+        standing = self._standing_ids.get(self._stop.breakpoint_id)
+        # Only a 65816 execute breakpoint and a watched instruction stop
+        # between instructions.
+        self._mid_instruction = standing is not None and (
+            standing[1].cpu_type != CpuType.SNES or standing[1].type != BREAK_ON_EXECUTE
+        )
+        report = None if self.on_break is None else self.on_break(state, instruction)
+        raise CoreBroke(state, instruction, report)
+
+    def call_stack(self) -> list[StackFrameInfo]:
+        """The debugger's call stack of the 65816, outermost first: every
+        ``JSR``/``JSL`` and interrupt not yet returned from, as the
+        debugger kept it while the machine ran attached. A run of
+        :meth:`call_cpu_only` keeps none, and a stack the program unwinds by
+        hand leaves frames behind."""
+        frames = (StackFrameInfo * CALL_STACK_LIMIT)()
+        size = ctypes.c_uint32(0)
+        self._lib.GetCallstack(int(CpuType.SNES), frames, ctypes.byref(size))
+        return list(frames[: size.value])
+
     # -- playing -------------------------------------------------------------------
 
     def run_free(self, timeout: float = 2.0) -> None:
@@ -769,7 +1047,17 @@ class MesenCore:
         """Every notification, on the thread that sends it. Raises nothing:
         there is only C++ to raise into."""
         try:
-            if kind == NOTIFY_PPU_FRAME_DONE:
+            if kind == NOTIFY_CODE_BREAK and parameter:
+                if self._watching_breaks or self._standing:
+                    event = ctypes.cast(parameter, ctypes.POINTER(BreakEvent)).contents
+                    # The machine is stopped on this thread until it returns.
+                    self._stop = _Stop(
+                        event.source,
+                        event.breakpoint_id,
+                        self._stop_clock(),
+                        event.operation.address,
+                    )
+            elif kind == NOTIFY_PPU_FRAME_DONE:
                 done = self._on_frame_done
                 if done is not None:
                     done()
@@ -808,11 +1096,19 @@ class MesenCore:
                 "the 65816 is stopped inside an instruction; finish_instruction() first"
             )
         self._lib.SetCpuState(ctypes.addressof(state), int(CpuType.SNES))
+        # The machine no longer stands where a break stopped it.
+        self._stop = None
 
     def gsu_state(self) -> GsuState:
         state = GsuState()
         self._lib.GetCpuState(ctypes.addressof(state), int(CpuType.GSU))
         return state
+
+    def instruction_address(self, cpu: CpuType) -> int:
+        """Where ``cpu``'s current instruction is, on its own bus: the
+        debugger's record, which for the GSU is the instruction it runs
+        next, where :attr:`GsuState.address` is one past it."""
+        return int(self._lib.GetProgramCounter(int(cpu), True))
 
     def set_gsu_state(self, state: GsuState) -> None:
         self._lib.SetCpuState(ctypes.addressof(state), int(CpuType.GSU))
@@ -883,8 +1179,10 @@ class MesenCore:
         self.halt()
         self._lib.LoadStateFile(str(path).encode())
         self.halt()
-        # A state is saved between instructions, and loads as it was saved.
+        # A state is saved between instructions, and loads as it was saved;
+        # a break the machine stood at is not in it.
         self._mid_instruction = False
+        self._stop = None
 
     def snapshot(self) -> bytes:
         """The whole machine as bytes, staged through the core's own folder."""
@@ -1166,9 +1464,12 @@ class MesenCore:
         try:
             yield saved
         finally:
-            restored = CpuState.from_buffer_copy(bytes(saved))
-            restored.cycle_count = self.cycles()
-            self.set_cpu_state(restored)
+            # A standing breakpoint can stop it inside an instruction, where
+            # registers cannot be set: they stay as they stopped.
+            if not self._mid_instruction:
+                restored = CpuState.from_buffer_copy(bytes(saved))
+                restored.cycle_count = self.cycles()
+                self.set_cpu_state(restored)
 
     def run_to(
         self, address: int, cpu: CpuType = CpuType.SNES, max_frames: int = 600
@@ -1266,11 +1567,11 @@ class MesenCore:
         timeout: float,
         failure: str,
     ) -> None:
-        """Resume with ``breakpoints`` set until one is hit; on ``exhausted()``
-        or ``timeout`` seconds, stop and raise ``failure``."""
-        array = (Breakpoint * len(breakpoints))(*breakpoints)
+        """Resume with ``breakpoints`` set beside the standing ones until one
+        is hit; on ``exhausted()`` or ``timeout`` seconds, stop and raise
+        ``failure``. A standing one raises :class:`CoreBroke`."""
         self.halt()
-        self._lib.SetBreakpoints(array, len(breakpoints))
+        self._set_breakpoints(breakpoints)
         # Only an execute breakpoint of the 65816 stops between its instructions.
         self._mid_instruction = any(
             b.cpu_type != CpuType.SNES or b.type != BREAK_ON_EXECUTE
@@ -1284,8 +1585,9 @@ class MesenCore:
                     self.halt()
                     raise TimeoutError(failure)
                 time.sleep(POLL)
+            self.raise_at_break()
         finally:
-            self._lib.SetBreakpoints(None, 0)
+            self._set_breakpoints(())
             self.halt()
 
     def silence_interrupts(self) -> None:
@@ -1341,6 +1643,41 @@ class MesenCore:
                 f"the write log overflowed its {self._write_log_capacity} entries"
             )
         return [(e.address, e.master_clock) for e in entries[:count]]
+
+    def keep_trace(self, cpu: CpuType, on: bool) -> None:
+        """Keep ``cpu``'s last instructions in the trace logger's ring, in
+        memory, while ``on`` (:meth:`last_instructions`): a cost on every
+        instruction of that CPU. Not with :meth:`tracing` of the same CPU,
+        which sets the logger's options and clears them after."""
+        options = TraceLoggerOptions(enabled=on)
+        options.format = TRACE_FORMAT.encode()
+        self._lib.SetTraceOptions(int(cpu), options)
+        if on:
+            self._traced.add(cpu)
+        else:
+            self._traced.discard(cpu)
+
+    def keeps_trace(self, cpu: CpuType) -> bool:
+        """Whether :meth:`keep_trace` is on for ``cpu``."""
+        return cpu in self._traced
+
+    def last_instructions(self, cpu: CpuType, count: int) -> list[tuple[int, str]]:
+        """``cpu``'s last ``count`` instructions the ring kept
+        (:meth:`keep_trace`), oldest first: each one's address on its bus
+        and its disassembly. Fewer when it has kept fewer."""
+        rows = (TraceRow * count)()
+        # The ring holds every CPU kept, newest first.
+        read = self._lib.GetExecutionTrace(rows, 0, count)
+        kept = [
+            (row.pc, row.log[: row.log_size].decode("latin-1").strip())
+            for row in rows[:read]
+            if row.cpu == cpu
+        ]
+        return kept[::-1]
+
+    def clear_trace(self) -> None:
+        """Empty the ring :meth:`keep_trace` keeps."""
+        self._lib.ClearExecutionTrace()
 
     @contextmanager
     def tracing(

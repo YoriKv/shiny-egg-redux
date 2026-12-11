@@ -40,8 +40,8 @@
 ;#   docs/yi/level-loader.md S3                                       -- level-pointer table semantics + V1.0/V1.1 version gate.
 ;#   yoshisisland-disassembly/disassembly/bank17.asm              -- primary source for named labels
 ;#       (CODE_gm_load_title_screen, level_object_pointers, etc.).
-;#   yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm   -- the macro that emits DATA_level_entrance_indexes..Ptrs:.
-;#   yi/Constants/MiscDefines_YI.asm                              -- !Define_YI_GameMode2D etc.
+;#   yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm   -- the macro that emits DATA_level_entrance_indexes..Ptrs:.
+;#   yi/src/YI/Constants/GameModes.asm                       -- !Define_YI_GameMode2D etc.
 ;#
 ;# See also (sibling reference files):
 ;#   ys_main.asm              -- top-level frame loop, gamemode-dispatch entrypoints (GMIN/GMFD/GMPL,
@@ -187,7 +187,7 @@ DATA_save_data_6_8_ptr:					; Raiden: DATA_save_data_6_8_ptr (per-file world-6 b
 ;   VRAM 0x3800..0x3FFF, 0x3C00 tilemap regions seeded.
 ; MODIFIES: A, X, Y, DBR (PHB/PLB inside); DP locations $00..$22 used as scratch.
 ; CALLERS:
-;   yi/Banks/Bank00.asm `DATA_game_mode_pointers[$09]` = $1780D6 - 1 (PHA/RTL trick).
+;   yi/src/YI/Banks/Bank00.asm `DATA_game_mode_pointers[$09]` = $1780D6 - 1 (PHA/RTL trick).
 ;   Also invoked indirectly via gamemode $18 (reload title after game-over).
 ;-------------------------------------------------------------------------
 CODE_1780D6:
@@ -296,7 +296,7 @@ CODE_1781A4:
 	BPL.b CODE_1781A4
 	LDA.b #!REGISTER_BG1HorizScrollOffset
 	STA.w $09A0
-	JSL.l CODE_load_overworld_gfx
+	JSL.l CODE_load_title_screen_gfx
 	LDX.b #$00
 	JSL.l CODE_init_scene_regs
 	LDA.b #$3C
@@ -13494,7 +13494,7 @@ CODE_arm_bonus_game_loader:					; descriptive alias
 ; via the InsertGarbageData macro. The 95 vestigial empty .bin pointer slots
 ; do NOT include any of these bytes; the move is a pure bank reshuffle.
 ;
-; Macro source: yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm
+; Macro source: yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm
 ;   (per-entry comments + cross-references at that file).
 ; ============================================================================
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00

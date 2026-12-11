@@ -16,6 +16,8 @@ from pathlib import Path
 
 from yi_tools.added_graphics import AddedGraphicsError
 from yi_tools.asar import AsarError
+from yi_tools.audio import AudioError
+from yi_tools.audio_commands import add_audio_commands
 from yi_tools.build import build_rom
 from yi_tools.check import check
 from yi_tools.codegraph_commands import add_analysis_commands
@@ -24,6 +26,7 @@ from yi_tools.emu.commands import add_emu_commands
 from yi_tools.extract import ExtractError, extract
 from yi_tools.features import FEATURES, FeatureError, build_defines, checked
 from yi_tools.includes import STEPS, DiskSource, Graph, IncludeError, steps
+from yi_tools.loaders import add_loaders_command
 from yi_tools.patches import PatchError
 from yi_tools.paths import SRC_DIR, add_tree_arguments, relative_or_absolute
 from yi_tools.rom_versions import DEFAULT_VERSION, ROM_VERSIONS
@@ -156,7 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument(
         "--symbols",
         action="store_true",
-        help="also write the two symbol files beside the ROM",
+        help="also write the symbol files beside the ROM",
     )
     build.set_defaults(run=run_build)
 
@@ -169,7 +172,9 @@ def build_parser() -> argparse.ArgumentParser:
     cut = commands.add_parser(
         "extract", help="extract the assets a USA V1.0 build reads from a cart"
     )
-    cut.add_argument("cart", type=Path, help="a headerless USA V1.0 image")
+    cut.add_argument(
+        "cart", type=Path, help="a USA V1.0 image, with or without a copier header"
+    )
     add_tree_arguments(cut, "assets root to extract into")
     cut.set_defaults(run=run_extract)
 
@@ -202,7 +207,9 @@ def build_parser() -> argparse.ArgumentParser:
     graph.set_defaults(run=run_includes)
 
     add_analysis_commands(commands)
+    add_loaders_command(commands)
     add_emu_commands(commands)
+    add_audio_commands(commands)
     return parser
 
 
@@ -217,6 +224,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (
         AddedGraphicsError,
         AsarError,
+        AudioError,
         CustomTilesError,
         ExtractError,
         FeatureError,

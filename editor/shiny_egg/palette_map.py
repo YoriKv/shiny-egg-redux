@@ -6,9 +6,13 @@ ported to answer that: ``CODE_load_palettes`` walks a copy program of
 ``DATA_scene_palette_layout`` from a start index (:func:`program`,
 :func:`writes`), and ``CODE_load_level_palettes`` and
 ``CODE_load_levelmode_0A_palettes`` fill the pointer slots its indirect
-copies read from the level header (:func:`level_slots`). The program and
-the pointer tables are read from the source text (:func:`read_tables`), so an
-edit of them is followed.
+copies read from the level header (:func:`level_slots`). Another screen's
+routine runs the same interpreter from its own start (:func:`screen_load`);
+the bosses, the storybook and the pause screen copy from the blob in loops
+of their own (:func:`copy_loop`), and the animation palettes every frame
+(:func:`animations`). The programs, the pointer tables and the loops are
+read from the source text (:func:`read_tables`), so an edit of them is
+followed.
 
 **Nothing is offered that the capture does not confirm**
 (:func:`provenance`): an entry whose captured color is not the blob's word
@@ -25,7 +29,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from shiny_egg.background import RAMP_LINES, fixed_colors
@@ -41,6 +45,7 @@ from shiny_egg.header import (
 from shiny_egg.preview import PALETTE_BLOB
 from shiny_egg.raster import bgr555, words
 from yi_tools import asm_data, asm_lex
+from yi_tools.emu import ram
 
 #: Colors in a CGRAM row, and in CGRAM.
 ROW = 16
@@ -91,10 +96,23 @@ SEGMENT = RAMP_LINES // (GRADIENT_KEYFRAMES - 1)
 BANK00 = Path("YI/Banks/Bank00.asm")
 BANK01 = Path("YI/Banks/Bank01.asm")
 BANK0D = Path("YI/Banks/Bank0D.asm")
+BANK0F = Path("YI/Banks/Bank0F.asm")
 BANK10 = Path("YI/Banks/Bank10.asm")
 BANK17 = Path("YI/Banks/Bank17.asm")
+#: ``!Define_YI_BonusID_*``: each bonus game's ``CurrentBonusGame``.
+BONUS_IDS = Path("YI/Constants/BonusIDs.asm")
+_BONUS_ID = "Define_YI_BonusID_"
 #: The files the palette catalogue is read from: the tables, then the blob.
-SOURCES = (BANK00, BANK01, BANK0D, BANK10, BANK17, PALETTE_BLOB.path)
+SOURCES = (
+    BANK00,
+    BANK01,
+    BANK0D,
+    BANK0F,
+    BANK10,
+    BANK17,
+    BONUS_IDS,
+    PALETTE_BLOB.path,
+)
 
 #: ``CODE_00BAEA``, the title screen's colors: the program it runs
 #: (``LDX.w #$0026``), and the slots it fills from the variant's pointers in
@@ -116,6 +134,57 @@ MODE7_COPIES = {
     "hookbill": (BANK01, "CODE_019291"),
     "bowser": (BANK0D, "CODE_0DD69D"),
 }
+#: The other routines that copy colors from the blob in a loop of their
+#: own: the boss intro's message box (``CODE_0181FB``), the giant Baby
+#: Bowser's colors as his room sets them on a return
+#: (``init_bowser_room_kamek``), the storybook's sprite half
+#: (``CODE_gm38_load_intro_cutscene``'s loop ``CODE_10DAF8``) and the pause screen's
+#: (``CODE_pause_generate_tilemap``).
+OWN_COPIES = {
+    "message_box": (BANK01, "CODE_0181FB"),
+    "bowser_room": (BANK0D, "init_bowser_room_kamek"),
+    "storybook": (BANK10, "CODE_10DAF8"),
+    "pause": (BANK01, "CODE_pause_generate_tilemap"),
+}
+
+#: The routines that run a program of ``DATA_scene_palette_layout`` for a
+#: screen that is not a level, by a key: the program starts where the routine's
+#: last ``LDX.w #`` before it calls the interpreter says
+#: (:func:`screen_load`).
+SCREEN_LOADS = {
+    "title": (BANK00, "CODE_00BAEA"),
+    "boot": (BANK10, "CODE_gm00_ninpresents_prep"),
+    "retry": (BANK0F, "CODE_gm13_prepare_retry_screen"),
+    "cutscene": (BANK0F, "CODE_gm05_load_cutscene"),
+    "world_map": (BANK00, "CODE_load_world_map_palettes"),
+    "bonus": (BANK10, "CODE_gm2a_load_bonus_game"),
+}
+#: The routines that write colors not from the blob over a screen's load
+#: every few frames, and how many colors each of their stores to the
+#: palette mirror writes, in order, from reading each: the title logo's
+#: shimmer (``CODE_178809``) and the bonus games' rotation of
+#: ``DATA_10A20A`` and ``DATA_10A202`` (``CODE_10A21C``). The colors they
+#: write over are no screen's (:func:`run_over`).
+RUN_OVER = {
+    "title": (BANK17, "CODE_178809", (1,)),
+    "bonus": (BANK10, "CODE_10A21C", (9, 4)),
+}
+#: The interpreter's two entries a screen's routine reaches it by.
+_INTERPRETER = re.compile(
+    r"\s*(?:JMP\.w\s+CODE_load_palettes|JSL\.l\s+CODE_00BB05)\s*", re.IGNORECASE
+)
+_LOAD_START = re.compile(r"\s*LDX\.w\s+#\$([0-9A-Fa-f]+)\s*", re.IGNORECASE)
+_SCENE_ROW = re.compile(r"\s*LDX\.b\s+#\$([0-9A-Fa-f]+)\s*", re.IGNORECASE)
+_INIT_SCENE = re.compile(r"\s*JSL\.l\s+CODE_init_scene_regs\s*", re.IGNORECASE)
+
+#: ``CODE_load_world_map_palettes``' slots: color 0 from
+#: ``DATA_00BB0B``'s word of the world, the rest from its four of
+#: ``DATA_00BB17``.
+MAP_SLOTS = (0x10, 0x12, 0x14, 0x16, 0x18)
+#: ``CODE_gm2a_load_bonus_game``'s slots from its four tables, by
+#: ``CurrentBonusGame``, and the one from ``DATA_yoshi_palette_ptrs``.
+BONUS_SLOTS = (0x10, 0x12, 0x14, 0x16)
+BONUS_YOSHI = 0x18
 
 #: ``DATA_map_active_yoshi_color_ptr``, a label of the blob each map Yoshi
 #: palette, and the label after it: ``CODE_17C6EC`` copies
@@ -156,6 +225,12 @@ _TABLES = {
     "header_bits": (BANK10, "DATA_header_bit_length", "CODE_unpack_level_header"),
     "title": (BANK00, "DATA_00BAE2", "DATA_00BAE6"),
     "title_tail": (BANK00, "DATA_00BAE6", "CODE_00BAEA"),
+    "map_backdrops": (BANK00, "DATA_00BB0B", "DATA_00BB17"),
+    "map_rows": (BANK00, "DATA_00BB17", "CODE_00BB47"),
+    "bonus_0": (BANK10, "DATA_109A88", "DATA_109A94"),
+    "bonus_1": (BANK10, "DATA_109A94", "DATA_109AA0"),
+    "bonus_2": (BANK10, "DATA_109AA0", "DATA_109AAC"),
+    "bonus_3": (BANK10, "DATA_109AAC", "DATA_109AB8"),
 }
 #: Those of :data:`_TABLES` that are words.
 _WORD_TABLES = {
@@ -168,7 +243,15 @@ _WORD_TABLES = {
     "scene_layouts",
     "title",
     "title_tail",
+    "map_backdrops",
+    "map_rows",
+    "bonus_0",
+    "bonus_1",
+    "bonus_2",
+    "bonus_3",
 }
+#: The bonus games' tables, in :data:`BONUS_SLOTS`' order.
+_BONUS_TABLES = ("bonus_0", "bonus_1", "bonus_2", "bonus_3")
 _GRADIENTS = "DATA_bg_gradient_ptrs"
 _GRADIENT_ROW = re.compile(r"\s*dw\s+(\w+)>>16\s*,\s*(\w+)\s*(?:;.*)?")
 #: The byte of a ``DATA_scene_register_layout`` row that, set, has
@@ -205,8 +288,26 @@ class PaletteTables:
     #: word a variant (:data:`TITLE_PROGRAM`).
     title: tuple[int, ...]
     title_tail: tuple[int, ...]
-    #: Each of :data:`MODE7_COPIES`' copies (:func:`copy_loop`).
+    #: ``DATA_00BB0B`` and ``DATA_00BB17``: each world's map colors, a word
+    #: and four words a world (:data:`MAP_SLOTS`).
+    map_backdrops: tuple[int, ...]
+    map_rows: tuple[int, ...]
+    #: Each of :data:`MODE7_COPIES`' and :data:`OWN_COPIES`' copies
+    #: (:func:`copy_loop`).
     copies: Mapping[str, tuple[Copy, ...]]
+    #: Each bonus game's pointers, by ``CurrentBonusGame``
+    #: (:data:`BONUS_SLOTS`).
+    bonus: tuple[tuple[int, ...], ...] = ()
+    #: Each bonus game's name, by ``CurrentBonusGame`` halved, from its
+    #: ``!Define_YI_BonusID_`` define: ``FlipCards`` is "Flip Cards".
+    bonus_names: tuple[str, ...] = ()
+    #: Each of :data:`SCREEN_LOADS`' programs (:func:`screen_load`).
+    screens: Mapping[str, ScreenLoad] = field(default_factory=dict)
+    #: The CGRAM entries :data:`RUN_OVER`'s routines write over, by screen.
+    run_over: Mapping[str, frozenset[int]] = field(default_factory=dict)
+    #: Each animation palette's copies, by its header value
+    #: (:func:`animations`).
+    animations: tuple[tuple[Animated, ...], ...] = ()
 
 
 def read_tables(read: Callable[[Path], bytes]) -> PaletteTables:
@@ -231,10 +332,26 @@ def read_tables(read: Callable[[Path], bytes]) -> PaletteTables:
     )
     copies = {
         key: copy_loop(text(path), routine, blob)
-        for key, (path, routine) in MODE7_COPIES.items()
+        for key, (path, routine) in (MODE7_COPIES | OWN_COPIES).items()
+    }
+    bonus = tuple(zip(*(found.pop(key) for key in _BONUS_TABLES), strict=True))
+    screens = {
+        key: screen_load(text(path), routine)
+        for key, (path, routine) in SCREEN_LOADS.items()
     }
     return PaletteTables(
-        **found, gradients=gradients, map_yoshi=map_yoshi, copies=copies
+        **found,
+        gradients=gradients,
+        map_yoshi=map_yoshi,
+        copies=copies,
+        bonus=bonus,
+        bonus_names=_bonus_names(text(BONUS_IDS), len(bonus)),
+        screens=screens,
+        run_over={
+            key: run_over(text(path), routine, counts)
+            for key, (path, routine, counts) in RUN_OVER.items()
+        },
+        animations=animations(text(BANK01), blob),
     )
 
 
@@ -242,17 +359,25 @@ _LOAD_X = re.compile(r"\s*LDA\.l\s+(\w+),x\s*", re.IGNORECASE)
 _MIRROR = re.compile(
     r"\s*STA\.l\s+YI_Global_PaletteMirror\[\$([0-9A-Fa-f]+)\]\.LowByte,x\s*"
 )
-_COUNT_UP = re.compile(r"\s*CPX\.w\s+#\$([0-9A-Fa-f]+)\s*")
+#: A store to the palette mirror by its address, under a data bank of
+#: ``$70``: ``STA.w $702002,x``.
+_MIRROR_ADDRESS = re.compile(r"\s*STA\.[wl]\s+\$70([0-9A-Fa-f]{4}),x\s*")
+#: The palette mirror's first byte in the SuperFX RAM, and its size.
+MIRROR = ram.gsuram("EXRAM_YI_Global_PaletteMirror")
+_COUNT_UP = re.compile(r"\s*CPX\.[bw]\s+#\$([0-9A-Fa-f]+)\s*")
 _COUNT_DOWN = re.compile(r"\s*LDX\.b\s+#\$([0-9A-Fa-f]+)\s*")
+#: The branch back that ends a copy loop, counted up or down.
+_LOOP_END = re.compile(r"\s*B(?:CC|PL)\.b\s+\w+\s*", re.IGNORECASE)
 _END = re.compile(r"\s*(?:RTS|RTL)\b.*")
 
 
 def copy_loop(text: str, routine: str, blob: asm_data.Run) -> tuple[Copy, ...]:
     """The colors ``routine`` of ``text`` copies from the blob to the palette
-    mirror in one loop over X, before its first return: each ``LDA.l`` of a
-    blob label ``,x`` stored to ``YI_Global_PaletteMirror[$n]`` a copy of a
-    row from CGRAM entry ``n``, as many colors as the loop runs -- up to a
-    ``CPX.w #``, or down from an ``LDX.b #`` to 0."""
+    mirror in its first loop over X that does: each ``LDA.l`` of a blob label
+    ``,x`` stored to ``YI_Global_PaletteMirror[$n]``, or to the mirror's
+    address, a copy of a row from CGRAM entry ``n``, as many colors as the
+    loop runs -- up to a ``CPX #``, or down from an ``LDX.b #`` to 0. The
+    loop ends at its branch back."""
     found = asm_lex.label_lines(text, routine)
     if not found:
         raise ValueError(f"the source has no routine {routine}")
@@ -261,12 +386,12 @@ def copy_loop(text: str, routine: str, blob: asm_data.Run) -> tuple[Copy, ...]:
     count = None
     for line in text[found[0] :].splitlines()[1:]:
         code = asm_lex.code(line)
-        if _END.fullmatch(code):
+        if _END.fullmatch(code) or (sources and _LOOP_END.fullmatch(code)):
             break
         if load := _LOAD_X.fullmatch(code):
             label = load[1]
-        elif (mirror := _MIRROR.fullmatch(code)) and label is not None:
-            sources.append((_in_blob(blob, label, 1, routine), int(mirror[1], 16)))
+        elif label is not None and (entry := _mirror_entry(code)) is not None:
+            sources.append((_in_blob(blob, label, 1, routine), entry))
             label = None
         elif up := _COUNT_UP.fullmatch(code):
             count = int(up[1], 16) // WORD
@@ -275,6 +400,355 @@ def copy_loop(text: str, routine: str, blob: asm_data.Run) -> tuple[Copy, ...]:
     if not sources or count is None:
         raise ValueError(f"{routine} copies no colors from the blob in a loop")
     return tuple(Copy(offset, False, entry, 1, count) for offset, entry in sources)
+
+
+def _mirror_entry(code: str) -> int | None:
+    """The CGRAM entry a store of ``code`` to the palette mirror starts at,
+    ``None`` for any other line."""
+    if named := _MIRROR.fullmatch(code):
+        return int(named[1], 16)
+    if (address := _MIRROR_ADDRESS.fullmatch(code)) is not None:
+        at = int(address[1], 16) - MIRROR
+        if 0 <= at < WORD * COLORS:
+            return at // WORD
+    return None
+
+
+@dataclass(frozen=True)
+class ScreenLoad:
+    """How a screen's routine runs the palette program: where it starts,
+    and the scene ``CODE_init_scene_regs`` is given after it (``X``), whose
+    row may move the backdrop color (:func:`moves_scene_backdrop`); ``None``
+    for none."""
+
+    start: int
+    scene: int | None
+
+
+def screen_load(text: str, routine: str) -> ScreenLoad:
+    """How ``routine`` of ``text`` runs the palette program: the last
+    ``LDX.w #`` before it reaches the interpreter (``JMP.w
+    CODE_load_palettes`` or ``JSL.l CODE_00BB05``), and the ``LDX.b #``
+    before the first ``JSL.l CODE_init_scene_regs`` after, up to its
+    return."""
+    found = asm_lex.label_lines(text, routine)
+    if not found:
+        raise ValueError(f"the source has no routine {routine}")
+    start = None
+    loaded = None
+    row = None
+    for line in text[found[0] :].splitlines()[1:]:
+        code = asm_lex.code(line)
+        if loaded is None:
+            if given := _LOAD_START.fullmatch(code):
+                start = int(given[1], 16)
+            elif _INTERPRETER.fullmatch(code):
+                if start is None:
+                    raise ValueError(f"{routine} runs the palettes from no LDX.w #")
+                loaded = start
+                if code.strip().upper().startswith("JMP"):
+                    return ScreenLoad(loaded, None)
+            continue
+        if _END.fullmatch(code) or code.strip().upper().startswith("JML"):
+            break
+        if given := _SCENE_ROW.fullmatch(code):
+            row = int(given[1], 16)
+        elif _INIT_SCENE.fullmatch(code):
+            return ScreenLoad(loaded, row)
+    if loaded is None:
+        raise ValueError(f"{routine} does not run the palette program")
+    return ScreenLoad(loaded, None)
+
+
+_MIRROR_STORE = re.compile(
+    r"\s*STA\.l\s+YI_Global_PaletteMirror\[\$([0-9A-Fa-f]+)\]\.LowByte(?:,x)?\s*"
+)
+
+
+def run_over(text: str, routine: str, counts: Sequence[int]) -> frozenset[int]:
+    """The CGRAM entries ``routine`` of ``text`` writes: from each of its
+    stores to ``YI_Global_PaletteMirror[$n]`` up to its return, ``n`` on,
+    as many as ``counts`` says for the store; raises unless it has as many
+    stores as ``counts``."""
+    found = asm_lex.label_lines(text, routine)
+    if not found:
+        raise ValueError(f"the source has no routine {routine}")
+    firsts = []
+    for line in text[found[0] :].splitlines()[1:]:
+        code = asm_lex.code(line)
+        if _END.fullmatch(code):
+            break
+        if store := _MIRROR_STORE.fullmatch(code):
+            firsts.append(int(store[1], 16))
+    if len(firsts) != len(counts):
+        raise ValueError(
+            f"{routine} stores to the palette mirror {len(firsts)} times, "
+            f"not {len(counts)}"
+        )
+    return frozenset(
+        first + n
+        for first, count in zip(firsts, counts, strict=True)
+        for n in range(count)
+    )
+
+
+def moves_scene_backdrop(scene: int | None, tables: PaletteTables) -> bool:
+    """Whether ``CODE_init_scene_regs`` given ``scene`` moves the backdrop
+    color to CGRAM entry :data:`ROW` and makes entry 0 black."""
+    if scene is None:
+        return False
+    row = tables.scene_layouts[scene // WORD]
+    return tables.scene_registers[row + _MOVES_BACKDROP] != 0
+
+
+def screen_writes(load: ScreenLoad, tables: PaletteTables) -> tuple[Write, ...]:
+    """Every color a screen's load writes, in order: its program, then the
+    backdrop's move where its scene makes one."""
+    found = writes(program(tables.layout, load.start))
+    if moves_scene_backdrop(load.scene, tables):
+        backdrop = last_writes(found).get(0, Write(0, None, None))
+        found += (Write(ROW, backdrop.slot, backdrop.offset), Write(0, None, None))
+    return found
+
+
+def map_slots(tables: PaletteTables, world: int) -> dict[int, int]:
+    """The slots ``CODE_load_world_map_palettes`` fills for ``world``, 1 to
+    6."""
+    index = world - 1
+    rows = len(MAP_SLOTS) - 1
+    pointers = (
+        tables.map_backdrops[index],
+        *tables.map_rows[rows * index : rows * (index + 1)],
+    )
+    return dict(zip(MAP_SLOTS, pointers, strict=True))
+
+
+def bonus_slots(tables: PaletteTables, game: int) -> dict[int, int]:
+    """The slots ``CODE_gm2a_load_bonus_game`` fills from its tables for
+    ``CurrentBonusGame`` ``game`` (a word index, halved): all but Yoshi's,
+    :data:`BONUS_YOSHI`."""
+    return dict(zip(BONUS_SLOTS, tables.bonus[game], strict=True))
+
+
+# -- the animation palettes ------------------------------------------------------
+
+#: ``DATA_animation_palette_ptr``, a routine a header Animation Palette
+#: value, and the label after it.
+ANIMATION_ROUTINES = (BANK01, "DATA_animation_palette_ptr", "CODE_anim_pal_00_noop")
+
+
+@dataclass(frozen=True)
+class Cycle:
+    """A run of colors an animation palette routine copies from the blob to
+    the palette mirror each frame, one of several frames: from the blob
+    labels the Bank01 pointer table ``frames`` names in order, or, with a
+    ``count``, from the blob label ``frames`` and each ``step`` bytes on.
+    ``skip`` bytes into a frame, ``colors`` colors go to CGRAM entry
+    ``entry`` on. A routine that steps its index before it first copies
+    starts at table entry ``first``; one that picks a frame from a BCD timer
+    in ``timer`` (from, to) shows only the frames its digits reach."""
+
+    frames: str
+    colors: int
+    entry: int
+    count: int = 0
+    step: int = 0
+    skip: int = 0
+    first: int = 0
+    timer: tuple[int, int] = ()
+
+
+#: Each run the animation routines copy, as reading each routine gives it
+#: (``docs/editor/palettes.md`` cites them): the frames it picks from, the
+#: colors it copies (``CODE_copy_anim_palette_row``'s ``$0E`` halved, or the
+#: loop's bound) and where (its ``X`` halved, or the mirror address).
+CYCLES = {
+    # CODE_anim_pal_01_random_cycle
+    "random": Cycle("DATA_01C47F", 13, 0x43),
+    # CODE_anim_pal_02_dir_aware_cycle: 4 frames of 3, 6 bytes apart.
+    "walk": Cycle("DATA_5FA190", 3, 0x05, count=4, step=6),
+    # CODE_anim_pal_03_globalframe_cycle: 4 rows of 16.
+    "row7": Cycle("DATA_5FCCEA", 16, 0x70, count=4, step=0x20),
+    # CODE_01C584
+    "row7_tail": Cycle("DATA_01C574", 15, 0x71),
+    # CODE_01C5C1: 8 frames of 8, 16 bytes apart.
+    "row7_head": Cycle("DATA_5FDA00", 8, 0x71, count=8, step=0x10),
+    # CODE_01C5F2, CODE_01C644, CODE_01C968: 13 colors to row 4 ...
+    "row4": Cycle("DATA_01C634", 13, 0x43),
+    # ... and CODE_01C644: the next 6 to row 0.
+    "row4_row0": Cycle("DATA_01C634", 6, 0x02, skip=0x1A),
+    # CODE_01C611
+    "row5": Cycle("DATA_01C5EA", 4, 0x53),
+    # CODE_01C682
+    "row5_b": Cycle("DATA_01C67A", 4, 0x53),
+    # CODE_01C6BB: one color to entries 1 and 9.
+    "flicker_1": Cycle("DATA_01C6AB", 1, 0x01),
+    "flicker_9": Cycle("DATA_01C6AB", 1, 0x09),
+    # CODE_01C702
+    "row5_c": Cycle("DATA_01C6FA", 4, 0x53),
+    # CODE_01C728, CODE_01C783: the index steps from 0 before the first
+    # copy.
+    "fade_in": Cycle("DATA_01C718", 3, 0x01, first=1),
+    "fade_out": Cycle("DATA_01C773", 3, 0x01, first=1),
+    # CODE_01C7F2, by the BG3 palette's parity.
+    "bg3_even": Cycle("DATA_01C7D2", 3, 0x01),
+    "bg3_odd": Cycle("DATA_01C7E2", 3, 0x01),
+    # CODE_01C85D, by the BG2 palette's parity: a frame's first 8 or its
+    # last 8.
+    "bg2_even": Cycle("DATA_01C836", 8, 0x68),
+    "bg2_odd": Cycle("DATA_01C836", 8, 0x64, skip=0x10),
+    # CODE_01C897
+    "row0": Cycle("DATA_01C88F", 3, 0x05),
+    # CODE_01C8CB
+    "row4_tail": Cycle("DATA_01C8B3", 7, 0x49),
+    # CODE_01C912 from CODE_01C906 and CODE_01C955: 16 steps of 4, 8
+    # bytes apart, picked by the BCD timer $0B79 from $0320 to $0520.
+    "sweep": Cycle("DATA_5FF95E", 4, 0x00, count=16, step=8, timer=(0x320, 0x520)),
+    "sweep_b": Cycle("DATA_5FF9DE", 4, 0x00, count=16, step=8, timer=(0x320, 0x520)),
+}
+
+#: When a run copies only under a header: a run's condition.
+BG1_TILESET_LOW = "BG1 Tileset's low three bits 0"
+BG1_TILESET_8 = "BG1 Tileset $08"
+BG1_TILESET_NOT_8 = "any other BG1 Tileset"
+BG3_EVEN = "an even BG3 Palette"
+BG3_ODD = "an odd BG3 Palette"
+BG2_EVEN = "an even BG2 Palette"
+BG2_ODD = "an odd BG2 Palette"
+
+#: The runs each routine of ``DATA_animation_palette_ptr`` copies, its
+#: calls' included, each with the header it needs (empty for none).
+ANIMATIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "CODE_anim_pal_00_noop": (),
+    "CODE_anim_pal_01_random_cycle": (("random", ""),),
+    "CODE_anim_pal_02_dir_aware_cycle": (("walk", ""),),
+    "CODE_anim_pal_03_globalframe_cycle": (("row7", ""),),
+    "CODE_01C584": (("row7_tail", ""),),
+    "CODE_01C5BE": (
+        ("row4", BG1_TILESET_LOW),
+        ("row4_row0", BG1_TILESET_LOW),
+        ("row7_head", ""),
+    ),
+    "CODE_01C5F2": (("row7_head", ""), ("row4", ""), ("row5", "")),
+    "CODE_01C62D": (("row7_head", ""), ("row4", ""), ("row5", "")),
+    "CODE_01C682": (("row5_b", ""),),
+    "CODE_01C6BB": (("flicker_1", ""), ("flicker_9", "")),
+    "CODE_01C702": (("row5_c", ""),),
+    "CODE_01C728": (("fade_in", ""),),
+    "CODE_01C783": (("fade_out", ""),),
+    "CODE_01C7F2": (("bg3_even", BG3_EVEN), ("bg3_odd", BG3_ODD)),
+    "CODE_01C84E": (
+        ("row5_c", BG1_TILESET_8),
+        ("row5", BG1_TILESET_NOT_8),
+        ("bg2_even", BG2_EVEN),
+        ("bg2_odd", BG2_ODD),
+    ),
+    "CODE_01C897": (("row0", ""),),
+    "CODE_01C8CB": (("row4_tail", ""), ("row7_head", "")),
+    "CODE_01C906": (
+        ("row5_c", BG1_TILESET_8),
+        ("row5", BG1_TILESET_NOT_8),
+        ("bg2_even", BG2_EVEN),
+        ("bg2_odd", BG2_ODD),
+        ("sweep", ""),
+    ),
+    "CODE_01C955": (
+        ("row5_c", ""),
+        ("row4_tail", ""),
+        ("row7_head", ""),
+        ("sweep_b", ""),
+    ),
+    "CODE_01C968": (
+        ("walk", ""),
+        ("bg2_even", BG2_EVEN),
+        ("bg2_odd", BG2_ODD),
+        ("row4", ""),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Animated:
+    """One run of an animation palette, resolved: each frame's first color's
+    blob offset, distinct, in the order the routine first reaches them."""
+
+    cycle: str
+    frames: tuple[int, ...]
+    colors: int
+    entry: int
+    #: The header it needs, in words; empty for none.
+    when: str
+
+
+def animations(text: str, blob: asm_data.Run) -> tuple[tuple[Animated, ...], ...]:
+    """Each header Animation Palette value's runs, by the routine
+    ``DATA_animation_palette_ptr`` of Bank01's ``text`` names for it."""
+    path, start, end = ANIMATION_ROUTINES
+    routines = asm_data.label_words(text, start, end, path.as_posix())
+    out = []
+    for routine in routines:
+        if routine not in ANIMATIONS:
+            raise ValueError(f"{start} names {routine}, whose colors are not read")
+        out.append(
+            tuple(
+                _animated(text, blob, name, when) for name, when in ANIMATIONS[routine]
+            )
+        )
+    return tuple(out)
+
+
+def _animated(text: str, blob: asm_data.Run, name: str, when: str) -> Animated:
+    cycle = CYCLES[name]
+    if cycle.count:
+        first = _in_blob(blob, cycle.frames, cycle.count * cycle.step // WORD, name)
+        steps = _timer_steps(cycle) if cycle.timer else range(cycle.count)
+        starts = [first + cycle.step * frame for frame in steps]
+    else:
+        starts = blob_pointers(text, cycle.frames, blob)
+    frames = tuple(dict.fromkeys(start + cycle.skip for start in starts[cycle.first :]))
+    for frame in frames:
+        if frame + WORD * cycle.colors > len(blob.data):
+            raise ValueError(f"{cycle.frames} names a frame past {PALETTE_BLOB.start}")
+    return Animated(name, frames, cycle.colors, cycle.entry, when)
+
+
+#: The bits of a timer's distance from its start that pick a frame, and
+#: how far that distance is shifted into a byte offset (``CODE_01C912``'s
+#: ``AND.w #$FFE0 : LSR : LSR``).
+_TIMER_MASK = 0xFFE0
+_TIMER_SHIFT = 2
+
+
+def _timer_steps(cycle: Cycle) -> list[int]:
+    """The frames a BCD timer from ``cycle.timer``'s start to its end
+    picks, in order: its distance from the start is taken as binary, so the
+    digits skip some."""
+    start, end = cycle.timer
+    found: dict[int, None] = {}
+    for count in range(start, end):
+        if any((count >> shift) & 0xF > 9 for shift in (0, 4, 8, 12)):
+            continue
+        offset = ((count - start) & _TIMER_MASK) >> _TIMER_SHIFT
+        found[offset // cycle.step] = None
+    return list(found)
+
+
+_POINTER = re.compile(r"(\w+)(?:\+\$([0-9A-Fa-f]+))?")
+
+
+def blob_pointers(text: str, table: str, blob: asm_data.Run) -> list[int]:
+    """The blob offsets the ``dw`` table ``table`` of ``text`` names, each a
+    blob label or a label plus ``$n``, up to its first other line."""
+    found = asm_lex.table(text, table, "dw")
+    if not found:
+        raise ValueError(f"the source has no pointer table {table}")
+    out = []
+    for written in found:
+        pointer = _POINTER.fullmatch(written)
+        if pointer is None:
+            raise ValueError(f"{table} names {written!r}, not a blob label")
+        out.append(_in_blob(blob, pointer[1], 1, table) + int(pointer[2] or "0", 16))
+    return out
 
 
 def title_slots(tables: PaletteTables, variant: int) -> dict[int, int]:
@@ -286,6 +760,19 @@ def title_slots(tables: PaletteTables, variant: int) -> dict[int, int]:
         TITLE_ROWS: first + WORD,
         TITLE_TAIL: tables.title_tail[variant],
     }
+
+
+def _bonus_names(text: str, games: int) -> tuple[str, ...]:
+    """Each bonus game's name from its define, by its ``CurrentBonusGame``;
+    raises unless the defines name each of ``games`` once."""
+    names: dict[int, str] = {}
+    for name, value in asm_data.defines(text, BONUS_IDS.as_posix()).items():
+        if name.startswith(_BONUS_ID):
+            words_of = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name.removeprefix(_BONUS_ID))
+            names[value // WORD] = words_of
+    if sorted(names) != list(range(games)):
+        raise ValueError(f"{BONUS_IDS.as_posix()} does not name {games} bonus games")
+    return tuple(names[game] for game in range(games))
 
 
 def _in_blob(blob: asm_data.Run, name: str, colors: int, table: str) -> int:

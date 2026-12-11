@@ -49,7 +49,7 @@
 ;#   Raidenthequick disassembly/bank00.asm  -- best descriptive labels (CODE_yi_reset, CODE_GameLoop, NMI, IRQ_*,
 ;#                                              CODE_load_level_gfx, CODE_load_palettes, ambient_*, tile_animation_*,
 ;#                                              gsu_init_*, etc) and per-line cart-address annotations.
-;#   docs/named_main_labels.txt             -- index of all descriptive labels by bank.
+;#   Raidenthequick docs/named_main_labels.txt -- index of all descriptive labels by bank.
 ;#   ys_init.asm / ys_main.asm              -- reset path and game loop (naming/concepts reference).
 ;#   Wiki: yoshisisland-disassembly/wiki     -- game mode reference, IRQ system, SPC upload protocol.
 ;#
@@ -1066,7 +1066,7 @@ DATA_SPC_ptr:                                      ; Raidenthequick: DATA_SPC_pt
 	dl DATA_4ED5D0                            ; $13 music block, setting $00
 	dl DATA_4EE279                            ; $16 CaveFortBoss sample pack
 	dl DATA_4EEC85                            ; $19 BonusCastleBossGrassland sample pack
-	dl DATA_4F4122                            ; $1C overworld music + song $07 (bonus/defeat) + goal-ring fanfare; OVERWORLD-EXCLUSIVE (only block set row 2, music-setting $12 uploads it)
+	dl DATA_4F4122                            ; $1C overworld music + song $07 (bonus/defeat, also in $2E) + goal-ring fanfare; only block set row 2, music-setting $12, uploads it
 	dl DATA_4F5C48                            ; $1F music block, settings $07-$09 (castle; songs $01, $05, $09-$0C)
 	dl DATA_4F6E5A                            ; $22 IntroMapCastleFort sample pack (settings $02/$11/$12)
 	dl DATA_4F82E6                            ; $25 global sample pack (block-set rows 1-10)
@@ -1135,9 +1135,9 @@ DATA_spc_block_set_indexes:                        ; Raidenthequick: DATA_spc_bl
 ;           over only its own regions, so ARAM is every upload along the route,
 ;           later over earlier: the overworld block's songs and song pointers
 ;           stay under every level row. Real fallout: music $07 (bonus/defeat
-;           theme) lives only in the overworld block, so dying after a cold
-;           warp/level-jump that skips the map hangs the SPC driver. See
-;           docs/yi/engine-core.md 7.0.
+;           theme) lives only in the overworld and intro blocks, so dying after
+;           a cold warp/level-jump that skips both hangs the SPC driver. See
+;           docs/yi/engine-core.md 7.0 (`yi audio aram` shows a route's ARAM).
 ;-------------------------------------------------------------------------
 CODE_008543:
 CODE_set_level_music:                              ; Raidenthequick: CODE_set_level_music
@@ -1244,7 +1244,7 @@ CODE_push_sound_queue:                             ; Raidenthequick: CODE_push_s
 ; Raidenthequick names: init_kamek_OH_MY / main_kamek_OH_MY / init_background_shyguy
 ;                       / main_background_shyguy / init_skinny_platform / main_skinny_platform.
 ; Under V1.1 (ROM_YI_U2) the equivalent code was moved out of bank $00; the
-; framework expands the corresponding ROUTINE_YI_* macros from yi/Routines/
+; framework expands the corresponding ROUTINE_YI_* macros from yi/src/YI/Routines/
 ; to keep bank-$00 byte-equivalent across versions.
 ;-------------------------------------------------------------------------
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
@@ -4902,8 +4902,8 @@ DATA_spriteset_files:                              ; Raidenthequick: DATA_sprite
 ;           or the CODE_load_compressed_gfx_files_l trampoline (CODE_load_compressed_gfx_files_l)
 ;           for Y != 0 starting offsets.
 ;
-; Sub-entry CODE_load_overworld_gfx: the title screen's graphics loader,
-; despite its label. Sets DP $10 to the title's sky graphics file, then runs
+; Sub-entry CODE_load_title_screen_gfx: the title screen's graphics loader.
+; Sets DP $10 to the title's sky graphics file, then runs
 ; CODE_load_compressed_gfx_files with Y=$004F, the title's scene program in
 ; DATA_scene_gfx_layout.
 ;-------------------------------------------------------------------------
@@ -4976,7 +4976,7 @@ endif
 ;           into VRAM at the per-entry destination.
 ; MODIFIES: A, X, Y (Y at end is past terminator); $012D/$012E pre-loaded
 ;           to default SCBR=$16 / scene-mode screen-mode flags.
-; CALLERS:  CODE_load_level_gfx (falls through with Y=0); CODE_load_overworld_gfx (title
+; CALLERS:  CODE_load_level_gfx (falls through with Y=0); CODE_load_title_screen_gfx (title
 ;           screen, Y=$4F); CODE_load_world_map_gfx (world-map gfx, Y=$A2); CODE_load_per_world_variant_gfx
 ;           (per-world variant chain, Y=$122); CODE_load_levelmode_0A_gfx
 ;           (CODE_00B4D3, Y=$18A); CODE_load_compressed_gfx_files_l
@@ -5017,7 +5017,7 @@ CODE_00B3CB:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_load_overworld_gfx -- the title screen's graphics, despite the label.
+; CODE_load_title_screen_gfx -- the title screen's graphics.
 ; Sets DP $10 to LZ2 $68, World 6's sky, when $011A is $80 or the final world
 ; is open, else to $1F, then runs CODE_load_compressed_gfx_files with Y=$4F,
 ; the title's scene program. CODE_gm_load_title_screen picks the matching
@@ -5029,7 +5029,7 @@ CODE_00B3CB:
 ; CALLERS:  CODE_gm_load_title_screen.
 ;-------------------------------------------------------------------------
 CODE_00B3CF:
-CODE_load_overworld_gfx:
+CODE_load_title_screen_gfx:
 	PHB
 	PHK
 	PLB
@@ -5067,13 +5067,15 @@ CODE_load_compressed_gfx_files_l:                  ; Raidenthequick: CODE_load_c
 ; DATA_00B3F4 -- each world's map tilemaps, a pair by CurrentWorld: BG1's
 ; (DP $10, to VRAM $0000) then BG2's (DP $11, to VRAM $0800), 64x32 each.
 ; The world change loads the pair again (CODE_17CDCF).
-; The last nine bytes are read by nothing (CurrentWorld reaches only the
-; first twelve): an English, French and German column of graphics files,
-; LZ16 $74 and $75 and LZ2 $4C (the file select and world map tiles, and
-; the controls panel) with their French and German versions.
 ;-------------------------------------------------------------------------
 DATA_00B3F4:
 	db $7C,$7D,$7F,$80,$81,$82,$83,$84,$85,$86,$87,$88
+
+; DATA_00B400 -- read by nothing (CurrentWorld reaches only DATA_00B3F4's
+; twelve bytes): an English, French and German column of graphics files,
+; LZ16 $74 and $75 and LZ2 $4C (the file select and world map tiles, and
+; the controls panel) with their French and German versions.
+DATA_00B400:
 	db $74,$B5,$B7                          ; LZ16: English, French, German
 	db $75,$B6,$B8                          ; LZ16
 	db $4C,$6C,$6D                          ; LZ2
@@ -5140,10 +5142,11 @@ DATA_00B492:
 	db $9C,$9C,$9C,$9F,$9C,$9C,$9C,$A0,$A1,$9C,$9C,$9C
 
 ;-------------------------------------------------------------------------
-; CODE_load_per_world_variant_gfx -- gfx-loader for per-world
-; world-end / fortress variant scenes. Y selects one of 12 entries in
-; the DATA_00B46E/$B47A/$B486/$B492 quadruple of byte arrays, then runs
-; CODE_load_compressed_gfx_files at Y=$122.
+; CODE_load_per_world_variant_gfx -- the bandit mini-battles' graphics.
+; CODE_gm2e_main_bandit_minigame runs it with Y = !RAM_YI_Level_BanditMinigameLo
+; halved, the mini-battle, which selects one of 12 entries in each of
+; DATA_00B46E/$B47A/$B486/$B492 for DP $10-$13; it sets the spriteset files,
+; then runs CODE_load_compressed_gfx_files at Y=$122.
 ;-------------------------------------------------------------------------
 CODE_00B49E:
 CODE_load_per_world_variant_gfx:

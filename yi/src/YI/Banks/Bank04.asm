@@ -1398,13 +1398,17 @@ DATA_shy_guy_palette_indices:
 	dw $0001,$0003,$0005,$0009
 
 ;-------------------------------------------------------------------------
-; Shared Init for shy-guy ($01E) and lantern ghost ($133). Both use the
-; same state-machine layout and OAM template; they only differ in tile
-; / palette selection (decided in Main).
-; Sets up: collision word $6FA0 = $0060 (projectile-immune + not tongueable, DATA_0A9320
-; bits 5-6) and terrain word $6FA2 = $4000 (DATA_0A971E), behaviour word $7040 = 5,
-; despawn-on-screen-edge sentinel $74A2 = $00FF, zero head-bonk counter,
-; shifts pixel-X by +8 to match the visual centre.
+; Shared Init for shy-guy ($01E) and lantern ghost ($133).
+; Off a pipe tile (CODE_0EB8AE), or with a colour already set in
+; GenericTable701902 (a generator's child), CODE_048A18 picks the colour
+; from the cell's column and row parity and the sprite walks
+; (docs/yi/sprite-variants.md).
+; On a pipe tile it is a generator (state $08), and its cell's colour is
+; picked for each child it emits. The generator sets collision word
+; $6FA0 = $0060 (projectile-immune + not tongueable, DATA_0A9320 bits 5-6),
+; terrain word $6FA2 = $4000 (DATA_0A971E), behaviour word $7040 = 5,
+; despawn-on-screen-edge sentinel $74A2 = $00FF, zeroes the head-bonk
+; counter and shifts pixel-X by +8, which leaves its parity alone.
 ; Raidenthequick: init_shy_guy.
 ;-------------------------------------------------------------------------
 YI_NorSpr01E_Shyguy_Init:
@@ -2843,9 +2847,11 @@ CODE_049439:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Petal Guy ($192) Init -- the flower-disguise shy guy. Reuses the shy-guy
-; OAM/animation init at $048A18, then ORs $7042 with $0020 to add the petal-
-; layer priority bit.
+; Petal Guy ($192) Init -- the flower-disguise shy guy. CODE_048A18 picks
+; the shy-guy colour from the cell's column and row parity into
+; GenericTable701902 (docs/yi/sprite-variants.md); $7042 is then set to
+; $0020 alone, so only the OAM piece CODE_0494EB patches, and the shy guy
+; it becomes, carry that colour.
 ; Raidenthequick: init_mufti_guy.
 ;-------------------------------------------------------------------------
 YI_NorSpr192_PetalGuy_Init:
@@ -3780,9 +3786,12 @@ DATA_049BA6:
 	dw $FF80,$0080
 
 ;-------------------------------------------------------------------------
-; Potted Spiked Fun Guy ($031) Init -- spiked-shy-guy that pops out of a
-; ceramic pot. Seeds X-velocity from DATA_049BA6 (slow drift) on first
-; spawn, schedules a 0x40-frame timer at $7542, advances $76 sub-state.
+; Potted Spiked Fun Guy ($031) Init. Its column's parity picks the form
+; (docs/yi/sprite-variants.md): even spawns a Small Pot ($0A1) at its cell
+; and sits 10 px up inside it; odd, or a pot that could not spawn, walks
+; without one: X speed from DATA_049BA6 by facing, a $40-frame timer at
+; $7542, sub-state 1. GenericTable701900 and 701902 both $FFFF skip the
+; parity and walk.
 ; Raidenthequick: init_potted_spiked_guy.
 ;-------------------------------------------------------------------------
 YI_NorSpr031_PottedSpikedFunGuy_Init:

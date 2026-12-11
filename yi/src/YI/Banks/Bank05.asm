@@ -52,7 +52,7 @@
 ;#   Raidenthequick bank05.asm     -- best descriptive labels (init_egg_block, main_clawdaddy,
 ;#                                    main_chain_chomp, init_bucket, main_freezegood, ...).
 ;#                                    77 named labels in this bank (5.9 percent descriptive coverage).
-;#   docs/named_main_labels.txt    -- bank $05 section, this file's label dictionary
+;#   Raidenthequick docs/named_main_labels.txt -- bank $05 section, this file's label dictionary
 ;#   docs/yi/sprite-state-engine.md     -- sprite engine architecture for the NorSpr handlers here.
 ;#   ys_enmy*.asm                  -- enemy main loop / dispatch concepts (naming/concepts only).
 ;#   ys_chr.asm                    -- character (player) collision routines that the sprites
@@ -2890,7 +2890,7 @@ CODE_059371:
 ;   state >=04 fully airborne            -> FXCODE_08D7FA (full arc bend)
 ;
 ; FXCODE_08D883 vs FXCODE_08D8F0 visual difference (verified by reading
-; SuperFX bodies at yi/SuperFX/Banks/Bank08.asm):
+; SuperFX bodies at yi/src/YI/SuperFX/Banks/Bank08.asm):
 ;   - 08D883 (alive): segments interpolate smoothly between anchor and
 ;     body in BOTH X and Y via DIV2 (the WITH R1 ADD #4 + WITH R2 ADD #4
 ;     prelude + symmetric per-axis DIV2 loop) -- the chain bends in a
@@ -7943,12 +7943,12 @@ YI_NorSpr0EE_EggoDilBody_Init:              ; friendly alias of YI_NorSpr0EE_Egg
 YI_NorSpr0EE_EggoDil_Init:
 init_eggo_dil:                              ; Raidenthequick: init_eggo_dil
 ;$05B99F
-	LDY.w $0EDF
+	LDY.w !RAM_YI_Level_NorSpr_EggoDilState
 	BEQ.b CODE_05B9A8
 	JML.l CODE_03A31E
 
 CODE_05B9A8:
-	INC.w $0EDF
+	INC.w !RAM_YI_Level_NorSpr_EggoDilState
 	LDY.b #$08
 CODE_05B9AD:
 	LDA.w $0EE1,y
@@ -8015,19 +8015,19 @@ main_eggo_dil_face:                         ; Raidenthequick: main_eggo_dil_face
 	JSR.w CODE_05BA36
 	JSR.w CODE_05BB09
 	JSL.l CODE_03AF23
-	LDY.w $0EDF
+	LDY.w !RAM_YI_Level_NorSpr_EggoDilState
 	BPL.b CODE_05BA1E
 	LDX.w $0EDD
 	JSL.l CODE_03A31E
 	LDX.b $12
-	STZ.w $0EDF
+	STZ.w !RAM_YI_Level_NorSpr_EggoDilState
 	JML.l CODE_03A31E
 
 CODE_05BA1E:
 	JSL.l CODE_03A2C7
 	BCC.b CODE_05BA2A
 	LDY.b #$FF
-	STY.w $0EDF
+	STY.w !RAM_YI_Level_NorSpr_EggoDilState
 	RTL
 
 CODE_05BA2A:
@@ -8547,7 +8547,7 @@ CODE_05BE12:
 
 CODE_05BE24:
 	JSL.l CODE_03AF23
-	LDY.w $0EDF
+	LDY.w !RAM_YI_Level_NorSpr_EggoDilState
 	BMI.b CODE_05BE3A
 	JSL.l CODE_03A2C7
 	BCC.b CODE_05BE4B
@@ -15810,14 +15810,14 @@ DATA_05F5A7:
 YI_NorSpr097_POWBlock_Init:
 init_POW:                                   ; Raidenthequick: init_POW
 ;$05F5AD
-	LDY.w $0E25
+	LDY.w !RAM_YI_Level_NorSpr_POWBlockHitsLo
 	CPY.b #$06
 	BNE.b CODE_05F5B8
 	JML.l CODE_03A31E
 
 CODE_05F5B8:
 	JSL.l CODE_03AE60
-	LDY.w $0E25
+	LDY.w !RAM_YI_Level_NorSpr_POWBlockHitsLo
 	LDA.w DATA_05F5A7,y
 	STA.w $7A36,x
 	STZ.w $7400,x
@@ -15887,9 +15887,9 @@ CODE_05F629:
 	INC.b $76,x
 	LDA.w #!Define_YI_SoundID1F_HitHead
 	JSL.l CODE_push_sound_queue
-	INC.w $0E25
-	INC.w $0E25
-	LDY.w $0E25
+	INC.w !RAM_YI_Level_NorSpr_POWBlockHitsLo
+	INC.w !RAM_YI_Level_NorSpr_POWBlockHitsLo
+	LDY.w !RAM_YI_Level_NorSpr_POWBlockHitsLo
 	CPY.b #$06
 	BNE.b CODE_05F67C
 	LDA.w #!Define_YI_AmbSpr1D4
@@ -15936,7 +15936,7 @@ CODE_05F67D:
 
 CODE_05F6BF:
 	TYX
-	LDY.w $0E25
+	LDY.w !RAM_YI_Level_NorSpr_POWBlockHitsLo
 	LDA.w $7A36,x
 	CMP.w DATA_05F5A7,y
 	BPL.b CODE_05F6D2

@@ -3550,7 +3550,7 @@ CODE_0C9A37:
 	JMP.w (DATA_bumpty_flying_state_ptr,x)
 
 DATA_0C9A43:
-DATA_bumpty_flying_state_ptr:                   ; 2-entry Flying Bumpty state ptr (hover / dive)
+DATA_bumpty_flying_state_ptr:                   ; 2-entry Flying Bumpty state ptr, by column parity: hover (even) / patrol (odd)
 	dw CODE_0C9A47
 	dw CODE_0C9A97
 
@@ -10242,7 +10242,7 @@ main_piscatory_pete:
 	JMP.w (DATA_piscatory_pete_state_ptr,x)
 
 DATA_0CCE98:
-DATA_piscatory_pete_state_ptr:                  ; 2-entry Piscatory Pete state ptr (fixed-direction-leap / homing-leap variant dispatch)
+DATA_piscatory_pete_state_ptr:                  ; 2-entry Piscatory Pete state ptr, by column parity ($16,x): patrols (even), homes in on Yoshi (odd)
 	dw CODE_0CCE9C
 	dw CODE_0CCEA8
 
@@ -10253,7 +10253,7 @@ CODE_0CCE9C:
 	JMP.w (DATA_piscatory_pete_left_substate_ptr,x)
 
 DATA_0CCEA4:
-DATA_piscatory_pete_left_substate_ptr:          ; 2-entry left-variant sub-state ptr (underwater / arc)
+DATA_piscatory_pete_left_substate_ptr:          ; even column's sub-states: ease to the target speed / set its facing's speed again
 	dw CODE_0CCEB4
 	dw CODE_0CCFB2
 
@@ -10264,7 +10264,7 @@ CODE_0CCEA8:
 	JMP.w (DATA_piscatory_pete_right_substate_ptr,x)
 
 DATA_0CCEB0:
-DATA_piscatory_pete_right_substate_ptr:         ; 2-entry right-variant sub-state ptr (underwater / arc)
+DATA_piscatory_pete_right_substate_ptr:         ; odd column's sub-states: ease to the target speed / aim the target speed at Yoshi
 	dw CODE_0CCEB4
 	dw CODE_0CCF13
 
@@ -11126,7 +11126,7 @@ init_big_boo:
 	BNE.b CODE_0CD525
 	TXY
 	LDX.b #$0C
-	LDA.w $0CC4
+	LDA.w !RAM_YI_Level_NorSpr_BigBooSlotBitsLo
 CODE_0CD50B:
 	BIT.w DATA_0CD4C3,x
 	BEQ.b CODE_0CD519
@@ -11601,9 +11601,9 @@ CODE_0CD857:
 	BPL.b CODE_0CD83A
 	SEP.b #$10
 	LDY.b $18,x
-	LDA.w $0CC4
+	LDA.w !RAM_YI_Level_NorSpr_BigBooSlotBitsLo
 	AND.w DATA_0CD4D1,y
-	STA.w $0CC4
+	STA.w !RAM_YI_Level_NorSpr_BigBooSlotBitsLo
 	JSL.l CODE_despawn_sprite_free_slot
 	LDA.w #$01A2
 	JSL.l CODE_spawn_sprite_active
@@ -11655,9 +11655,9 @@ CODE_0CD8FC:
 	BCC.b CODE_0CD925
 CODE_0CD914:
 	LDY.b $18,x
-	LDA.w $0CC4
+	LDA.w !RAM_YI_Level_NorSpr_BigBooSlotBitsLo
 	AND.w DATA_0CD4D1,y
-	STA.w $0CC4
+	STA.w !RAM_YI_Level_NorSpr_BigBooSlotBitsLo
 	PLY
 	PLA
 	JML.l CODE_03A31E

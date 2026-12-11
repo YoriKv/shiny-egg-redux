@@ -378,6 +378,7 @@ class LevelEditor(QObject):
         canvas = self._canvas
         canvas.clicked.connect(self._clicked)
         canvas.right_clicked.connect(self._right_clicked)
+        canvas.padding_clicked.connect(self._padding_clicked)
         canvas.drag_begun.connect(self._drag_begun)
         canvas.drag_moved.connect(self._drag_moved)
         canvas.drag_ended.connect(self._drag_ended)
@@ -560,11 +561,13 @@ class LevelEditor(QObject):
         """Take what the game drew over ``basis`` for the sprite records of
         ``document`` at the first indexes of ``wanted``, one an entry of
         ``art``: a record still in the document is drawn by its art from
-        here on, or by its glyph where it drew nothing."""
-        self.art_plan.took([document.sprites[index] for index in wanted], art, basis)
-        self._resting = None
-        self._redraw()
-        self.sprites_changed.emit()
+        here on, or by its glyph where it drew nothing. A part that brings
+        back the art already shown redraws nothing."""
+        sent = [document.sprites[index] for index in wanted]
+        if self.art_plan.took(sent, art, basis):
+            self._resting = None
+            self._redraw()
+            self.sprites_changed.emit()
 
     def set_sprites_shown(self, shown: bool) -> None:
         """Whether the Sprites group shows: hidden, a sprite can be picked
@@ -1753,6 +1756,18 @@ class LevelEditor(QObject):
             self.select({chosen})
         else:
             self._select_marker(chosen)
+
+    def _padding_clicked(self, modifiers: Qt.KeyboardModifier) -> None:
+        """A click outside the level is one on a cell that holds nothing: it
+        lets go of what is selected, unless Shift is held. What is in hand
+        stays there."""
+        if self._refused():
+            return
+        if self._armed or self._placing_exit or self._picking_area:
+            return
+        self._view.setFocus(Qt.FocusReason.MouseFocusReason)
+        if not modifiers & Qt.KeyboardModifier.ShiftModifier:
+            self.select(())
 
     def _double_clicked(self, pixel: QPoint) -> None:
         """A double-click on a warp's label follows it; on an arrival

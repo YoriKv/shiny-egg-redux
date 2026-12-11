@@ -19,8 +19,9 @@ tables (``yi_tools.asm_data``):
   and the scene programs of ``DATA_scene_gfx_layout``: a program's own file
   numbers, and the direct-page bytes its loader sets with an immediate
   before running it (:func:`shiny_egg.asset_loading.loading`). A file none
-  of these names is said by the code that loads it (:data:`NAMED_BY`), or,
-  when nothing does, by :data:`PHRASES`.
+  of these names is said by the code that passes its number itself
+  (:func:`shiny_egg.asset_loading.file_loaders`), in the words of
+  :data:`LOADERS`, or, when nothing loads it, by :data:`PHRASES`.
 - **Its layout**: :mod:`shiny_egg.graphics_layouts`. A file a BG3 tileset row
   names is 2bpp: every level scene's BG3 is Mode 1's, which is 2bpp. A Mode 7
   character set is :data:`~shiny_egg.graphics_layouts.MODE7`, and the rows
@@ -60,8 +61,10 @@ from shiny_egg.asset_loading import (
     Reading,
     Slot,
     direct_byte,
+    file_loaders,
     level_direct_page,
     listing,
+    loader_key,
     loading,
     program_entries,
     program_files,
@@ -116,42 +119,53 @@ MINI_BATTLES = {
     10: "seed spitting for two",
 }
 
-#: Files no table the catalogue reads names, loaded by code that passes the
-#: file number itself: by table and slot, the routine that loads it with an
-#: immediate or the table of numbers its loader indexes, and what it is.
-#: ``DATA_10E588`` and ``DATA_10E59E`` hold slots times three, the offset
-#: into ``DATA_lz16_compressed_gfx_ptrs``.
-NAMED_BY: dict[tuple[str, int], tuple[str, str]] = {
-    (LZ2_TABLE, 0x20): ("YI_NorSpr00D_GoalRing_Main", "the GOAL! ring's lettering"),
-    (LZ2_TABLE, 0x48): ("CODE_0FC3E7", "a story cutscene's scenery"),
-    (LZ2_TABLE, 0x49): ("CODE_0FC451", "a story cutscene's scenery"),
-    (LZ2_TABLE, 0x4B): ("CODE_0FCAF8", "Kamek's frames in a story cutscene"),
-    **{
-        (LZ2_TABLE, number): (
-            "DATA_0DD2F2",
-            "a giant boss's cutscene tiles (the old Shiny Egg says the giant "
-            "Baby Bowser finale; unverified)",
-        )
-        for number in (0x5D, 0x5F, 0x60)
-    },
-    (LZ2_TABLE, 0x5E): ("CODE_0DF383", "the ending scene's tiles (unverified)"),
-    **{
-        (LZ2_TABLE, 0xB3 + at): (
-            "DATA_0DD2F2",
-            f"the giant Baby Bowser: Mode 7 characters {64 * at}-{64 * at + 63}",
-        )
-        for at in range(4)
-    },
-    **{
-        (LZ2_TABLE, 0xB7 + at): (
-            "DATA_019D0B",
-            f"the giant Hookbill the Koopa: Mode 7 characters {64 * at}-{64 * at + 63}",
-        )
+#: What the files each caller of the decompressors names
+#: (:func:`shiny_egg.asset_loading.file_loaders`) are, by the label it is
+#: said by (:func:`~shiny_egg.asset_loading.loader_key`): its routine where it
+#: passes an immediate, the table it reads otherwise. A phrase for every file,
+#: one by file number, or ``None`` for a table this catalogue reads itself.
+#: The phrase is a file's purpose where no table names it. A caller that
+#: names a graphics file and is not here is refused by name.
+LOADERS: dict[str, str | dict[int, str] | None] = {
+    "DATA_bg1_tileset_files": None,
+    "DATA_00B409": None,
+    "YI_NorSpr00D_GoalRing_Main": "the GOAL! ring's lettering",
+    "DATA_0F81A7": "the BONUS CHALLENGE sign",
+    "CODE_pause_load_gfx": "the pause screen",
+    "CODE_key_from_boss_state_02_post_pickup_glow": "a boss's key as it unlocks "
+    "the door",
+    "CODE_06833D": "Salvo the Slime's fight",
+    "CODE_068347": "Salvo the Slime's fight",
+    "CODE_hookbill_init_graphics": "Hookbill the Koopa's body",
+    "CODE_hookbill_init_graphics_2": "Hookbill the Koopa's body",
+    "DATA_019D0B": {
+        0xB7 + at: f"the giant Hookbill the Koopa: Mode 7 characters "
+        f"{64 * at}-{64 * at + 63}"
         for at in range(2)
     },
-    (LZ16_TABLE, 0x8D): ("DATA_10E588", "the credits' swapped-in tiles"),
-    (LZ16_TABLE, 0x8E): ("DATA_10E59E", "the credits' swapped-in tiles"),
-    (LZ16_TABLE, 0xB4): ("DATA_10E588", "the credits' swapped-in tiles"),
+    "DATA_0DD2F2": {
+        **dict.fromkeys(
+            (0x5D, 0x5F, 0x60),
+            "a giant boss's cutscene tiles (the old Shiny Egg says the giant "
+            "Baby Bowser finale; unverified)",
+        ),
+        **{
+            0xB3 + at: f"the giant Baby Bowser: Mode 7 characters "
+            f"{64 * at}-{64 * at + 63}"
+            for at in range(4)
+        },
+    },
+    "DATA_0DF19B": "the giant Baby Bowser's room (unverified)",
+    "CODE_0DF383": "the ending scene's tiles (unverified)",
+    "CODE_0FC3C5": "a story cutscene's scenery",
+    "CODE_0FC430": "a story cutscene's scenery",
+    "CODE_0FC9A3": "a story cutscene's frames (unverified)",
+    "CODE_0FCAF8": {
+        0x09: "a story cutscene's frames (unverified)",
+        0x4B: "Kamek's frames in a story cutscene",
+    },
+    "DATA_10E588": "the credits' swapped-in tiles",
+    "DATA_10E59E": "the credits' swapped-in tiles",
 }
 
 #: Said first in the purpose of a file nothing loads (:attr:`GraphicsFile.unused`).
@@ -161,10 +175,10 @@ UNUSED = "Unused, safe to replace"
 ADDED_PURPOSE = "Added by this project"
 
 #: What the files nothing loads are, by table and slot: no table, scene
-#: program or :data:`NAMED_BY` loader names them. Their purpose is
+#: program or caller of the decompressors names them. Their purpose is
 #: :data:`UNUSED` and the phrase. The French and German files are the other
-#: two columns of an English, French and German table at the end of
-#: ``DATA_00B3F4`` that nothing reads.
+#: two columns of an English, French and German table,
+#: ``DATA_00B400``, that nothing reads.
 PHRASES: dict[tuple[str, int], str] = {
     **{
         (LZ2_TABLE, number): "an LZ16 stream in an LZ2 slot"
@@ -523,11 +537,14 @@ def _catalogue(
         raise GraphicsError(f"the graphics tables cannot be read: {error}") from None
     raw = [int(value.lstrip("$"), 16) for value in written]
     uses = _uses(read, text)
+    named = _loaded_by(
+        file_loaders(by_file), {(slot.table, slot.number) for slot in slots.values()}
+    )
     files = []
     for path, size in held:
         slot = slots.get(path)
         if slot is not None:
-            files.append(_compressed(path, size, slot, uses, rows))
+            files.append(_compressed(path, size, slot, uses, rows, named))
         elif path.parts[0] == FOLDER.name:
             files.append(_uncompressed(path, size, raw))
     files.sort(key=_order)
@@ -558,7 +575,36 @@ def file_name(table: str, number: int) -> str:
     return f"{_TABLE_NAMES[table]} ${number:02X}"
 
 
-def _compressed(path, size, slot: Slot, uses, rows) -> GraphicsFile:
+def _loaded_by(found, held: set[tuple[str, int]]) -> dict[tuple[str, int], str]:
+    """What :data:`LOADERS` says of each file of ``held`` (by table and
+    number) a caller of the decompressors of ``found`` names; a caller that
+    names one and has no phrase for it is refused by name."""
+    said: dict[tuple[str, int], list[str]] = defaultdict(list)
+    for one in found:
+        mine = [file for file in one.files if file in held]
+        if not mine:
+            continue
+        key = loader_key(one)
+        if key not in LOADERS:
+            raise GraphicsError(
+                f"{key} loads {file_name(*mine[0])} ({one.where}), and the "
+                f"graphics catalogue does not say what it is"
+            )
+        phrases = LOADERS[key]
+        if phrases is None:
+            continue
+        for file in mine:
+            phrase = phrases if isinstance(phrases, str) else phrases.get(file[1])
+            if phrase is None:
+                raise GraphicsError(
+                    f"{key} loads {file_name(*file)} ({one.where}), and the "
+                    f"graphics catalogue does not say what it is"
+                )
+            said[file].append(phrase)
+    return {file: "; ".join(dict.fromkeys(phrases)) for file, phrases in said.items()}
+
+
+def _compressed(path, size, slot: Slot, uses, rows, named) -> GraphicsFile:
     table, number, packed = slot
     lz2 = table == LZ2_TABLE
     if lz2 and packed.format is Format.LZ16:
@@ -574,13 +620,13 @@ def _compressed(path, size, slot: Slot, uses, rows) -> GraphicsFile:
     else:
         layout = PLANAR_2BPP if two_bpp else PLANAR_4BPP
         phrases = _phrases(uses, space, number)
-    named = NAMED_BY.get((table, number))
+    loaded = named.get((table, number))
     phrase = PHRASES.get((table, number))
-    unused = not phrases and named is None and phrase is not None
+    unused = not phrases and loaded is None and phrase is not None
     if phrases:
         purpose = "; ".join(phrases)
-    elif named is not None:
-        purpose = named[1]
+    elif loaded is not None:
+        purpose = loaded
     elif unused:
         purpose = f"{UNUSED}: {phrase}"
     else:

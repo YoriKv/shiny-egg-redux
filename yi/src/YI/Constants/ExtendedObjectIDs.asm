@@ -78,7 +78,7 @@
 ;# decorations whose exact in-game appearance is documented only by visual inspection of the level
 ;# data; the names below reflect that uncertainty (e.g. "TilesetDecorA" where no clearer term fits).
 ;#
-;# Dispatch table: DATA_128000 (= DATA_object_init_ptrs) in yi/Banks/Bank12.asm starting DATA_extended_object_init_ptrs.
+;# Dispatch table: DATA_128000 (= DATA_object_init_ptrs) in yi/src/YI/Banks/Bank12.asm starting DATA_extended_object_init_ptrs.
 ;# Consumer:       Bank10 CODE_108C13 (extended-object dispatch path).
 ;# Engine doc:     docs/yi/level-data-engine.md (especially S3.2, S4, S5).
 ;#

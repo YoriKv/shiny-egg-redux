@@ -121,7 +121,10 @@ RAM_ALL_ZEROS = 1
 #: ``ConsoleNotificationType`` entries (``Core/Shared/Interfaces/
 #: INotificationListener.h``), ordinals like :class:`MemoryType`: the end of
 #: each emulated frame, on the emulation thread, and a picture for the
-#: software renderer, on the render thread.
+#: software renderer, on the render thread. ``CodeBreak`` is every stop in
+#: the debugger, on the thread that stopped, a :class:`BreakEvent` its
+#: parameter.
+NOTIFY_CODE_BREAK = 5
 NOTIFY_PPU_FRAME_DONE = 7
 NOTIFY_REFRESH_SOFTWARE_RENDERER = 22
 #: ``void(int type, void* parameter)``, as ``RegisterNotificationCallback``
@@ -366,6 +369,20 @@ class TraceLoggerOptions(ctypes.Structure):
     )
 
 
+class TraceRow(ctypes.Structure):
+    """``TraceRow`` (``Core/Debugger/ITraceLogger.h``): one instruction of a
+    trace logger's ring, formatted when it is read."""
+
+    _fields_ = (
+        ("pc", ctypes.c_uint32),
+        ("cpu", ctypes.c_uint8),
+        ("byte_code", ctypes.c_uint8 * 8),
+        ("byte_code_size", ctypes.c_uint8),
+        ("log_size", ctypes.c_uint32),
+        ("log", ctypes.c_char * 500),
+    )
+
+
 class AddressCounters(ctypes.Structure):
     """``AddressCounters`` (``Core/Debugger/MemoryAccessCounter.h``): the master
     clock at an address's last read, write and execute, and how many of each."""
@@ -426,6 +443,123 @@ class Breakpoint(ctypes.Structure):
 #: ``BreakpointTypeFlags::Write`` and ``::Execute``.
 BREAK_ON_WRITE = 2
 BREAK_ON_EXECUTE = 4
+
+#: ``BreakSource::BreakOnBrk``, ``::BreakOnCop``, ``::BreakOnWdm`` and
+#: ``::BreakOnStp`` (``Core/Debugger/DebugTypes.h``), by the instruction each
+#: stops before.
+BREAK_SOURCES = {7: "BRK", 8: "COP", 9: "WDM", 10: "STP"}
+#: ``DebuggerFlags::SnesDebuggerEnabled`` (``Core/Shared/SettingTypes.h``):
+#: what ``SnesDebugger`` checks before breaking on an opcode.
+DEBUGGER_FLAG_SNES = 1 << 0
+
+
+class AddressInfo(ctypes.Structure):
+    """``AddressInfo`` (``Core/Debugger/AddressInfo.h``): an address in one
+    memory."""
+
+    _fields_ = (("address", ctypes.c_int32), ("memory_type", ctypes.c_int32))
+
+
+#: ``StackFrameFlags`` (``Core/Debugger/DebugTypes.h``): a frame an
+#: interrupt pushed, not a ``JSR``/``JSL``.
+FRAME_NMI = 1
+FRAME_IRQ = 2
+
+
+class StackFrameInfo(ctypes.Structure):
+    """``StackFrameInfo`` (``Core/Debugger/DebugTypes.h``): one frame of the
+    debugger's call stack; ``source`` the call's address, ``target`` where it
+    went, both on the CPU's bus."""
+
+    _fields_ = (
+        ("source", ctypes.c_uint32),
+        ("abs_source", AddressInfo),
+        ("target", ctypes.c_uint32),
+        ("abs_target", AddressInfo),
+        ("return_address", ctypes.c_uint32),
+        ("return_stack_pointer", ctypes.c_uint32),
+        ("abs_return", AddressInfo),
+        ("flags", ctypes.c_int32),
+    )
+
+
+class BreakEvent(ctypes.Structure):
+    """``BreakEvent`` (``Core/Debugger/DebugTypes.h``): what ``CodeBreak``
+    points at."""
+
+    _fields_ = (
+        ("source", ctypes.c_int32),
+        ("source_cpu", ctypes.c_uint8),
+        ("operation", MemoryOperation),
+        ("breakpoint_id", ctypes.c_int32),
+    )
+
+
+#: ``DebugConfig``'s fields before ``GbaDisMode``, all ``bool``, in order.
+_DEBUG_FLAGS = (
+    "break_on_uninit_read",
+    "show_jump_labels",
+    "draw_partial_frame",
+    "show_verified_data",
+    "disassemble_verified_data",
+    "show_unidentified_data",
+    "disassemble_unidentified_data",
+    "use_lower_case_disassembly",
+    "show_memory_values",
+    "auto_reset_cdl",
+    "use_predictive_breakpoints",
+    "single_breakpoint_per_instruction",
+    "snes_break_on_brk",
+    "snes_break_on_cop",
+    "snes_break_on_wdm",
+    "snes_break_on_stp",
+    "snes_break_on_invalid_ppu_access",
+    "snes_break_on_read_during_auto_joy",
+    "snes_use_alt_spc_op_names",
+    "snes_ignore_dsp_read_writes",
+    "spc_break_on_brk",
+    "spc_break_on_stp_sleep",
+    "gb_break_on_invalid_oam_access",
+    "gb_break_on_invalid_vram_access",
+    "gb_break_on_disable_lcd_outside_vblank",
+    "gb_break_on_invalid_op_code",
+    "gb_break_on_nop_load",
+    "gb_break_on_oam_corruption",
+    "nes_break_on_brk",
+    "nes_break_on_unofficial_op_code",
+    "nes_break_on_unstable_op_code",
+    "nes_break_on_cpu_crash",
+    "nes_break_on_bus_conflict",
+    "nes_break_on_decayed_oam_read",
+    "nes_break_on_ppu_scroll_glitch",
+    "nes_break_on_ext_output_mode",
+    "nes_break_on_invalid_vram_access",
+    "nes_break_on_invalid_oam_write",
+    "nes_break_on_dma_input_read",
+    "pce_break_on_brk",
+    "pce_break_on_unofficial_op_code",
+    "pce_break_on_invalid_vram_address",
+    "sms_break_on_nop_load",
+    "gba_break_on_nop_load",
+    "gba_break_on_invalid_op_code",
+    "gba_break_on_unaligned_mem_access",
+)
+
+
+class DebugConfig(ctypes.Structure):
+    """``DebugConfig`` (``Core/Shared/SettingTypes.h``), passed whole by value
+    to ``SetDebugConfig``: every field is here so the one set lands where the
+    core reads it, and a fresh one holds the core's defaults but
+    ``script_timeout``, which nothing here runs."""
+
+    _fields_ = (
+        *((name, ctypes.c_bool) for name in _DEBUG_FLAGS),
+        ("gba_dis_mode", ctypes.c_uint8),
+        ("ws_break_on_invalid_op_code", ctypes.c_bool),
+        ("script_allow_io_os_access", ctypes.c_bool),
+        ("script_allow_network_access", ctypes.c_bool),
+        ("script_timeout", ctypes.c_uint32),
+    )
 
 
 class WriteLogEntry(ctypes.Structure):

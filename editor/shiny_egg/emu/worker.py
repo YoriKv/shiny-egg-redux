@@ -21,8 +21,10 @@ import traceback
 from typing import BinaryIO
 
 from shiny_egg.emu import protocol
+from shiny_egg.emu.crash_reading import Hung
 from shiny_egg.emu.play import PlaySession
 from shiny_egg.emu.session import Refused, Session
+from yi_tools.emu.core import CoreBroke
 
 
 def main() -> int:
@@ -43,6 +45,9 @@ def main() -> int:
                 header, blobs = held.serve(protocol.decode_request(*message))
             except Refused as refusal:
                 protocol.write_message(replies, {"ok": False, "error": str(refusal)})
+            except (CoreBroke, Hung) as stopped:
+                # The child lives: the cartridge stopped, not the worker.
+                protocol.write_message(replies, protocol.encode_crash(stopped.report))
             except Exception as error:  # noqa: BLE001 - reported, and the child lives
                 traceback.print_exc()
                 protocol.write_message(
@@ -87,7 +92,14 @@ class _Held:
             | protocol.PowerOn
             | protocol.Pump
             | protocol.Peek
-            | protocol.Idle,
+            | protocol.Idle
+            | protocol.Advance
+            | protocol.Give
+            | protocol.FillStars
+            | protocol.SetInvincible
+            | protocol.PassBreak
+            | protocol.SetDebugging
+            | protocol.SetSuperFXTrace,
         ):
             return self._play(request)
         session = self.session
@@ -148,9 +160,32 @@ class _Held:
                 raise RuntimeError(
                     f"a press failed: {type(failure).__name__}: {failure}"
                 ) from failure
-            return protocol.encode_pumped(session.pump(request.seen, request.paused))
+            return protocol.encode_pumped(
+                session.pump(
+                    request.seen, request.paused, request.reads, request.superfx
+                )
+            )
         if isinstance(request, protocol.Peek):
             return {}, [session.peek(request.memory, request.offset, request.length)]
+        if isinstance(request, protocol.Advance):
+            session.advance()
+            return {}, []
+        if isinstance(request, protocol.Give):
+            return protocol.encode_declined(session.give(request.item))
+        if isinstance(request, protocol.FillStars):
+            return protocol.encode_declined(session.fill_stars())
+        if isinstance(request, protocol.SetInvincible):
+            session.set_invincible(request.on)
+            return {}, []
+        if isinstance(request, protocol.PassBreak):
+            session.pass_break()
+            return {}, []
+        if isinstance(request, protocol.SetDebugging):
+            session.set_debugging(request.on)
+            return {}, []
+        if isinstance(request, protocol.SetSuperFXTrace):
+            session.set_superfx_trace(request.on)
+            return {}, []
         session.idle()
         return {}, []
 

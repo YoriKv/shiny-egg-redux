@@ -5763,7 +5763,7 @@ CODE_07AE0C:
 	JMP.w (DATA_fat_guy_init_variant_ptr,x)
 
 DATA_07AE20:
-DATA_fat_guy_init_variant_ptr:                  ; 2-entry Fat Guy spawn-variant init ptr (small / big)
+DATA_fat_guy_init_variant_ptr:                  ; 2-entry Fat Guy variant init ptr, by column parity: walks (even), runs (odd)
 	dw CODE_07AE24
 	dw CODE_07AE46
 
@@ -8469,7 +8469,7 @@ CODE_07C39D:
 	JMP.w (DATA_wall_lakitu_state_ptr,x)
 
 DATA_07C3A7:
-DATA_wall_lakitu_state_ptr:                     ; 2-entry Wall Lakitu top-state ptr: peeking / launching
+DATA_wall_lakitu_state_ptr:                     ; 2-entry Wall Lakitu top-state ptr, by column parity ($16,x): hides between throws (even), stays out (odd)
 	dw CODE_07C3AB
 	dw CODE_07C3CF
 
@@ -8488,7 +8488,7 @@ CODE_07C3BF:
 	JMP.w (DATA_wall_lakitu_peek_substate_ptr,x)
 
 DATA_07C3C5:
-DATA_wall_lakitu_peek_substate_ptr:             ; 5-entry Wall Lakitu peek sub-state ptr (hide / wait / appear / aim / throw)
+DATA_wall_lakitu_peek_substate_ptr:             ; 5-entry Wall Lakitu peek sub-state ptr (hidden / emerge / aim / throw / retreat); entry 1 runs DATA_07C467 as code
 	dw CODE_07C3DB
 	dw DATA_07C467
 	dw CODE_07C40B
@@ -8571,6 +8571,9 @@ CODE_07C455:
 CODE_07C464:
 	JMP.w CODE_07C5D8
 
+; Emerge animation frames, read backwards by $76,x. Also entry 1 of
+; DATA_wall_lakitu_peek_substate_ptr: the jump lands here, so these bytes
+; run as ORA ($03,x) and TSB $05 before falling into CODE_07C46B.
 DATA_07C467:
 	db $01,$03,$04,$05
 

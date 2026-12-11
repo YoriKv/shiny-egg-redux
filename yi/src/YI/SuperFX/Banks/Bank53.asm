@@ -1,4 +1,4 @@
-; yi/SuperFX/Banks/Bank53.asm -- GFX-only bank $53. Three data chunks: two GSU
+; yi/src/YI/SuperFX/Banks/Bank53.asm -- GFX-only bank $53. Three data chunks: two GSU
 ; chunky bitmaps + one 65816 planar CHR page. No executable code.
 ; Verified consumers (codegraph xref):
 ;   - DATA_530000 ($53:0000, 32 KB) + DATA_538000 ($53:8000, 16 KB): CHUNKY GSU

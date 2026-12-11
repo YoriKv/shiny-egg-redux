@@ -21,7 +21,11 @@ any reload. Each band is drawn under the row Automatic picks for its file
 from the level's usage, which Project > Graphics' picker overrules for every
 band (:func:`~shiny_egg.graphics_rows.rows_for`,
 :func:`~shiny_egg.ui.tile_sheet.fill_palette_picker`); the zoom is the
-sheets'. ``docs/editor/level-graphics.md`` is the design.
+sheets'. The characters the pane's selected records draw are ringed on
+their cells, and a gap's line counts those in it
+(:func:`~shiny_egg.level_graphics.marks`), as the selection, a new picture
+and a selected sprite's art change. ``docs/editor/level-graphics.md`` is
+the design.
 """
 
 from __future__ import annotations
@@ -29,7 +33,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
@@ -43,7 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import graphics
+from shiny_egg import graphics, graphics_source
 from shiny_egg.graphics_catalog import GraphicsFile
 from shiny_egg.graphics_rows import AUTOMATIC, PaletteRow, row_choice, rows_for
 from shiny_egg.header import BG1_TILESET, BG2_TILESET, BG3_TILESET, SPRITE_TILESET
@@ -51,14 +56,17 @@ from shiny_egg.header import fields as header_fields
 from shiny_egg.level_colors import OnShow, shown_colors
 from shiny_egg.level_graphics import (
     GROUPS,
+    NO_MARKS,
     SLOTS,
     Asked,
     Band,
     Gap,
+    Marks,
     Picture,
     Reading,
     file_name,
     hooked,
+    marks,
     misfit,
     read,
     slot_entry,
@@ -87,6 +95,7 @@ from shiny_egg.ui.picture_view import PictureArea
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.render import raster_to_image
 from shiny_egg.ui.searchable_combo import SearchableComboBox, StillComboBox
+from shiny_egg.ui.sheet_marks import MarkedSheet
 from shiny_egg.ui.tile_sheet import (
     DEFAULT_ZOOM,
     TileSheet,
@@ -94,6 +103,8 @@ from shiny_egg.ui.tile_sheet import (
     zoom_box,
 )
 from shiny_egg.ui.usage_counter import UsageCounter, usage_job
+from shiny_egg.ui.workspace_follower import WorkspaceFollower
+from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace
 
 TITLE = "Level Graphics"
@@ -132,6 +143,10 @@ TILESET_FIELDS = (BG1_TILESET, BG2_TILESET, BG3_TILESET, SPRITE_TILESET)
 CHANGE = "Change"
 #: A slot dropdown's width, by a typical entry.
 SLOT_SAMPLE = "Tileset's: LZ16 $5E  sprite sets $04, $0B (file 5)"
+#: A gap's line where the selection draws characters in it.
+IN_GAP = "{text} · {count} of the selection's tiles"
+#: The line beside the zoom while something is selected.
+SELECTION_LINE = "Selection: {tiles}"
 #: The tileset's entry's data in a slot's dropdown.
 HEADER_FILE = -1
 WINDOW_SIZE = (1180, 820)
@@ -142,6 +157,53 @@ def vram_text(band: Band | Gap) -> str:
     if isinstance(band, Band):
         return f"{band.caption}   ${band.start:04X}"
     return f"${band.start:04X}-${band.end - 1:04X}   {band.text}"
+
+
+class VramSheet(TileSheet):
+    """A band's sheet, the selection's cells ringed: black outside, white
+    in, on the edges of the cell's picture pixels at every zoom."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._marked: frozenset[int] = frozenset()
+
+    @property
+    def marked(self) -> frozenset[int]:
+        return self._marked
+
+    def set_marked(self, cells: frozenset[int]) -> None:
+        if cells != self._marked:
+            self._marked = cells
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        super().paintEvent(event)
+        if not self._marked or self.image.isNull():
+            return
+        scale = self.magnification
+        painter = QPainter(self)
+        painter.scale(1 / scale.ratio, 1 / scale.ratio)
+        for index in self._marked:
+            box = self.cell_rect(index)
+            MarkedSheet.draw_ring(
+                painter,
+                MarkedSheet.outline(
+                    scale, box.left(), box.top(), box.width(), box.height()
+                ),
+            )
+        painter.end()
+
+    def cell_box(self, index: int) -> QRect:
+        """Cell ``index``'s rectangle in logical pixels."""
+        box = self.cell_rect(index)
+        zoom = self.logical_zoom
+        left, top = int(box.left() * zoom), int(box.top() * zoom)
+        return QRect(
+            left,
+            top,
+            max(int(box.width() * zoom), 1),
+            max(int(box.height() * zoom), 1),
+        )
 
 
 class VramArea(PictureArea):
@@ -171,6 +233,14 @@ class LevelGraphicsWindow(LevelWindow):
         self._counting = UsageCounter(
             self, self._counter, self._count, self._counted, self._uncounted
         )
+        #: Marks the selection once the events of the moment are handled.
+        self._marking = WorkspaceFollower(self, self._mark)
+        #: Where the selection's characters lie in the column drawn.
+        self.marks: Marks = NO_MARKS
+        #: The tab and selection last marked, and whether a mark still is to
+        #: be scrolled to for it.
+        self._marked_for: tuple | None = None
+        self._scroll_due = False
         #: What the last reading was asked for, and what it found.
         self._asked: tuple[Asked, object] | None = None
         self.reading_found: Reading | None = None
@@ -241,6 +311,9 @@ class LevelGraphicsWindow(LevelWindow):
         self.zoom.currentIndexChanged.connect(self._zoomed)
         tools.addWidget(self.zoom)
         tools.addStretch(1)
+        self.selection_line = QLabel()
+        self.selection_line.setVisible(False)
+        tools.addWidget(self.selection_line)
         vram.addLayout(tools)
         self.colors_note = note()
         self.colors_note.setVisible(False)
@@ -257,9 +330,13 @@ class LevelGraphicsWindow(LevelWindow):
         self.area.setWidget(self._column_widget)
         vram.addWidget(self.area, 1)
         #: Each band's sheet and its band, as drawn.
-        self.sheets: list[tuple[Band, TileSheet]] = []
+        self.sheets: list[tuple[Band, VramSheet]] = []
         #: The captions of the bands and lines, in VRAM order.
         self.captions: list[QLabel] = []
+        #: Each band's sheet and each gap with its line, by its index in the
+        #: column.
+        self._band_sheets: dict[int, VramSheet] = {}
+        self._gap_lines: dict[int, tuple[Gap, QLabel]] = {}
 
         self.body = QSplitter()
         self.body.addWidget(left_scroll)
@@ -279,6 +356,8 @@ class LevelGraphicsWindow(LevelWindow):
         )
         for signal in (pane.level_changed, pane.art_arrived):
             signal.connect(self._count_later)
+        for signal in (pane.changed, pane.level_changed, pane.art_arrived):
+            signal.connect(self._mark_later)
         self._show_now()
 
     # -- the workspace -----------------------------------------------------------
@@ -297,6 +376,7 @@ class LevelGraphicsWindow(LevelWindow):
         self.reading_found = None
         self._filled = None
         self._counting.forget()
+        self._marked_for = None
 
     @property
     def _workspace(self) -> Workspace | None:
@@ -312,6 +392,7 @@ class LevelGraphicsWindow(LevelWindow):
             or self._counter.reading
             or self._showing.pending
             or self._counting.pending
+            or self._marking.pending
         )
 
     def _count_later(self) -> None:
@@ -346,6 +427,7 @@ class LevelGraphicsWindow(LevelWindow):
             self._follower.read()
         self._ask_reading(document)
         self._fill_slots()
+        self._mark_later()
 
     def _state(self) -> tuple:
         """What the slot rows are filled from besides the reading: the
@@ -570,35 +652,41 @@ class LevelGraphicsWindow(LevelWindow):
                 item.widget().deleteLater()
         self.sheets = []
         self.captions = []
+        self._band_sheets = {}
+        self._gap_lines = {}
         found = self.reading_found
         if found is None:
             self._fill_picker(())
+            self._mark()
             return
         bands = [one for one in found.column if isinstance(one, Band)]
         self._fill_picker(bands)
         zoom = self.zoom.currentData()
-        for one in found.column:
+        for index, one in enumerate(found.column):
             caption = (
                 note(vram_text(one)) if isinstance(one, Gap) else QLabel(vram_text(one))
             )
             self.captions.append(caption)
             self._column.addWidget(caption)
             if isinstance(one, Gap):
+                self._gap_lines[index] = (one, caption)
                 continue
             frame = QFrame()
             frame.setFrameShape(QFrame.Shape.Box)
             frame.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             inside = QVBoxLayout(frame)
             inside.setContentsMargins(1, 1, 1, 1)
-            sheet = TileSheet()
+            sheet = VramSheet()
             sheet.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             sheet.set_zoom(zoom)
             inside.addWidget(sheet)
             self._column.addWidget(frame)
             self.sheets.append((one, sheet))
+            self._band_sheets[index] = sheet
             self._paint(one, sheet)
+        self._mark()
 
-    def _paint(self, band: Band, sheet: TileSheet) -> None:
+    def _paint(self, band: Band, sheet: VramSheet) -> None:
         """Draw ``band``'s characters on ``sheet`` under its row."""
         file = replace(band.file, size=len(band.data))
         pixels = file.layout.decode(band.data)
@@ -623,6 +711,94 @@ class LevelGraphicsWindow(LevelWindow):
         for _, sheet in self.sheets:
             sheet.set_zoom(zoom)
             sheet.setFixedSize(sheet.sizeHint())
+
+    # -- the selection's marks ---------------------------------------------------
+
+    def _mark_later(self) -> None:
+        if self.isVisible():
+            self._marking.later()
+
+    def _mark(self) -> None:
+        """Mark the characters the current tab's selection draws
+        (:func:`~shiny_egg.graphics_source.selection_characters`) on the
+        column the last reading drew for its level; none while it shows
+        another level or the tab has no picture. A selection changed to one
+        with marks, none of them in view, is scrolled to."""
+        self._marking.cancel()
+        tab = self._pane.tab
+        found = self.reading_found
+        selection = frozenset() if tab is None else tab.editor.selection
+        wanted = None if tab is None else (tab.level, selection)
+        if wanted != self._marked_for:
+            self._marked_for = wanted
+            self._scroll_due = True
+        if (
+            tab is None
+            or tab.snapshot is None
+            or not selection
+            or found is None
+            or found.asked.level != tab.level
+        ):
+            self.marks = NO_MARKS
+        else:
+            editor = tab.editor
+            drawn = graphics_source.selection_characters(
+                tab.snapshot, editor.document, selection, editor.art_plan.art
+            )
+            self.marks = marks(found.column, (address for address, _, _ in drawn))
+        held = self.marks
+        for index, sheet in self._band_sheets.items():
+            sheet.set_marked(held.cells.get(index, frozenset()))
+        for index, (gap, line) in self._gap_lines.items():
+            count = held.gaps.get(index)
+            text = vram_text(gap)
+            line.setText(
+                text if count is None else IN_GAP.format(text=text, count=count)
+            )
+        shown = self.marks is not NO_MARKS
+        self.selection_line.setVisible(shown)
+        if shown:
+            self.selection_line.setText(
+                SELECTION_LINE.format(tiles=quantity(held.characters, "tile"))
+            )
+        if self._scroll_due and (held.cells or held.gaps):
+            self._scroll_due = False
+            self._scroll_to_marks()
+
+    def _marked_boxes(self) -> list[QRect]:
+        """Each marked cell and each gap line with a count, in the column
+        widget's logical pixels, in VRAM order."""
+        boxes = []
+        held = self.marks
+        for index in sorted({*held.cells, *held.gaps}):
+            if index in held.gaps:
+                line = self._gap_lines[index][1]
+                boxes.append(line.geometry())
+                continue
+            sheet = self._band_sheets[index]
+            for cell in sorted(held.cells[index]):
+                box = sheet.cell_box(cell)
+                boxes.append(
+                    box.translated(sheet.mapTo(self._column_widget, QPoint(0, 0)))
+                )
+        return boxes
+
+    def _scroll_to_marks(self) -> None:
+        """Scroll the first mark into view unless one is in view already."""
+        self._column.activate()
+        boxes = self._marked_boxes()
+        viewport = self.area.viewport().rect()
+        seen = viewport.translated(
+            self.area.horizontalScrollBar().value(),
+            self.area.verticalScrollBar().value(),
+        )
+        if any(seen.intersects(box) for box in boxes):
+            return
+        first = boxes[0]
+        centre = first.center()
+        self.area.ensureVisible(
+            centre.x(), centre.y(), first.width() // 2 + 8, first.height() // 2 + 8
+        )
 
     # -- the level's usage ---------------------------------------------------------
 

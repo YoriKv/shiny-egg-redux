@@ -7,7 +7,8 @@ between that pass and the main one, writes :data:`EXPORTS_FILE` into the patch
 directory, which the hook includes before the patch list:
 
 - **each patch freespace region** of a GSU code bank, as
-  ``%SUPERFX_PATCH_FREESPACE(<start>, <end>)`` (``YI/SNES_Macros_YI.asm``). In
+  ``%SUPERFX_PATCH_FREESPACE(<start>, <end>, <n>)`` (``YI/SNES_Macros_YI.asm``),
+  ``<n>`` its free run's number, which names its claim in the main pass. In
   the SuperFX pass a region is a fill written ``%PATCH_FREESPACE``
   (``YI/SuperFX/SuperFX_Macros_YI.asm``), which puts
   :data:`PATCH_FREESPACE_LABEL` ``PATCH_FREESPACE_<n>`` beside free run
@@ -25,11 +26,11 @@ A build without patches writes none of it.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from yi_tools.symbols import (
     FREE_BYTES_LABEL,
+    PATCH_FREESPACE_LABEL,
     FreeRun,
     SymbolFile,
     free_runs,
@@ -40,11 +41,6 @@ from yi_tools.symbols import (
 
 #: What the hook includes before the patch list, in the patch directory.
 EXPORTS_FILE = "SuperFXLabels_YI.asm"
-
-#: The label the SuperFX pass's ``%PATCH_FREESPACE`` puts beside the end of
-#: the free run it makes a patch freespace region: ``PATCH_FREESPACE_<n>``
-#: for run ``<n>``.
-PATCH_FREESPACE_LABEL = re.compile(r"^PATCH_FREESPACE_(\d+)$")
 
 
 def exported_labels(superfx: SymbolFile) -> list[tuple[str, int]]:
@@ -88,7 +84,8 @@ def exports_asm(superfx: SymbolFile) -> str:
         "",
     ]
     lines += [
-        f"%SUPERFX_PATCH_FREESPACE(${region.start:06X}, ${region.end:06X})"
+        f"%SUPERFX_PATCH_FREESPACE(${region.start:06X}, ${region.end:06X}, "
+        f"{FREE_BYTES_LABEL.match(region.name)[1]})"
         for region in patch_freespace(superfx)
     ]
     lines.append("")

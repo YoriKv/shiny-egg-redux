@@ -29,6 +29,14 @@ into the tree (:mod:`yi_tools.build` keeps its intermediates beside the ROM).
 so does each reader that merges and then reads it: a merge of a change made
 meanwhile waits, so the tree assembled is the tree fingerprinted.
 
+**A reader never fills a cold compile cache while a build is owed**
+(:func:`hold_priced`). Pricing the compressed files on a cache no compile step
+of their rule has written encodes every one of them, under the hold, where a
+build started meanwhile would wait on it with no progress shown; the reader
+raises :class:`UnpricedUntilBuilt` instead, and the build pays for the
+compile, with its progress on screen. A warm cache is priced as ever: it
+encodes only what changed.
+
 **A build with nothing to do is skipped.** The reconcile already measures every
 input, so the same measurements, digested, are the fingerprint written beside
 the ROM; :func:`build` returns ``rebuilt=False`` when it matches. The features
@@ -46,7 +54,9 @@ not decoded again.
 **A project's enabled patches** (:mod:`shiny_egg.patches`) go to
 :func:`~yi_tools.build.build_rom` in apply order, and are folded into both
 digests by id and stamp: the preview layer shows nothing of a patch. The
-state records each as applied, by id and the SHA-256 of its file.
+state records each as applied, by id and the SHA-256 of its file, and the
+bytes of the preview's tables the patches wrote are recorded beside the ROM
+(:func:`shiny_egg.preview.held_by_build`), which the preview leaves out.
 
 **What the preview layer shows needs no build to be seen.** Beside the
 fingerprint the build records a second digest, of the inputs less what
@@ -66,7 +76,7 @@ import json
 import os
 import shutil
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -88,7 +98,14 @@ from shiny_egg.graphics_catalog import (
 from shiny_egg.graphics_pictures import raw_from_picture
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.level_settings import RECORDS
-from shiny_egg.preview import TABLES, constants, masked
+from shiny_egg.preview import (
+    TABLES,
+    constants,
+    held_by_build,
+    held_file,
+    masked,
+    write_held,
+)
 from shiny_egg.project import (
     ASSETS_NAME,
     BUILD_STATE,
@@ -102,12 +119,14 @@ from shiny_egg.project import (
 from yi_tools.advanced_level_settings import SettingsError
 from yi_tools.asar import AsarError
 from yi_tools.assets import AssetError, read_state
+from yi_tools.build import WORKERS as ASSEMBLERS
 from yi_tools.build import build_rom
 from yi_tools.features import (
     ADVANCED_LEVEL_SETTINGS,
     CUSTOM_TILES,
     REMOVE_UNUSED_ASSETS,
 )
+from yi_tools.packed import Compiled, price, warm
 from yi_tools.patches import PatchError
 from yi_tools.paths import is_partial, replace_file
 
@@ -138,6 +157,16 @@ class BuildError(Exception):
     def __init__(self, message: str, log_path: Path | None = None) -> None:
         super().__init__(message)
         self.log_path = log_path
+
+
+class UnpricedUntilBuilt(Exception):
+    """The project's compressed files are priced by its next build: the
+    compile cache is cold and a build is owed (:func:`hold_priced`)."""
+
+    def __init__(self, project: Project) -> None:
+        super().__init__(
+            f"the compressed graphics are measured by {project.name}'s next build"
+        )
 
 
 @dataclass(frozen=True)
@@ -561,6 +590,26 @@ def hold_tree(
 
 
 @contextmanager
+def hold_priced(
+    project: Project, features: Sequence[str], *, fill_cold: bool = False
+) -> Iterator[tuple[Merged, Compiled]]:
+    """:func:`hold_tree`, and the build's own compile step over the merged
+    tree with ``features`` on, into the project's build cache
+    (:func:`yi_tools.packed.price`), the tree held until the block ends.
+
+    A cold cache (:func:`yi_tools.packed.warm`) while a build is owed raises
+    :class:`UnpricedUntilBuilt` after the merge, compiling nothing, unless
+    ``fill_cold``: for a reader the person waits on with its progress shown.
+    A cold cache with no build owed is filled, as no build would fill it."""
+    output = project.rom.parent
+    with hold_tree(project) as merged:
+        tree = merged.tree
+        if not (fill_cold or warm(output, features) or _built_from(project, merged)):
+            raise UnpricedUntilBuilt(project)
+        yield merged, price(tree, tree / ASSETS_NAME, output, features)
+
+
+@contextmanager
 def tree_as_merged(project: Project) -> Iterator[Path]:
     """``project``'s merged tree as the last merge left it, held until the
     block ends, with no merge: for a reader of what the ROM on disk was
@@ -650,6 +699,13 @@ def _current(project: Project, key: str, value: str) -> bool:
     )
 
 
+def _built_from(project: Project, merged: Merged) -> bool:
+    """Whether the ROM on disk was built from ``merged``: no build is owed."""
+    return project.rom.is_file() and _current(
+        project, "fingerprint", merged.fingerprint
+    )
+
+
 def needs_build(project: Project) -> bool:
     """Whether :func:`build` would assemble. It answers by merging, which is
     everything a build does short of running asar, and leaves the tree ready
@@ -685,9 +741,12 @@ def build(
     project: Project,
     on_progress: Callable[[str], None] | None = None,
     force: bool = False,
+    workers: int = ASSEMBLERS,
 ) -> Build:
     """Merge ``project`` and assemble it into :attr:`Project.rom`, unless the ROM
-    there was built from exactly these inputs. ``force`` assembles anyway.
+    there was built from exactly these inputs. ``force`` assembles anyway;
+    ``workers`` assembler passes run at once
+    (:func:`yi_tools.build.build_rom`).
 
     The checkout's assets root is checked first, so an unextracted one is
     refused naming that root rather than the merged tree's copy. The window
@@ -702,7 +761,7 @@ def build(
     # Held to the end of the assembly: a merge of a change made meanwhile
     # waits, so the tree assembled is the tree fingerprinted.
     with hold_tree(project, on_progress) as merged:
-        return _assemble(project, merged, on_progress, force)
+        return _assemble(project, merged, on_progress, force, workers)
 
 
 def _assemble(
@@ -710,19 +769,17 @@ def _assemble(
     merged: Merged,
     on_progress: Callable[[str], None] | None,
     force: bool,
+    workers: int,
 ) -> Build:
     rom = project.rom
-    if (
-        not force
-        and rom.is_file()
-        and _current(project, "fingerprint", merged.fingerprint)
-    ):
+    if not force and _built_from(project, merged):
         if on_progress:
             on_progress("the ROM is already up to date")
         return Build(rom=rom, rebuilt=False)
     # Forgotten before assembling: a build that fails part-way must not leave
     # a record vouching for whatever is on disk.
     _state_file(project).unlink(missing_ok=True)
+    held_file(rom).unlink(missing_ok=True)
     wanted = project.feature_state
     # Digested before assembling: an edit made meanwhile is a build owed.
     applied = [list(pair) for pair in project_patches.applied(merged.patches)]
@@ -737,11 +794,20 @@ def _assemble(
             # The emulator worker reads the labels of the ROM it runs.
             symbols=True,
             patches=merged.patches,
+            workers=workers,
         )
     except AsarError as error:
         raise BuildError(str(error), error.log_path) from error
     except (PatchError, SettingsError) as error:
         raise BuildError(str(error)) from error
+    # With no patch the source is the ROM: the preview layer's premise.
+    built = result.output_path
+    write_held(
+        built,
+        held_by_build(lambda path: (merged.tree / path).read_bytes(), built)
+        if merged.patches
+        else {},
+    )
     _state_file(project).write_text(
         json.dumps(
             {

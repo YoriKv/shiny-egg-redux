@@ -1,4 +1,4 @@
-; yi/SuperFX/Banks/Bank52.asm -- GFX-only bank $52. Pure data, no executable code.
+; yi/src/YI/SuperFX/Banks/Bank52.asm -- GFX-only bank $52. Pure data, no executable code.
 ; UNCOMPRESSED planar 4bpp CHR (not compressed, not a GSU chunky bitmap): Yoshi
 ; player-frame CHR + animated-tile source pages, read by 65816 DMA to VRAM.
 ; Verified consumers (codegraph xref, ~98 sites):

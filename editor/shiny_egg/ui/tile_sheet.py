@@ -419,7 +419,9 @@ class SheetArea(PictureArea):
         sheet.set_zoom(zooms.currentData())
         zooms.currentIndexChanged.connect(self._zoomed)
         #: The sheet has no cursor of its own: the viewport's hand is its.
-        self.panner = Panner(self, self.viewport(), passive)
+        self.panner = Panner(self, self.viewport())
+        if passive is not None:
+            self.panner.handed.connect(passive)
         for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
             bar.valueChanged.connect(sheet.rehover)
 

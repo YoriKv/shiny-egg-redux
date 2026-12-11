@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -28,6 +30,9 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import APP_NAME, mesen_config, mesen_keys, pads
 from shiny_egg.pad_bindings import BUTTON_ORDER, DEFAULT_BINDINGS, Bindings
+from shiny_egg.play_request import Buttons
+from shiny_egg.ui.icon_font import icon_aspect, palette_icon
+from shiny_egg.ui.icons import PadIcon
 from shiny_egg.ui.messages import note, ok_cancel_box, push_button, warn
 from shiny_egg.ui.settings import (
     load_int_setting,
@@ -35,6 +40,7 @@ from shiny_egg.ui.settings import (
     save_int_setting,
     save_str_setting,
 )
+from shiny_egg.ui.theme import follow_theme
 
 TITLE = "Test Controls"
 
@@ -46,6 +52,21 @@ DEADZONE_KEY = "input/deadzone"
 SOURCE_KEY = "input/imported-from"
 
 COLUMNS = ("Button", "Keyboard", "Controller")
+
+#: How tall a button's mark is drawn. Its width is its own
+#: (:func:`~shiny_egg.ui.icon_font.icon_aspect`): a shoulder's pill is nearly
+#: three times the d-pad's square, and a shared box would float the square
+#: away from its name.
+PAD_MARK_HEIGHT = 20
+
+#: The widest a mark comes out, which the table reserves for its decoration.
+PAD_MARK_LIMIT = QSize(PAD_MARK_HEIGHT * 3, PAD_MARK_HEIGHT)
+
+#: The mark each button wears, found by name: the two enums name the same
+#: twelve buttons.
+PAD_ICONS: dict[Buttons, PadIcon] = {
+    button: PadIcon[button.name] for button in BUTTON_ORDER
+}
 
 NOTE = (
     "The test window reads these while a run is played. Import takes the "
@@ -93,6 +114,7 @@ class ControlsDialog(QDialog):
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self._table.setIconSize(PAD_MARK_LIMIT)
         self._table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
         )
@@ -114,6 +136,7 @@ class ControlsDialog(QDialog):
 
         self._sync()
         self.resize(520, 440)
+        follow_theme(self, self._remark, scale=True)
 
     @property
     def shown(self) -> Bindings:
@@ -130,6 +153,7 @@ class ControlsDialog(QDialog):
             )
             for column, text in enumerate(cells):
                 self._table.setItem(row, column, QTableWidgetItem(text))
+            self._mark(row, button)
         came = (
             f"Imported from {self._source}."
             if self._source
@@ -140,6 +164,26 @@ class ControlsDialog(QDialog):
             self._where.setText(f"{came} {reader.describe()}")
         finally:
             reader.close()
+
+    def _mark(self, row: int, button: Buttons) -> None:
+        """Put ``button``'s mark beside its name, in the theme's text ink at
+        the screen's scale: the name alone is a letter beside a Keyboard
+        column of letters."""
+        mark = PAD_ICONS[button]
+        width = round(PAD_MARK_HEIGHT * icon_aspect(mark))
+        self._table.item(row, 0).setIcon(
+            palette_icon(
+                mark,
+                self.palette(),
+                QSize(width, PAD_MARK_HEIGHT),
+                self.devicePixelRatioF(),
+                role=QPalette.ColorRole.Text,
+            )
+        )
+
+    def _remark(self) -> None:
+        for row, button in enumerate(BUTTON_ORDER):
+            self._mark(row, button)
 
     def restore(self) -> None:
         """Put the shipped set on screen."""

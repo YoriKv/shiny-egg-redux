@@ -1,5 +1,5 @@
 ;#############################################################################################################
-;# yi/SuperFX/Banks/Bank09.asm -- SuperFX/GSU-2 program bank $09 ($09:8000-$09:FFFF, ROM 64 KB).
+;# yi/src/YI/SuperFX/Banks/Bank09.asm -- SuperFX/GSU-2 program bank $09 ($09:8000-$09:FFFF, ROM 64 KB).
 ;#
 ;# This bank holds further SuperFX program code -- the overflow from the rasteriser /
 ;# transform routines in Bank08 that didn't fit, PLUS some per-effect rasterisers. Most
@@ -29,7 +29,7 @@
 ;# Cross-references:
 ;#   Raidenthequick bank09.asm                        -- parallel disassembly, anonymous
 ;#                                                       labels with cart-address comments
-;#   yi/SuperFX/RoutinePointers.asm                   -- entry points exported to 65816
+;#   yi/src/YI/SuperFX/RoutinePointers.asm                   -- entry points exported to 65816
 ;#   docs/yi/superfx.md                           -- standalone SuperFX reference
 ;#############################################################################################################
 

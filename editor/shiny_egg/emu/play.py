@@ -6,8 +6,9 @@ The same ROM, the same boot and the same base level as :class:`Session`, then
 the opposite ending: the held levels are placed in the free room, the tested
 one is entered through an exit record at full speed with nothing painted, and
 from the frame the player has control the core runs free at the console's
-speed, its pictures latched for the pump and its pad held by the editor. A
-world map's run places the same and runs free from the map, unlocked.
+speed, its pictures latched for the pump and its pad held by the editor; the
+test window's debug controls act on it between two frames. A world map's
+run places the same and runs free from the map, unlocked.
 ``docs/editor/test-level.md`` is the design.
 """
 
@@ -17,15 +18,25 @@ import hashlib
 import threading
 import time
 import zlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
+from shiny_egg.crash import HANG, RAM_EXECUTE, SUPERFX_RUNNING, SuperFX
+from shiny_egg.emu.crash_reading import (
+    INTERRUPTS,
+    Hung,
+    read_report,
+    superfx_registers,
+)
+from shiny_egg.emu.guards import ram_guard, superfx_guards
 from shiny_egg.emu.session import DEFAULT_ENTRY, Refused, Session, patch_digest
 from shiny_egg.header import MODE_CAMERA_BEFORE_OBJECTS, MODE_FIELD, fields
-from shiny_egg.play_request import Buttons, Entry, HeldLevel, Pumped
+from shiny_egg.play_request import Buttons, Entry, HeldLevel, Item, Pumped, Read
 from shiny_egg.run_layout import differing_runs, placements, refuse_map, refuse_run
-from yi_tools.emu import coverage, game, objects
+from yi_tools.emu import coverage, game, objects, ram
 from yi_tools.emu.core import MesenCore
+from yi_tools.emu.structs import CpuType, GsuState
 from yi_tools.level_data import HEADER_LENGTH, LEVEL_POINTERS, POINTER_ROW
 
 #: Seconds a pump holds its reply open for a picture not yet seen: under two
@@ -41,6 +52,23 @@ READY_STATES = 4
 LOADED_STATES = 2
 #: Each :class:`Buttons` bit as :data:`yi_tools.emu.structs.BUTTONS` names it.
 _NAMES = {bit: bit.name.lower() for bit in Buttons if bit}
+#: The sprite each :class:`Item` puts on Yoshi's trail.
+_ITEMS = {Item.EGG: game.GREEN_EGG, Item.KEY: game.KEY}
+#: Why a debug control did nothing, as the window's status bar says it.
+#: What ``CODE_GameLoop`` adds one to each time round: the run's progress.
+LOOP_COUNTER = ram.wram("RAM_YI_Global_FrameCounterLo")
+#: Frames finished without the loop going round before a run is taken to
+#: hang: past the longest stall stock play makes, with a margin
+#: (``docs/editor/test-debugging.md``).
+HANG_FRAMES = 900
+#: Frame boundaries in a row the SuperFX may be running at before the run is
+#: taken to have it stuck: past the longest streak stock play makes, with a
+#: margin (``docs/editor/test-debugging.md``).
+SUPERFX_FRAMES = 60
+
+NOT_IN_LEVEL = "not in a level"
+TRAIL_FULL = "Yoshi's trail is full"
+NO_SPRITE_SLOT = "no sprite slot is free"
 
 
 class PlaySession(Session):
@@ -62,6 +90,14 @@ class PlaySession(Session):
         self.opened = False
         self._entered = False
         self._paused = True
+        #: From a run's first frame of play until it is halted for another
+        #: or idled: what the debug controls act on.
+        self._live = False
+        #: Halted where :func:`game.to_quiet_frame_end` left the machine.
+        self._quiet = False
+        #: Yoshi held unhurt in every running level; read on Mesen's
+        #: emulation thread.
+        self._invincible = False
         self._buttons = Buttons.NONE
         self._buttons_lock = threading.Lock()
         # Written on Mesen's threads, read on the worker's.
@@ -69,6 +105,25 @@ class PlaySession(Session):
         self._latest: tuple[int, int, int, bytes] | None = None
         self._checksum = 0
         self._presented = 0
+        #: The loop counter last seen, the frames presented then, and those
+        #: when it last moved: the watchdog's and the lag count's marks.
+        self._loop: tuple[int, int, int] | None = None
+        #: Frames finished since the run began less the times the loop went
+        #: round: the frames it lagged. A balance, so a turn that reads the
+        #: counter a frame late is made up by the next.
+        self._lag = 0
+        #: Frame boundaries in a row the SuperFX was running at: counted on
+        #: Mesen's emulation thread.
+        self._superfx_streak = 0
+        #: Whether a pump reads the SuperFX, and its registers and next
+        #: instruction as the last frame ended, kept then while it does.
+        self._superfx_wanted = False
+        self._superfx_at_frame: tuple[GsuState, int] | None = None
+        #: Whether Debugging is on, and the guards it arms by cause, those
+        #: a Continue passed disarmed until the next run.
+        self._debugging = False
+        self._guards: dict[str, list] = {}
+        self._passed_guards: set[str] = set()
 
     # -- open ------------------------------------------------------------------
 
@@ -169,6 +224,7 @@ class PlaySession(Session):
         anything can refuse, so a refused run leaves none running unwatched,
         and nothing run after it is heard until a run is reached."""
         self.set_paused(True)
+        self._live = self._quiet = False
         self.set_buttons(Buttons.NONE)
         self._core.set_sound(False)
 
@@ -184,6 +240,16 @@ class PlaySession(Session):
         core.set_maximum_speed(False)
         core.set_sound(True)
         self._paused = False
+        self._live = True
+        self._loop = None
+        self._lag = 0
+        self._superfx_streak = 0
+        for cause in self._passed_guards:
+            core.stand(cause, self._guards[cause])
+        self._passed_guards.clear()
+        core.reset_access_counters()
+        if core.keeps_trace(CpuType.GSU):
+            core.clear_trace()
         core.run_free()
         return Entry(time.perf_counter() - began, reused, mode)
 
@@ -447,13 +513,25 @@ class PlaySession(Session):
         if not self._entered:
             raise Refused("no level has been entered")
 
-    def pump(self, seen: int, paused: bool | None) -> Pumped:
+    def pump(
+        self,
+        seen: int,
+        paused: bool | None,
+        reads: Sequence[Read] = (),
+        superfx: bool = False,
+    ) -> Pumped:
         """The pause state in, when given; then the next picture newer than
-        ``seen``, waited for up to :data:`FRAME_WAIT`, or a heartbeat without
-        one."""
+        ``seen``, waited for up to :data:`FRAME_WAIT`, with ``reads`` read
+        as it shows and the SuperFX when ``superfx``, or a heartbeat without
+        one. Paused, a heartbeat reads them too, as the machine stands."""
         self._running()
+        self._superfx_wanted = superfx
+        # A run stopped before a BRK answers nothing until it is passed or
+        # idled (docs/editor/test-debugging.md).
+        self._core.raise_at_break()
         if paused is not None:
             self.set_paused(paused)
+        self._watch()
         deadline = time.monotonic() + FRAME_WAIT
         with self._frame_lock:
             while self._latest is None or self._latest[0] == seen:
@@ -463,9 +541,27 @@ class PlaySession(Session):
                 self._frame_lock.wait(left)
             latest, presented = self._latest, self._presented
         status = (presented, self._paused, game.game_mode(self._core))
-        if latest is None or latest[0] == seen:
-            return Pumped(seen if latest is None else latest[0], *status)
-        return Pumped(latest[0], *status, *latest[1:])
+        lag = max(0, self._lag)
+        fresh = latest is not None and latest[0] != seen
+        if not (fresh or self._paused):
+            return Pumped(seen if latest is None else latest[0], *status, lag=lag)
+        read = tuple(self._core.read(*where) for where in reads)
+        registers = self._superfx() if superfx else None
+        if not fresh:
+            return Pumped(seen, *status, lag=lag, reads=read, superfx=registers)
+        return Pumped(
+            latest[0], *status, *latest[1:], lag=lag, reads=read, superfx=registers
+        )
+
+    def _superfx(self) -> SuperFX:
+        """The SuperFX as the machine stands when paused, else as the last
+        frame ended; as it stands when no frame has ended since it was
+        asked for."""
+        kept = self._superfx_at_frame
+        if self._paused or kept is None:
+            core = self._core
+            kept = core.gsu_state(), core.instruction_address(CpuType.GSU)
+        return superfx_registers(*kept)
 
     def set_paused(self, paused: bool) -> None:
         if paused == self._paused:
@@ -474,7 +570,173 @@ class PlaySession(Session):
         if paused:
             self._core.halt()
         else:
+            self._quiet = False
             self._core.run_free()
+
+    def pass_break(self) -> None:
+        """Run on from the ``BRK``, ``COP``, ``WDM`` or ``STP`` the run
+        stands stopped at, executing it: the cartridge's own vector takes it
+        from there. From a guard's stop, that guard stays disarmed until the
+        next run, as the next instruction would most often stop it again."""
+        self._running()
+        stopped = self._core.break_state()
+        if stopped is not None and stopped[1] in self._guards:
+            self._core.unstand(stopped[1])
+            self._passed_guards.add(stopped[1])
+        self._paused = self._quiet = False
+        self._loop = None
+        self._superfx_streak = 0
+        self._core.run_free()
+
+    def set_debugging(self, on: bool) -> None:
+        """Stop before every ``BRK``, ``COP``, ``WDM`` and ``STP``, and arm
+        the guards (:mod:`shiny_egg.emu.guards`), while ``on``; off, nothing
+        that costs is armed."""
+        core = self._core
+        if on == self._debugging:
+            return
+        self._debugging = on
+        if not on:
+            for cause in core.standing:
+                core.unstand(cause)
+            self._passed_guards.clear()
+            core.stop_watching_breaks()
+            return
+        if not self._guards:
+            self._guards = {
+                **superfx_guards(self._passes[1], core.memory_size("gsuram")),
+                RAM_EXECUTE: ram_guard(self._symbols),
+            }
+        core.watch_for_breaks()
+        for cause, breakpoints in self._guards.items():
+            core.stand(cause, breakpoints)
+
+    def set_superfx_trace(self, on: bool) -> None:
+        """Keep the SuperFX's last instructions for every report while
+        ``on``; off, nothing that costs is kept."""
+        self._core.keep_trace(CpuType.GSU, on)
+
+    def _watch(self) -> None:
+        """Count the frames finished since the last turn in which the game's
+        loop did not go round, and halt the run as hung, raising
+        :class:`Hung`, once it has not for :data:`HANG_FRAMES`, or once the
+        SuperFX has been running at :data:`SUPERFX_FRAMES` frame boundaries
+        in a row. Read once a turn and once a frame, without the debugger
+        flag: free."""
+        core = self._core
+        with self._frame_lock:
+            presented = self._presented
+        counter = core.read_word("wram", LOOP_COUNTER)
+        if self._loop is None:
+            self._loop = (counter, presented, presented)
+            return
+        last, seen, moved = self._loop
+        ran = presented - seen
+        went = (counter - last) & 0xFFFF
+        self._lag += ran - went
+        if went:
+            moved = presented
+        self._loop = (counter, presented, moved)
+        stalled = presented - moved
+        if self._paused:
+            return
+        if self._superfx_streak >= SUPERFX_FRAMES:
+            self._halt_watched()
+            self._out_of_interrupt()
+            raise Hung(
+                read_report(
+                    core, core.cpu_state(), SUPERFX_RUNNING, self._superfx_streak
+                )
+            )
+        if stalled < HANG_FRAMES:
+            return
+        self._halt_watched()
+        self._out_of_interrupt()
+        raise Hung(read_report(core, core.cpu_state(), HANG, stalled))
+
+    def _halt_watched(self) -> None:
+        self._core.halt()
+        self._paused = True
+        self._loop = None
+
+    def _out_of_interrupt(self) -> None:
+        """From a halt inside an interrupt, run to where the outermost one
+        returns: the code that hangs, which the interrupt only cut into. A
+        handler that does not return within a frame is where it hangs."""
+        core = self._core
+        taken = [frame for frame in core.call_stack() if frame.flags in INTERRUPTS]
+        if not taken:
+            return
+        try:
+            core.run_to(taken[0].return_address, max_frames=1)
+        except TimeoutError:
+            pass
+
+    # -- the debug controls ------------------------------------------------------
+
+    def advance(self) -> None:
+        """Pause when running, then run one frame with what the pad holds:
+        after a pause the rest of the frame it stopped in, then a whole frame
+        each time. Its picture is latched and counted as a running frame's,
+        and the sound plays it."""
+        self._running()
+        self.set_paused(True)
+        self._core.run_frames(1)
+        self._quiet = not self._core.gsu_state().sfr.running
+
+    def give(self, item: Item) -> str | None:
+        """One more ``item`` on Yoshi's trail where he stands
+        (:func:`game.give`); why not, or ``None``."""
+        self._running()
+        with self._between_frames() as in_level:
+            if not in_level:
+                return NOT_IN_LEVEL
+            if len(game.trail(self._core)) >= game.INVENTORY_SLOTS:
+                return TRAIL_FULL
+            if not game.give(self._core, self._symbols, _ITEMS[item]):
+                return NO_SPRITE_SLOT
+        return None
+
+    def fill_stars(self) -> str | None:
+        """The star counter at thirty (:func:`game.fill_stars`); why not,
+        or ``None``."""
+        self._running()
+        with self._between_frames() as in_level:
+            if not in_level:
+                return NOT_IN_LEVEL
+            game.fill_stars(self._core)
+        return None
+
+    def set_invincible(self, on: bool) -> None:
+        """Hold Yoshi unhurt at the end of every frame of a running level
+        while ``on`` (:func:`game.hold_invincible`): this run, the next ones
+        and the levels an exit reaches, until :meth:`idle`. Never in a state
+        kept or prepared, which are made before a run goes."""
+        self._invincible = on
+
+    @contextmanager
+    def _between_frames(self) -> Iterator[bool]:
+        """The machine halted at a quiet frame's end for the block, which is
+        told whether the game is in a running level; then running again if
+        it was. The serving thread asks this while Mesen's runs the machine
+        free; nothing else on the serving thread runs meanwhile, and a press
+        the reading thread applies only changes what the pad holds."""
+        core = self._core
+        running = not self._paused
+        # Paused off a level, nothing moves for a control declined.
+        if running or (not self._quiet and self._in_level()):
+            game.to_quiet_frame_end(core)
+        try:
+            yield self._in_level()
+        finally:
+            if running:
+                core.run_free()
+            else:
+                self._quiet = True
+
+    def _in_level(self) -> bool:
+        """Whether a run goes and its game is in a running level."""
+        return self._live and game.game_mode(self._core) == game.MODE_RUN_LEVEL
 
     def set_buttons(self, buttons: int) -> None:
         """Hold exactly ``buttons`` from now on. Called from the worker's
@@ -494,10 +756,11 @@ class PlaySession(Session):
         return self._core.read(memory, offset, length)
 
     def idle(self) -> None:
-        """Halt with nothing held and the sound off; the session and its
-        kept states stay."""
+        """Halt with nothing held and the sound off, Yoshi no longer held
+        unhurt; the session and its kept states stay."""
         self._running()
         self._stop()
+        self._invincible = False
 
     # -- pictures --------------------------------------------------------------
 
@@ -514,9 +777,25 @@ class PlaySession(Session):
             self._frame_lock.notify_all()
 
     def _frame_done(self) -> None:
-        """Count a finished frame, on Mesen's emulation thread."""
+        """Count a finished frame and whether the SuperFX runs across it,
+        keep the SuperFX while a pump asks for it, and hold Yoshi unhurt for
+        the next when asked, on Mesen's emulation thread."""
         with self._frame_lock:
             self._presented += 1
+        gsu = self._core.gsu_state()
+        if gsu.sfr.running:
+            self._superfx_streak += 1
+        else:
+            self._superfx_streak = 0
+        if self._superfx_wanted:
+            self._superfx_at_frame = (
+                gsu,
+                self._core.instruction_address(CpuType.GSU),
+            )
+        else:
+            self._superfx_at_frame = None
+        if self._invincible and self._in_level():
+            game.hold_invincible(self._core)
 
 
 def _keep(kept: dict[bytes, bytes], key: bytes, state: bytes, most: int) -> None:

@@ -1,7 +1,7 @@
 ;#############################################################################################################
 ;# ObjectIDs.asm -- Standard-object IDs ($00-$F6).
 ;#
-;# Dispatch table:  DATA_standard_object_init_ptrs (in yi/Banks/Bank12.asm).
+;# Dispatch table:  DATA_standard_object_init_ptrs (in yi/src/YI/Banks/Bank12.asm).
 ;#                  247 16-bit entries (rows $00-$F6), each a Bank12 init-handler address minus $01
 ;#                  (PHA/RTS trampoline contract). Indexed directly by std-object ID.
 ;#                  IDs $F7-$FF do not exist as dispatch entries -- their property-table bytes are
@@ -28,8 +28,8 @@
 ;# CODE_init_seven_segment_decor; $68 + $8A both into CODE_init_coin_object).
 ;#
 ;# See also (sibling reference files):
-;#   yi/Banks/Bank12.asm           -- the dispatch table itself + all init handlers
-;#   yi/Banks/Bank13.asm           -- the cell-stamp bodies the inits jump to
+;#   yi/src/YI/Banks/Bank12.asm           -- the dispatch table itself + all init handlers
+;#   yi/src/YI/Banks/Bank13.asm           -- the cell-stamp bodies the inits jump to
 ;#   docs/yi/level-data-engine.md       -- engine overview (object/sprite stream format, walker, Map16)
 ;#############################################################################################################
 

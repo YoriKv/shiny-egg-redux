@@ -50,6 +50,7 @@ from shiny_egg import APP_NAME, patches
 from shiny_egg.build import BuildError
 from shiny_egg.project import Project, ProjectError
 from shiny_egg.stock_build import stock
+from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.job_dialog import JobDialog
 from shiny_egg.ui.messages import (
     choose,
@@ -503,9 +504,11 @@ class ImportDialog(JobDialog):
         self._project = project
         self._paths = tuple(paths)
         self._headers = dict(headers)
+        #: How many assembler passes run at once, as Editor Settings says.
+        self._workers = editor_preferences().build_processes
 
     def work(self, on_progress: Callable[[str], None]) -> list[ImportOutcome]:
-        found = stock(self._project, on_progress)
+        found = stock(self._project, on_progress, self._workers)
         outcome = []
         for path in self._paths:
             on_progress(f"converting {path.name}")

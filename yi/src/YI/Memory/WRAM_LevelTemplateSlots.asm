@@ -16,7 +16,7 @@
 ;# + CODE_bg_floor_random (FLOOR_RND); the rest are family-anchor placeholders.
 ;#
 ;# See also: docs/yi/level-data-engine.md (Bank12/13 cell-stamp engine overview),
-;#           yi/Banks/Bank13.asm header (PER-TILESET MAP16-ID TEMPLATE SLOTS section),
+;#           yi/src/YI/Banks/Bank13.asm header (PER-TILESET MAP16-ID TEMPLATE SLOTS section),
 ;#           ys_unit.asm + ys_unit.h + ys_bgsc.asm + ys_bgsc1.asm (cross-reference disassembly).
 ;#############################################################################################################
 

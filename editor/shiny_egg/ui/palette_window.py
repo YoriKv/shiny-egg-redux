@@ -49,8 +49,8 @@ from shiny_egg.workspace import Workspace
 TITLE = "Palettes"
 WARNING = (
     "A color is the game's, not the level's: changing it changes every level "
-    "that loads it. The canvas shows it at once; Save keeps it, and the next "
-    "build puts it in the ROM."
+    "and screen that loads it. The canvas shows it at once; Save keeps it, and "
+    "the next build puts it in the ROM."
 )
 NO_LEVEL = "No level is loaded: open one to see its colors."
 NO_GRADIENT = "This level's backdrop is one color, in CGRAM $10."

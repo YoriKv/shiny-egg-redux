@@ -1,4 +1,4 @@
-; yi/SuperFX/Banks/Bank55.asm -- SuperFX (GSU-2) GFX-only bank $55. Two SuperFX bitmap chunks.
+; yi/src/YI/SuperFX/Banks/Bank55.asm -- SuperFX (GSU-2) GFX-only bank $55. Two SuperFX bitmap chunks.
 ; Pure-data; no executable code.
 ;
 ;# See also:

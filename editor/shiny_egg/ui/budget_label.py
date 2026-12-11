@@ -6,9 +6,12 @@ the design; :mod:`shiny_egg.level_budget` the arithmetic.
 What it reads from disk (:class:`~shiny_egg.level_budget.LevelData`) is read
 off the UI thread through a :class:`~shiny_egg.ui.reader.Reader` when a
 workspace is set and when what the ROM is built from changes, a save and a
-features switch included; until it lands nothing shows or warns. Per change
-to the pending set, and on a tab switch, the budget is computed on the UI
-thread from that and the pending changes.
+features switch included; until it lands nothing shows or warns. A reading
+that needs the room the compressed graphics leave before the build owed has
+priced them (:class:`~shiny_egg.build.UnpricedUntilBuilt`) says so, and is
+read again once a build lands (:meth:`BudgetLabel.built`). Per change to the
+pending set, and on a tab switch, the budget is computed on the UI thread
+from that and the pending changes.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from collections.abc import Callable
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLabel, QTabWidget
 
+from shiny_egg.build import UnpricedUntilBuilt
 from shiny_egg.level_budget import Budget, LevelData, budget, outgrown, read_level_data
 from shiny_egg.ui.messages import failure_text
 from shiny_egg.ui.reader import Reader
@@ -34,6 +38,12 @@ TIP = (
 )
 #: Shown, in the error color, when the level data could not be read.
 UNREAD = "Level data unread"
+#: Shown while the room the compressed graphics leave waits on a build.
+UNPRICED = "Level data: room known after the next build"
+UNPRICED_TIP = (
+    "The compressed graphics share their room with the level data, and are "
+    "measured by the project's next build: File > Build."
+)
 
 
 class BudgetLabel(QLabel):
@@ -54,6 +64,8 @@ class BudgetLabel(QLabel):
         self._data: LevelData | None = None
         #: Why the level data could not be read, while it could not.
         self._unread: str | None = None
+        #: The reading waits on a build to price the compressed graphics.
+        self._unpriced = False
         #: What is shown.
         self.budget: Budget | None = None
         #: The level last shown and whether it was over: an edit warns only
@@ -74,6 +86,7 @@ class BudgetLabel(QLabel):
         self._workspace = workspace
         self._data = None
         self._unread = None
+        self._unpriced = False
         self._last = None
         self._reader.forget()
         if workspace is not None:
@@ -87,6 +100,11 @@ class BudgetLabel(QLabel):
         """End the reading thread: the window is closing."""
         self._reader.close()
 
+    def built(self) -> None:
+        """A build landed: a reading that waited on one is read again."""
+        if self._unpriced:
+            self._stale()
+
     def _stale(self) -> None:
         """What the ROM is built from changed: nothing shows or warns until
         the level data read again lands."""
@@ -97,6 +115,7 @@ class BudgetLabel(QLabel):
         """Drop the level data held and read it again."""
         self._data = None
         self._unread = None
+        self._unpriced = False
         project = self._workspace.project
         self._reader.ask(lambda: read_level_data(project), self._landed, self._failed)
 
@@ -107,7 +126,10 @@ class BudgetLabel(QLabel):
 
     def _failed(self, error: Exception) -> None:
         self._data = None
-        self._unread = failure_text(error, (LayoutError, OSError))
+        if isinstance(error, UnpricedUntilBuilt):
+            self._unpriced = True
+        else:
+            self._unread = failure_text(error, (LayoutError, OSError))
         self._show(edited=False)
 
     def _show(self, *, edited: bool) -> None:
@@ -128,10 +150,14 @@ class BudgetLabel(QLabel):
 
     def _paint(self) -> None:
         """The text, its color and the tooltip for what is shown."""
-        unread = self._unread is not None and self._level() is not None
+        tab = self._level() is not None
+        unread = self._unread is not None and tab
         if unread:
             self.setText(UNREAD)
             self.setToolTip(f"The level data could not be read: {self._unread}")
+        elif self._unpriced and tab:
+            self.setText(UNPRICED)
+            self.setToolTip(UNPRICED_TIP)
         else:
             self.setText("" if self.budget is None else self.budget.text)
             self.setToolTip(TIP)

@@ -11,9 +11,10 @@ workspace's own history (:func:`edit`), and what a project has edited is
 its file's difference from the stock one (:func:`differences`).
 
 **The catalogue** (:func:`catalogue`) is every palette the in-level loader
-can select, the world map's Yoshis' and the Mode 7 scenes', derived from the
-copy programs, the pointer tables and the copy loops as the source gives them
-(:mod:`shiny_egg.palette_map`);
+can select, the world map's Yoshis', the Mode 7 scenes', the animation
+palettes', the bosses' and every screen that is not a level, derived from
+the copy programs, the pointer tables and the copy loops as the source gives
+them (:mod:`shiny_egg.palette_map`);
 entries that read the same
 blob bytes say so, since an edit reaches every level that selects either.
 ``docs/editor/palettes.md`` is the design.
@@ -31,6 +32,7 @@ from pathlib import Path
 from shiny_egg import palette_map
 from shiny_egg.background import fixed_colors
 from shiny_egg.header import (
+    ANIMATION_PALETTE,
     BACKGROUND_COLOR,
     BG1_PALETTE,
     BG2_PALETTE,
@@ -83,6 +85,11 @@ MAP_YOSHI_FAMILY = "World map Yoshi palettes"
 BACKDROP_FAMILY = "Backdrop colors"
 GRADIENT_FAMILY = "Gradients"
 MODE7_FAMILY = "Mode 7 palettes"
+ANIMATION_FAMILY = "Palette animations"
+BOSS_FAMILY = "Boss palettes"
+SCREEN_FAMILY = "System screens"
+BONUS_FAMILY = "Bonus games"
+WORLD_MAP_FAMILY = "World maps"
 #: The Mode 7 family's entries, by the scene that loads each.
 TITLE_ISLAND = "Title screen island"
 TITLE_ISLAND_FINAL = "Title screen island, final world open"
@@ -176,7 +183,8 @@ def edit(workspace: Workspace, changes: Edits, label: str) -> None:
 @dataclass(frozen=True)
 class Entry:
     """One palette: its colors' blob offsets, a row each of CGRAM's they
-    load into (or of the source, for a gradient)."""
+    load into (or of the source, for a gradient; a frame, for an
+    animation)."""
 
     title: str
     rows: tuple[tuple[int, ...], ...]
@@ -184,6 +192,9 @@ class Entry:
     selected_by: str
     #: The titles of the other entries that read any of its bytes.
     shares: tuple[str, ...] = ()
+    #: Each color's CGRAM entry, a row each of :attr:`rows`; empty for an
+    #: entry whose rows are not placed one by one (:func:`cgram_offsets`).
+    cgram: tuple[tuple[int, ...], ...] = ()
 
     @property
     def offsets(self) -> tuple[int, ...]:
@@ -205,8 +216,8 @@ def family(families: Iterable[Family], title: str) -> Family:
 
 
 def catalogue(tables: PaletteTables) -> tuple[Family, ...]:
-    """Every palette the in-level loaders select, by family, and the world
-    map's Yoshis'."""
+    """Every palette the in-level loaders select, by family, the world
+    map's Yoshis', and those of the scenes that are not a level's load."""
     level = palette_map.last_writes(
         palette_map.writes(palette_map.program(tables.layout, LEVEL_PROGRAM))
     )
@@ -265,6 +276,11 @@ def catalogue(tables: PaletteTables) -> tuple[Family, ...]:
         ),
         _gradients(tables),
         _mode7(tables),
+        _animations(tables),
+        _bosses(tables),
+        _screens(tables),
+        _bonus_games(tables),
+        _world_maps(tables),
     ]
     return _shared(families)
 
@@ -317,13 +333,213 @@ def _mode7(tables: PaletteTables) -> Family:
 
 def cgram_offsets(entry: Entry) -> list[int | None]:
     """Each CGRAM color's blob offset as ``entry`` loads it, ``None`` for
-    one it does not: its rows from CGRAM row 0, each at the end of its
+    one it does not: each color at its :attr:`Entry.cgram` entry, or, for an
+    entry without, its rows from CGRAM row 0, each at the end of its
     sixteen."""
     found: list[int | None] = [None] * COLORS
+    if entry.cgram:
+        for row, places in zip(entry.rows, entry.cgram, strict=True):
+            for offset, place in zip(row, places, strict=True):
+                found[place] = offset
+        return found
     for number, row in enumerate(entry.rows):
         start = (number + 1) * ROW - len(row)
         found[start : start + len(row)] = row
     return found
+
+
+# -- the families of the screens that are not a level ---------------------------
+
+
+def _animations(tables: PaletteTables) -> Family:
+    """An entry each Animation Palette value whose routine copies colors:
+    a row each frame of each run, as ``DATA_animation_palette_ptr``'s
+    routine copies them (:func:`palette_map.animations`)."""
+    label = field(ANIMATION_PALETTE).label
+    entries = []
+    for value, runs in enumerate(tables.animations):
+        if not runs:
+            continue
+        rows: list[tuple[int, ...]] = []
+        places: list[tuple[int, ...]] = []
+        notes = []
+        for run in runs:
+            first = len(rows) + 1
+            for frame in run.frames:
+                rows.append(_run(frame, run.colors))
+                places.append(tuple(run.entry + n for n in range(run.colors)))
+            if run.when:
+                notes.append(f"rows {first}-{len(rows)} with {run.when}")
+        name = f"{label} ${value:02X}"
+        selected_by = name + (f"; {', '.join(notes)}" if notes else "")
+        entries.append(Entry(name, tuple(rows), selected_by, cgram=tuple(places)))
+    return Family(ANIMATION_FAMILY, tuple(entries))
+
+
+#: The Boss palettes family's entries.
+HOOKBILL_LIMBS = "Giant Hookbill the Koopa's head and limbs"
+HOOKBILL_TREES = "Hookbill the Koopa's room, the trees"
+MESSAGE_BOX = "Boss intro message box"
+BOWSER_FACE = "Giant Baby Bowser's face"
+BOWSER_SHELL = "Giant Baby Bowser's shell"
+BOWSER_FUR = "Giant Baby Bowser's fur"
+
+
+def _bosses(tables: PaletteTables) -> Family:
+    """The colors the bosses' own code copies besides their Mode 7 rows
+    (:func:`_mode7`): the giant Hookbill's sprite rows (``CODE_019291``'s
+    other two copies), the message box of a boss's intro (``CODE_0181FB``)
+    and the giant Baby Bowser's three rows (``init_bowser_room_kamek``),
+    each at its CGRAM place."""
+    _, limbs, trees = tables.copies["hookbill"]
+    (box,) = tables.copies["message_box"]
+    bowser = {copy.destination: copy for copy in tables.copies["bowser_room"]}
+    hookbill = "the giant Hookbill the Koopa"
+    giant_bowser = "the giant Baby Bowser"
+    return Family(
+        BOSS_FAMILY,
+        (
+            _copied(HOOKBILL_LIMBS, limbs, hookbill),
+            _copied(HOOKBILL_TREES, trees, hookbill),
+            _copied(MESSAGE_BOX, box, "Hookbill the Koopa's and Baby Bowser's intros"),
+            *(
+                _copied(title, bowser[entry], giant_bowser)
+                for title, entry in (
+                    (BOWSER_FACE, 0x61),
+                    (BOWSER_SHELL, 0x71),
+                    (BOWSER_FUR, 0xE1),
+                )
+            ),
+        ),
+    )
+
+
+def _copied(title: str, copy: palette_map.Copy, selected_by: str) -> Entry:
+    """A copy loop's run as an entry of one row at its CGRAM place."""
+    return Entry(
+        title,
+        (_run(copy.source, copy.colors),),
+        selected_by,
+        cgram=(tuple(copy.destination + n for n in range(copy.colors)),),
+    )
+
+
+#: The System screens family's entries.
+TITLE_SCREEN = "Title screen"
+TITLE_SCREEN_FINAL = "Title screen, final world open"
+BOOT_SCREEN = "Nintendo Presents"
+CUTSCENE = "Story cutscene"
+RETRY_SCREEN = "Retry screen"
+STORYBOOK = "Storybook intro"
+PAUSE_SCREEN = "Pause screen"
+
+
+def _screens(tables: PaletteTables) -> Family:
+    """Each screen that is not a level, as its whole CGRAM: its program run
+    with its slots filled as its routine fills them, or its own copy loop."""
+    screens = tables.screens
+    title = palette_map.screen_writes(screens["title"], tables)
+    entries = [
+        _screen(
+            name,
+            title,
+            palette_map.title_slots(tables, variant),
+            selected_by,
+            over=tables.run_over["title"],
+        )
+        for variant, (name, selected_by) in enumerate(
+            (
+                (TITLE_SCREEN, "the title screen"),
+                (TITLE_SCREEN_FINAL, "the title screen, once the final world is open"),
+            )
+        )
+    ]
+    for name, key, selected_by in (
+        (BOOT_SCREEN, "boot", "the boot screen"),
+        (CUTSCENE, "cutscene", "the story cutscenes"),
+        (RETRY_SCREEN, "retry", "the retry screen after Baby Mario is lost"),
+    ):
+        entries.append(
+            _screen(
+                name, palette_map.screen_writes(screens[key], tables), {}, selected_by
+            )
+        )
+    for name, key, selected_by in (
+        (STORYBOOK, "storybook", "the storybook of a new game's intro"),
+        (PAUSE_SCREEN, "pause", "the pause screen"),
+    ):
+        found = palette_map.writes(tables.copies[key])
+        entries.append(_screen(name, found, {}, selected_by))
+    return Family(SCREEN_FAMILY, tuple(entries))
+
+
+def _bonus_games(tables: PaletteTables) -> Family:
+    """Each bonus game's CGRAM as ``CODE_gm2a_load_bonus_game`` loads it,
+    less Yoshi's row, which is the current Yoshi's (the Yoshi palettes),
+    and the colors its rotation writes over."""
+    bonus = palette_map.screen_writes(tables.screens["bonus"], tables)
+    return Family(
+        BONUS_FAMILY,
+        tuple(
+            _screen(
+                f"Bonus game: {name}",
+                bonus,
+                palette_map.bonus_slots(tables, game),
+                f"the bonus game {name}",
+                leave=palette_map.BONUS_YOSHI,
+                over=tables.run_over["bonus"],
+            )
+            for game, name in enumerate(tables.bonus_names)
+        ),
+    )
+
+
+def _world_maps(tables: PaletteTables) -> Family:
+    """Each world's map as ``CODE_load_world_map_palettes`` loads it."""
+    found = palette_map.screen_writes(tables.screens["world_map"], tables)
+    worlds = len(tables.map_backdrops)
+    return Family(
+        WORLD_MAP_FAMILY,
+        tuple(
+            _screen(
+                f"World {world} map",
+                found,
+                palette_map.map_slots(tables, world),
+                f"the world map on World {world}",
+            )
+            for world in range(1, worlds + 1)
+        ),
+    )
+
+
+def _screen(
+    title: str,
+    found: Sequence[Write],
+    slots: Mapping[int, int],
+    selected_by: str,
+    leave: int | None = None,
+    over: frozenset[int] = frozenset(),
+) -> Entry:
+    """The colors ``found`` leave in CGRAM from the blob, a row each CGRAM
+    row, at their places: the last write of each entry, its slot's from
+    ``slots``, less those read through slot ``leave`` and the entries
+    ``over``, which the screen writes over."""
+    rows: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    for entry, write in sorted(palette_map.last_writes(found).items()):
+        if (
+            write.offset is None
+            or (write.slot is not None and write.slot == leave)
+            or entry in over
+        ):
+            continue
+        base = 0 if write.slot is None else slots[write.slot]
+        rows[entry // ROW].append((entry, base + write.offset))
+    return Entry(
+        title,
+        tuple(tuple(offset for _, offset in rows[row]) for row in sorted(rows)),
+        selected_by,
+        cgram=tuple(tuple(entry for entry, _ in rows[row]) for row in sorted(rows)),
+    )
 
 
 def _offsets(found: Sequence[int | None]) -> tuple[int, ...]:
@@ -571,10 +787,20 @@ def entry_swatches(
     entry: Entry, blob: bytes, edited: Edits
 ) -> tuple[tuple[Swatch, ...], ...]:
     """``entry``'s colors, a row each of its rows, as ``blob`` holds them."""
+    places = entry.cgram or tuple(() for _ in entry.rows)
     return tuple(
         tuple(
-            _shown(offset, 0, blob, edited, f"{entry.title}, row {row}, color {at}")
-            for at, offset in enumerate(offsets)
+            _shown(offset, 0, blob, edited, _place(entry.title, row, at, cgram))
+            for at, (offset, cgram) in enumerate(
+                zip(offsets, cgram_row or (None,) * len(offsets), strict=True)
+            )
         )
-        for row, offsets in enumerate(entry.rows)
+        for row, (offsets, cgram_row) in enumerate(zip(entry.rows, places, strict=True))
     )
+
+
+def _place(title: str, row: int, at: int, cgram: int | None) -> str:
+    """Where a color of an entry is, in words: its CGRAM entry where the
+    entry says."""
+    where = f"color {at}" if cgram is None else f"CGRAM ${cgram:02X}"
+    return f"{title}, row {row}, {where}"

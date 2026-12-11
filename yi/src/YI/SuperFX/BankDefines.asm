@@ -1,5 +1,5 @@
-; yi/SuperFX/BankDefines.asm -- bank-base address defines used by the %SuperFXBankStart
-; macro in each yi/SuperFX/Banks/Bank0X.asm file. These map to the SuperFX-visible
+; yi/src/YI/SuperFX/BankDefines.asm -- bank-base address defines used by the %SuperFXBankStart
+; macro in each yi/src/YI/SuperFX/Banks/Bank0X.asm file. These map to the SuperFX-visible
 ; base (LoROM banks $08-$0B = 32 KB-per-bank; HiROM-mirrored data banks $4C-$57 =
 ; full 64 KB per bank in SuperFX bank mapping).
 

@@ -1,8 +1,10 @@
-"""Marks from the bundled icon font, fitted and stamped in a palette color.
+"""Marks from the bundled icon fonts, fitted and stamped in a palette color.
 
-The face is registered from bytes, so it loads from inside a frozen bundle,
-and lazily: registration needs a live ``QApplication``. It is drawn at
-:data:`_WEIGHT` on its variable ``wght`` axis.
+Two faces, one per enum (:data:`AnyIcon`): Material Symbols for
+:class:`Icon`, drawn at :data:`_WEIGHT` on its variable ``wght`` axis, and
+PromptFont for :class:`PadIcon`. Each is registered from bytes, so it loads
+from inside a frozen bundle, and lazily: registration needs a live
+``QApplication``.
 
 A mark is fitted by its **rasterized ink**, not by font metrics: an icon
 font's line box is sized for text, and ``tightBoundingRect`` misreports a
@@ -30,9 +32,15 @@ from PySide6.QtGui import (
 )
 
 from shiny_egg import resources
-from shiny_egg.ui.icons import Icon
+from shiny_egg.ui.icons import Icon, PadIcon
+
+#: Any mark the editor draws: two enums, as they are two faces with two build
+#: steps.
+AnyIcon = Icon | PadIcon
 
 _FONT_FILE = ("fonts", "material-symbols-subset.ttf")
+_PAD_FONT_FILE = ("fonts", "promptfont-subset.otf")
+_FONT_FILES: dict[type, tuple[str, str]] = {Icon: _FONT_FILE, PadIcon: _PAD_FONT_FILE}
 
 # The ``wght`` axis runs 100-700, upstream default 400: lighter reads as less
 # furniture beside the artwork, and a small mark does not fill in.
@@ -54,9 +62,13 @@ _FIT_PASSES = 5
 # as disabled.
 _OFF_ALPHA = 0.4
 
+# The box :func:`icon_aspect` measures in: large enough that rounding onto the
+# pixel grid is noise in the ratio.
+_ASPECT_SAMPLE = 400
+
 # Module state rather than a cache, so a load before the QApplication exists
 # is retried rather than remembered.
-_family: str | None = None
+_families: dict[type, str] = {}
 
 
 def app_pixmap() -> QPixmap:
@@ -67,27 +79,26 @@ def app_pixmap() -> QPixmap:
     return pixmap
 
 
-def icon_font_family() -> str:
-    """The family the face is registered under."""
-    global _family
-    if _family is None:
+def icon_font_family(of: type = Icon) -> str:
+    """The family ``of``'s marks are registered under."""
+    if of not in _families:
         font_id = QFontDatabase.addApplicationFontFromData(
-            QByteArray(resources.read_bytes(*_FONT_FILE))
+            QByteArray(resources.read_bytes(*_FONT_FILES[of]))
         )
         families = QFontDatabase.applicationFontFamilies(font_id)
         if not families:
-            raise RuntimeError("the bundled icon font did not load")
-        _family = families[0]
-    return _family
+            raise RuntimeError(f"the bundled {of.__name__} font did not load")
+        _families[of] = families[0]
+    return _families[of]
 
 
-def icon_mask(icon: Icon, box: QSize) -> QPixmap:
+def icon_mask(icon: AnyIcon, box: QSize) -> QPixmap:
     """``icon`` as white ink on transparency, fitted and centred in ``box``
     device pixels. Empty when the face does not map the codepoint."""
     mask = QPixmap(box)
     mask.fill(Qt.GlobalColor.transparent)
     drawn = _fitted_ink(
-        icon_font_family(),
+        icon_font_family(type(icon)),
         icon.value,
         round(box.width() * _FILL),
         round(box.height() * _FILL),
@@ -114,27 +125,37 @@ def stamped(mask: QPixmap, color: QColor) -> QPixmap:
     return pixmap
 
 
+def icon_aspect(icon: AnyIcon) -> float:
+    """``icon``'s ink width over its height: a mark beside text takes a box of
+    its own shape, as a shoulder's pill is nearly three times as wide as the
+    d-pad's square."""
+    ink = _fitted_ink(
+        icon_font_family(type(icon)), icon.value, _ASPECT_SAMPLE, _ASPECT_SAMPLE
+    )
+    if ink is None:
+        raise ValueError(f"{icon} is not in its bundled font")
+    return ink.width() / ink.height()
+
+
 def palette_icon(
-    icon: Icon,
+    icon: AnyIcon,
     palette: QPalette,
     box: QSize,
     ratio: float,
     *,
     checkable: bool = False,
+    role: QPalette.ColorRole = QPalette.ColorRole.ButtonText,
 ) -> QIcon:
-    """``icon`` as an action's face: ``palette``'s active and disabled button
-    ink, ``box`` logical pixels at ``ratio``. The disabled shade is baked
-    here because Qt's own fade barely touches a flat silhouette. A
-    ``checkable`` face's off state wears the active ink at
-    :data:`_OFF_ALPHA`, so a switch that is off reads as off and not as
-    disabled."""
+    """``icon`` as a face: ``palette``'s active and disabled ``role`` ink,
+    ``box`` logical pixels at ``ratio``. The disabled shade is baked here
+    because Qt's own fade barely touches a flat silhouette. A ``checkable``
+    face's off state wears the active ink at :data:`_OFF_ALPHA`, so a switch
+    that is off reads as off and not as disabled."""
     mask = icon_mask(
         icon, QSize(round(box.width() * ratio), round(box.height() * ratio))
     )
-    ink = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.ButtonText)
-    disabled = palette.color(
-        QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText
-    )
+    ink = palette.color(QPalette.ColorGroup.Active, role)
+    disabled = palette.color(QPalette.ColorGroup.Disabled, role)
     faces = [(ink, QIcon.Mode.Normal), (disabled, QIcon.Mode.Disabled)]
     built = QIcon()
     if not checkable:

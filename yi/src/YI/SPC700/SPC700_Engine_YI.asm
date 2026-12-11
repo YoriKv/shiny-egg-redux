@@ -826,6 +826,8 @@ CODE_voice_tremolo_set:
 	CALL CODE_seq_voice_fetch_byte
 	MOV $02A1+x, A
 	CALL CODE_seq_voice_fetch_byte
+; Command $E4 enters here with A = 0: the depth set to 0.
+CODE_voice_tremolo_off:
 	MOV $B1+x, A
 	MOV $02C1+x, A
 	MOV A, #$00
@@ -915,6 +917,8 @@ CODE_voice_vibrato_set:
 	CALL CODE_seq_voice_fetch_byte
 	MOV $02D1+x, A
 	CALL CODE_seq_voice_fetch_byte
+; Command $EC enters here with A = 0: the depth set to 0.
+CODE_voice_vibrato_off:
 	MOV $C1+x, A
 	RET
 

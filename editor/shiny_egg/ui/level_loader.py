@@ -92,7 +92,8 @@ from shiny_egg.background import Background, background
 from shiny_egg.build import needs_build_to_show
 from shiny_egg.catalog_preview import object_picture
 from shiny_egg.collision import collision_raster
-from shiny_egg.emu import EmulatorError, log_unreported
+from shiny_egg.crash import CrashReport, Shown
+from shiny_egg.emu import CrashError, EmulatorError, log_unreported
 from shiny_egg.emu.protocol import PatchItems, patch_items
 from shiny_egg.invisible import invisible
 from shiny_egg.level import Layer1
@@ -298,6 +299,8 @@ class _Worker(QObject):
     #: A part of drawing the player ran: whether he is drawn.
     player_part = Signal(bool)
     player_failed = Signal(object)
+    #: A :class:`~shiny_egg.crash.CrashReport` of a load's re-run.
+    broke = Signal(object)
 
     def __init__(
         self, make_supervisor: Callable[[Path], LevelSupervisor], lapses: _Lapses
@@ -362,6 +365,7 @@ class _Worker(QObject):
                 collision_raster(snapshot) if request.collision else None,
             )
         except Exception as error:  # noqa: BLE001 - a thread reports everything
+            self._report_break(error)
             self.failed.emit(request, error)
         else:
             self._report_player()
@@ -392,6 +396,7 @@ class _Worker(QObject):
                 )
                 picture = None if art is None else art.raster
         except Exception as error:  # noqa: BLE001 - a thread reports everything
+            self._report_break(error)
             self.catalog_failed.emit(ask, error)
         else:
             self._report_player()
@@ -408,6 +413,7 @@ class _Worker(QObject):
                 )
             )
         except Exception as error:  # noqa: BLE001 - a thread reports everything
+            self._report_break(error)
             self.count_failed.emit(ask, error)
         else:
             self._report_player()
@@ -448,6 +454,12 @@ class _Worker(QObject):
         else:
             self._report_player()
             self.player_part.emit(drawn is not None)
+
+    def _report_break(self, error: Exception) -> None:
+        """Report what a load's re-run found the cartridge stopped at, if
+        it did (``docs/editor/test-debugging.md``)."""
+        if isinstance(error, CrashError):
+            self.broke.emit(error.report)
 
     def _report_player(self) -> None:
         """Report the player art the running child drew, with the set it is
@@ -521,6 +533,14 @@ class LevelLoader(QObject):
     count_failed = Signal(object, str)
     #: A :class:`CountAsk` dropped unanswered.
     count_dropped = Signal(object)
+    #: A :class:`~shiny_egg.crash.CrashReport`: a load that failed was run
+    #: again watched, and the cartridge stopped at an address none was
+    #: reported at since the ROM was replaced or the project retired. The
+    #: load's failure is reported as well.
+    broke = Signal(object)
+    #: A report as :attr:`broke`, at an address one was reported at already:
+    #: a redraw meets it again.
+    broke_again = Signal(object)
 
     _ask = Signal(object, bool, int)
     _ask_catalog = Signal(object, bool)
@@ -576,6 +596,8 @@ class LevelLoader(QObject):
         self._playering: _Lane[tuple[Project, Mapping[int, bytes]]] = _Lane()
         #: The ROM and the levels with a tab, as :meth:`keep` was last told.
         self._kept: tuple[Path, frozenset[int]] | None = None
+        #: The addresses reported by :attr:`broke`.
+        self._shown = Shown()
 
     @property
     def busy(self) -> bool:
@@ -809,6 +831,7 @@ class LevelLoader(QObject):
         self._forget_catalog()
         self.forget_counts()
         self._forget_player()
+        self._shown.clear()
 
     def _forget_player(self) -> None:
         """Drop the player part that waits and the running one's answer."""
@@ -827,6 +850,7 @@ class LevelLoader(QObject):
         self.forget_counts()
         self._forget_player()
         self._set = ()
+        self._shown.clear()
         if self._thread is not None:
             self._retire.emit()
 
@@ -873,6 +897,7 @@ class LevelLoader(QObject):
         self._worker.catalog_failed.connect(self._catalog_failed)
         self._worker.counted.connect(self._counted)
         self._worker.count_failed.connect(self._count_failed)
+        self._worker.broke.connect(self._broke)
         self._thread.start()
         if self._kept is not None:
             # Before anything this start is made for.
@@ -958,6 +983,9 @@ class LevelLoader(QObject):
         ready = self._thread is not None and self._ready
         if self._player_wanted is not None and ready:
             self._send_player()
+
+    def _broke(self, report: CrashReport) -> None:
+        (self.broke if self._shown.first(report) else self.broke_again).emit(report)
 
     def _player_drawn(self, art: SpriteArt, patches: PatchItems) -> None:
         self._drawn_player = (art, patches)

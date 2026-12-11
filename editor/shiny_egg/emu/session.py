@@ -24,6 +24,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 from shiny_egg.emu import boot_cache, player, tile_animation, warm_cache
 from shiny_egg.emu.art_cache import (
@@ -32,6 +33,8 @@ from shiny_egg.emu.art_cache import (
     without_level_data,
 )
 from shiny_egg.emu.art_session import ART_VERSION, PART_BOUND, ArtCapture
+from shiny_egg.emu.crash_reading import read_report
+from shiny_egg.emu.guards import superfx_guards
 from shiny_egg.emu.keyed_file import key
 from shiny_egg.emu.warm_cache import WARM_CACHE_SUFFIX, WARM_VERSION, Warm
 from shiny_egg.header import (
@@ -78,7 +81,7 @@ from yi_tools.custom_tiles import (
     ROOM,
 )
 from yi_tools.emu import coverage, game, objects, ram
-from yi_tools.emu.core import MesenCore, library_path
+from yi_tools.emu.core import CoreBroke, MesenCore, library_path
 from yi_tools.emu.structs import LayerConfig, PpuState
 from yi_tools.level_data import HEADER_LENGTH
 from yi_tools.symbols import SymbolTable, load_symbol_file
@@ -117,6 +120,11 @@ GRADIENT_LENGTH = 0x522
 #: ``DATA_bg3_tilemap_table``'s row of a BG3 tileset: its tilemap file, a
 #: word, then its special action. Tileset N has row N - 1.
 BG3_TILEMAP_ROW = 3
+
+
+class LoaderHangs(Refused):
+    """The object loader alone did not return within its budget from a
+    stream."""
 
 
 @dataclass
@@ -332,6 +340,9 @@ class Session:
         self._library = hashlib.sha256(library_path().read_bytes()).digest()
         core = self._core = make_core()
         core.load_rom(path)
+        # What a stop the core is told to watch for reports
+        # (docs/editor/test-debugging.md).
+        core.on_break = lambda state, cause: read_report(core, state, cause)
         #: The machine at power-on, which a play session's Test ROM starts
         #: from.
         self._power_on = core.snapshot()
@@ -428,12 +439,53 @@ class Session:
         self._scroll_rates = table("DATA_04FB6E", "DATA_04FC6E")
 
     @staticmethod
-    def _loader_hangs(level: int) -> Refused:
+    def _loader_hangs(level: int) -> LoaderHangs:
         """The refusal of a stream the object loader alone does not return
         from."""
-        return Refused(
+        return LoaderHangs(
             f"the object loader does not return from level ${level:02X}'s stream"
         )
+
+    def _load_attached(self, stream: bytes, seed: int) -> None:
+        """The loader run on ``stream`` over the machine as it stands, as
+        :meth:`_stamp` runs it, but with the debugger attached."""
+        core = self._core
+        pointer = self._place(stream)
+        core.silence_interrupts()
+        game.seed_random(core, self._symbols, seed)
+        objects.load_objects(core, self._symbols, pointer)
+
+    def _watched_again(
+        self, refusal: Refused, again: Callable[[], object], level: int
+    ) -> NoReturn:
+        """A load refused for a runaway, run ``again`` with the debugger
+        attached, the breaks watched and the SuperFX's guards armed: the
+        report of the ``BRK``, ``COP``, ``WDM`` or ``STP`` it reaches, or of
+        the guard it trips (:class:`CoreBroke`), else ``refusal`` as it was.
+        Unwatched after, so nothing costs unless a load failed
+        (``docs/editor/test-debugging.md``)."""
+        core = self._core
+        guards = superfx_guards(self._passes[1], core.memory_size("gsuram"))
+        core.watch_for_breaks()
+        for cause, breakpoints in guards.items():
+            core.stand(cause, breakpoints)
+        try:
+            again()
+        except CoreBroke as broke:
+            raise CoreBroke(
+                broke.state,
+                broke.instruction,
+                broke.report.about(
+                    f"loading level ${level:02X}, run again watched after: {refusal}"
+                ),
+            ) from None
+        except (TimeoutError, objects.LoaderStopped):
+            pass
+        finally:
+            for cause in guards:
+                core.unstand(cause)
+            core.stop_watching_breaks()
+        raise refusal
 
     def _enter_through_exit(
         self, level: int, world: int, seed: int, entry: tuple[int, int, int]
@@ -461,7 +513,15 @@ class Session:
     def load(self, level: int, world: int, stream: bytes, seed: int) -> LevelSnapshot:
         warm, records, terminator = self._prepare(level, world, stream, seed)
         self._core.restore(warm.state)
-        stamped, stopped = self._stamp(level, stream, records, terminator, seed)
+        try:
+            stamped, stopped = self._stamp(level, stream, records, terminator, seed)
+        except LoaderHangs as refusal:
+
+            def stamp_attached() -> None:
+                self._core.restore(warm.state)
+                self._load_attached(stream, seed)
+
+            self._watched_again(refusal, stamp_attached, level)
         core = self._core
         screens = core.read("gsuram", objects.SCREENS, objects.SCREEN_COUNT)
         return LevelSnapshot(
@@ -617,11 +677,21 @@ class Session:
             start = max(record for record in records if record < stopped.offset)
             at = self._place(stream[:start] + b"\xff")
         except TimeoutError:
-            raise self._loader_hangs(level) from None
+
+            def load_attached() -> None:
+                core.restore(self._base)
+                core.silence_interrupts()
+                objects.load_objects(core, self._symbols, self._place(stream))
+
+            self._watched_again(self._loader_hangs(level), load_attached, level)
         warm = self._arrive(level, world, header, at, seed)
         if warm is None:
-            raise Refused(
-                f"the game does not come to rest after loading level ${level:02X}"
+            self._watched_again(
+                Refused(
+                    f"the game does not come to rest after loading level ${level:02X}"
+                ),
+                lambda: self._arrive(level, world, header, at, seed),
+                level,
             )
         return warm, True
 

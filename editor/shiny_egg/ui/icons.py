@@ -1,10 +1,10 @@
-"""The marks the editor draws, as codepoints in the bundled icon font.
+"""The marks the editor draws, as codepoints in the two bundled icon fonts.
 
 Qt-free, so a table can name a button's face as plain data beside its action;
-:mod:`shiny_egg.ui.icon_font` draws them. The face is Material Symbols
-Outlined, subset to exactly these codepoints by
-``packaging/subset_icon_font.py``, which reads this enum: a new member draws
-nothing until that is re-run.
+:mod:`shiny_egg.ui.icon_font` draws them. :class:`Icon` is Material Symbols
+Outlined, subset by ``packaging/subset_icon_font.py``; :class:`PadIcon` is
+PromptFont, compiled by ``packaging/subset_prompt_font.py``. Each script reads
+its enum: a new member draws nothing until it is re-run.
 
 A member is named for what the mark is to the editor; the comment carries the
 upstream name. Escapes, because the private-use block is invisible in source.
@@ -62,3 +62,33 @@ class Icon(Enum):
     DOWN_LEFT = "\uf1e5"  # south_west
     DOWN_RIGHT = "\uf1e4"  # south_east
     CLOCKWISE = "\ue5d5"  # refresh - drawn mirrored for anticlockwise
+
+
+class PadIcon(Enum):
+    """One SNES button's mark in the bundled controller font, PromptFont.
+
+    Named alike to :class:`~shiny_egg.play_request.Buttons`, so a button finds
+    its mark by name. The two faces do not collide: Material Symbols sits in
+    the private-use block, these at real Unicode arrows outside it.
+
+    **The face buttons take the glyph for their position, not their letter.**
+    PromptFont's diamond is named for the modern Nintendo and Xbox pad, whose
+    top is Y and left is X; a SNES pad puts X on top, Y on the left, A on the
+    right and B below. So each member below is the glyph at its button's place
+    on a SNES pad, and the upstream name in its comment reads like another.
+    """
+
+    UP = "\u219f"  # dpad-up
+    DOWN = "\u21a1"  # dpad-down
+    LEFT = "\u219e"  # dpad-left
+    RIGHT = "\u21a0"  # dpad-right
+
+    X = "\u21a5"  # gamepad-y: the top of the diamond
+    Y = "\u21a4"  # gamepad-x: the left
+    A = "\u21a6"  # gamepad-b: the right
+    B = "\u21a7"  # gamepad-a: the bottom
+
+    L = "\u219c"  # nintendo-left-shoulder
+    R = "\u219d"  # nintendo-right-shoulder
+    SELECT = "\u21f7"  # gamepad-select
+    START = "\u21f8"  # gamepad-start

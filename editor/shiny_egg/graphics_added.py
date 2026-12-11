@@ -9,15 +9,17 @@ catalogue lists it (:func:`~shiny_egg.graphics_catalog.added_file`). Each
 operation takes the kind (:class:`~yi_tools.added_graphics.AddedKind`) as
 data, writes both at once through :meth:`Project.save`, straight to disk as
 Import and Revert do, and refuses with a :class:`GraphicsError` naming the
-file or the number. ``docs/editor/graphics.md`` has the rules,
-``docs/yi/added-graphics.md`` the format.
+file or the number. :func:`replacing` is the changes that make the whole set
+another, which File > Import ROM stages through the workspace.
+``docs/editor/graphics.md`` has the rules, ``docs/yi/added-graphics.md`` the
+format.
 
 Qt-free.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -41,7 +43,9 @@ from shiny_egg.workspace import Reads
 from yi_tools.added_graphics import (
     KINDS,
     AddedFile,
+    AddedGraphicsError,
     AddedKind,
+    checked,
     description_refusal,
     fragment,
     highest_fitting,
@@ -73,6 +77,12 @@ def declared(project: Project) -> tuple[AddedFile, ...]:
     """The added files ``project``'s records file declares, the overlay's
     copy first."""
     return added_records(project.read(ADDED_RECORDS).decode("utf-8"))
+
+
+def declared_in(reads: Reads) -> tuple[AddedFile, ...]:
+    """The added files the records file declares as ``reads`` has it (a
+    staged one counts)."""
+    return added_records(reads.read_file(ADDED_RECORDS).decode("utf-8"))
 
 
 def kind_of(file: GraphicsFile) -> AddedKind | None:
@@ -253,30 +263,7 @@ def delete(reads: Reads, file: GraphicsFile) -> None:
         )
     project = reads.project
     number = file.ids[0]
-    read = loading(project)
-    slots = [
-        info.slot
-        for info in level_graphics.SLOTS
-        if table_of(level_graphics.slot_entry(read, info.slot).lz16) == file.table
-    ]
-    try:
-        settings = read_settings(reads)
-    except LevelSettingsError as error:
-        raise GraphicsError(f"{file.name} cannot be deleted: {error}") from None
-    levels = [
-        level
-        for level, one in sorted(settings.items())
-        if one.graphics is not None
-        and any(one.graphics[slot] == number for slot in slots)
-    ]
-    if levels:
-        named = ", ".join(f"${level:02X}" for level in levels)
-        plural = "s" if len(levels) > 1 else ""
-        raise GraphicsError(
-            f"{file.name} cannot be deleted: level{plural} {named} load it; "
-            f"give {'them' if plural else 'it'} another file in Level > Level "
-            f"Graphics first"
-        )
+    _deletable(reads, file)
     rest = tuple(
         one
         for one in declared(project)
@@ -289,3 +276,87 @@ def delete(reads: Reads, file: GraphicsFile) -> None:
         ADDED_RECORDS: records,
     }
     project.save(changes)
+
+
+def naming(reads: Reads, file: GraphicsFile) -> list[int]:
+    """The levels, ascending, whose graphics setting as ``reads`` has it (a
+    staged one counts) names ``file``'s number in a slot of its table. A
+    records file that cannot be read is a :class:`LevelSettingsError`."""
+    number = file.ids[0]
+    read = loading(reads.project)
+    slots = [
+        info.slot
+        for info in level_graphics.SLOTS
+        if table_of(level_graphics.slot_entry(read, info.slot).lz16) == file.table
+    ]
+    return [
+        level
+        for level, one in sorted(read_settings(reads).items())
+        if one.graphics is not None
+        and any(one.graphics[slot] == number for slot in slots)
+    ]
+
+
+def _deletable(reads: Reads, file: GraphicsFile) -> None:
+    """Refuse to take ``file`` away while a level's graphics setting as
+    ``reads`` has it names it."""
+    try:
+        levels = naming(reads, file)
+    except LevelSettingsError as error:
+        raise GraphicsError(f"{file.name} cannot be deleted: {error}") from None
+    if levels:
+        named = ", ".join(f"${level:02X}" for level in levels)
+        plural = "s" if len(levels) > 1 else ""
+        raise GraphicsError(
+            f"{file.name} cannot be deleted: level{plural} {named} load it; "
+            f"give {'them' if plural else 'it'} another file in Level > Level "
+            f"Graphics first"
+        )
+
+
+def replacing(
+    reads: Reads,
+    files: Iterable[AddedFile],
+    raws: Mapping[AddedFile, bytes],
+    palette: Callable[[GraphicsFile], Sequence[Color]],
+) -> dict[Path, bytes | None]:
+    """The overlay's changes, to stage as one, that make ``reads``' project
+    declare exactly ``files``: the records file, and the picture of each file
+    of ``raws`` made from those raw bytes under ``palette`` of it (an
+    overlay raw form of it taken away). A file of ``files`` not in ``raws``
+    keeps the picture ``reads`` has, so it must be declared already with
+    its length. Refused as :func:`add` refuses ``files`` together
+    (:func:`yi_tools.added_graphics.checked`), and as :func:`delete` refuses
+    a declared file left out that a level's setting names; Expandable
+    graphics is the caller's to switch on."""
+    try:
+        wanted = checked(files)
+    except AddedGraphicsError as error:
+        raise GraphicsError(str(error)) from None
+    held = {one.order: one for one in declared_in(reads)}
+    orders = {one.order for one in wanted}
+    changes: dict[Path, bytes | None] = {}
+    for one in held.values():
+        if one.order not in orders:
+            file = added_file(one)
+            _deletable(reads, file)
+            changes[file.picture_relative] = changes[file.relative] = None
+    for one in wanted:
+        file = added_file(one)
+        if one not in raws:
+            kept = held.get(one.order)
+            if kept is None or kept.length != one.length:
+                raise GraphicsError(f"{one.name} is given no picture")
+            continue
+        changes[file.picture_relative] = write_picture(
+            file, file.layout.decode(raws[one]), palette(file)
+        )
+        if reads.holds(file.relative):
+            changes[file.relative] = None
+    if wanted:
+        records = fragment(wanted).encode("utf-8")
+        if records != reads.read_file(ADDED_RECORDS):
+            changes[ADDED_RECORDS] = records
+    elif reads.holds(ADDED_RECORDS):
+        changes[ADDED_RECORDS] = None
+    return changes

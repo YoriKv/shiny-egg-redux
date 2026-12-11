@@ -24,7 +24,10 @@ from pathlib import Path, PurePosixPath
 #: where ``packaging/build.py`` puts ``src/``, the assembler and
 #: ``mesen-cores/`` as they sit in a checkout.
 WORK_ROOT = Path(__file__).resolve().parent.parent
-REPOSITORY = WORK_ROOT if getattr(sys, "frozen", False) else WORK_ROOT.parent
+#: Whether this is the frozen editor, whose person has no checkout and no
+#: ``yi`` command.
+FROZEN: bool = getattr(sys, "frozen", False)
+REPOSITORY = WORK_ROOT if FROZEN else WORK_ROOT.parent
 
 #: The checkout's source root, assets root and build output.
 SRC_DIR = WORK_ROOT / "src"
@@ -45,6 +48,8 @@ DEFAULTS = "Features/Defaults"
 
 #: What a symbol-emitting build adds to the SuperFX program's symbol file name.
 SUPERFX_SYMBOLS_SUFFIX = "-superfx"
+#: And to the sound engine's, whose labels are ARAM addresses.
+ENGINE_SYMBOLS_SUFFIX = "-spc700"
 
 #: What a file being written is called until it is renamed over its place:
 #: ``.<name>`` and this. Nothing names it, so asar never reads one.

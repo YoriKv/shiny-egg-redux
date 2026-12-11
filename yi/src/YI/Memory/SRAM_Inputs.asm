@@ -20,5 +20,9 @@
 !EXRAM_YI_Global_SPC2141MirrorHi = !EXRAM_YI_Global_SPC2141MirrorLo+$01
 !EXRAM_YI_Global_SuperFXSoundIDLo #= $00007A|!SRAMBankBaseAddress
 !EXRAM_YI_Global_SuperFXSoundIDHi = !EXRAM_YI_Global_SuperFXSoundIDLo+$01
+;-- The level's BG1 tileset, copied in by CODE_player_state_00_normal for the GSU's player control, whose
+;-- tag 1 (snow, CODE_0BDD71) acts only in tileset 4.
+!EXRAM_YI_Player_LevelBG1TilesetLo #= $00007C|!SRAMBankBaseAddress
+!EXRAM_YI_Player_LevelBG1TilesetHi = !EXRAM_YI_Player_LevelBG1TilesetLo+$01
 
 !EXRAM_YI_Global_EggThrowSetting #= $000082|!SRAMBankBaseAddress

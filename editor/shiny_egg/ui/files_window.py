@@ -26,7 +26,10 @@ again when those stamps move, at a catalogue read, after anything tells the
 workspace its inputs changed (a write here, a save) and at a sweep. Its
 line is the bytes used against the room (:func:`shiny_egg.graphics_rows.room_text`);
 over the room it says the build is refused, in the error's ink, and its
-tooltip what to do about it.
+tooltip what to do about it. Before the build owed has filled the compile
+cache it says the room is known after that build
+(:class:`~shiny_egg.build.UnpricedUntilBuilt`), and measures again once a
+build lands (:meth:`FilesWindow.built`).
 
 Both put the overlay's buttons in one
 row along the foot (:func:`~shiny_egg.ui.messages.button_row`): Copy to Overlay, Open
@@ -58,7 +61,7 @@ from PySide6.QtWidgets import (
 )
 
 from shiny_egg import graphics
-from shiny_egg.build import BuildError
+from shiny_egg.build import BuildError, UnpricedUntilBuilt
 from shiny_egg.graphics import GraphicsError, State, Status, changed_outside
 from shiny_egg.graphics_rows import ROOM, room_text, room_tip
 from shiny_egg.level_colors import OnShow, WorkspaceColors
@@ -120,6 +123,9 @@ REFUSALS = (GraphicsError, ProjectError, OSError)
 PRICING = f"{ROOM}: measuring..."
 UNPRICED = "Whether the graphics fit could not be measured: {reason}"
 NO_EDITS = f"{ROOM}: the cartridge's"
+#: Said while the measure waits on the build owed to fill its cache.
+UNBUILT = f"{ROOM}: known after the next build"
+UNBUILT_TIP = "The project's next build measures them: File > Build."
 NOT_SHOWN = "Until a build would take them, the levels show the graphics last built."
 #: What measuring the room may be refused with, as a message.
 PRICE_REFUSALS = (GraphicsError, ProjectError, OSError, BuildError)
@@ -517,10 +523,22 @@ class FilesWindow(ProjectWindow):
                 f"{room_tip(room)} {NOT_SHOWN}" if room.over > 0 else "",
                 error=room.over > 0,
             ),
-            lambda error: self._show_footer(
-                UNPRICED.format(reason=failure_text(error, PRICE_REFUSALS)), NOT_SHOWN
-            ),
+            self._unpriced,
         )
+
+    def _unpriced(self, error: Exception) -> None:
+        """The measure was refused: its reason, or that it waits on a build."""
+        if isinstance(error, UnpricedUntilBuilt):
+            self._show_footer(UNBUILT, UNBUILT_TIP)
+            return
+        self._show_footer(
+            UNPRICED.format(reason=failure_text(error, PRICE_REFUSALS)), NOT_SHOWN
+        )
+
+    def _built(self) -> None:
+        """A footer that waited on the build measures again."""
+        if self.footer.text() == UNBUILT:
+            self._measure()
 
     def _show_footer(self, text: str, tip: str = "", *, error: bool = False) -> None:
         """The footer's line and its tooltip, in the error's ink when

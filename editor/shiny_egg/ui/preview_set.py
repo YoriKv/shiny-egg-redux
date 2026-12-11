@@ -30,6 +30,7 @@ from shiny_egg.asset_preview import (
     Held,
     held_assets,
 )
+from shiny_egg.build import UnpricedUntilBuilt
 from shiny_egg.custom_tiles_preview import TilesGather, TilesPreviewError
 from shiny_egg.preview import Gather, PreviewError, SourceTable, layer
 from shiny_egg.settings_preview import SettingsGather, SettingsPreviewError
@@ -206,7 +207,14 @@ class PreviewSet(QObject):
 
     def _assets_refused(self, error: Exception) -> None:
         """The asset set cannot be gathered: said, standing, and no asset
-        patch is shown."""
+        patch is shown. One that waits on a build to price the compressed
+        files is no refusal and says nothing: a built project's cache is
+        cold when its features moved, and the level waits on that build to
+        be shown already; :meth:`built` gathers again."""
+        if isinstance(error, UnpricedUntilBuilt):
+            self._refuse("")
+            self._show_assets({})
+            return
         sentence = failure_text(error, AssetPreviewError)
         self.warned.emit(f"The edited graphics and tilemaps are not shown: {sentence}")
         self._refuse(sentence)

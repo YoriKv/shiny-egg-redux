@@ -1,5 +1,5 @@
-"""How much ROM each level takes, and deleting, restoring and reverting
-levels.
+"""How much ROM each level takes, and deleting, restoring, reverting and
+duplicating levels.
 
 The rows of Project > Levels: every level :func:`shiny_egg.levels.level_ids`
 lists, from the project as Save would leave it (``Workspace.read_file``), so
@@ -14,7 +14,9 @@ to another run or a tail. The sizes and the totals are
 levels places, so with the feature off :func:`delete` raises
 :class:`LevelsLocked`. **Restoring one stages its stock files back**, and
 Level > Revert Level (:func:`revert`) is that for one level, with the feature
-on or off, but a stock file of no bytes. Each is one step of the project's
+on or off, but a stock file of no bytes. **Duplicating one** (:func:`duplicate`)
+stages another level's two files and graphics setting over a target's, as far
+as the next build reads the target's files. Each is one step of the project's
 history (``Workspace.history``). ``docs/editor/levels-window.md`` is the
 design.
 
@@ -29,12 +31,25 @@ from enum import Enum
 from pathlib import Path, PurePosixPath
 
 from shiny_egg.level_budget import TEXT_DOCUMENTS, read_level_data, totals
-from shiny_egg.levels import LEVEL_FOLDER, expandable, level_files, level_ids
-from shiny_egg.project_history import FileContent, FilesChange, stock
+from shiny_egg.level_settings import RECORDS, level_graphics, with_graphics
+from shiny_egg.levels import (
+    LEVEL_FOLDER,
+    blank_level,
+    derived_names,
+    expandable,
+    label,
+    level_files,
+    level_ids,
+)
+from shiny_egg.project_history import FileContent, FilesChange, record_files, stock
 from shiny_egg.stages import StageMap
 from shiny_egg.workspace import Reads, Workspace
+from yi_tools.advanced_level_settings import GRAPHICS_SLOTS
 from yi_tools.features import EXPANDABLE_LEVELS
 from yi_tools.level_layout import Plan, tail_name
+
+#: The undo step :func:`duplicate` records.
+DUPLICATE_LABEL = "Duplicate Level"
 
 
 class State(Enum):
@@ -47,6 +62,11 @@ class State(Enum):
 class LevelsLocked(Exception):
     """What only a build with Expandable levels places, with it off: a
     level file of no bytes."""
+
+
+class DuplicateRefused(ValueError):
+    """A duplicate of nothing, onto its own level, or that the next build
+    would not carry: why, by the levels' IDs."""
 
 
 @dataclass(frozen=True)
@@ -216,6 +236,57 @@ def revert(workspace: Workspace, level: int) -> None:
     """:func:`restore` of ``level`` alone, as Level > Revert Level: one step
     called "Revert Level"."""
     _put_back(workspace, (level,), "Revert")
+
+
+def duplicate_refusal(workspace: Workspace, source: int, target: int | None) -> str:
+    """Why ``source`` cannot be duplicated onto ``target``, or at all with
+    ``target`` ``None``; ``""`` when it can. A blank source has nothing to
+    copy. With Expandable levels off the stock build reads a derived file
+    (:func:`shiny_egg.levels.derived_names`) of no level, but another
+    level's bytes or free ones in its place, so the target's derived file
+    takes only what it already holds as extracted: its stock file."""
+    if blank_level(workspace.read_file, source):
+        return f"Level {label(source)} is blank: there is nothing to duplicate."
+    if target is None:
+        return ""
+    if target == source:
+        return f"Level {label(source)} cannot be duplicated onto itself."
+    project = workspace.project
+    if expandable(project):
+        return ""
+    unread = derived_names()
+    for copied, path, noun in zip(
+        level_files(source), level_files(target), ("objects", "sprites"), strict=True
+    ):
+        if path.name in unread and workspace.read_file(copied) != stock(project, path):
+            return (
+                f"Without {EXPANDABLE_LEVELS.name} the build does not read level "
+                f"{label(target)}'s {noun} file, so the copy's {noun} would not "
+                "reach the cartridge: switch it on in Project > Features."
+            )
+    return ""
+
+
+def duplicate(workspace: Workspace, source: int, target: int) -> None:
+    """Stage ``source`` over ``target``, one step called
+    :data:`DUPLICATE_LABEL`: its two files as Save would leave them, and its
+    graphics setting, or none when it has none (``target``'s map arrival
+    kept). What :func:`duplicate_refusal` refuses raises
+    :class:`DuplicateRefused`, and nothing is staged."""
+    refused = duplicate_refusal(workspace, source, target)
+    if refused:
+        raise DuplicateRefused(refused)
+    graphics = level_graphics(workspace, source) or (None,) * GRAPHICS_SLOTS
+    records = with_graphics(workspace, target, graphics)
+    copies = {
+        path: workspace.read_file(copied)
+        for copied, path in zip(level_files(source), level_files(target), strict=True)
+    }
+    copies[RECORDS] = records
+    before = {path: workspace.read_file(path) for path in copies}
+    for path, data in copies.items():
+        workspace.put(path, data)
+    record_files(workspace, before, DUPLICATE_LABEL, (target,))
 
 
 def _put_back(workspace: Workspace, levels: tuple[int, ...], verb: str) -> None:

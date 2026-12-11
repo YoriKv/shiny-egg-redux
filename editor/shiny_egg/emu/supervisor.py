@@ -21,6 +21,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Self
 
+from shiny_egg.crash import CrashReport, named_from
 from shiny_egg.emu import protocol
 from shiny_egg.level_snapshot import LevelSnapshot
 from shiny_egg.sprite_art import SpriteArt
@@ -53,6 +54,16 @@ _WINDOWS_FAULTS = {
 class EmulatorError(RuntimeError):
     """The worker answered that it cannot do what was asked: the message is
     its own, and it is still running."""
+
+
+class CrashError(EmulatorError):
+    """The cartridge stopped the request: it reached a ``BRK``, ``COP``,
+    ``WDM`` or ``STP`` with the break armed, or its game loop hung. The
+    worker is still running. :attr:`report` says where and how."""
+
+    def __init__(self, message: str, report: CrashReport) -> None:
+        super().__init__(message)
+        self.report = report
 
 
 class WorkerLost(EmulatorError):
@@ -261,8 +272,18 @@ class Supervisor:
                 # starts another and opens again.
                 self._child.close()
                 self._child = None
+            report = protocol.decode_crash(header)
+            if report is not None:
+                raise CrashError(
+                    header["error"], self._named(report, protocol.describe(request))
+                )
             raise EmulatorError(header["error"])
         return header, blobs
+
+    def _named(self, report: CrashReport, during: str) -> CrashReport:
+        """``report`` with its label from the ROM's symbol files, and
+        ``during`` when the worker said nothing more exact."""
+        return named_from(report if report.during else report.about(during), self.rom)
 
 
 class EmulatorSupervisor(Supervisor):

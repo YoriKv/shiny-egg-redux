@@ -10,9 +10,9 @@
 ;#   $50B3FA+ -- V1.1 garbage data (only when !ROM_YI_U2); freespace otherwise.
 ;#
 ;# Cross-references:
-;#   yi/Banks/Bank4F.asm   -- DATA_4FFCB2 begins there.
-;#   yi/SPC700/SPC700_Engine_YI.bin -- the compiled SPC code.
-;#   yi/SPC700/SPC700_Macros_YI.asm -- the upload pipeline that copies YI_SPCEngine into ARAM.
+;#   yi/src/YI/Banks/Bank4F.asm   -- DATA_4FFCB2 begins there.
+;#   yi/src/YI/SPC700/SPC700_Engine_YI.asm -- the SPC code, assembled to the SPC700_Engine_YI.bin incbinned below.
+;#   yi/src/YI/SPC700/SPC700_Macros_YI.asm -- the upload pipeline that copies YI_SPCEngine into ARAM.
 ;#       Upload model (v1.2-style stream): each block emits `dw size; dw dest; payload`
 ;#       chained per block, terminated by `dw 0; dw jump_target`. The whole assembled stream
 ;#       becomes a `.bin` that the SNES main ROM uploads to the SPC700 at boot.

@@ -22,7 +22,9 @@ well, the bytes the compressed graphics and tilemaps leave before
 ``DATA_5F9380`` are a further tail (:class:`yi_tools.level_layout.
 AfterGraphics`), worked out once from the graphics as saved by the build's
 own compile step (:func:`shiny_egg.graphics.after_graphics`): a graphics edit
-moves the level data's room once it is saved. The build's own plan
+moves the level data's room once it is saved. On a compile cache the owed
+build has not filled yet it is not known, and :func:`read_level_data` raises
+:class:`~shiny_egg.build.UnpricedUntilBuilt`. The build's own plan
 (:func:`yi_tools.level_layout.arrange`) places the files there, so the bytes
 it leaves before a sprite file it moves to a bank's first byte are no room.
 
@@ -260,10 +262,12 @@ def _asset_path(relative: PurePosixPath) -> Path:
     return Path(ASSETS_NAME, *relative.parts)
 
 
-def read_level_data(project: Project) -> LevelData:
+def read_level_data(project: Project, *, fill_cold: bool = False) -> LevelData:
     """``project``'s :class:`LevelData`: the source's pools and tails, one
     listing of the stock files, kept until they are extracted again, and
-    one of the overlay's."""
+    one of the overlay's. The room after the graphics fills a cold compile
+    cache only with ``fill_cold``
+    (:class:`~shiny_egg.build.UnpricedUntilBuilt`)."""
     stock = _scanned(stock_folder(project), project.extracted())
     folder = project.overlay / LEVEL_FOLDER
     saved = dict(stock)
@@ -287,7 +291,7 @@ def read_level_data(project: Project) -> LevelData:
             else None
         ),
         (
-            after_graphics(project)
+            after_graphics(project, fill_cold=fill_cold)
             if on and EXPANDABLE_GRAPHICS.id in project.feature_state
             else None
         ),

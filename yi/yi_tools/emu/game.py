@@ -18,7 +18,7 @@ from yi_tools.emu.structs import CpuState, MemoryType
 from yi_tools.level_data import SLOTS_PER_WORLD, WORLDS
 from yi_tools.rom_map import LOROM_BANK, bus_address, rom_offset
 from yi_tools.symbols import SymbolTable
-from yi_tools.symbols_memory import WRAM_BANK
+from yi_tools.symbols_memory import GSU_WINDOW, WRAM_BANK
 
 #: What ``CODE_run_current_gamemode`` dispatches on.
 GAME_MODE = ram.wram("RAM_YI_Global_CurrentGameMode")
@@ -354,6 +354,131 @@ def skip_tutorials(core: MesenCore) -> None:
     """Have every automatic tutorial message count as shown, so none is:
     written any time before play, and held from then on."""
     core.write(MemoryType.SNES_WORK_RAM, TUTORIAL_FLAGS, TUTORIALS_SHOWN)
+
+
+# -- a running level's debug controls ----------------------------------------------
+
+#: Yoshi's trail as it is played: its bytes used (two an item), then each
+#: item's sprite slot, oldest first and the keys on top.
+TRAIL = ram.gsuram("EXRAM_YI_Level_EggInventorySizeLo")
+TRAIL_SLOTS = ram.gsuram("EXRAM_YI_Level_EggInventoryIndices")
+#: Per sprite slot: its ID, its position in pixels and its OAM attribute.
+SPRITE_ID = ram.gsuram("EXRAM_YI_Level_NorSpr_SpriteID")
+SPRITE_X = ram.gsuram("EXRAM_YI_Level_NorSpr_XPosLo")
+SPRITE_Y = ram.gsuram("EXRAM_YI_Level_NorSpr_YPosLo")
+SPRITE_OAM = ram.gsuram("EXRAM_YI_Level_NorSpr_OAMFlipPaletteFlags")
+#: Yoshi's OAM priority, which an item joining his trail takes.
+PLAYER_PRIORITY = ram.gsuram("EXRAM_YI_Player_OAMPriorityLo")
+#: The sprite code's direct page (``CODE_handle_sprites``), the SuperFX RAM
+#: through the 65816's window: the slot in hand is at ``$12`` of it.
+SPRITE_SLOT = ram.gsuram("EXRAM_YI_Global_CurrentSpriteSlotLo")
+SPRITE_DIRECT_PAGE = GSU_WINDOW + SPRITE_SLOT - 0x12
+#: What ``CODE_restore_egg_inventory`` calls for each item: a sprite made
+#: alive in a free slot, its Init skipped; and the trail taking it on.
+SPAWN_ALIVE = "CODE_spawn_sprite_active"
+JOIN_TRAIL = "CODE_03BEB9"
+#: The bits of the OAM attribute an item keeps; Yoshi's priority fills the rest.
+_ITEM_OAM_KEPT = 0x00CF
+#: ``P`` for both calls, as that routine makes them: a 16-bit A, an 8-bit X
+#: and Y. A spawn answers with the carry set when it found a slot.
+SPRITE_P = 0x10
+CARRY = 0x01
+
+
+#: Frames :func:`to_quiet_frame_end` runs at most: a lag frame's work runs
+#: into the next frame, never through several.
+QUIET_FRAMES = 8
+
+
+def to_quiet_frame_end(core: MesenCore) -> None:
+    """Run to the next frame boundary at which the SuperFX is stopped: the
+    game's work for the frame is done there, but a lag frame's, and the
+    65816 may write the SuperFX's RAM, which it cannot while a job runs."""
+    for _ in range(QUIET_FRAMES):
+        core.run_frames(1)
+        if not core.gsu_state().sfr.running:
+            return
+    raise TimeoutError(f"the SuperFX ran through {QUIET_FRAMES} frame boundaries")
+
+
+def trail(core: MesenCore) -> tuple[int, ...]:
+    """The sprite IDs on Yoshi's trail in a running level, oldest first."""
+    used = core.read_word("gsuram", TRAIL)
+    slots = core.read("gsuram", TRAIL_SLOTS, used)
+    return tuple(
+        core.read_word(
+            "gsuram", SPRITE_ID + int.from_bytes(slots[at : at + 2], "little")
+        )
+        for at in range(0, used, 2)
+    )
+
+
+def give(core: MesenCore, symbols: SymbolTable, item: int) -> bool:
+    """Put one more ``item`` (:data:`GREEN_EGG` or :data:`KEY`) on Yoshi's
+    trail where he stands, the way ``CODE_restore_egg_inventory`` puts each
+    carried item there: spawned alive (:data:`SPAWN_ALIVE`), placed under
+    Yoshi with his priority, and joined to the trail (:data:`JOIN_TRAIL`),
+    which plays its sound and keeps the keys on top. ``False`` when no sprite
+    slot is free.
+
+    On a core halted in a running level where :func:`to_quiet_frame_end`
+    leaves it. A trail of six already is the caller's to refuse: joining a
+    seventh drops the oldest."""
+    # The data bank both routines run with under CODE_handle_sprites.
+    bank = symbols.names[SPAWN_ALIVE] >> 16
+    spawned = core.call(
+        symbols.names[SPAWN_ALIVE],
+        a=item,
+        p=SPRITE_P,
+        d=SPRITE_DIRECT_PAGE,
+        dbr=bank,
+    )
+    if not spawned.ps & CARRY:
+        return False
+    slot = spawned.y & 0xFF
+    core.write_word("gsuram", SPRITE_X + slot, core.read_word("gsuram", PLAYER_X))
+    core.write_word("gsuram", SPRITE_Y + slot, core.read_word("gsuram", PLAYER_Y) + 16)
+    oam = core.read_word("gsuram", SPRITE_OAM + slot) & _ITEM_OAM_KEPT
+    priority = core.read_word("gsuram", PLAYER_PRIORITY)
+    core.write_word("gsuram", SPRITE_OAM + slot, oam | priority)
+    core.write_word("gsuram", SPRITE_SLOT, slot)
+    core.call(
+        symbols.names[JOIN_TRAIL],
+        x=slot,
+        p=SPRITE_P,
+        d=SPRITE_DIRECT_PAGE,
+        dbr=bank,
+    )
+    return True
+
+
+#: The star counter, in tenths of a star.
+STARS = ram.wram("RAM_YI_Level_StarTimerLo")
+#: Thirty stars: ``!Define_YI_Level_SoftMaxStarTimerThreshold``, the most a
+#: ring or an item adds up to.
+FULL_STARS = 300
+
+
+def fill_stars(core: MesenCore) -> None:
+    """Set the star counter to thirty: the game's next frame draws it."""
+    core.write_word("wram", STARS, FULL_STARS)
+
+
+#: What ``CODE_player_hit`` refuses a hit for while it is not zero, and what
+#: a hit sets it to. The game counts it down each frame (``CODE_04DE5F``).
+INVINCIBILITY = ram.gsuram("EXRAM_YI_Player_InvincibilityTimerLo")
+#: Held at least this, Yoshi is not hurt by a sprite and does not blink:
+#: his draw skips frames by the timer's sixteens, and ``DATA_04FA4F`` skips
+#: none below 32.
+UNHURT = 0x1F
+
+
+def hold_invincible(core: MesenCore) -> None:
+    """Keep Yoshi from being hurt for this frame and the next: called at
+    each frame's end while the level runs. A larger value the game set is
+    left to count down."""
+    if core.read_word("gsuram", INVINCIBILITY) < UNHURT:
+        core.write_word("gsuram", INVINCIBILITY, UNHURT)
 
 
 def _leave(core: MesenCore, record: int) -> None:

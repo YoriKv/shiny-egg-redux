@@ -101,7 +101,7 @@
 
 !RAM_YI_Level_RedCoinsCollectedLo = $0003B4
 !RAM_YI_Level_RedCoinsCollectedHi = !RAM_YI_Level_RedCoinsCollectedLo+$01
-!RAM_YI_Level_StarTimerLo = $0003B6
+!RAM_YI_Level_StarTimerLo = $0003B6					; the star counter, in tenths of a star: 300 is 30
 !RAM_YI_Level_StarTimerHi = !RAM_YI_Level_StarTimerLo+$01
 !RAM_YI_Level_FlowersCollectedLo = $0003B8
 !RAM_YI_Level_FlowersCollectedHi = !RAM_YI_Level_FlowersCollectedLo+$01

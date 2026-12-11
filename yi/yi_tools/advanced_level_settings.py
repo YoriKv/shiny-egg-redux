@@ -17,7 +17,7 @@ source's own; :func:`encode` is the bytes the assembler makes of it, which
 the editor writes over a built list in place: the list is the last block of
 its freespace region, so its start never moves and it may grow to
 ``YI_AdvancedLevelSettings_RecordsRoomEnd``. :func:`decode` reads that list
-back.
+back. :func:`identify` tells the feature in a built image.
 """
 
 from __future__ import annotations
@@ -27,9 +27,25 @@ import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from yi_tools.added_graphics import LZ2, LZ16, AddedFile
 from yi_tools.paths import DEFAULTS, GAME_FOLDER
+from yi_tools.sites import (
+    JSL,
+    LDA_LONG_X,
+    CannotLocate,
+    Holding,
+    Hook,
+    Identified,
+    Site,
+    Step,
+    agreed,
+    hooked,
+)
+
+if TYPE_CHECKING:
+    from yi_tools.foreign import Rom
 
 #: The level-data IDs an entry may name: the rows of the level pointer table.
 LEVELS = range(0x00, 0xDE)
@@ -273,3 +289,89 @@ def write_records(output_dir: Path, settings: Iterable[LevelSettings]) -> Path |
     path.parent.mkdir(parents=True)
     path.write_text(fragment(given), encoding="utf-8", newline="\n")
     return root
+
+
+# -- identifying the feature in an image ------------------------------------------
+
+#: The list's label, the place :func:`identify` gives a reader.
+LIST = "YI_AdvancedLevelSettings_Records"
+
+
+@dataclass(frozen=True)
+class Routine:
+    """A routine the build adds at no stock label: its name and its bytes."""
+
+    name: str
+    length: int
+
+
+#: Each hook (``docs/yi/advanced-level-settings.md``'s table, in its order):
+#: the stock site, the bytes of stock's code its ``JSL`` (and ``NOP``\ s)
+#: displace, and the routine it calls.
+KEEP_LEVEL = Hook(Site("CODE_load_level_data_pointers", 0x00), 4)  # AND.w #$00FF : ASL
+LOAD_GRAPHICS = Hook(Site("CODE_load_level_gfx", 0x60), 5)  # SEP.b #$20 : LDY.w #0
+ARRIVAL_HOLD = Hook(Site("CODE_01B139", 0x36), 4)  # JSL.l CODE_04DC28
+ARRIVAL = Hook(Site("CODE_map_entrance_title_card_done", 0x00), 5)  # SEP : STZ $0121
+# INC.w !RAM_YI_Global_CurrentGameMode : STZ.w !EXRAM_YI_Player_CurrentStateLo
+ARRIVAL_KEEP = Hook(Site("CODE_108DB5", 0x00), 6)
+HOOKS: tuple[tuple[Hook, Routine], ...] = (
+    (KEEP_LEVEL, Routine("CODE_AdvancedLevelSettings_KeepLevel", 9)),
+    (LOAD_GRAPHICS, Routine("CODE_AdvancedLevelSettings_LoadGraphics", 50)),
+    (ARRIVAL_HOLD, Routine("CODE_AdvancedLevelSettings_MapArrivalHold", 33)),
+    (ARRIVAL, Routine("CODE_AdvancedLevelSettings_MapArrival", 52)),
+    (ARRIVAL_KEEP, Routine("CODE_AdvancedLevelSettings_MapArrivalKeep", 13)),
+)
+FIND = Routine("CODE_AdvancedLevelSettings_Find", 89)
+#: The hooks whose routine looks a setting up, and the step into that routine
+#: to its ``JSL.l CODE_AdvancedLevelSettings_Find``.
+FINDERS: tuple[tuple[Hook, Step], ...] = (
+    # LDA.w #!AdvancedLevelSettings_Tag_Graphics : JSL.l <Find>
+    (LOAD_GRAPHICS, Step("CODE_AdvancedLevelSettings_LoadGraphics", 0x03, JSL)),
+    # LDA.w #!AdvancedLevelSettings_Tag_MapArrival : JSL.l <Find>
+    (ARRIVAL_HOLD, Step("CODE_AdvancedLevelSettings_MapArrivalHold", 0x03, JSL)),
+    # PHP : LDA.w #!AdvancedLevelSettings_Tag_MapArrival : JSL.l <Find>
+    (ARRIVAL, Step("CODE_AdvancedLevelSettings_MapArrival", 0x04, JSL)),
+)
+#: Find's reads of the list, and the byte of an entry each names:
+#: ``.Entry``'s ``LDA.l YI_AdvancedLevelSettings_Records,x`` and the
+#: ``LDA.l YI_AdvancedLevelSettings_Records+$02,x`` of the entry's length.
+LIST_READS: tuple[tuple[Step, int], ...] = (
+    (Step(FIND.name, 0x18, LDA_LONG_X), 0),
+    (Step(FIND.name, 0x28, LDA_LONG_X), 2),
+)
+
+_NAME = "Advanced level settings"
+
+
+def identify(rom: Rom) -> Identified:
+    """Whether ``rom`` holds the feature: every hook a ``JSL`` to its
+    routine, the finders' ``JSL`` to Find agreeing, and Find's reads of the
+    list agreeing, each instruction holding the build's opcode. Its own:
+    the hooks and the routines. Its place: :data:`LIST`, whose bytes the
+    reader of the list claims."""
+    found = hooked(rom, (hook for hook, _ in HOOKS), _NAME)
+    if found is not None:
+        return found
+    sites = tuple(
+        (at, at + hook.displaced)
+        for hook, _ in HOOKS
+        for at in (rom.site_offset(hook.site),)
+    )
+    try:
+        ranges = list(sites)
+        for hook, routine in HOOKS:
+            start = rom.offset(rom.hook(hook.site, JSL))
+            ranges.append((start, start + routine.length))
+        finds: dict[int, list[str]] = {}
+        for hook, step in FINDERS:
+            routine = rom.hook(hook.site, JSL)
+            finds.setdefault(rom.step_operand(routine, step), []).append(str(step))
+        find = agreed(finds, FIND.name)
+        ranges.append((rom.offset(find), rom.offset(find) + FIND.length))
+        lists: dict[int, list[str]] = {}
+        for step, byte in LIST_READS:
+            lists.setdefault(rom.step_operand(find, step) - byte, []).append(str(step))
+        listed = agreed(lists, LIST)
+    except CannotLocate as error:
+        return Identified(Holding.PARTLY, str(error), sites, sites)
+    return Identified(Holding.HELD, "", sites, tuple(ranges), {LIST: listed})

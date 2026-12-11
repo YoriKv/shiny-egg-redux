@@ -1,4 +1,4 @@
-; yi/SuperFX/Banks/Bank57.asm -- SuperFX GFX-only bank $57: one chunky bitmap, $3C00 bytes.
+; yi/src/YI/SuperFX/Banks/Bank57.asm -- SuperFX GFX-only bank $57: one chunky bitmap, $3C00 bytes.
 ; Pure data. The French and German file-select and world-map icons (MONDE/WELT, CARTE/KARTE,
 ; KOPIEREN, ENDE and the rest), the counterparts of DATA_530000/DATA_538000's English ones.
 ; Nothing in this version reads it: no pointer, FXDATA_ literal or ROMB #$57 reaches it, and the

@@ -544,13 +544,13 @@ YI_NorSpr0A7_GroupOfIncomingChomps_Init:
 init_incoming_chomp_flock:
 	LDY.w $0073
 	BNE.b CODE_0E83AF
-	LDY.w $0DC2
+	LDY.w !RAM_YI_Level_NorSpr_IncomingChompsPlacedFlagLo
 	BEQ.b CODE_0E83B3
 CODE_0E83AF:
 	JML.l CODE_03A31E
 
 CODE_0E83B3:
-	INC.w $0DC2
+	INC.w !RAM_YI_Level_NorSpr_IncomingChompsPlacedFlagLo
 	LDA.w $70E2,x
 	AND.w #$FF00
 	ORA.w #$0080

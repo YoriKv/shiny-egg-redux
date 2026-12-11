@@ -57,6 +57,7 @@ from shiny_egg.rom_import.importer import (
 )
 from shiny_egg.rom_import.writing import WriteFailed, Written, write
 from shiny_egg.stock_build import Stock, stock
+from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.job_dialog import JobDialog
 from shiny_egg.ui.messages import close_box, failure_text, note
 from shiny_egg.ui.reader import Reader
@@ -175,6 +176,10 @@ class PlanDialog(QDialog):
             f"written until Import."
         )
         lead.setWordWrap(True)
+        #: The features of this editor the image was built with.
+        self.built_with = QLabel(report.built_with(plan))
+        self.built_with.setWordWrap(True)
+        self.built_with.setVisible(bool(self.built_with.text()))
         self.tree = SectionTree()
         self.tree.itemChanged.connect(self._ticked)
 
@@ -195,6 +200,7 @@ class PlanDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addWidget(lead)
+        layout.addWidget(self.built_with)
         layout.addWidget(self.tree, 1)
         layout.addWidget(note(KIND_OFF))
         layout.addWidget(self.status)
@@ -400,9 +406,10 @@ def read_plan(
     """The stock cartridge, ``path`` read for importing into ``project`` as
     it is saved, and the plan with every kind on; or ``None`` once a refusal
     has been read."""
+    workers = editor_preferences().build_processes
 
     def work(on_progress: Callable[[str], None]) -> tuple[Stock, Planner, ImportPlan]:
-        found = stock(project, on_progress)
+        found = stock(project, on_progress, workers)
         on_progress(f"reading {path.name}")
         rom = open_rom(path, found)
         planner = read_import(

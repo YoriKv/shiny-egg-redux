@@ -13,6 +13,8 @@ import functools
 import re
 from pathlib import PurePosixPath
 
+from yi_tools.sites import Site
+
 #: Where the level files are, within the assets root.
 LEVEL_FOLDER = "LevelData"
 #: The label of a level's object or sprite file, where the source includes it,
@@ -47,6 +49,11 @@ def level_file(label: str) -> PurePosixPath:
 
 
 #: The level pointer table: a row of two 24-bit pointers per level-data ID.
+#: The ``LDA.l DATA_object_property_table,x`` of the object-stream parser,
+#: through which a reader of an image finds the table.
+PROPERTIES_READER = Site("CODE_108C33", 0x08)
+#: The table's bytes: one per object ID.
+PROPERTIES_LENGTH = 0x100
 LEVEL_POINTERS = "YI_LevelDataPtrsAndEntranceData_Ptrs"
 #: The bytes of one row.
 POINTER_ROW = 6

@@ -15,7 +15,12 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from yi_tools.asar import AsarError
-from yi_tools.build import build_rom, superfx_symbols_path, symbols_path
+from yi_tools.build import (
+    build_rom,
+    engine_symbols_path,
+    superfx_symbols_path,
+    symbols_path,
+)
 from yi_tools.build_lock import build_lock
 from yi_tools.paths import ASSETS_DIR, BUILD_DIR, SRC_DIR
 from yi_tools.rom_versions import version as rom_version
@@ -56,18 +61,26 @@ def stale_symbols(
     src_dir: Path = SRC_DIR,
     output_dir: Path = BUILD_DIR,
     sources: Mapping[str, float] | None = None,
+    *,
+    engine: bool = False,
 ) -> list[str] | None:
     """The files under ``src_dir`` newer than the target's symbol files in
-    ``output_dir``, none when they are current; ``None`` when either symbol
-    file is missing. ``sources`` is the tree's listing when the caller has
-    one."""
-    main = symbols_path(version_id, output_dir)
-    superfx = superfx_symbols_path(version_id, output_dir)
-    if not (main.is_file() and superfx.is_file()):
+    ``output_dir``, none when they are current; ``None`` when one is missing.
+    The files are the main and SuperFX passes', and with ``engine`` the sound
+    engine's too, which only :mod:`yi_tools.audio` reads: a reader of the
+    code's labels is not sent to build for it. ``sources`` is the tree's
+    listing when the caller has one."""
+    files = [
+        symbols_path(version_id, output_dir),
+        superfx_symbols_path(version_id, output_dir),
+    ]
+    if engine:
+        files.append(engine_symbols_path(version_id, output_dir))
+    if not all(path.is_file() for path in files):
         return None
     if sources is None:
         sources = list_sources(src_dir)
-    return newer_sources(sources, min(main.stat().st_mtime, superfx.stat().st_mtime))
+    return newer_sources(sources, min(path.stat().st_mtime for path in files))
 
 
 def ensure_symbols(
@@ -77,10 +90,13 @@ def ensure_symbols(
     output_dir: Path = BUILD_DIR,
     on_progress: Callable[[str], None] | None = None,
     sources: Mapping[str, float] | None = None,
+    *,
+    engine: bool = False,
 ) -> tuple[Path, Path]:
-    """The target's two symbol files in ``output_dir``, built first when either
-    is missing or older than any file under ``src_dir`` (``sources``, its
-    listing, when the caller has one).
+    """The target's two code symbol files in ``output_dir``, built first when
+    one is missing or older than any file under ``src_dir`` (``sources``, its
+    listing, when the caller has one); with ``engine``, the sound engine's
+    file is held to the same (:func:`stale_symbols`).
 
     A stale file parses and answers in the shape of a right answer, with the
     addresses of the build before the edit, so the check is worth its walk.
@@ -91,11 +107,11 @@ def ensure_symbols(
     say = on_progress or (lambda _message: None)
     main = symbols_path(version_id, output_dir)
     superfx = superfx_symbols_path(version_id, output_dir)
-    if stale_symbols(version_id, src_dir, output_dir, sources) == []:
+    if stale_symbols(version_id, src_dir, output_dir, sources, engine=engine) == []:
         return main, superfx
     label = rom_version(version_id).label
     with build_lock(output_dir, on_progress):
-        changed = stale_symbols(version_id, src_dir, output_dir, sources)
+        changed = stale_symbols(version_id, src_dir, output_dir, sources, engine=engine)
         if changed is not None:
             if not changed:
                 return main, superfx

@@ -22,6 +22,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 from shiny_egg import header
+from shiny_egg.build import UnpricedUntilBuilt
 from shiny_egg.findings import (
     Finding,
     Place,
@@ -340,7 +341,9 @@ class Reading:
     #: Each room's object stream as Save would leave it: what its
     #: :class:`Measure` is taken of.
     streams: Mapping[int, bytes] = field(default_factory=dict)
-    #: The level's level-data budget (:func:`shiny_egg.level_budget.budget`).
+    #: The level's level-data budget (:func:`shiny_egg.level_budget.budget`);
+    #: ``None`` too while it waits on a build
+    #: (:class:`~shiny_egg.build.UnpricedUntilBuilt`).
     budget: Budget | None = None
 
     @property
@@ -432,6 +435,12 @@ def read(
     except LevelSettingsError:
         # Laid over no level: the level pane's gather says why.
         settings = {}
+    try:
+        found = budget(read_level_data(project), view.changes, level)
+    except UnpricedUntilBuilt:
+        # Known once the build owed has priced the compressed graphics, as
+        # the status bar's budget says; the window reads again as it lands.
+        found = None
     return Reading(
         level,
         {
@@ -448,5 +457,5 @@ def read(
         },
         tuple(played),
         {room: files_of(room)[0] for room in counted},
-        budget(read_level_data(project), view.changes, level),
+        found,
     )

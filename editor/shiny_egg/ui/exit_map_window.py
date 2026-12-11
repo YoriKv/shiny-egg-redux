@@ -540,7 +540,8 @@ class MapArea(PictureArea):
         # would resize it, and the padding with it.
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-        self.panner = Panner(self, view, view.set_passive)
+        self.panner = Panner(self, view)
+        self.panner.handed.connect(view.set_passive)
         self._step = ZOOM_STEPS.index(1.0)
 
     @property

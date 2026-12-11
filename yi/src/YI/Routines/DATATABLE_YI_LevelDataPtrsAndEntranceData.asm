@@ -31,7 +31,7 @@
 ;#
 ;# Ptrs: layout -- each row is `dl object_data, sprite_data` for one playable level slot.
 ;# Level ID groupings (the runtime level-ID byte indexes Ptrs: directly, NOT positionally
-;# through the entrance tables -- see yi/Constants/LevelIDs.asm for the canonical name<->ID
+;# through the entrance tables -- see yi/src/YI/Constants/LevelIDs.asm for the canonical name<->ID
 ;# mapping). Worlds are organized as 10-slot blocks (8 main + 1 secret extra + 1 mini-game),
 ;# with 2 unused gap slots between worlds:
 ;#   $00-$09   World 1 main + Extra + MiniGame                       (gap at $0A)
@@ -58,10 +58,10 @@
 ;#                                                   `DATA_level_midway_entrance_indexes`, `DATA_map_level_midway_entrances`,
 ;#                                                   `level_object_pointers`, `level_sprite_pointers` labels.
 ;#   yoshisisland-disassembly/docs/named_main_labels.txt -- index of named labels.
-;#   yi/Routine_Macros_YI.asm                     -- single incsrc of this file (the emit happens at the
+;#   yi/src/YI/Routine_Macros_YI.asm                     -- single incsrc of this file (the emit happens at the
 ;#                                                   per-bank %DATATABLE_YI_LevelDataPtrsAndEntranceData call
 ;#                                                   inside Bank17 (V1.0) or Bank0F (V1.1)).
-;#   yi/Constants/LevelIDs.asm                    -- !Define_YI_LevelID_* enumeration used as record key.
+;#   yi/src/YI/Constants/LevelIDs.asm                    -- !Define_YI_LevelID_* enumeration used as record key.
 ;#
 ;# WARNING -- the byte that keys the Ptrs: lookup is record byte +0 (the level-data ID),
 ;# NOT the !Define_YI_LevelID_* symbol you see written on each `db` line. That symbol sits in

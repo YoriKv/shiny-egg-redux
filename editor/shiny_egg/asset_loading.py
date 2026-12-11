@@ -1,6 +1,7 @@
 """What the graphics and tilemap catalogues both read from a project's
-source: which slot names each compressed file, what each scene loads, and
-the cache that reads them again only when they move.
+source: which slot names each compressed file, what each scene and each
+caller of the decompressors loads, and the cache that reads them again only
+when they move.
 
 - **A file's slot** (:func:`stream_slots`): the run of streams
   ``Banks/Bank57.asm`` ``incbin``\\ s and the pointer tables of
@@ -12,6 +13,8 @@ the cache that reads them again only when they move.
   program and direct page (:func:`level_direct_page`), its graphics setting
   laid over the header's rows, and what its entries decompress
   (:func:`program_files`).
+- **The code that passes a file number itself** (:func:`file_loaders`):
+  every caller of the decompressors, as :mod:`yi_tools.loaders` resolves it.
 - **The cache** (:class:`Reading`): a value read from source files and the
   assets root, kept by their stamps (:func:`stamp`).
 
@@ -21,6 +24,7 @@ design.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 from collections import defaultdict
@@ -39,17 +43,19 @@ from shiny_egg.header import (
 )
 from shiny_egg.palette_map import DARK_WORLD
 from shiny_egg.project import Project
-from yi_tools import asm_data, asm_lex
+from yi_tools import asm_data, asm_lex, loaders
 from yi_tools.packed import POINTER_FILE, RAW_SUFFIX, RUN_FILE, Packed, layout_of
 from yi_tools.paths import GAME_FOLDER
 
 #: The source files read, within the game folder: the pointer tables, the
-#: streams, and the banks the loaders are in (the tileset tables and the
-#: scene programs are in the first).
+#: streams, and the banks the loaders are in: those of the scene programs
+#: and of every caller of the decompressors (:func:`file_loaders`). The
+#: tileset tables and the scene programs are in the first.
 TABLES_FILE = PurePosixPath(POINTER_FILE)
 STREAMS_FILE = PurePosixPath(RUN_FILE)
 LOADER_FILES = tuple(
-    PurePosixPath(f"Banks/Bank{bank}.asm") for bank in ("00", "01", "0F", "10")
+    PurePosixPath(f"Banks/Bank{bank}.asm")
+    for bank in ("00", "01", "02", "03", "06", "0C", "0D", "0F", "10", "11", "17")
 )
 
 #: Each scene program of ``DATA_scene_gfx_layout`` by its first byte: the
@@ -62,7 +68,7 @@ SCENES: dict[int, tuple[tuple[str, str], ...]] = {
         ("CODE_load_level_gfx", "every level"),
         ("CODE_gm38_load_intro_cutscene", "the prologue"),
     ),
-    0x004F: (("CODE_load_overworld_gfx", "the title screen"),),
+    0x004F: (("CODE_load_title_screen_gfx", "the title screen"),),
     0x0068: (("CODE_gm00_ninpresents_prep", "the Nintendo Presents screen"),),
     0x006E: (("CODE_gm13_prepare_retry_screen", "the retry screen"),),
     0x0079: (("CODE_gm05_load_cutscene", "the opening cutscene"),),
@@ -348,6 +354,51 @@ def _direct_page(
         elif (store := _STORE.fullmatch(line)) and value is not None:
             stored[int(store[1], 16)].add(value)
     raise GraphicsError(f"{label} never runs the scene program at ${offset:04X}")
+
+
+# -- the code that passes a file number ----------------------------------------
+
+#: The callers of the decompressors whose file numbers
+#: :mod:`yi_tools.loaders` cannot resolve, by routine, each with what the
+#: catalogues read its numbers from instead.
+READ_ELSEWHERE = {
+    "CODE_load_compressed_gfx_files": "the scene programs (program_entries)",
+    "CODE_01E84F": "a level's BG2 tilemap: DATA_bg2_tilemap_gfx_entries",
+    "CODE_load_bg3_tilemap": "a level's BG3 tilemap: DATA_bg3_tilemap_table",
+}
+
+
+@functools.lru_cache(maxsize=2)
+def _resolved(
+    texts: tuple[tuple[PurePosixPath, str], ...],
+) -> tuple[loaders.Loader, ...]:
+    try:
+        return loaders.resolve(dict(texts))
+    except loaders.LoadersError as error:
+        raise GraphicsError(f"the graphics loaders cannot be read: {error}") from None
+
+
+def file_loaders(texts: Mapping[PurePosixPath, str]) -> tuple[loaders.Loader, ...]:
+    """Every caller of the decompressors in :data:`LOADER_FILES` of
+    ``texts``, with the file numbers it passes
+    (:func:`yi_tools.loaders.resolve`), resolved once for the same texts.
+    A caller whose numbers are not resolved and :data:`READ_ELSEWHERE` does
+    not account for is refused by name: the catalogues would miss what it
+    loads."""
+    found = _resolved(tuple((relative, texts[relative]) for relative in LOADER_FILES))
+    for one in found:
+        if not one.resolved and one.routine not in READ_ELSEWHERE:
+            raise GraphicsError(
+                f"{one.routine} passes a file number from what the catalogues "
+                f"do not read: {one.reason} ({one.where})"
+            )
+    return found
+
+
+def loader_key(loader: loaders.Loader) -> str:
+    """The label a catalogue says ``loader``'s files by: the table it reads
+    them from, else its routine."""
+    return loader.routine if loader.how == loaders.IMMEDIATE else loader.how
 
 
 # -- a level -------------------------------------------------------------------

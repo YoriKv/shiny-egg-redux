@@ -9,7 +9,7 @@
 ;# either slot.
 ;#
 ;# Cross-references:
-;#   yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm
+;#   yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm
 ;#   yoshisisland-disassembly/disassembly/bank15.asm
 ;#   docs/yi/level-loader.md S3                                    -- pointer-table semantics.
 ;#############################################################################################################

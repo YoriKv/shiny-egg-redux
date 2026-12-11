@@ -1,4 +1,4 @@
-; yi/SuperFX/Banks/Bank54.asm -- SuperFX (GSU-2) GFX-only bank $54. Two SuperFX bitmap chunks.
+; yi/src/YI/SuperFX/Banks/Bank54.asm -- SuperFX (GSU-2) GFX-only bank $54. Two SuperFX bitmap chunks.
 ; Pure-data; no executable code. Bank54 + Bank55 + Bank56 + Bank57 hold the bulk of the
 ; raw SuperFX bitmap payloads (intro Kamek, title-screen Yoshi, boss bitmaps, etc.).
 ;

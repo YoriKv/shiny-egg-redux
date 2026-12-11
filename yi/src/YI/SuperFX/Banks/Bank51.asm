@@ -1,5 +1,5 @@
 ;#############################################################################################################
-;# yi/SuperFX/Banks/Bank51.asm -- SuperFX data bank $51 ($51:0000-$51:FFFF, 64 KB).
+;# yi/src/YI/SuperFX/Banks/Bank51.asm -- SuperFX data bank $51 ($51:0000-$51:FFFF, 64 KB).
 ;#
 ;# This bank is almost entirely message-system TEXT DATA -- pointer tables plus
 ;# the message strings themselves. (The font glyph *bitmaps* are NOT here; they
@@ -7,7 +7,7 @@
 ;# ~50 lines below catalog the non-ASCII glyph *codes* used inline in the text
 ;# (European accented letters, controller button icons, arrow glyphs, etc.).
 ;#
-;# Per !FXBank51 in yi/SuperFX/BankDefines.asm: in USA V1.1 builds, FXBank51 =
+;# Per !FXBank51 in yi/src/YI/SuperFX/BankDefines.asm: in USA V1.1 builds, FXBank51 =
 ;# $510000 (this file lives at the bank start); in V1.0 builds, FXBank51 starts
 ;# at $5110DB (the data is shifted up by 4315 bytes). This is one of the few
 ;# per-version positional differences in the SuperFX banks.
@@ -38,7 +38,7 @@
 ;#                                                   here is consumed by the message system
 ;#
 ;# Cross-references:
-;#   yi/SuperFX/BankDefines.asm                            -- per-version FXBank51 base
+;#   yi/src/YI/SuperFX/BankDefines.asm                            -- per-version FXBank51 base
 ;#############################################################################################################
 
 %SuperFXBankStart(!FXBank51)

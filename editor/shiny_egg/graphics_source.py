@@ -265,6 +265,24 @@ def record_characters(
     raise ValueError(f"no object or sprite has uid {uid}")
 
 
+def selection_characters(
+    snapshot: LevelSnapshot,
+    document: Level,
+    selection: Collection[int],
+    art: Callable[[PlacedSprite], SpriteArt | None],
+) -> frozenset[Character]:
+    """The characters the records of ``document`` whose uids are in
+    ``selection`` draw, ``snapshot`` its picture: :func:`record_characters`
+    of each, its objects' taken together by stream index. An exit draws
+    none."""
+    records = {index for index, uid in enumerate(document.uids) if uid in selection}
+    found = set(object_characters(snapshot, records)) if records else set()
+    for placed in document.sprites:
+        if placed.uid in selection and (drawn := art(placed)) is not None:
+            found |= drawn.characters
+    return frozenset(found)
+
+
 def character_file(
     vram: VramFiles,
     address: int,

@@ -32,9 +32,10 @@ body a slot names in the project takes the slot's text. So:
 - **What is skipped is not imported**: its bytes lie in text the build
   relocates, and are claimed (``strings_read``).
 
-**Room** follows the window: a scene past its home asks for Expandable
-strings, and text past the room it then has, or bank ``$51``'s block past
-its own, is a problem (:func:`shiny_egg.strings_budget.rooms`). A message the window
+**Room**: a plan that lands any of the image's text asks for Expandable
+strings, and is measured with it on: text past the room it then has, or
+bank ``$51``'s block past its own, is a problem
+(:func:`shiny_egg.strings_budget.rooms`). A message the window
 would refuse for how it draws (a line past the wrap column) is imported as
 the image has it.
 
@@ -474,10 +475,12 @@ class StringsKind:
                 edits[document] = steps
                 made[document] = _made(text, steps)
         landed = {item.subject for item in lands}
+        # The image's text lands, not only the cartridge's put back.
+        landing = bool(lands)
         lands += [
             Item(one.subject, PUT_BACK) for one in put_back if one.subject not in landed
         ]
-        features, problems = _room(view, made, font)
+        features, problems = _room(view, made, font, landing)
         return KindPlan(
             lands=tuple(lands),
             skipped=tuple(skipped),
@@ -517,10 +520,10 @@ class StringsKind:
 
 
 def _room(
-    view: WorkspaceView, made: Mapping[Path, str], font: Font
+    view: WorkspaceView, made: Mapping[Path, str], font: Font, landing: bool
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Expandable strings, when a scene would be past its home and the
-    project has it off, and why the text would not fit even so."""
+    """Expandable strings, when the image's text is ``landing`` and the
+    project has it off, and why the text would not fit with it on."""
     if not made:
         return (), ()
     project = view.project
@@ -547,9 +550,9 @@ def _room(
         )
         for kind in (INTRO, ENDING, CREDITS)
     }
-    levels = read_level_data(project)
+    levels = read_level_data(project, fill_cold=True)
     features: tuple[str, ...] = ()
-    if levels.scenes is None and strings_layout.over_homes(sizes, homes):
+    if levels.scenes is None and landing:
         features = (EXPANDABLE_STRINGS.id,)
         levels = replace(levels, scenes=read_scene_data(project))
     pending = {

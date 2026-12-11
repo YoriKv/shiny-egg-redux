@@ -1,5 +1,5 @@
-"""Project > Levels: how much ROM each level takes, and deleting and
-restoring levels.
+"""Project > Levels: how much ROM each level takes, and deleting, restoring
+and duplicating levels.
 
 A search field over a table of :func:`shiny_egg.level_usage.usage`'s rows,
 with the project's totals under it. The search keeps the rows whose cells
@@ -13,12 +13,18 @@ of the project's history, and the open tabs of the levels changed follow them
 level is both its files of no bytes, which only a build with Expandable
 levels places: with the feature off, Delete and Delete All delete nothing,
 say it is needed and offer Project > Features (:attr:`features_requested`).
+Duplicate asks for the level to write the copy into with the editor's level
+picker (:class:`TargetPicker`), then opens it; Level > Duplicate Level runs
+the same steps (:func:`duplicate_asking`) from the current tab.
 
 The table follows the workspace: every change to what is pending reads the
 rows again, once the change has settled (a deletion stages two files a
 level). The rows are read off the UI thread from the workspace's view
 (:class:`~shiny_egg.ui.reader.Reader`), and the table keeps its last rows
-until the newest reading lands, which keeps the selection. Each showing
+until the newest reading lands, which keeps the selection. A reading that
+waits on the build owed to measure the compressed graphics
+(:class:`~shiny_egg.build.UnpricedUntilBuilt`) says so and is read again once
+a build lands. Each showing
 (Project > Levels) instead selects the level of the editor's current tab
 once its reading lands, and scrolls it to the middle, unless the search
 hides it.
@@ -46,6 +52,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QKeySequence, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QDialog,
     QDialogButtonBox,
     QHeaderView,
     QLabel,
@@ -55,23 +62,31 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from shiny_egg.build import UnpricedUntilBuilt
+from shiny_egg.level_settings import LevelSettingsError
 from shiny_egg.level_usage import (
     LevelRow,
     Usage,
     delete,
+    duplicate,
+    duplicate_refusal,
     has_edits,
     restore,
     usage,
 )
-from shiny_egg.levels import label
+from shiny_egg.levels import blank_level, label
+from shiny_egg.nicknames import Nicknames, short_name
 from shiny_egg.stages import StageMap
 from shiny_egg.text_search import holds_words
+from shiny_egg.ui.level_picker import LevelPicker
 from shiny_egg.ui.messages import (
     FEATURES,
     close_box,
     confirm,
     failure_text,
     filter_line,
+    note,
+    ok_cancel_box,
     warn,
 )
 from shiny_egg.ui.project_windows import ProjectWindow
@@ -84,7 +99,7 @@ TITLE = "Levels"
 HINT = (
     "Every level of the project as Save would leave it, and the ROM it takes. "
     "Double-click a level to open it, or its nickname to name its tab. A "
-    "deleted level takes no room; Save writes what is deleted or restored here."
+    "deleted level takes no room; Save writes what is changed here."
 )
 #: Asked when Delete or Delete All finds Expandable levels off.
 FEATURE_NEEDED = (
@@ -98,6 +113,11 @@ FEATURE_DETAIL = (
 )
 READING = "Reading the levels..."
 UNREAD = "The levels could not be read: {reason}"
+#: Said while the room the compressed graphics leave waits on a build.
+UNBUILT = (
+    "The levels are listed after the next build, which measures the room the "
+    "compressed graphics leave the level data: File > Build."
+)
 COLUMNS = (
     "Level",
     "Stage",
@@ -125,6 +145,114 @@ def totals(found: Usage) -> str:
 
 def named(levels: Sequence[int]) -> str:
     return ", ".join(label(level) for level in sorted(levels))
+
+
+def level_name(stage_map: StageMap, nicknames: Nicknames, level: int) -> str:
+    """``level`` as a question names it: its ID, then its nickname or its
+    name in ``stage_map``."""
+    return f"{label(level)} {short_name(stage_map, nicknames, level)}"
+
+
+class TargetPicker(QDialog):
+    """Asks, with the editor's level picker, for the level a duplicate of
+    ``source`` is written into. A level :func:`duplicate_refusal` refuses,
+    ``source`` among them, says why and cannot be taken."""
+
+    TITLE = "Duplicate Level"
+
+    def __init__(
+        self,
+        workspace: Workspace,
+        stage_map: StageMap,
+        nicknames: Nicknames,
+        source: int,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(self.TITLE)
+        self._workspace = workspace
+        self._source = source
+        #: The level chosen and not refused, or ``None``.
+        self.target: int | None = None
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel(f"Duplicate level {level_name(stage_map, nicknames, source)} into:")
+        )
+        self.picker = LevelPicker()
+        self.picker.set_stage_map(stage_map, nicknames)
+        self.picker.chosen.connect(self.choose)
+        layout.addWidget(self.picker)
+        self.reason = note()
+        layout.addWidget(self.reason)
+        buttons = ok_cancel_box(self, "Duplicate")
+        self.ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.ok.setEnabled(False)
+        layout.addWidget(buttons)
+
+    def choose(self, level: int) -> None:
+        """``level`` was picked: taken, or what refuses it said."""
+        refused = duplicate_refusal(self._workspace, self._source, level)
+        self.target = None if refused else level
+        self.reason.setText(refused)
+        self.ok.setEnabled(not refused)
+
+    @classmethod
+    def run(
+        cls,
+        parent: QWidget,
+        workspace: Workspace,
+        stage_map: StageMap,
+        nicknames: Nicknames,
+        source: int,
+    ) -> int | None:
+        """The level picked, or ``None`` once cancelled."""
+        dialog = cls(workspace, stage_map, nicknames, source, parent)
+        return dialog.target if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+
+def duplicate_asking(
+    workspace: Workspace,
+    stage_map: StageMap,
+    nicknames: Nicknames,
+    source: int,
+    choose: Callable[[int], int | None],
+    ask: Callable[[str, str, str], bool],
+    refuse: Callable[[str, str], None],
+) -> int | None:
+    """Duplicate ``source`` into the level ``choose`` answers, once ``ask``
+    has agreed to replace a target that is not blank, Cancel
+    the default; the target, or ``None`` when nothing was staged. A blank
+    source, and a records file that cannot be read, ``refuse`` says why.
+    The caller has the target's tab follow and opens it."""
+    source_name = level_name(stage_map, nicknames, source)
+    refused = duplicate_refusal(workspace, source, None)
+    if refused:
+        refuse(f"Level {source_name} cannot be duplicated.", refused)
+        return None
+    target = choose(source)
+    if target is None:
+        return None
+    target_name = level_name(stage_map, nicknames, target)
+    if not blank_level(workspace.read_file, target):
+        lost = (
+            "and its edits, saved and unsaved, are lost"
+            if has_edits(workspace, target)
+            else "as the cartridge has them"
+        )
+        if not ask(
+            f"Duplicate level {source_name} into level {target_name}?",
+            f"Level {target_name}'s objects, sprites and Level Graphics are "
+            f"replaced by level {source_name}'s, {lost}. Undo takes the "
+            "duplicate back.",
+            "Duplicate",
+        ):
+            return None
+    try:
+        duplicate(workspace, source, target)
+    except LevelSettingsError as error:
+        refuse(f"Level {source_name} cannot be duplicated.", str(error))
+        return None
+    return target
 
 
 def _cells(row: LevelRow, nickname: str) -> list[QStandardItem]:
@@ -247,6 +375,8 @@ class LevelsDialog(ProjectWindow):
         #: once the edit ends.
         self._held: Callable[[], None] | None = None
         self.usage: Usage | None = None
+        #: The last reading waited on a build (:data:`UNBUILT`).
+        self._unbuilt = False
         self._reader = self._reader_for()
 
         layout = QVBoxLayout(self)
@@ -299,10 +429,12 @@ class LevelsDialog(ProjectWindow):
         self.delete_button = QPushButton("&Delete")
         self.delete_all_button = QPushButton("Delete &All")
         self.restore_button = QPushButton("&Restore")
+        self.duplicate_button = QPushButton("D&uplicate...")
         for button, act in (
             (self.delete_button, self.delete_selected),
             (self.delete_all_button, self.delete_all),
             (self.restore_button, self.restore_selected),
+            (self.duplicate_button, self.duplicate_selected),
         ):
             buttons.addButton(button, QDialogButtonBox.ButtonRole.ActionRole)
             button.setAutoDefault(False)
@@ -363,6 +495,7 @@ class LevelsDialog(ProjectWindow):
     def _fill(self, found: Usage) -> None:
         kept = set(self.selected())
         self.usage = found
+        self._unbuilt = False
         nicknames = self._nicknames()
         self._filling = True
         try:
@@ -414,8 +547,19 @@ class LevelsDialog(ProjectWindow):
         self.usage = None
         self._jump = None
         self._model.removeRows(0, self._model.rowCount())
-        self._show_totals(UNREAD.format(reason=failure_text(error, OSError)), False)
+        self._unbuilt = isinstance(error, UnpricedUntilBuilt)
+        self._show_totals(
+            UNBUILT
+            if self._unbuilt
+            else UNREAD.format(reason=failure_text(error, OSError)),
+            False,
+        )
         self._sync()
+
+    def _built(self) -> None:
+        """Rows that waited on the build are read again."""
+        if self._unbuilt:
+            self.refresh()
 
     def _search(self, query: str) -> None:
         """Show the rows holding every word of ``query``; a row hidden is
@@ -452,9 +596,11 @@ class LevelsDialog(ProjectWindow):
     def _sync(self) -> None:
         """Each button enabled while it has something to act on, with
         Expandable levels on or off."""
-        picked = bool(self.table.selectionModel().selectedRows())
+        rows = len(self.table.selectionModel().selectedRows())
+        picked = rows > 0
         self.delete_button.setEnabled(picked)
         self.restore_button.setEnabled(picked)
+        self.duplicate_button.setEnabled(rows == 1)
         self.delete_all_button.setEnabled(
             self.usage is not None and bool(self.usage.rows)
         )
@@ -556,6 +702,35 @@ class LevelsDialog(ProjectWindow):
         change(self._workspace, levels)
         self._follow(levels)
         self.refresh()
+
+    def duplicate_selected(self) -> None:
+        """Duplicate the selected level into the one asked for, asking
+        first when that replaces a level that is not blank, then open it."""
+        (source,) = self.selected()
+        target = duplicate_asking(
+            self._workspace,
+            self._stages(),
+            self._nicknames(),
+            source,
+            self._choose_target,
+            self._confirm,
+            self._refuse,
+        )
+        if target is not None:
+            self._follow([target])
+            self._open_level(target)
+            self.refresh()
+
+    def _choose_target(self, source: int) -> int | None:
+        """The level to duplicate ``source`` into; a method so a test can
+        answer."""
+        return TargetPicker.run(
+            self, self._workspace, self._stages(), self._nicknames(), source
+        )
+
+    def _refuse(self, message: str, detail: str) -> None:
+        """Say why nothing was done; a method so a test can see it."""
+        warn(self, message, detail)
 
     def _confirm(self, message: str, detail: str, action: str) -> bool:
         """Ask before losing work, or whether to open Project > Features; a

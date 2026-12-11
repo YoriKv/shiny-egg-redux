@@ -22,7 +22,7 @@
 !Define_YI_MusicID04_GameOver = $0004                  ; Game Over screen (gm40, Bank10 CODE_gm40_game_over)
 !Define_YI_MusicID05_BonusAndVictoryTheme = $0005      ; bonus minigames (FlipCards etc, Bank10/Bank11 tables); boss-cleared level-exit (Bank0F Raphael)
 !Define_YI_MusicID06_BonusAndBossTheme = $0006         ; bonus minigame + mid-fight cues (Bank10, Bank11; bonus table DATA_1192B3)
-!Define_YI_MusicID07_BonusAndDefeatTheme = $0007       ; bonus minigame (bonus tables); player-defeat cutscene (Bank04). Its sequence data lives in SPC block $1C, uploaded ONLY by the overworld's music set -> relies on having passed through the map; a cold warp that skips the overworld hangs the driver on this song (see Bank00 set_level_music NOTE; docs/yi/engine-core.md 7.0)
+!Define_YI_MusicID07_BonusAndDefeatTheme = $0007       ; bonus minigame (bonus tables); player-defeat cutscene (Bank04). Its sequence data lives in SPC blocks $1C and $2E, uploaded only by the overworld's and the intro's music sets -> relies on having passed through either; a cold warp that skips both hangs the driver on this song (see Bank00 set_level_music NOTE; docs/yi/engine-core.md 7.0)
 !Define_YI_MusicID08_CutsceneAndBossTheme = $0008      ; cutscene (gm07, Bank0F)
 !Define_YI_MusicID09_BossBattle = $0009                ; world map with 1 world unlocked (block $1C); main boss battle theme -- kicked by ~8 boss sprites at fight start (Hookbill, Sluggy/Naval, Bigger Boo, Raphael, etc.) and the Kamek ending cutscene
 !Define_YI_MusicID0A_BossArenaThemeA = $000A           ; world map with 2 worlds unlocked (block $1C); boss-arena music for most battles (per-battle table DATA_boss_music_per_battle, Bank0C)

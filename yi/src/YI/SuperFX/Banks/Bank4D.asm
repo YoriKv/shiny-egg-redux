@@ -1,5 +1,5 @@
 ;#############################################################################################################
-;# yi/SuperFX/Banks/Bank4D.asm -- SuperFX data bank $4D ($4D:0000-$4D:FFFF, 64 KB).
+;# yi/src/YI/SuperFX/Banks/Bank4D.asm -- SuperFX data bank $4D ($4D:0000-$4D:FFFF, 64 KB).
 ;#
 ;# Notable interior addresses (observed):
 ;#   $4D:0000  enemy-object data pointer table head
@@ -39,7 +39,7 @@
 ;#   chip/Gdefchr.asm                             -- global character defs
 ;#
 ;# Cross-references:
-;#   yi/SuperFX/RoutinePointers.asm                  -- pointer-table entries (DATA_4D*)
+;#   yi/src/YI/SuperFX/RoutinePointers.asm                  -- pointer-table entries (DATA_4D*)
 ;#   docs/yi/superfx.md                          -- standalone SuperFX reference
 ;#############################################################################################################
 

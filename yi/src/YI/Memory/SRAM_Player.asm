@@ -145,9 +145,10 @@
 !EXRAM_YI_Player_WaterCollHi = !EXRAM_YI_Player_WaterCollLo+$01
 !EXRAM_YI_Player_CrossCollLo #= $000100|!SRAMBankBaseAddress
 !EXRAM_YI_Player_CrossCollHi = !EXRAM_YI_Player_CrossCollLo+$01
-;-- $0001 when standing on a Spiky Stake, else $0000.
-!EXRAM_YI_Player_OnSpikyStakeFlagLo #= $000102|!SRAMBankBaseAddress
-!EXRAM_YI_Player_OnSpikyStakeFlagHi = !EXRAM_YI_Player_OnSpikyStakeFlagLo+$01
+;-- $0001 when a probe of this frame's collision pass touched a hurt tile (tags 10, 25, 26: CODE_0BD883), else
+;-- $0000: cleared at the pass's start, and read at its end, which stops with code $14, CODE_player_hit.
+!EXRAM_YI_Player_HurtTileFlagLo #= $000102|!SRAMBankBaseAddress
+!EXRAM_YI_Player_HurtTileFlagHi = !EXRAM_YI_Player_HurtTileFlagLo+$01
 
 ;-- Door exit type ($0000 regular, $0100 sewer hole, $FFFF mini-game).
 !EXRAM_YI_Level_DoorExitTypeLo #= $000104|!SRAMBankBaseAddress
@@ -321,6 +322,9 @@
 !EXRAM_YI_Player_WalkAnimTimerHi = !EXRAM_YI_Player_WalkAnimTimerLo+$01
 !EXRAM_YI_Player_FallFlutterAnimTimerLo #= $0001D4|!SRAMBankBaseAddress
 !EXRAM_YI_Player_FallFlutterAnimTimerHi = !EXRAM_YI_Player_FallFlutterAnimTimerLo+$01
+;-- Invincibility timer: while it is not zero CODE_player_hit hurts nothing. A hit sets it by
+;-- form ($40-$D0); CODE_04DE5F counts it down a frame at a time. Yoshi blinks from $20 up
+;-- (CODE_04FAD7 skips his draw by DATA_04FA4F, indexed by the timer's sixteens), not below.
 !EXRAM_YI_Player_InvincibilityTimerLo #= $0001D6|!SRAMBankBaseAddress
 !EXRAM_YI_Player_InvincibilityTimerHi = !EXRAM_YI_Player_InvincibilityTimerLo+$01
 !EXRAM_YI_Player_IdleAnimTimerLo #= $0001D8|!SRAMBankBaseAddress

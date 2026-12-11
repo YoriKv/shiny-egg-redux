@@ -21,7 +21,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 
 from yi_tools.asar import AsarError
-from yi_tools.paths import replace_file
+from yi_tools.paths import FROZEN, replace_file
 
 #: The extraction record, at the top of the assets root.
 STATE_FILE = ".extraction-state.json"
@@ -33,8 +33,17 @@ SHIPPED = "Shipped"
 #: refused rather than half-read.
 LAYOUT = 3
 
-#: The command that makes an assets root, as an error message suggests it.
-EXTRACT = "uv run yi extract <cart>"
+
+def extract_hint(frozen: bool) -> str:
+    """How an assets root is made again, as an error message that names the
+    root suggests it: the command in a checkout, and in the frozen editor the
+    way to be asked for the cartridge image again."""
+    if frozen:
+        return "delete that folder, and Shiny Egg asks for your cartridge image again"
+    return "uv run yi extract <cart>"
+
+
+EXTRACT = extract_hint(FROZEN)
 
 
 class AssetError(AsarError):

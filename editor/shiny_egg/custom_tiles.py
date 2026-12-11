@@ -18,7 +18,8 @@ copy replaces it. Every reading goes through a
   (:func:`read_arranged`, :func:`sheet_bytes`).
 - :func:`apply` stages a :class:`Batch` -- tiles made, painted, given
   another behaviour, deleted and moved, in any mix -- as one step of the
-  project's history, the declaration and the sheet together;
+  project's history, the declaration and the sheet together, and
+  :func:`replace_all` a whole declaration and sheet;
   :func:`add_tile`, :func:`set_words`, :func:`delete_tile` and
   :func:`set_behaviour` are batches of one. A
   tile's cell word is named by records in level files (:func:`placements`):
@@ -86,6 +87,7 @@ WORDS_LABEL = "Paint Custom Tile"
 DELETE_LABEL = "Delete Custom Tile"
 BEHAVIOUR_LABEL = "Change Tile Behaviour"
 MOVE_LABEL = "Move Custom Tiles"
+IMPORT_LABEL = "Import Custom Tiles"
 
 #: The sheet's places a row.
 COLUMNS = 16
@@ -800,6 +802,19 @@ def apply(
     record_files(workspace, before, label, touched)
     records = len({(one.level, one.index) for one in found})
     return Applied(result, records, touched)
+
+
+def replace_all(workspace: Workspace, held: Arranged, label: str) -> bool:
+    """The declaration and the sheet made ``held``'s, as one step of the
+    project's history called ``label``, no level file touched; whether
+    anything changed."""
+    before = read_arranged(workspace)
+    if held == before:
+        return False
+    files = {path: workspace.read_file(path) for path in (RECORDS, SHEET)}
+    _stage(workspace, before, held)
+    record_files(workspace, files, label, ())
+    return True
 
 
 def add_tile(

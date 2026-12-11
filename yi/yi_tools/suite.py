@@ -33,10 +33,12 @@ GRACE = 10.0
 class Watchdog:
     """Ends this process once an armed limit passes: it writes the test's name
     to ``fd``, every thread's stack, and the name again (last, so that the
-    tail of piped output has it), then exits with status 1."""
+    tail of piped output has it), records the test in ``crashed``
+    (:func:`record_crashed`) when given one, then exits with status 1."""
 
-    def __init__(self, fd: int) -> None:
+    def __init__(self, fd: int, crashed: Path | None = None) -> None:
         self.fd = fd
+        self.crashed = crashed
         self._timer: threading.Timer | None = None
 
     def arm(self, seconds: float, name: str) -> None:
@@ -57,30 +59,26 @@ class Watchdog:
         os.write(self.fd, f"\n{said}".encode())
         faulthandler.dump_traceback(file=self.fd, all_threads=True)
         os.write(self.fd, said.encode())
+        if self.crashed is not None:
+            record_crashed(self.crashed, name)
         os._exit(1)
 
 
-def count_crashed_run(sched, crashitem: str) -> None:
-    """Counts ``crashitem``, the test an xdist worker died in, as run in
-    ``sched``, a scheduler that queues by scope (``--dist loadfile``): its
-    ``remove_node`` queues the worker's units again whole, the crashed test
-    still not run, and it would end the next worker too. A unit left with
-    nothing to run leaves the queue.
+def record_crashed(path: Path, nodeid: str) -> None:
+    """Adds ``nodeid`` to the tests that ended an xdist worker of this run,
+    which no worker runs again (:func:`crashed_tests`).
 
-    Reads xdist's internals (``_split_scope``, ``workqueue``), so a change in
-    them raises here; ``yi/tests/test_crashed_test.py`` holds this against the
-    installed xdist. A unit already handed back to a live worker is not
-    queued, and that worker runs the test again: xdist sent it before this
-    runs."""
-    scope = sched._split_scope(crashitem)
-    unit = sched.workqueue.get(scope)
-    if unit is None:
-        return
-    if unit.get(crashitem) is not False:
-        raise RuntimeError(f"xdist's queued {scope} holds no unrun {crashitem}")
-    unit[crashitem] = True
-    if all(unit.values()):
-        del sched.workqueue[scope]
+    xdist queues a dead worker's tests again, the one it died in included, and
+    a worker may be sent them before the controller hears of the death: so
+    the watchdog records a test past its limit before it ends the worker, and
+    the controller records any other crash when xdist reports it."""
+    with path.open("a", encoding="utf-8") as out:
+        out.write(nodeid + "\n")
+
+
+def crashed_tests(path: Path) -> set[str]:
+    """The tests :func:`record_crashed` recorded in ``path``."""
+    return set(path.read_text(encoding="utf-8").splitlines())
 
 
 def module_count(args: Iterable[str], root: Path, patterns: Sequence[str]) -> int:

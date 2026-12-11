@@ -8,7 +8,13 @@ it (a :class:`Site`, a label of the stock build and an offset into it), then
 through the game's own pointer tables. Code stays where the stock cartridge
 has it far more often than data does, so a site is trusted while the opcode
 byte at it is stock's, and :class:`CannotLocate` names it otherwise. The
-sites that read one table must agree (:meth:`Rom.locate`).
+sites that read one table must agree (:meth:`Rom.locate`). Code a build of
+this editor adds is at no stock label: it is reached through the operand of
+the hook in stock code (:meth:`Rom.hook`), and an instruction in it is a
+:class:`Step` into the routine found, its opcode the build's.
+
+:class:`Site`, :class:`Step` and what a feature's identification answers
+live in :mod:`yi_tools.sites`, which the modules defining a feature import.
 
 **Which images are read** (:func:`read_image`): a copier header is taken
 off; the image must be whole 32 KB banks and at least the stock cartridge's
@@ -34,16 +40,26 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from yi_tools.patch_formats import (
-    COPIER_HEADER,
     Span,
     changed_spans,
-    has_copier_header,
+    strip_header,
 )
 from yi_tools.rom_map import LOROM_BANK, bank_reach, carried_reach, rom_offset
 from yi_tools.rom_versions import DEFAULT_VERSION, ROM_VERSIONS, UNSUPPORTED
-
-#: An image range, ``(start, end)``.
-type Range = tuple[int, int]
+from yi_tools.sites import (  # noqa: F401 - re-exported: readers name them here
+    JSL,
+    LDA_LONG,
+    LDA_LONG_X,
+    CannotLocate,
+    Holding,
+    Hook,
+    Identified,
+    Range,
+    Site,
+    Step,
+    agreed,
+    hooked,
+)
 
 #: What an expanded image fills its unused bytes with: a run of other bytes
 #: beyond the stock image's size is something put there.
@@ -55,30 +71,6 @@ FILL_GAP = 0x10
 class ForeignError(ValueError):
     """An image that is not a Yoshi's Island USA V1.0 image or a hack of
     one, or cannot be read."""
-
-
-class CannotLocate(ValueError):
-    """Data the game reaches through a site that cannot be found in this
-    image: the site's code differs from stock's, or what it points at is not
-    in the image."""
-
-
-@dataclass(frozen=True)
-class Site:
-    """An instruction that reads data, at ``offset`` bytes into the stock
-    build's ``label``: its opcode byte there, its operand of ``width`` bytes
-    after it. A 16-bit operand is an address in a bank: the low byte of
-    ``bank``'s operand, an immediate the code puts in the data bank, or with
-    none the bank of the code itself, which the stock code reads its own
-    bank's tables in."""
-
-    label: str
-    offset: int
-    width: int = 3
-    bank: Site | None = None
-
-    def __str__(self) -> str:
-        return f"{self.label}+${self.offset:X}" if self.offset else self.label
 
 
 #: The level loader, ``CODE_load_level_data_pointers``: where each of its
@@ -150,6 +142,37 @@ class Rom:
         at = self.site_offset(site) + 1
         return at, at + site.width
 
+    def step_operand(self, start: int, step: Step) -> int:
+        """The operand of ``step`` in the routine at bus ``start``,
+        little-endian; :class:`CannotLocate` when it is not in the image or
+        its opcode is not ``step``'s."""
+        at = self.offset(start + step.offset)
+        if at + 1 + step.width > self.size:
+            raise CannotLocate(
+                f"{step} at ${start + step.offset:06X} is not in the image"
+            )
+        if self.image[at] != step.opcode:
+            raise CannotLocate(
+                f"the code at {step} (${start + step.offset:06X}) is not the "
+                f"build's: its opcode is ${self.image[at]:02X} where the build "
+                f"has ${step.opcode:02X}"
+            )
+        return int.from_bytes(self.image[at + 1 : at + 1 + step.width], "little")
+
+    def step_span(self, start: int, step: Step) -> Range:
+        """The image range of the operand of ``step`` in the routine at bus
+        ``start``."""
+        at = self.offset(start + step.offset) + 1
+        return at, at + step.width
+
+    def hook(self, site: Site, opcode: int) -> int:
+        """The operand of the instruction a build of this editor puts at the
+        stock ``site`` in place of stock's, whose opcode is ``opcode``;
+        :class:`CannotLocate` when the image holds another."""
+        return self.step_operand(
+            self.address(site.label), Step(site.label, site.offset, opcode, site.width)
+        )
+
     def target(self, site: Site) -> int:
         """The bus address ``site`` names: its operand, a 16-bit one in its
         bank (:class:`Site`); :class:`CannotLocate` when an opcode is not
@@ -209,11 +232,6 @@ class Rom:
         at = self.offset(address)
         reach = carried_reach(address) if carries else bank_reach(address)
         return at, self.image[at : at + reach]
-
-
-def strip_header(raw: bytes) -> bytes:
-    """``raw`` without the copier header an image may carry."""
-    return raw[COPIER_HEADER:] if has_copier_header(raw) else raw
 
 
 def read_image(path: Path) -> bytes:

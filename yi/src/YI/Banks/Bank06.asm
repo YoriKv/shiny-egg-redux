@@ -6393,11 +6393,11 @@ DATA_06B9C2:
 
 ;-------------------------------------------------------------------------
 ; Vertical Cloud Drop ($0EA) -- Init handler.
-; Cloud Drops are the fluffy white enemies that descend vertically from
-; the top of the screen in sky/cloud levels. The Y-flag bit ($0010 of
-; $70E2,x) picks "drop from ceiling" vs "rise from floor"; both modes
-; configure initial Y-speed, animation index ($7402), and frame from
-; the DATA_06B9C2 frame table. $7A96 is cleared (no animation timer).
+; Keeps its spawn Y in $18,x. Its column's parity (bit 4 of the X position
+; $70E2,x) picks the first direction (docs/yi/sprite-variants.md): even
+; moves down first (Y speed $0180), odd up ($FE70); each sets its
+; DATA_06BA2F value in $75E2, animation index $7402 and frame from
+; DATA_06B9C2. $7A96 is cleared (no animation timer).
 ; Raidenthequick: init_cloud_drop_vertical.
 ;-------------------------------------------------------------------------
 YI_NorSpr0EA_VerticalCloudDrop_Init:

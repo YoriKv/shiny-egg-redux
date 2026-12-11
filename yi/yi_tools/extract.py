@@ -52,7 +52,7 @@ from yi_tools.level_data import (
 )
 from yi_tools.level_layout import derived_files
 from yi_tools.packed import Format, registry
-from yi_tools.patch_formats import COPIER_HEADER, has_copier_header
+from yi_tools.patch_formats import strip_header
 from yi_tools.paths import (
     GAME_FOLDER,
     is_partial,
@@ -101,13 +101,14 @@ class ExtractError(ValueError):
 
 
 def read_cart(path: Path) -> bytes:
-    """The image at ``path`` if it is USA V1.0, or :class:`ExtractError`
-    saying what it is."""
+    """The headerless image at ``path`` if it is USA V1.0, with or without a
+    copier header ahead of it, or :class:`ExtractError` saying what it is."""
     info = ROM_VERSIONS[RELEASE]
     try:
-        data = path.read_bytes()
+        raw = path.read_bytes()
     except OSError as error:
         raise ExtractError(f"cannot read {path}: {error.strerror}") from None
+    data = strip_header(raw)
     digest = hashlib.sha1(data).hexdigest()
     if identify(digest) == RELEASE:
         return data
@@ -115,15 +116,12 @@ def read_cart(path: Path) -> bytes:
         raise ExtractError(
             f"{path} is {UNSUPPORTED[digest]}; extraction supports {info.label} only"
         )
-    if has_copier_header(data):
-        if identify(hashlib.sha1(data[COPIER_HEADER:]).hexdigest()):
-            raise ExtractError(
-                f"{path} carries a {COPIER_HEADER}-byte copier header; "
-                f"use the headerless image"
-            )
     if len(data) != info.size:
+        header = len(raw) - len(data)
         raise ExtractError(
-            f"{path} is {len(data):,} bytes; {info.label} is {info.size:,}"
+            f"{path} is {len(data):,} bytes"
+            f"{f' behind a {header}-byte copier header' if header else ''}; "
+            f"{info.label} is {info.size:,}"
         )
     raise ExtractError(
         f"{path} is not {info.label} (SHA-1 {digest}, "

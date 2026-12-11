@@ -19,6 +19,7 @@ from shiny_egg.rom_import.importer import ImportPlan, KindResult, Unclaimed, Ver
 from shiny_egg.rom_import.kind import Item
 from shiny_egg.wording import plural, quantity
 from yi_tools.features import feature
+from yi_tools.foreign import Holding
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,25 @@ def grouped(items: Iterable[Item]) -> tuple[Entry, ...]:
         else Entry(f"{detail}: {len(subjects)}", tuple(subjects))
         for detail, subjects in by_detail.items()
     )
+
+
+def _listed(names: list[str]) -> str:
+    return " and ".join(", ".join(names).rsplit(", ", 1))
+
+
+def built_with(plan: ImportPlan) -> str:
+    """The features of this editor the image was built with, in a line:
+    ``""`` for an image with none."""
+    held, partly = (
+        [one.feature.name for one in plan.identified if one.state is state]
+        for state in (Holding.HELD, Holding.PARTLY)
+    )
+    if not (held or partly):
+        return ""
+    said = f"Built with {_listed(held)}" if held else "Built with"
+    if partly:
+        said += f"{',' if held else ''} part of {_listed(partly)}"
+    return f"{said}."
 
 
 #: Under a kind that cannot be imported: what that leaves the project.

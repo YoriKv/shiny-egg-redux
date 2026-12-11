@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from shiny_egg import strings, strings_budget
+from shiny_egg.build import UnpricedUntilBuilt
 from shiny_egg.level_budget import LevelData, read_level_data
 from shiny_egg.project_history import TypingMarker
 from shiny_egg.strings import DOCUMENT, SOURCES, Name, Text
@@ -308,13 +309,20 @@ class StringsWindow(ProjectWindow):
         try:
             self._levels = read_level_data(self._workspace.project)
             self._unread = ""
-        except (LayoutError, OSError) as error:
+        except (LayoutError, OSError, UnpricedUntilBuilt) as error:
             self._levels = None
-            self._unread = failure_text(error, (LayoutError, OSError))
+            self._unread = failure_text(
+                error, (LayoutError, OSError, UnpricedUntilBuilt)
+            )
 
     def _inputs_changed(self) -> None:
         self._read_levels()
         self._following.later()
+
+    def _built(self) -> None:
+        """Level data that waited on the build is read again."""
+        if self._levels is None:
+            self._inputs_changed()
 
     def _leaving(self) -> None:
         """Every marker step goes, while the workspace is still known."""

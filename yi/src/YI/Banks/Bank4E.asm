@@ -19,13 +19,13 @@
 ;#   $4EFEC1  DATA_4EFEC1  -- first $13F bytes of BowserSampleBank.bin (bank-crossing into $4F)
 ;#
 ;# Cross-references:
-;#   yi/SPC700/                     -- the .bin sample/music sources (per-instrument BRR samples
+;#   yi/src/YI/SPC700/                     -- the .bin sample/music sources (per-instrument BRR samples
 ;#       grouped by music context: Athletic, Bowser, CaveFortBoss, Ending,
 ;#       BonusCastleBossGrassland, IntroMapCastleFort, Global -- 7 sample banks + the engine,
 ;#       each compiled separately during the SPC700 build phase).
-;#   yi/SPC700/SPC700_Macros_YI.asm -- defines the upload pipeline (v1.2-style stream:
+;#   yi/src/YI/SPC700/SPC700_Macros_YI.asm -- defines the upload pipeline (v1.2-style stream:
 ;#       `dw size; dw dest; payload` per block, terminator `dw 0; dw jump_target`).
-;#   yi/Banks/Bank4F.asm            -- continues BowserSampleBank from offset $13F.
+;#   yi/src/YI/Banks/Bank4F.asm            -- continues BowserSampleBank from offset $13F.
 ;#############################################################################################################
 macro YIBank4EMacros(StartBank, EndBank)
 %BANK_START(<StartBank>)

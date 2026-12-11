@@ -27,7 +27,9 @@ are those the ROM was built from, it is read from the ROM
 
 **Refused when the build would refuse**: a picture that cannot be converted,
 or streams past their room, raise :class:`AssetPreviewError` with the
-build's own sentence.
+build's own sentence. **Unknown until built** where pricing would fill a
+cold compile cache while a build is owed
+(:class:`~shiny_egg.build.UnpricedUntilBuilt`).
 
 Qt-free.
 """
@@ -47,9 +49,10 @@ from shiny_egg.build import (
     GRAPHICS_FOLDER,
     TILEMAPS_FOLDER,
     BuildError,
+    UnpricedUntilBuilt,
     built_assets,
     converted,
-    hold_tree,
+    hold_priced,
     overlay_assets,
     tree_as_merged,
 )
@@ -76,7 +79,6 @@ from yi_tools.packed import (
     check_room,
     compiled_dir,
     expandable,
-    price,
     run_free_bytes,
     run_layout,
 )
@@ -306,12 +308,13 @@ class Saved:
 def saved_assets(project: Project, rom: Path) -> Saved:
     """The next build of ``project`` as saved, against the ROM at ``rom``,
     built with its two symbol files. :class:`AssetPreviewError` with the
-    build's own sentence for what the build would refuse. The merged tree is
-    held from the merge to the last file read
-    (:func:`shiny_egg.build.hold_tree`)."""
+    build's own sentence for what the build would refuse;
+    :class:`~shiny_egg.build.UnpricedUntilBuilt` on a cold compile cache
+    while a build is owed. The merged tree is held from the merge to the
+    last file read (:func:`shiny_egg.build.hold_priced`)."""
     try:
-        with hold_tree(project) as merged:
-            return _saved(project, rom, merged.tree)
+        with hold_priced(project, project.feature_state) as (merged, priced):
+            return _saved(project, rom, merged.tree, priced)
     except (BuildError, AssetError, GraphicsError) as error:
         raise AssetPreviewError(str(error)) from None
 
@@ -376,9 +379,8 @@ def asset_patches(
     return saved_assets(project, rom).patches(staged or {})
 
 
-def _saved(project: Project, rom: Path, tree: Path) -> Saved:
+def _saved(project: Project, rom: Path, tree: Path, priced: Compiled) -> Saved:
     features = project.feature_state
-    priced = price(tree, tree / ASSETS_NAME, project.rom.parent, features=features)
     layout = run_layout(tree, features)
     streams = _spread(
         lambda relative: (priced.root / relative).read_bytes(),
@@ -474,7 +476,9 @@ class AssetGather:
     (:func:`saved_assets`) is made again only when those files, the features
     or the built ROM moved; the set, again only when that or the staged
     files did. A refusal is raised once and stands in :attr:`refused` until
-    the inputs move. Run on one thread at a time."""
+    the inputs move; :class:`~shiny_egg.build.UnpricedUntilBuilt` is raised
+    at every gather until a build fills the cache. Run on one thread at a
+    time."""
 
     def __init__(self, project: Project) -> None:
         self._project = project
@@ -520,6 +524,11 @@ class AssetGather:
                 )
             except AssetPreviewError as error:
                 self._saved = error
+            except UnpricedUntilBuilt:
+                # No answer, so none is kept: asked again, it is made once a
+                # build has filled the compile cache.
+                self._key = self._saved_key = self._saved = None
+                raise
         try:
             if isinstance(self._saved, AssetPreviewError):
                 raise self._saved

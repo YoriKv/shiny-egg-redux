@@ -39,19 +39,20 @@ class Cap:
 #: loads (``CODE_clear_basic_states``), so a level is the scope of each.
 CAPS: tuple[Cap, ...] = (
     # Group of Incoming Chomps: YI_NorSpr0A7_GroupOfIncomingChomps_Init
-    # despawns while $0DC2 is set and sets it; nothing clears it.
+    # despawns while !RAM_YI_Level_NorSpr_IncomingChompsPlacedFlagLo is set
+    # and sets it; nothing clears it.
     Cap(frozenset({0x0A7}), 1, CapKind.PLACEMENT),
     # The BG3 sprites: CODE_028183 (the Falling Wall, the Grey Rotating
     # Wooden Board and the Large Wheel through CODE_02813E), and the Large
     # Seesaw's and the Balloon Pump's own copies, despawn while
-    # !RAM_YI_Level_NorSpr_FallingWallOnScreenFlag is set; each clears it as
+    # !RAM_YI_Level_NorSpr_BG3SpriteActiveFlagLo is set; each clears it as
     # it goes off-screen.
     Cap(frozenset({0x036, 0x03D, 0x050, 0x051, 0x073}), 1, CapKind.ALIVE),
     # Poochy: YI_NorSpr0FF_Poochy_Init on !RAM_YI_Level_NorSpr_PoochyExistsFlag,
     # cleared as he falls out or at a Poochy stop.
     Cap(frozenset({0x0FF}), 1, CapKind.ALIVE),
-    # Eggo-Dil: YI_NorSpr0EE_EggoDil_Init on $0EDF, cleared by its face's
-    # Main as it goes off-screen.
+    # Eggo-Dil: YI_NorSpr0EE_EggoDil_Init on !RAM_YI_Level_NorSpr_EggoDilState,
+    # cleared by its face's Main as it goes off-screen.
     Cap(frozenset({0x0EE}), 1, CapKind.ALIVE),
     # Rotating Doors: YI_NorSpr01F_RotatingDoors_Init moves itself into
     # sprite slot 4 and despawns when that slot is taken.

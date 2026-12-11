@@ -18,8 +18,8 @@
 ;# address and may be adopted in new code without breaking existing references.
 ;#
 ;# Cross-references:
-;#   see also: yi/Constants/NormalSpriteIDs.asm   -- sprite ID -> handler-location pointers
-;#   see also: yi/Constants/AmbientSpriteIDs.asm  -- ambient sprite ID list
+;#   see also: yi/src/YI/Constants/NormalSpriteIDs.asm   -- sprite ID -> handler-location pointers
+;#   see also: yi/src/YI/Constants/AmbientSpriteIDs.asm  -- ambient sprite ID list
 ;#   see also: docs/yi/sprite-state-engine.md S4       -- the four per-sprite pointer tables
 ;#       (Init/Main/HeadBopped/RideYoshi) consumed by the slot fields below.
 ;#

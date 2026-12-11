@@ -45,6 +45,7 @@ from yi_tools.strings_layout import (
 from yi_tools.symbols import (
     BANK_MARKER_LABEL,
     FREE_BYTES_LABEL,
+    SUPERFX_CLAIMED_LABEL,
     SymbolFile,
     SymbolTable,
     load_symbol_file,
@@ -216,6 +217,7 @@ def memory_map(project: Project) -> MemoryMap:
                 (name, address)
                 for name, address in main.labels
                 if not FREE_BYTES_LABEL.match(name)
+                and not SUPERFX_CLAIMED_LABEL.match(name)
                 and not BANK_MARKER_LABEL.match(name)
                 and not MOVED_TEXT_LABEL.match(name)
             ]

@@ -37,9 +37,14 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
-from yi_tools.level_data import pattern_words
+from yi_tools.level_data import PROPERTIES_READER, pattern_words
 from yi_tools.paths import DEFAULTS, GAME_FOLDER
+from yi_tools.sites import CannotLocate, Holding, Identified, Site, agreed
+
+if TYPE_CHECKING:
+    from yi_tools.foreign import Rom
 
 #: The pages a custom page may be: past ``$A7``, the last page with a stock
 #: collision entry (it has no tiles, and stays as it is), up to ``$FF``.
@@ -449,3 +454,223 @@ def bg_type_entries(declared: CustomTiles) -> bytes:
     found = checked(declared.pages, declared.tiles)
     given = {one.number: bytes(one.bg_type) for one in found.pages}
     return b"".join(given.get(page, bytes(BG_TYPE_BYTES)) for page in PAGES)
+
+
+#: Why a page of a built region cannot be declared, by page number.
+type Refused = dict[int, str]
+
+
+def read_region(laid: bytes, start: int, entries: bytes) -> tuple[CustomTiles, Refused]:
+    """The declaration a build laid as ``laid``, the :data:`REGION_BYTES`
+    :func:`region` writes for a region ``start`` bytes from
+    :data:`BLOCK_DATA_LABEL`, and ``entries``, the collision entries
+    :func:`bg_type_entries` writes; and the pages it cannot be, each with
+    why, their tiles left out.
+
+    A page is declared when its offset is not 0; its tiles run to the next
+    declared page's offset, and the last page's to the first eight bytes of
+    ``$FF``, the fill, or the offset table. Two things read back otherwise
+    than declared, as they are the same bytes: a tile of four
+    :data:`HOLE_WORD`\\ s below its page's last is a hole, and a tile of four
+    ``$FFFF`` words ending the last page is the fill. A page is refused
+    whose offset is not a whole tile of the room or does not come after the
+    page before's, whose tiles run past a page's 256, or whose behaviour
+    :func:`bg_type_refusal` refuses."""
+    if len(laid) != REGION_BYTES or len(entries) != len(PAGES) * BG_TYPE_BYTES:
+        raise ValueError(
+            f"{len(laid)} bytes of region and {len(entries)} of collision entries"
+        )
+    table = laid[ROOM:]
+    begins = {
+        page: int.from_bytes(table[page * 2 : page * 2 + 2], "little") - start
+        for page in PAGES
+        if table[page * 2 : page * 2 + 2] != bytes(2)
+    }
+    refused: Refused = {}
+    pages: list[Page] = []
+    tiles: list[Tile] = []
+    order = sorted(begins)
+    for index, page in enumerate(order):
+        begin = begins[page]
+        if not 0 <= begin < ROOM or begin % TILE_BYTES:
+            refused[page] = "its offset is not a tile of the custom region"
+            continue
+        if index + 1 < len(order):
+            end = min(begins[order[index + 1]], ROOM)
+        else:
+            end = begin
+            while end < ROOM and laid[end : end + TILE_BYTES] != b"\xff" * TILE_BYTES:
+                end += TILE_BYTES
+        count = (end - begin) // TILE_BYTES
+        if count <= 0:
+            refused[page] = "its tiles do not come before the next page's"
+            continue
+        if count > len(TILES):
+            refused[page] = f"its {count} tiles are past a page's {len(TILES)}"
+            continue
+        at = (page - FIRST_PAGE) * BG_TYPE_BYTES
+        bg_type = tuple(entries[at : at + BG_TYPE_BYTES])
+        if (why := bg_type_refusal(bg_type)) is not None:  # type: ignore[arg-type]
+            refused[page] = f"its behaviour: {why}"
+            continue
+        pages.append(Page(page, bg_type))  # type: ignore[arg-type]
+        for number in range(count):
+            at = begin + number * TILE_BYTES
+            words = tuple(
+                int.from_bytes(laid[at + i : at + i + 2], "little")
+                for i in range(0, 8, 2)
+            )
+            if words == (HOLE_WORD,) * 4 and number < count - 1:
+                continue
+            tiles.append(Tile(page, number, words))  # type: ignore[arg-type]
+    return checked(pages, tiles), refused
+
+
+# -- identifying the feature in an image ------------------------------------------
+
+#: Where the build puts the two objects: ``UNK_standard_object_padding``,
+#: the bytes before ``DATA_object_property_table`` that nothing else names,
+#: whose first two words are ``$F7``'s and ``$F8``'s init routine less one,
+#: and whose rest holds their code.
+OBJECTS_LABEL = "UNK_standard_object_padding"
+OBJECTS_END_LABEL = "DATA_object_property_table"
+OBJECT_POINTERS = 4
+#: The readers of the page offsets: the 65816's two ``LDA.l``, which locate
+#: them, and the GSU's column and row builders' ``IWT R6``, which name their
+#: low word in bank ``$4C``.
+OFFSETS_READERS: tuple[tuple[Site, int], ...] = (
+    (Site("CODE_0681A6", 0x0A), 0),
+    (Site("CODE_109A49", 0x0D), 0),
+)
+OFFSETS_WORDS = (Site("CODE_09F9E8", 0x1C, 2), Site("CODE_09FA68", 0x11, 2))
+#: The three collision decoders' ``IWT R14`` of the collision table, its low
+#: word in the table's own bank.
+BG_TYPES_READERS = (
+    Site("CODE_0AD0F7", 0x02, 2),
+    Site("CODE_0BA6AD", 0x02, 2),
+    Site("CODE_0BD381", 0x02, 2),
+)
+#: ``DATA_per_tileset_template_table``'s readers, which follow it to its new
+#: place, each with the byte of a row it names.
+TEMPLATE_LABEL = "DATA_per_tileset_template_table"
+TEMPLATE_READERS: tuple[tuple[Site, int], ...] = (
+    (Site("CODE_109260", 0x02), 0),
+    (Site("CODE_109260", 0x0C), 1),
+    (Site("CODE_109260", 0x19), 3),
+)
+#: ``CODE_0681A6``'s reads of a tile's four words from the block data, the
+#: page offsets' base, each with the byte of a tile it names.
+BLOCK_READERS: tuple[tuple[Site, int], ...] = (
+    (Site("CODE_0681A6", 0x1B), 0),
+    (Site("CODE_0681A6", 0x21), 2),
+    (Site("CODE_0681A6", 0x27), 4),
+    (Site("CODE_0681A6", 0x2D), 6),
+)
+
+_NAME = "Custom tiles"
+
+
+def _moved(rom: Rom, sites: Iterable[Site], what: str) -> None:
+    """:class:`CannotLocate` where one of ``sites`` names stock's ``what``."""
+    stock = [
+        str(site)
+        for site in sites
+        for start, end in (rom.operand_span(site),)
+        if rom.image[start:end] == rom.stock_image[start:end]
+    ]
+    if stock:
+        raise CannotLocate(
+            f"{_NAME}' objects are in the image, but {', '.join(stock)} "
+            f"still read{'s' if len(stock) == 1 else ''} the stock {what}"
+        )
+
+
+def identify(rom: Rom) -> Identified:
+    """Whether ``rom`` holds the feature: the objects' init pointers are
+    not stock's, and every reader of the page offsets, the collision table
+    and the template table names the moved one, readers of one agreeing.
+    Stock init pointers are no feature, whatever else the image moves: a
+    hack moves tables too. Its own: the pointers and the readers' operands,
+    the objects' code, the moved template table, the collision table's
+    stock entries and the two objects' property bytes. Its places: the page
+    offsets (:data:`OFFSETS_LABEL`), the collision table
+    (:data:`BG_TYPES_LABEL`) and the block data (:data:`BLOCK_DATA_LABEL`)."""
+    objects = rom.stock_offset(OBJECTS_LABEL)
+    pointers = (objects, objects + OBJECT_POINTERS)
+    readers = (
+        *(site for site, _ in OFFSETS_READERS),
+        *OFFSETS_WORDS,
+        *BG_TYPES_READERS,
+        *(site for site, _ in TEMPLATE_READERS),
+    )
+    sites = (pointers, *(rom.operand_span(site) for site in readers))
+    if rom.image[slice(*pointers)] == rom.stock_image[slice(*pointers)]:
+        return Identified(Holding.NONE, hooks=sites)
+    try:
+        _moved(rom, (site for site, _ in OFFSETS_READERS), "page offsets")
+        _moved(rom, OFFSETS_WORDS, "page offsets")
+        _moved(rom, BG_TYPES_READERS, "collision table")
+        _moved(rom, (site for site, _ in TEMPLATE_READERS), "template table")
+        offsets = _agreed_at(rom, OFFSETS_READERS, OFFSETS_LABEL)
+        words = {rom.operand(site): [str(site)] for site in OFFSETS_WORDS} | {
+            offsets & 0xFFFF: ["the 65816's"]
+        }
+        agreed(words, OFFSETS_LABEL)
+        bank = rom.address(BG_TYPES_LABEL) & 0xFF0000
+        bg_types = agreed(
+            _listed((bank | rom.operand(site), str(site)) for site in BG_TYPES_READERS),
+            BG_TYPES_LABEL,
+        )
+        template = rom.offset(_agreed_at(rom, TEMPLATE_READERS, TEMPLATE_LABEL))
+        blocks = _agreed_at(rom, BLOCK_READERS, BLOCK_DATA_LABEL)
+        properties = rom.offset(rom.operand(PROPERTIES_READER))
+        stock_types = rom.offset(bg_types)
+    except CannotLocate as error:
+        return Identified(Holding.PARTLY, str(error), sites, sites)
+    ranges = (
+        *sites,
+        (objects, rom.stock_offset(OBJECTS_END_LABEL)),
+        (template, template + REGION_BYTES),
+        (stock_types, stock_types + STOCK_BG_TYPES * BG_TYPE_BYTES),
+        (properties + DIRECT_TILE, properties + TILE_PATTERN + 1),
+    )
+    places = {
+        OFFSETS_LABEL: offsets,
+        BG_TYPES_LABEL: bg_types,
+        BLOCK_DATA_LABEL: blocks,
+    }
+    return Identified(Holding.HELD, "", sites, ranges, places)
+
+
+def _listed(found: Iterable[tuple[int, str]]) -> dict[int, list[str]]:
+    out: dict[int, list[str]] = {}
+    for address, where in found:
+        out.setdefault(address, []).append(where)
+    return out
+
+
+def _agreed_at(rom: Rom, readers: Iterable[tuple[Site, int]], name: str) -> int:
+    """The bus address of ``name`` its ``readers`` agree on."""
+    return agreed(
+        _listed((rom.target(site) - byte, str(site)) for site, byte in readers), name
+    )
+
+
+def read_built(
+    rom: Rom, found: Identified
+) -> tuple[CustomTiles, Refused, tuple[tuple[int, int], ...]]:
+    """The declaration ``rom`` holds, which :func:`identify` found to hold
+    the feature (``found``), the pages it cannot be (:func:`read_region`),
+    and the image ranges read: the region before the page offsets, and the
+    custom pages' entries after the collision table's stock ones."""
+    offsets = rom.offset(found.place(OFFSETS_LABEL))
+    start = offsets - ROOM
+    base = rom.offset(found.place(BLOCK_DATA_LABEL))
+    entries = rom.offset(found.place(BG_TYPES_LABEL)) + STOCK_BG_TYPES * BG_TYPE_BYTES
+    size = len(PAGES) * BG_TYPE_BYTES
+    declared, refused = read_region(
+        rom.image[start : start + REGION_BYTES],
+        start - base,
+        rom.image[entries : entries + size],
+    )
+    return declared, refused, ((start, start + REGION_BYTES), (entries, entries + size))

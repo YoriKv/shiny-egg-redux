@@ -50,7 +50,7 @@ from shiny_egg.ui.keys import (
     label_text,
 )
 from shiny_egg.ui.messages import close_box, filter_line, heading
-from shiny_egg.ui.play_window import PAUSE_KEY, RESTART_KEY
+from shiny_egg.ui.play_window import MENUS as TEST_WINDOW_MENUS
 
 #: One titled section of the guide: ``(title, [(what, keys), ...])``.
 Section = tuple[str, list[tuple[str, str]]]
@@ -337,15 +337,24 @@ def tilemap_editor_rows() -> list[tuple[str, str]]:
 
 
 def test_window_rows() -> list[tuple[str, str]]:
-    """The test window's keys (:mod:`shiny_egg.ui.play_window`), in the
-    platform's spelling."""
-    return [
-        (what, QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText))
-        for what, key in (
-            ("Restart the run with the edits held now", RESTART_KEY),
-            ("Pause or resume the run", PAUSE_KEY),
-        )
-    ]
+    """The test window's menu rows with a key
+    (:data:`shiny_egg.ui.play_window.MENUS`), in its menus' order and the
+    platform's spelling, every key of a row as its menu shows them."""
+    found = []
+    for _title, rows in TEST_WINDOW_MENUS:
+        for row in rows:
+            if row is None or row.key is None:
+                continue
+            if isinstance(row.key, QKeySequence.StandardKey):
+                sequences = QKeySequence.keyBindings(row.key)
+            else:
+                sequences = [QKeySequence(row.key)]
+            native_keys = (
+                sequence.toString(QKeySequence.SequenceFormat.NativeText)
+                for sequence in sequences
+            )
+            found.append((row.guide, " / ".join(native_keys)))
+    return found
 
 
 def shortcut_sections(window: QMainWindow) -> list[Section]:
@@ -573,7 +582,9 @@ class AboutDialog(QDialog):
             " <b>asar</b>, under the LGPLv3.<br>"
             f"<a href='{DISASSEMBLY}'>{DISASSEMBLY}</a></p>"
             "<p>The interface icons are <b>Material Symbols</b> by Google,"
-            " under the Apache License 2.0.</p>"
+            " under the Apache License 2.0; the controller buttons are"
+            " <b>PromptFont</b> by Yukari Hafner, under the SIL Open Font"
+            " License 1.1.</p>"
             "<p>Released under the GPLv3. Built on Python and Qt via PySide6,"
             " which is licensed under the LGPLv3; levels are loaded on the"
             " Mesen SNES core, which is GPLv3. Yoshi's Island is Nintendo's,"

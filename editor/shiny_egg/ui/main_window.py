@@ -68,6 +68,7 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import APP_NAME, patches
 from shiny_egg.build import Build, built_features
+from shiny_egg.crash import CrashReport
 from shiny_egg.emu import EmulatorSupervisor, PlaySupervisor
 from shiny_egg.export import PATCH_SUFFIX, export, export_patch, suffix
 from shiny_egg.graphics import GraphicsError, GraphicsFile
@@ -84,12 +85,16 @@ from shiny_egg.status_log import Entry, Kind, StatusLog
 from shiny_egg.tilemap_layers import EditRequest
 from shiny_egg.ui import menus
 from shiny_egg.ui.area_pick_mode import AreaPickMode
+from shiny_egg.ui.backup_dialog import BackupDialog, Backups
 from shiny_egg.ui.build_dialog import BuildDialog
 from shiny_egg.ui.canvas import ZOOM_STEPS
 from shiny_egg.ui.catalog_previews import Listing
+from shiny_egg.ui.crash_dialog import CrashDialog
 from shiny_egg.ui.custom_tiles_panel import TITLE as CUSTOM_TILES_TAB
 from shiny_egg.ui.custom_tiles_panel import CustomTilesPanel
 from shiny_egg.ui.custom_tiles_window import TAKE_SAYING, CustomTilesWindow
+from shiny_egg.ui.editor_settings_dialog import EditorSettingsDialog
+from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.editor_window import EditorWindow
 from shiny_egg.ui.exit_map_window import ExitMapWindow
 from shiny_egg.ui.extract_dialog import ROM_FILTER, ExtractDialog
@@ -102,7 +107,7 @@ from shiny_egg.ui.level_graphics_window import LevelGraphicsWindow
 from shiny_egg.ui.level_loader import LevelSupervisor
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.level_stats_window import LevelStatsWindow
-from shiny_egg.ui.levels_dialog import LevelsDialog
+from shiny_egg.ui.levels_dialog import LevelsDialog, TargetPicker, duplicate_asking
 from shiny_egg.ui.main_bar import MainBar
 from shiny_egg.ui.memory_map_dialog import MemoryMapDialog
 from shiny_egg.ui.messages import (
@@ -211,6 +216,9 @@ class MainWindow(QMainWindow):
         self.project_windows = ProjectWindows(lambda: self._workspace)
         # Reads a build's patch conflicts: see _say_patch_conflicts.
         self._conflicts = Reader(self)
+        # Backs the open project up: see docs/editor/backups.md.
+        self.backups = Backups(self)
+        self.backups.warned.connect(self._warn)
         self.level_pane = LevelPane(
             lambda: self.build_project(),
             self._make_supervisor,
@@ -338,6 +346,12 @@ class MainWindow(QMainWindow):
         self.level_pane.world_map_asked.connect(self.show_in_world_map)
         # Already over the canvas, so kept and not shown in the bar.
         self.level_pane.noticed.connect(self.status_log.record)
+        # Where a failed load stopped: a window once per address, the bar
+        # after.
+        self.level_pane.loader.broke.connect(self._crash_found)
+        self.level_pane.loader.broke_again.connect(
+            lambda report: self._warn(f"The cartridge reached {report.headline} again")
+        )
         SideButtons(self, self.level_pane.go_back, self.level_pane.go_forward)
         # Taken before a saved layout is restored: Panels > Reset Layout.
         self._default_layout = self.saveState(LAYOUT_VERSION)
@@ -381,6 +395,7 @@ class MainWindow(QMainWindow):
         self._follow(Workspace(project))
         workspace = self._workspace
         workspace.history.on_changed(self._sync)
+        self.backups.follow(workspace)
         save_str_setting(PROJECT_KEY, project.name)
         self._sync()
         self._say(f"Opened project {project.name}", DONE_MS)
@@ -506,12 +521,13 @@ class MainWindow(QMainWindow):
 
     # -- the first run -------------------------------------------------------
 
-    def require_setup(self) -> bool:
+    def require_setup(self, named: str | None = None) -> bool:
         """Get the game data extracted and a project open, before the window
-        is shown. ``False`` when the answer to either was to quit. The disk is
-        asked on every pass (:func:`shiny_egg.setup.readiness`)."""
+        is shown: the project ``named`` on the command line, if one was.
+        ``False`` when the answer to either was to quit. The disk is asked on
+        every pass (:func:`shiny_egg.setup.readiness`)."""
         while readiness() is not Readiness.READY or self.project is None:
-            if not self._have_assets() or not self.require_project():
+            if not self._have_assets() or not self.require_project(named):
                 return False
         return True
 
@@ -521,13 +537,14 @@ class MainWindow(QMainWindow):
         opening or making a project, and a build all ask here."""
         return assets_ready() or self._extract_assets()
 
-    def require_project(self) -> bool:
+    def require_project(self, named: str | None = None) -> bool:
         """Open or make the project to work in, before the window is shown.
         ``False`` when the answer was to quit.
 
-        The project last worked in is opened without asking while it is still
-        there and readable; the chooser is for every other launch."""
-        last = load_str_setting(PROJECT_KEY) or None
+        The project ``named``, or else the one last worked in, is opened
+        without asking while it is still there and readable; the chooser is
+        for every other launch."""
+        last = named or load_str_setting(PROJECT_KEY) or None
         for listed in projects():
             if listed.name == last and not listed.problem:
                 self._open_project(listed.root)
@@ -567,6 +584,7 @@ class MainWindow(QMainWindow):
         name = self.project.name
         self._close_windows()
         self._follow(None)
+        self.backups.close()
         save_str_setting(PROJECT_KEY, "")
         self._hand_workspace(None)
         self.level_pane.set_workspace(None, None)
@@ -676,6 +694,7 @@ class MainWindow(QMainWindow):
             else:
                 pane.rom_built(result.rebuilt)
         if result is not None:
+            self.project_windows.built()
             shown = self.project_windows.get(MemoryMapDialog)
             if shown is not None and shown.isVisible():
                 shown.show_project(project)
@@ -824,6 +843,17 @@ class MainWindow(QMainWindow):
 
     def reveal_projects(self) -> None:
         reveal_projects(self)
+
+    def backup_settings(self) -> None:
+        """File > Backup Settings: OK restarts the backups' timer."""
+        if BackupDialog(self.project, self).exec():
+            self.backups.restart()
+
+    def editor_settings(self) -> None:
+        """File > Editor Settings: OK applies Prepare Test Level in the
+        background now; the build's processes are read by the next build."""
+        if EditorSettingsDialog(self).exec():
+            self.testing.prepare_ahead(editor_preferences().prepare_ahead)
 
     # -- Project -------------------------------------------------------------
 
@@ -1231,6 +1261,27 @@ class MainWindow(QMainWindow):
         pane.follow_files([level])
         self._say(f"Reverted level {name}", DONE_MS)
 
+    def duplicate_level(self) -> None:
+        """Level > Duplicate Level: the current tab's level copied into the
+        level asked for, as Project > Levels' Duplicate copies it, one step
+        of the project's history; the copy's tab is made anew and current."""
+        pane = self.level_pane
+        source = pane.level
+        target = duplicate_asking(
+            self._workspace,
+            pane.stage_map,
+            pane.nicknames,
+            source,
+            self._choose_target,
+            self._confirm,
+            self._alert,
+        )
+        if target is None:
+            return
+        pane.follow_files([target])
+        pane.go_to(target)
+        self._say(f"Duplicated level {label(source)} into {label(target)}", DONE_MS)
+
     def _make_supervisor(self, rom: Path) -> LevelSupervisor:
         """The emulator for a project's ROM. Called on the loader's thread;
         a method so a test can give a stand-in."""
@@ -1343,6 +1394,7 @@ class MainWindow(QMainWindow):
         self.hide()
         self._close_windows()
         self.level_pane.close_emulator()
+        self.backups.close()
         super().closeEvent(event)
 
     def restore_layout(self) -> None:
@@ -1372,6 +1424,13 @@ class MainWindow(QMainWindow):
         """An error in the status bar: :meth:`_say` of :attr:`Kind.ERROR`."""
         self._say(text, kind=Kind.ERROR)
 
+    def _crash_found(self, report: CrashReport) -> None:
+        """Said, and shown in a window of its own that does not wait."""
+        self._warn(f"The cartridge reached {report.headline}")
+        dialog = CrashDialog(report, None, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+
     def _dock(
         self, title: str, name: str, widget: QWidget, area: Qt.DockWidgetArea
     ) -> QDockWidget:
@@ -1390,6 +1449,13 @@ class MainWindow(QMainWindow):
 
     def _confirm(self, message: str, detail: str, action: str) -> bool:
         return confirm(self, message, detail, action)
+
+    def _choose_target(self, source: int) -> int | None:
+        """The level to duplicate ``source`` into, or ``None`` if cancelled."""
+        pane = self.level_pane
+        return TargetPicker.run(
+            self, self._workspace, pane.stage_map, pane.nicknames, source
+        )
 
     def _ask_to_save(self, message: str, detail: str) -> Choice:
         return ask_to_save(self, message, detail)

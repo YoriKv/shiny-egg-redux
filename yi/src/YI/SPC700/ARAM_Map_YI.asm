@@ -2,11 +2,11 @@
 ;# ARAM_Map_YI.asm -- SPC700 sound-engine ARAM ($00:0000-$00:FFFF) memory map.
 ;#
 ;# This file documents the ARAM layout used by the YI sound engine at
-;# `yi/SPC700/SPC700_Engine_YI.asm`. ARAM is the 64 KB working memory of
+;# `yi/src/YI/SPC700/SPC700_Engine_YI.asm`. ARAM is the 64 KB working memory of
 ;# the S-SMP (Sony SPC700 CPU + S-DSP). The engine + active song + samples
 ;# all live here; the SNES side fills it via the IPL-ROM upload protocol
-;# (see `yi/Banks/Bank50.asm` for `YI_SPCEngine` + the per-bank upload
-;# code in `yi/SPC700/*SampleBank.asm`).
+;# (see `yi/src/YI/Banks/Bank50.asm` for `YI_SPCEngine` + the per-bank upload
+;# code in `yi/src/YI/SPC700/*SampleBank.asm`).
 ;#
 ;# Region map at a glance:
 ;#   $0000-$00DF   Engine zero-page (work registers + per-channel state head).
@@ -222,5 +222,5 @@
 ;
 ; Layout varies per sample bank; the resident engine looks them up via
 ; the song pointers at $FF90 and the sample directory at $3C00.
-; See per-bank `yi/SPC700/*SampleBank.asm` files for the upload contents.
+; See per-bank `yi/src/YI/SPC700/*SampleBank.asm` files for the upload contents.
 ;-------------------------------------------------------------------------

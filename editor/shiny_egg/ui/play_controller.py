@@ -17,7 +17,9 @@ writes it down the pipe from the calling thread, the window's
 thread holds it as it arrives.
 
 **It outlives the window.** :mod:`shiny_egg.ui.testing` boots it ahead of the
-first run and ends it; a window that closes only idles it.
+first run and ends it; a window that closes only idles it. With Test Level
+not prepared in the background, the first run boots it and the window's close
+ends it.
 
 **A run is prepared ahead of the key.** :meth:`PlayController.prepare` has the
 child go as far as keeping the run's state, so the entry asked next is a
@@ -31,16 +33,27 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 
 from shiny_egg.build import needs_build_to_show
-from shiny_egg.emu import EmulatorError, WorkerLost, log_unreported
-from shiny_egg.play_request import Entry, HeldLevel, MapRun, Pumped, RomRun, Run
+from shiny_egg.crash import HANG, SUPERFX_RUNNING
+from shiny_egg.emu import CrashError, EmulatorError, WorkerLost, log_unreported
+from shiny_egg.play_request import (
+    Entry,
+    HeldLevel,
+    Item,
+    MapRun,
+    Pumped,
+    Read,
+    RomRun,
+    Run,
+)
 from shiny_egg.project import Project
 from shiny_egg.ui.messages import failure_text
+from shiny_egg.ui.test_options_dialog import options
 
 _log = logging.getLogger(__name__)
 
@@ -51,6 +64,11 @@ PUMP_INTERVAL_MS = 0
 
 #: How often the frame-rate readout is recomputed, in seconds.
 RATE_WINDOW = 0.5
+
+#: How a run the cartridge stopped is left (:attr:`PlayController.broke`).
+AT_BREAK = "at break"
+HUNG = "hung"
+ENDED_ENTRY = "ended entry"
 
 
 class RunSupervisor(Protocol):
@@ -94,11 +112,31 @@ class RunSupervisor(Protocol):
 
     def power_on(self, patches: Mapping[int, bytes] = ...) -> Entry: ...
 
-    def pump(self, seen: int = 0, paused: bool | None = None) -> Pumped: ...
+    def pump(
+        self,
+        seen: int = 0,
+        paused: bool | None = None,
+        reads: Sequence[Read] = (),
+        superfx: bool = False,
+    ) -> Pumped: ...
 
     def hold_buttons(self, buttons: int) -> bool: ...
 
     def idle(self) -> None: ...
+
+    def advance(self) -> None: ...
+
+    def give(self, item: Item) -> str | None: ...
+
+    def fill_stars(self) -> str | None: ...
+
+    def set_invincible(self, on: bool) -> None: ...
+
+    def pass_break(self) -> None: ...
+
+    def set_debugging(self, on: bool) -> None: ...
+
+    def set_superfx_trace(self, on: bool) -> None: ...
 
     def close(self) -> None: ...
 
@@ -111,9 +149,13 @@ class PlayController(QObject):
     entered = Signal(object)
     #: A new picture: pixels, width, height.
     frame = Signal(object, int, int)
+    #: With each new picture, and each turn while paused, what
+    #: :meth:`set_reads` asked for: the :class:`~shiny_egg.play_request.Pumped`
+    #: that carries it.
+    read = Signal(object)
     #: Each turn of the pump: paused, the game mode, frames presented a
-    #: second.
-    status = Signal(bool, int, float)
+    #: second, and the frames the run lagged since it began.
+    status = Signal(bool, int, float, int)
     #: The project's ROM is not built from what is on disk, so no run was
     #: entered.
     stale = Signal()
@@ -121,15 +163,29 @@ class PlayController(QObject):
     refused = Signal(str)
     #: The session is over, in words: lost, or a bug. Nothing is retried.
     failed = Signal(str)
+    #: A debug control did nothing, in the child's words: not in a level,
+    #: Yoshi's trail full.
+    declined = Signal(str)
+    #: The cartridge stopped the run: its
+    #: :class:`~shiny_egg.crash.CrashReport`, and how the run is left:
+    #: :data:`AT_BREAK`, standing before the instruction, to be passed
+    #: (:meth:`pass_break`) or idled; :data:`HUNG`, halted, to be idled;
+    #: :data:`ENDED_ENTRY`, an entry it ended, which is refused as well.
+    broke = Signal(object, str)
 
     # Requests crossed to the play thread: emitted here, their slots run
     # there, so every blocking call, the timer and this object's state stay
     # on the one thread.
     _boot_requested = Signal()
-    _enter_requested = Signal(object, object)
+    _enter_requested = Signal(object, object, bool, bool)
     _prepare_requested = Signal()
     _paused_requested = Signal(bool)
     _idle_requested = Signal()
+    _advance_requested = Signal()
+    _give_requested = Signal(object)
+    _stars_requested = Signal()
+    _invincible_requested = Signal(bool)
+    _pass_requested = Signal()
 
     def __init__(self, supervisor: RunSupervisor) -> None:
         super().__init__()
@@ -150,6 +206,11 @@ class PlayController(QObject):
         self._wanted_lock = threading.Lock()
         #: The run the child last prepared, unentered since.
         self._prepared: Run | None = None
+        #: Whether the child was last told to debug: a child starts not.
+        self._debugging = False
+        self._superfx_trace = False
+        #: What every pump reads with a new picture, set from any thread.
+        self._reads: tuple[tuple[Read, ...], bool] = ((), False)
         self._rate_at = 0.0
         self._rate_from = 0
         self._fps = 0.0
@@ -158,6 +219,11 @@ class PlayController(QObject):
         self._prepare_requested.connect(self._prepare)
         self._paused_requested.connect(self._set_paused)
         self._idle_requested.connect(self._idle)
+        self._advance_requested.connect(self._advance)
+        self._give_requested.connect(self._give)
+        self._stars_requested.connect(self._fill_stars)
+        self._invincible_requested.connect(self._set_invincible)
+        self._pass_requested.connect(self._pass_break)
         # Emitted on the ending thread, so the timer is stopped from the one
         # thread it may be.
         self._thread.finished.connect(self._halt, Qt.ConnectionType.DirectConnection)
@@ -179,7 +245,9 @@ class PlayController(QObject):
         prepare not yet begun is dropped, so the entry waits for none."""
         with self._wanted_lock:
             self._wanted = None
-        self._enter_requested.emit(run, check)
+        # Read here, on the UI thread, as the run's other options are.
+        chosen = options()
+        self._enter_requested.emit(run, check, chosen.debugging, chosen.superfx_trace)
 
     def prepare(self, run: Run) -> None:
         """Have the child go as far as keeping ``run``'s state and leave it
@@ -203,6 +271,40 @@ class PlayController(QObject):
         """Stop pumping and pause the run with nothing held, the child and
         its kept states staying for the next run."""
         self._idle_requested.emit()
+
+    # The debug controls: each a request of its own, taken between two
+    # pumps. One the child declines is :attr:`declined`.
+
+    def advance(self) -> None:
+        """Pause the run when it runs and run one frame of it; the picture
+        comes through the pump. A pause asked just before travels with the
+        next pump, and the child pausing by itself makes the order moot."""
+        self._advance_requested.emit()
+
+    def give(self, item: Item) -> None:
+        """One more ``item`` on Yoshi's trail."""
+        self._give_requested.emit(item)
+
+    def fill_stars(self) -> None:
+        """The star counter at thirty."""
+        self._stars_requested.emit()
+
+    def set_invincible(self, on: bool) -> None:
+        """Yoshi unhurt by sprites while ``on``, until the run is idled."""
+        self._invincible_requested.emit(bool(on))
+
+    def set_reads(self, reads: Sequence[Read], superfx: bool = False) -> None:
+        """Read ``reads``, and the SuperFX when ``superfx``, with every new
+        picture from the next pump on, and emit them on :attr:`read`;
+        nothing read for none. A tuple replaced whole, so the play thread
+        reads one set or the other."""
+        self._reads = (tuple(reads), superfx)
+
+    def pass_break(self) -> None:
+        """Run on from the instruction the run stands stopped before
+        (:attr:`broke`),
+        executing it, and pump again."""
+        self._pass_requested.emit()
 
     def shutdown(self) -> None:
         """Stop pumping, end the thread, then close the child. A call in
@@ -260,8 +362,14 @@ class PlayController(QObject):
             ", kept already" if entry.reused else "",
         )
 
-    @Slot(object, object)
-    def _enter(self, run: Run | MapRun | RomRun, check: Project | None) -> None:
+    @Slot(object, object, bool, bool)
+    def _enter(
+        self,
+        run: Run | MapRun | RomRun,
+        check: Project | None,
+        debugging: bool,
+        superfx_trace: bool,
+    ) -> None:
         if self._stopped:
             return
         # Entering keeps another state, which may push the prepared one out.
@@ -271,6 +379,12 @@ class PlayController(QObject):
                 # A run up stays pumped until the window closing idles it.
                 self.stale.emit()
                 return
+            if debugging != self._debugging:
+                self._supervisor.set_debugging(debugging)
+                self._debugging = debugging
+            if superfx_trace != self._superfx_trace:
+                self._supervisor.set_superfx_trace(superfx_trace)
+                self._superfx_trace = superfx_trace
             if isinstance(run, RomRun):
                 entry = self._supervisor.power_on(run.patches)
             elif isinstance(run, MapRun):
@@ -292,8 +406,10 @@ class PlayController(QObject):
         except EmulatorError as error:
             if isinstance(error, WorkerLost):
                 self._fail(error)
-            else:
-                self._refused(str(error))
+                return
+            if isinstance(error, CrashError):
+                self.broke.emit(error.report, ENDED_ENTRY)
+            self._refused(str(error))
             return
         except Exception as error:  # noqa: BLE001 - a thread reports everything
             self._fail(error)
@@ -335,6 +451,50 @@ class PlayController(QObject):
         except Exception as error:  # noqa: BLE001 - a thread reports everything
             self._fail(error)
 
+    @Slot()
+    def _advance(self) -> None:
+        self._control(self._supervisor.advance)
+
+    @Slot(object)
+    def _give(self, item: Item) -> None:
+        self._control(self._supervisor.give, item)
+
+    @Slot()
+    def _fill_stars(self) -> None:
+        self._control(self._supervisor.fill_stars)
+
+    @Slot(bool)
+    def _set_invincible(self, on: bool) -> None:
+        self._control(self._supervisor.set_invincible, on)
+
+    @Slot()
+    def _pass_break(self) -> None:
+        if self._stopped or not self._entered:
+            return
+        try:
+            self._supervisor.pass_break()
+        except Exception as error:  # noqa: BLE001 - a thread reports everything
+            self._fail(error)
+            return
+        self._start_timer()
+
+    def _control(self, ask, *arguments) -> None:
+        """Ask a debug control of the run up, if one is; what it declined is
+        said. One that arrives after the run was idled or refused finds
+        nothing to act on."""
+        if self._stopped or not self._entered:
+            return
+        try:
+            declined = ask(*arguments)
+        except CrashError as error:
+            self._broke(error)
+            return
+        except Exception as error:  # noqa: BLE001 - a thread reports everything
+            self._fail(error)
+            return
+        if declined is not None:
+            self.declined.emit(declined)
+
     def _start_timer(self) -> None:
         if self._timer is not None:
             return
@@ -349,15 +509,23 @@ class PlayController(QObject):
         if self._stopped:
             return
         paused, self._paused = self._paused, None
+        reads, superfx = self._reads
         try:
-            pumped = self._supervisor.pump(self._seen, paused)
+            pumped = self._supervisor.pump(self._seen, paused, reads, superfx)
+        except CrashError as error:
+            self._broke(error)
+            return
         except Exception as error:  # noqa: BLE001 - a thread reports everything
             self._fail(error)
             return
         if pumped.pixels is not None:
             self._seen = pumped.sequence
             self.frame.emit(pumped.pixels, pumped.width, pumped.height)
-        self.status.emit(pumped.paused, pumped.game_mode, self._rate(pumped.presented))
+        if pumped.reads or pumped.superfx is not None:
+            self.read.emit(pumped)
+        self.status.emit(
+            pumped.paused, pumped.game_mode, self._rate(pumped.presented), pumped.lag
+        )
 
     def _rate(self, presented: int) -> float:
         """Frames a second from the frames the emulator finished, identical
@@ -368,6 +536,13 @@ class PlayController(QObject):
                 self._fps = (presented - self._rate_from) / (now - self._rate_at)
             self._rate_at, self._rate_from = now, presented
         return self._fps
+
+    def _broke(self, error: CrashError) -> None:
+        """The cartridge stopped the run: pumped no more until it is passed
+        or idled."""
+        self._stop_timer()
+        halted = error.report.cause in (HANG, SUPERFX_RUNNING)
+        self.broke.emit(error.report, HUNG if halted else AT_BREAK)
 
     def _fail(self, error: Exception) -> None:
         """The session is over: pumped no further, and said once."""

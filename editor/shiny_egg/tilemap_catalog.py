@@ -15,8 +15,9 @@ reads it (and with :mod:`shiny_egg.asset_loading`'s readers):
   ``DATA_bg3_tilemap_table``; and the scene programs of
   ``DATA_scene_gfx_layout`` that name a tilemap, directly or by a
   direct-page byte their loader or a per-variant table fills
-  (:data:`SCENES`). Some loaders name a file and nothing of where it lands
-  (:data:`NAMED_BY`, :data:`NAMED_BY_TABLES`).
+  (:data:`SCENES`). The code that passes a file number itself
+  (:func:`shiny_egg.asset_loading.file_loaders`) names a file and nothing
+  of where it lands, said in the words of :data:`LOADERS`.
 - **What is not a tilemap**: the Mode 7 character sets
   :data:`MODE7_CHARACTERS` sit in the same table and folder and are left
   out: they are graphics files, in the graphics catalogue.
@@ -34,14 +35,17 @@ from pathlib import Path, PurePosixPath
 
 from shiny_egg import palettes
 from shiny_egg.asset_loading import (
+    LOADER_FILES,
     MODE_PROGRAMS,
     TABLES_FILE,
     Loading,
     Reading,
     direct_byte,
+    file_loaders,
     level_direct_page,
     listing,
     loader_direct_page,
+    loader_key,
     loading,
     program_files,
     run_data,
@@ -190,14 +194,14 @@ class SceneSpec:
     colors: str = ""
 
 
-#: The title screen's two versions: ``CODE_load_overworld_gfx``,
+#: The title screen's two versions: ``CODE_load_title_screen_gfx``,
 #: ``CODE_1781A4`` and ``CODE_00BAEA`` pick one file and the colors each by
 #: the same test, ``$011A`` = ``$80`` or the final world open. Its island is
 #: a Mode 7 map ``CODE_1781A4`` copies to word ``$0800`` of the plane.
 _TITLE = dict(
     group=Group.TITLE,
     program=0x004F,
-    loader="CODE_load_overworld_gfx",
+    loader="CODE_load_title_screen_gfx",
     rows_routine="CODE_1781A4",
 )
 #: The screens other than levels whose loads place tilemaps.
@@ -314,69 +318,56 @@ SCENES: tuple[SceneSpec, ...] = (
     ),
 )
 
-#: Loaders that name a tilemap and say nothing the catalogue reads of where
-#: it lands: the file, the routine that loads it with an immediate, its
-#: group and what it is.
-NAMED_BY: dict[int, tuple[str, Group, str]] = {
-    **{
-        number: (
-            routine,
-            Group.CUTSCENES,
-            "a story cutscene's frames, one loaded at a time (the old Shiny "
-            "Egg says the giant Baby Bowser finale; unverified)",
-        )
-        for number, routine in (
-            (0x75, "CODE_0FC36B"),
-            (0x76, "CODE_0FC309"),
-            (0x77, "CODE_0FC3E7"),
-            (0x78, "CODE_0FC451"),
-            (0x79, "CODE_0FC4DF"),
-            (0x7A, "CODE_0FC530"),
-            (0x7B, "CODE_0FC58E"),
-        )
-    },
-    0xB0: (
-        "CODE_02DB92",
+_FRAMES = (
+    Group.CUTSCENES,
+    "a story cutscene's frames, one loaded at a time (the old Shiny Egg says "
+    "the giant Baby Bowser finale; unverified)",
+)
+#: What the tilemaps each caller of the decompressors names
+#: (:func:`shiny_egg.asset_loading.file_loaders`) are, by the label it is
+#: said by (:func:`~shiny_egg.asset_loading.loader_key`): its routine where it
+#: passes an immediate, the table it reads otherwise. Each a group and a
+#: phrase, or ``None`` for one :data:`SCENES` places. A caller that names a
+#: tilemap and is not here is refused by name.
+LOADERS: dict[str, tuple[Group, str] | None] = {
+    "DATA_00B3F4": None,
+    "CODE_gm38_load_intro_cutscene": None,
+    "CODE_01E88F": (
+        Group.LEVEL_SCENE,
+        "level mode $0A's BG2, by a branch no level reaches",
+    ),
+    "CODE_key_from_boss_state_02_post_pickup_glow": (
         Group.BOSSES,
         "loaded into BG3 as a boss's key unlocks the door",
     ),
-    0xDD: ("CODE_068362", Group.BOSSES, "loaded into BG3 by a boss room's script"),
-    0xF8: ("CODE_0181FB", Group.BOSSES, "Hookbill the Koopa's fight, BG3"),
-    **{
-        number: (
-            "CODE_119169",
-            Group.MINI_BATTLES,
-            "a mini-battle's result screen, one for each winner",
-        )
-        for number in (0x9D, 0x9E)
-    },
-}
-#: Tables of tilemap numbers whose loaders say nothing the catalogue reads
-#: of where each lands: the label, the label after it, its width, the group
-#: and what each is.
-NAMED_BY_TABLES: tuple[tuple[str, str, int, Group, str], ...] = (
-    (
-        "DATA_0CDA9A",
-        "DATA_0CDAB2",
-        2,
+    "CODE_068362": (Group.BOSSES, "loaded into BG3 by a boss room's script"),
+    "CODE_0181FB": (Group.BOSSES, "Hookbill the Koopa's fight, BG3"),
+    "DATA_0CDA9A": (
         Group.BOSSES,
         "a boss room's overlay as Kamek appears (unverified)",
     ),
-    (
-        "DATA_10E5F6",
-        "CODE_10E5FE",
-        2,
-        Group.CREDITS,
-        "the credits' scenery, swapped in as they roll",
+    **dict.fromkeys(
+        (
+            "CODE_0FC2E8",
+            "CODE_0FC34D",
+            "CODE_0FC3C5",
+            "CODE_0FC430",
+            "CODE_0FC4BD",
+            "CODE_0FC517",
+            "CODE_0FC57A",
+        ),
+        _FRAMES,
     ),
-    (
-        "DATA_mini_battle_score_tilemaps",
-        "CODE_118216",
-        1,
+    "DATA_10E5F6": (Group.CREDITS, "the credits' scenery, swapped in as they roll"),
+    "CODE_119169": (
+        Group.MINI_BATTLES,
+        "a mini-battle's result screen, one for each winner",
+    ),
+    "DATA_mini_battle_score_tilemaps": (
         Group.MINI_BATTLES,
         "a mini-battle's score screen, BG3 in 8x8 tiles",
     ),
-)
+}
 #: The files nothing can load: no table, scene program or loader names
 #: them. A file only a header value no shipped level selects names (BG2
 #: tileset $0C's, say) is not here: a level may select it.
@@ -469,7 +460,7 @@ def _read_catalogue(
     return _catalogue(listing(project.assets / FOLDER), texts, loading(project))
 
 
-_read = Reading((*BANKS, TABLES_FILE), _read_catalogue)
+_read = Reading((*BANKS, TABLES_FILE, *LOADER_FILES), _read_catalogue)
 
 
 def by_name(files: Sequence[TilemapFile]) -> dict[str, TilemapFile]:
@@ -764,13 +755,21 @@ def _catalogue(
             placed_in.setdefault(name, []).append(scene)
     for name, phrase in ISLANDS.items():
         use(name, Group.TITLE, phrase)
-    for number, (_, group, phrase) in NAMED_BY.items():
-        use(lz2_name(number), group, phrase)
-    for start, end, width, group, phrase in NAMED_BY_TABLES:
-        data = _data(texts, start, end)
-        for at in range(0, len(data), width):
-            number = int.from_bytes(data[at : at + width], "little")
-            if phrase not in [one[1] for one in uses.get(lz2_name(number), [])]:
+    for one in file_loaders(texts):
+        mine = [n for table, n in one.files if table == LZ2_TABLE and n in ids]
+        if not mine:
+            continue
+        key = loader_key(one)
+        if key not in LOADERS:
+            raise GraphicsError(
+                f"{key} loads {lz2_name(mine[0])} ({one.where}), and the "
+                f"tilemap catalogue does not say what it is"
+            )
+        if LOADERS[key] is None:
+            continue
+        group, phrase = LOADERS[key]
+        for number in mine:
+            if phrase not in [said[1] for said in uses.get(lz2_name(number), [])]:
                 use(lz2_name(number), group, phrase)
     for number, phrase in UNUSED.items():
         use(lz2_name(number), Group.UNUSED, phrase)

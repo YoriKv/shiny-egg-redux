@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from yi_tools.build import output_path, symbol_files
+from yi_tools.emu import ram
 from yi_tools.emu.machine_args import (
     BUILD_COMMAND,
     NO_LABELS,
@@ -39,7 +41,7 @@ class DumpSpec:
 
 def parse_dump(text: str) -> DumpSpec:
     """``MEMORY:START[:LENGTH][=FILE]``; START is a target without a bank
-    colon (``$7E0118``, ``0x118``, a label), LENGTH a number."""
+    colon (``$7E0118``, ``0x118``, a label, a ``!define``), LENGTH a number."""
     spec, _, output = text.partition("=")
     parts = spec.split(":")
     if len(parts) not in (2, 3) or not parts[0] or not parts[1]:
@@ -55,6 +57,15 @@ def memory_offset(memory: str, address: int) -> int:
     if memory == "wram" and WRAM_BANK << 16 <= address < (WRAM_BANK + 2) << 16:
         return address - (WRAM_BANK << 16)
     return address
+
+
+def dump_offset(spec: DumpSpec, resolve: Callable[[str], int]) -> int:
+    """Where ``spec`` starts in its memory. A ``!define`` must name a place
+    in that memory (:func:`yi_tools.emu.ram.offset`)."""
+    address = resolve(spec.start)
+    if spec.start.strip().startswith("!"):
+        return ram.offset(spec.memory, address, spec.start)
+    return memory_offset(spec.memory, address)
 
 
 def hex_rows(address: int, data: bytes, width: int = 16) -> list[str]:
@@ -99,9 +110,7 @@ def _run(args: argparse.Namespace) -> int:
     cpus = [CpuType[name.upper()] for name in args.trace]
     # Every address is resolved before the machine runs, so a bad one fails first.
     call = resolve(args.call) if args.call else None
-    dumps = [
-        (spec, memory_offset(spec.memory, resolve(spec.start))) for spec in args.dump
-    ]
+    dumps = [(spec, dump_offset(spec, resolve)) for spec in args.dump]
     symbols = labels if args.labels_run else None
     with MesenCore() as core:
         core.load_rom(rom)
@@ -173,7 +182,8 @@ def add_emu_commands(commands: argparse._SubParsersAction) -> None:
         "run",
         help="reach a state, run frames or a routine, then dump, capture or trace",
         description="Power on ROM, reach a state, run, observe. An address may "
-        "be a label when the ROM has its symbol files beside it, or with --sym. "
+        "be a !define of the source's memory map, as `yi symbol` reads it, and "
+        "a label when the ROM has its symbol files beside it, or with --sym. "
         f"{TARGET_GRAMMAR}",
     )
     built = output_path(DEFAULT_VERSION)

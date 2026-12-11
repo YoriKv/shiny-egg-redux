@@ -56,8 +56,9 @@ class ExtractDialog(JobDialog):
             f"{APP_NAME} builds Yoshi's Island from its disassembly. The game's "
             f"graphics, levels and music are not distributed with it: they are "
             f"extracted from your own cartridge image.\n\n"
-            f"Choose an unmodified, headerless image of the {TARGET.label} "
-            f"release. It is read, never written, and is needed only this once."
+            f"Choose an unmodified image of the {TARGET.label} release, with "
+            f"or without a copier header. It is read, never written, and is "
+            f"needed only this once."
         )
         explanation.setWordWrap(True)
 

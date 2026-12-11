@@ -341,6 +341,7 @@ class SourceFilesWindow(ProjectWindow):
         if (
             event.type() == QEvent.Type.ActivationChange
             and self.isActiveWindow()
+            and self._workspace is not None
             and self.listing is not None
             and not self.reading
             and stamps(self._workspace.project) != self.listing.stamps

@@ -79,6 +79,8 @@
 !RAM_YI_Map_XScrollDestHi = !RAM_YI_Map_XScrollDestLo+$01
 !RAM_YI_Level_NewRowSpawnedFlagLo = $000079
 !RAM_YI_Level_NewRowSpawnedFlagHi = !RAM_YI_Level_NewRowSpawnedFlagLo+$01
+!RAM_YI_Credits_RollStepLo = $000079					; in the credits: DATA_credits_line_handler_ptrs' index, $46 once the roll has ended
+!RAM_YI_Credits_RollStepHi = !RAM_YI_Credits_RollStepLo+$01
 
 ; --- Layer-1 tilemap streaming scratch (most-recently spawned column/row) ---
 !RAM_YI_Level_LastSpawnedColumnVRAMAddrLo = $00007B

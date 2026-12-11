@@ -4,10 +4,13 @@ A **patch set** is a plain mapping of headerless ROM offset to the bytes to
 write there. :func:`source_patches` makes one from :data:`TABLES`: each is a
 run of literal data in a source file, read as the workspace would save it and
 compared with what the built ROM holds at the run's labels, so after a build
-the set is empty by construction. :class:`Gather` keeps one project's set
-between gathers. :func:`layer` merges two sets. The tables are the palette
-blob, the world map's Yoshi colors, map positions, walk points, and
-entrance and midway tables, and the sprites' property tables.
+the set is empty by construction. A build records beside the ROM the bytes
+of the tables its patches wrote (:func:`held_by_build`), and the gather
+leaves them out, so a patch's bytes are shown as built. :class:`Gather`
+keeps one project's set between gathers. :func:`layer` merges two sets. The
+tables are the palette blob, the world map's Yoshi colors, map positions,
+walk points, and entrance and midway tables, and the sprites' property
+tables.
 ``docs/editor/preview.md`` is the design.
 
 Qt-free.
@@ -15,6 +18,7 @@ Qt-free.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -290,6 +294,69 @@ def source_patches(
     return patches
 
 
+#: The end of the name of the record beside a built ROM of the bytes of
+#: :data:`TABLES` that the build did not take from their source: ``<romid>``
+#: then this, as the SuperFX pass's symbol file is named.
+HELD_SUFFIX = "-patch-held.json"
+
+
+def held_file(rom: Path) -> Path:
+    """The record of the bytes the build of ``rom`` did not take from the
+    tables' source (:func:`held_by_build`), beside it."""
+    return rom.with_name(f"{rom.stem}{HELD_SUFFIX}")
+
+
+def held_by_build(
+    read: Callable[[Path], bytes],
+    rom: Path,
+    tables: Iterable[SourceTable] = TABLES,
+) -> dict[int, int]:
+    """The runs of ``tables``' bytes, offset to length, where the ROM at
+    ``rom``, just built from the files ``read`` gives, holds other bytes
+    than their source emits: what the build's patches wrote there."""
+    tables = tuple(tables)
+    found = source_patches(read, rom.read_bytes(), names_beside(rom, tables), tables)
+    return {at: len(run) for at, run in found.items()}
+
+
+def write_held(rom: Path, held: Mapping[int, int]) -> None:
+    """Record ``held`` beside ``rom``: a JSON list of ``[offset, length]``."""
+    held_file(rom).write_text(
+        json.dumps(sorted([at, length] for at, length in held.items())) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def read_held(rom: Path) -> frozenset[int]:
+    """The offsets of the bytes the build of ``rom`` recorded it did not take
+    from the tables' source: none for a ROM without the record, one an editor
+    before it built."""
+    path = held_file(rom)
+    if not path.is_file():
+        return frozenset()
+    runs = json.loads(path.read_text(encoding="utf-8"))
+    return frozenset(at + index for at, length in runs for index in range(length))
+
+
+def without(patches: Mapping[int, bytes], held: frozenset[int]) -> dict[int, bytes]:
+    """``patches`` less every byte at an offset in ``held``, a run split
+    where it crosses them."""
+    if not held:
+        return dict(patches)
+    out: dict[int, bytes] = {}
+    for at, run in patches.items():
+        first = None
+        for index in range(len(run) + 1):
+            kept = index < len(run) and at + index not in held
+            if kept and first is None:
+                first = index
+            elif not kept and first is not None:
+                out[at + first] = run[first:index]
+                first = None
+    return out
+
+
 def differing(rom: bytes, at: int, data: bytes) -> dict[int, bytes]:
     """``data`` as patches over ``rom`` from offset ``at``: one per run of
     bytes that differ, none where they agree."""
@@ -322,7 +389,9 @@ class Gather:
         for table in self._tables:
             held = self._inputs.get(table.path, ())
             self._inputs[table.path] = tuple(dict.fromkeys([*held, *table.files]))
-        self._built: tuple[bytes, dict[str, int]] | None = None
+        #: The built ROM's bytes, its tables' label addresses, and the bytes
+        #: its build's patches hold (:func:`read_held`).
+        self._built: tuple[bytes, dict[str, int], frozenset[int]] | None = None
         #: Each table file's inputs as the last gather read them, and its
         #: tables' patches; ``None`` for tables that could not be previewed.
         self._files: dict[Path, tuple[tuple[bytes, ...], dict[int, bytes] | None]] = {}
@@ -336,8 +405,9 @@ class Gather:
 
     def gather(self, read: Callable[[Path], bytes], rom: Path | None) -> None:
         """Make :attr:`patches` the tables as ``read`` gives their files
-        against the ROM at ``rom`` and its symbol files, or empty for no
-        built ROM (``None``). A table that cannot be previewed leaves the
+        against the ROM at ``rom`` and its symbol files, less the bytes its
+        build's patches hold (:func:`read_held`), or empty for no built ROM
+        (``None``). A table that cannot be previewed leaves the
         set empty and raises :class:`PreviewError`, once for each reading
         of its file."""
         if rom is None:
@@ -345,7 +415,12 @@ class Gather:
             self.patches = {}
             return
         if self._built is None:
-            self._built = rom.read_bytes(), names_beside(rom, self._tables)
+            self._built = (
+                rom.read_bytes(),
+                names_beside(rom, self._tables),
+                read_held(rom),
+            )
+        built, names, holds = self._built
         refused = None
         for path, inputs in self._inputs.items():
             source = tuple(read(one) for one in inputs)
@@ -355,7 +430,9 @@ class Gather:
             tables = [table for table in self._tables if table.path == path]
             given = dict(zip(inputs, source, strict=True))
             try:
-                found = source_patches(given.__getitem__, *self._built, tables)
+                found = without(
+                    source_patches(given.__getitem__, built, names, tables), holds
+                )
             except asm_data.AsmDataError as error:
                 found, refused = None, PreviewError(str(error))
                 refused.__cause__ = error
@@ -375,7 +452,7 @@ class Gather:
         built ROM has been read."""
         if self._built is None:
             return None
-        rom, names = self._built
+        rom, names, _ = self._built
         start, end = (names[name] for name in table.symbols)
         at = rom_offset(start)
         return patched(rom[at : at + end - start], at, patches)

@@ -1,6 +1,7 @@
 """What a test run is asked for, and what it answers: the pad as bits, the
-levels a run carries, the run of a level, of the world map or of the whole
-ROM, an entry and a turn of the pump. Plain data,
+items the debug controls give, the levels a run carries, the run of a level,
+of the world map or of the whole ROM, an entry and a turn of the pump. Plain
+data,
 so the window names them without loading a core.
 
 Qt-free.
@@ -10,8 +11,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import IntFlag
+from enum import IntFlag, StrEnum
 from typing import NamedTuple
+
+from shiny_egg.crash import SuperFX
 
 #: ``!RAM_YI_Global_CurrentGameMode`` while the player has control
 #: (``CODE_gm0f_run_level``).
@@ -37,6 +40,13 @@ class Buttons(IntFlag):
     X = 1 << 9
     L = 1 << 10
     R = 1 << 11
+
+
+class Item(StrEnum):
+    """What the test window's Egg and Key put on Yoshi's trail."""
+
+    EGG = "egg"
+    KEY = "key"
 
 
 class HeldLevel(NamedTuple):
@@ -131,3 +141,17 @@ class Pumped:
     #: ``width * height`` little-endian ``0xAARRGGBB`` words, which is Qt's
     #: ``Format_RGB32``; ``None`` on a heartbeat.
     pixels: bytes | None = None
+    #: Frames the run finished without the game's loop going round, since
+    #: it began: its lag.
+    lag: int = 0
+    #: With a picture, or while paused, the memory the turn asked for
+    #: (:data:`Read`), read as it showed; else empty.
+    reads: tuple[bytes, ...] = ()
+    #: With the reads, when the turn asked for it: the SuperFX as the last
+    #: frame ended, or where it stands while paused.
+    superfx: SuperFX | None = None
+
+
+#: A range of memory a pump reads with each new picture: the memory
+#: (``wram``, ``gsuram``), the offset into it and the length.
+type Read = tuple[str, int, int]

@@ -20,7 +20,8 @@ A file's name, paths and label follow from its kind and number
 line's comment, which the assembler skips (:func:`description_refusal`).
 :func:`fragment` writes the records file and :func:`parse` reads it back,
 refusing any line :func:`fragment` would not write; :func:`read` is the file
-as a source tree holds it.
+as a source tree holds it. :func:`identify` tells the feature in a built
+image.
 
 Stdlib-only and Qt-free.
 """
@@ -31,11 +32,27 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from yi_tools import lz16
 from yi_tools.assets import Sizes
 from yi_tools.paths import DEFAULTS, GAME_FOLDER
+from yi_tools.sites import (
+    JSL,
+    LDA_LONG_X,
+    CannotLocate,
+    Holding,
+    Hook,
+    Identified,
+    Site,
+    Step,
+    agreed,
+    hooked,
+)
 from yi_tools.unused_assets import LZ2_TABLE, LZ16_TABLE
+
+if TYPE_CHECKING:
+    from yi_tools.foreign import Rom
 
 #: The records file as the include path names it, and as a source tree holds
 #: it, relative to the source root.
@@ -384,3 +401,51 @@ def read(src_dir: Path) -> tuple[AddedFile, ...]:
         return parse(text)
     except AddedGraphicsError as error:
         raise AddedGraphicsError(f"{path}: {error}") from None
+
+
+# -- identifying the feature in an image ------------------------------------------
+
+#: The LZ2 hook (``docs/yi/added-graphics.md``): a ``JSL`` to
+#: :data:`LZ2_SOURCE` in place of ``CODE_decompress_lc_lz2``'s two reads of
+#: the LZ2 table and the code between them, which other LZ2 readers locate
+#: the table without.
+LZ2_HOOK = Hook(Site("CODE_decompress_lc_lz2", 0x01), 17)
+#: The hook's routine and its bytes.
+LZ2_SOURCE = "CODE_AddedGraphics_LZ2Source"
+LZ2_SOURCE_LENGTH = 43
+#: The routine's ``.Added`` branch's reads of an added LZ2 file's row, each
+#: with the byte of a row it names: its operands are :data:`LZ2`'s rows
+#: table less the rows of the numbers below the first.
+ADDED_READS: tuple[tuple[Step, int], ...] = (
+    # .Added: LDA.l DATA_added_lz2_gfx_ptrs-(!AddedGraphics_LZ2First*3),x
+    (Step(LZ2_SOURCE, 0x17, LDA_LONG_X), 0),
+    # LDA.l DATA_added_lz2_gfx_ptrs-(!AddedGraphics_LZ2First*3)+$02,x
+    (Step(LZ2_SOURCE, 0x1E, LDA_LONG_X), 2),
+)
+
+
+def identify(rom: Rom) -> Identified:
+    """Whether ``rom`` holds the feature: a ``JSL`` at the LZ2 hook to a
+    routine whose two reads of the added LZ2 rows agree. Its own: the hook
+    and the routine. Its place: :data:`LZ2`'s rows table, whose rows the
+    reader of the added files claims."""
+    found = hooked(rom, (LZ2_HOOK,), _NAME)
+    if found is not None:
+        return found
+    at = rom.site_offset(LZ2_HOOK.site)
+    sites = ((at, at + LZ2_HOOK.displaced),)
+    try:
+        routine = rom.hook(LZ2_HOOK.site, JSL)
+        tables: dict[int, list[str]] = {}
+        for step, byte in ADDED_READS:
+            address = rom.step_operand(routine, step) - byte + LZ2.first * ROW_BYTES
+            tables.setdefault(address, []).append(str(step))
+        rows = agreed(tables, LZ2.rows_table)
+        start = rom.offset(routine)
+    except CannotLocate as error:
+        return Identified(Holding.PARTLY, str(error), sites, sites)
+    ranges = (*sites, (start, start + LZ2_SOURCE_LENGTH))
+    return Identified(Holding.HELD, "", sites, ranges, {LZ2.rows_table: rows})
+
+
+_NAME = "Expandable graphics"

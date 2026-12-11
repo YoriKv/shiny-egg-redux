@@ -1,7 +1,8 @@
 """Test > Test Options: what Yoshi carries into Test Level, whether its
-tutorial messages are shown, and how much of the world map Test World Map
-opens. The person's, not a project's, so the dialog keeps them in the
-preference store (:mod:`shiny_egg.ui.test_options_dialog`).
+tutorial messages are shown, how much of the world map Test World Map
+opens, whether a run is debugged and whether it keeps a SuperFX trace. The
+person's, not a project's, so the dialog keeps them in the preference store
+(:mod:`shiny_egg.ui.test_options_dialog`).
 
 Qt-free. ``docs/editor/test-level.md`` is the design.
 """
@@ -17,8 +18,10 @@ from yi_tools.level_data import WORLDS
 @dataclass(frozen=True)
 class TestOptions:
     """Green eggs and keys following Yoshi as a level's run begins, whether
-    the run shows the game's automatic tutorial messages, and the worlds a
-    world map's run opens: 1 to ``worlds``."""
+    the run shows the game's automatic tutorial messages, the worlds a
+    world map's run opens: 1 to ``worlds``, whether a run stops before
+    every ``BRK``, ``COP``, ``WDM`` and ``STP`` and at the guards, and
+    whether it keeps the SuperFX's last instructions for a report."""
 
     eggs: int = 0
     keys: int = 0
@@ -26,6 +29,13 @@ class TestOptions:
     #: A level's run begins with every automatic tutorial counted as shown
     #: (:func:`yi_tools.emu.game.skip_tutorials`).
     no_tutorials: bool = True
+    #: Every run, of a level, the world map or the ROM, stops before every
+    #: ``BRK``, ``COP``, ``WDM`` and ``STP`` and at the guards, at up to a
+    #: tenth of the emulator's speed (``docs/editor/test-debugging.md``).
+    debugging: bool = False
+    #: Every run keeps the SuperFX's last instructions, and every report
+    #: shows them, at a tenth to a fifth of the emulator's speed.
+    superfx_trace: bool = False
 
     @classmethod
     def read(cls, eggs: int, keys: int, worlds: int) -> TestOptions:

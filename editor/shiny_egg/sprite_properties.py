@@ -11,8 +11,9 @@ legends above each table in the source; ``docs/yi/sprite-state-engine.md``
 §4.2 is their summary.
 
 :func:`read` is every table's words as a :class:`~shiny_egg.workspace.Reads`
-gives the files, :func:`stock` the shipped files'; :func:`set_word` and
-:func:`reset_sprite` are each one step of the project's history.
+gives the files, :func:`stock` the shipped files'; :func:`set_word`,
+:func:`set_words` and :func:`reset_sprite` are each one step of the
+project's history.
 ``docs/editor/sprite-properties.md`` is the design.
 
 Qt-free.
@@ -722,6 +723,8 @@ def shapes(text: str) -> tuple[Shape, ...]:
 CHANGE_STEP = "Change {name} {field}"
 #: The step :func:`reset_sprite` is, by the sprite's name.
 RESET_STEP = "Reset {name}"
+#: The step a ROM import's words are (:func:`set_words`).
+IMPORT_STEP = "Import Sprite Properties"
 
 
 def change_step(sprite: int, field: Field) -> str:
@@ -766,10 +769,21 @@ def set_word(
 ) -> None:
     """Make ``sprite``'s word of ``table`` ``value``, as one step called
     ``label`` (:func:`change_step`)."""
-    _sprite(sprite)
-    if not 0 <= value <= MAX_WORD:
-        raise ValueError(f"{value:#x} is not a word")
-    _edit(workspace, {table: {sprite: value}}, label)
+    set_words(workspace, {table: {sprite: value}}, label)
+
+
+def set_words(
+    workspace: Workspace, words: Mapping[Table, Mapping[int, int]], label: str
+) -> None:
+    """Make each of ``words``, each table's by sprite, as one step called
+    ``label``: the ROM import's (:data:`IMPORT_STEP`). Only the values that
+    change are rewritten."""
+    for changes in words.values():
+        for sprite, value in changes.items():
+            _sprite(sprite)
+            if not 0 <= value <= MAX_WORD:
+                raise ValueError(f"{value:#x} is not a word")
+    _edit(workspace, words, label)
 
 
 def reset_sprite(workspace: Workspace, sprite: int) -> None:

@@ -2926,7 +2926,7 @@ CODE_extobj_handler_pipe_3d_key:                ; ext-obj ID $E0: lava-locked pi
 ; standard row x col walker entirely. The level-data stream invokes them
 ; as ext-object records with no extent bytes.
 ;
-; See also: yi/Constants/ExtendedObjectIDs.asm rows $FB-$FE for the
+; See also: yi/src/YI/Constants/ExtendedObjectIDs.asm rows $FB-$FE for the
 ; per-ID summaries.
 ;-------------------------------------------------------------------------
 

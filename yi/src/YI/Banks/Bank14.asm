@@ -7,7 +7,7 @@
 ;# bytes via the pointer table only.
 ;#
 ;# Cross-references:
-;#   yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm -- Ptrs: consumer.
+;#   yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm -- Ptrs: consumer.
 ;#   LevelPools/Bank14.asm                                     -- the run's files and its room.
 ;#   docs/yi/level-loader.md S3                                    -- pointer-table semantics
 ;#       (222 entries x 6 bytes = `dl object_ptr, sprite_ptr`; indexed by runtime level-ID byte;

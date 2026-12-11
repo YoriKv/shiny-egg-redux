@@ -27,10 +27,11 @@ picture pixels averaged into the one physical pixel that shows it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from math import floor
+from typing import cast
 
-from PySide6.QtCore import QEvent, QObject, QPointF, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QImage, QMouseEvent, QPainter, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
@@ -143,19 +144,19 @@ def block_average(image: QImage, per: int, fill: QColor | Qt.GlobalColor) -> QIm
 
 class Panner(QObject):
     """Drag-to-pan for ``area``, whose mouse events it is handed: the hand
-    is drawn on ``hand``, and ``passive`` hears whether the hand is up, so a
-    picture can leave the pointer to the pan meanwhile."""
+    is drawn on ``hand``, and :attr:`handed` says whether the hand is up, so
+    a picture can leave the pointer to the pan meanwhile.
 
-    def __init__(
-        self,
-        area: QAbstractScrollArea,
-        hand: QWidget,
-        passive: Callable[[bool], None] | None = None,
-    ) -> None:
+    The area is its parent and nothing here refers back to it: a reference
+    would close a cycle with the area's own to its panner, and a closed
+    view's pictures would wait for the cyclic collector."""
+
+    #: The hand went up or came down.
+    handed = Signal(bool)
+
+    def __init__(self, area: QAbstractScrollArea, hand: QWidget) -> None:
         super().__init__(area)
-        self._area = area
         self._hand = hand
-        self._passive = passive
         #: A pan under way: where it was pressed in the viewport, and the
         #: scroll bars' values there; the button that ends it.
         self._pan: tuple[QPointF, int, int] | None = None
@@ -166,6 +167,10 @@ class Panner(QObject):
         self._handed = False
         self._cursor: QCursor | None = None
         QApplication.instance().installEventFilter(self)
+
+    @property
+    def _area(self) -> QAbstractScrollArea:
+        return cast(QAbstractScrollArea, self.parent())
 
     @property
     def panning(self) -> bool:
@@ -242,8 +247,7 @@ class Panner(QObject):
             else:
                 hand.setCursor(self._cursor)
         self._handed = handed
-        if self._passive is not None:
-            self._passive(handed)
+        self.handed.emit(handed)
         if handed:
             hand.setCursor(
                 Qt.CursorShape.OpenHandCursor

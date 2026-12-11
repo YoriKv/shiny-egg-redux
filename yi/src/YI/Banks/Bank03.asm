@@ -4949,7 +4949,7 @@ CODE_spawn_sprite_clear_slot_fields:                 ; cold-zero ~30 per-slot fi
 ;-------------------------------------------------------------------------
 ; After the zeroing, the slot's per-ID PROPERTIES are seeded from the sprite
 ; property tables in SuperFX Bank0A (each 442 words, indexed by ID*2; the
-; table headers in yi/SuperFX/Banks/Bank0A.asm carry the bit legends):
+; table headers in yi/src/YI/SuperFX/Banks/Bank0A.asm carry the bit legends):
 ;   DATA_0AA716 gfx-file id   -> $7180 OBJ tile base (via the $6EB5 spriteset-slot search)
 ;   DATA_0A9F1A hi EOR $20    -> $7042 OAM attribute;  lo -> $74A2 draw priority
 ;   DATA_0AA318 lo (signed)   -> $7542 Y accel step;   hi (signed) * 16 -> $75E2 Y target speed
@@ -8539,6 +8539,15 @@ CODE_03BE6A:
 DATA_03BEB5:
 	dw $0100,$FF00
 
+;-------------------------------------------------------------------------
+; Join the sprite in X, the slot in hand ($12), to Yoshi's trail: plays
+; SoundID03, and when the trail holds six already knocks the oldest item
+; off (status $0E, flung by DATA_03BEB5) and shifts the rest down; adds
+; the slot, moves keys and $029 giant eggs to the top, and makes the
+; sprite a trail item. Entered on the sprite code's direct page, A 16-bit,
+; X and Y 8-bit. CODE_restore_egg_inventory and main_full_eggs call it for
+; a sprite just made alive under Yoshi.
+;-------------------------------------------------------------------------
 CODE_03BEB9:
 	JSL.l CODE_0CF957
 	LDA.w #!Define_YI_SoundID03_Swim
@@ -8898,8 +8907,9 @@ init_transform_bubble:                          ; Raidenthequick: init_transform
 	STA.w $74A2,x
 	BRA.b CODE_03C1C4
 
-; 1up cloud has its own Init because the 1up reward path needs a per-axis
-; position-snap not shared by other clouds.
+; Winged Cloud With 1-up ($0BE) Init. Its column's parity picks whether it
+; stays in place (even) or drifts sideways (odd) at DATA_03C175's speed for
+; its facing (docs/yi/sprite-variants.md).
 YI_NorSpr0BE_WingedCloudWith1up_Init:
 init_winged_cloud_1up:                          ; Raidenthequick: init_winged_cloud_1up
 	JSL.l CODE_03D406
@@ -13076,9 +13086,9 @@ CODE_init_horizontal_scroll_stop:                    ; Raidenthequick: CODE_init
 ;-------------------------------------------------------------------------
 ; Attacking/Ending Kamek (sprite $125) -- the Kamek that flies in during
 ; mid-level cutscenes (to grow shells), and during the ending cinematics.
-; Init disambiguates "chasing" vs "ending" mode from the slot's X-position
-; low nibble (an editor convention) and stashes the chosen variant in the
-; per-slot scratch byte $701900,x for Main to dispatch on.
+; Init picks the mode from its column's parity, unless a spawner set
+; $701900,x first: even is the ending's Kamek, odd the chasing one. It
+; stores the variant plus one in $701900,x.
 ; Raidenthequick: init_kamek
 ;-------------------------------------------------------------------------
 YI_NorSpr125_AttackingAndEndingKamek_Init:
@@ -13102,7 +13112,7 @@ CODE_03E3CD:
 	JMP.w (DATA_kamek_init_ptr,x)
 
 DATA_03E3D2:
-DATA_kamek_init_ptr:                                 ; Raidenthequick: DATA_kamek_init_ptr (2-entry: chasing | ending)
+DATA_kamek_init_ptr:                                 ; Raidenthequick: DATA_kamek_init_ptr (2-entry, by column parity: ending | chasing)
 	dw CODE_init_kamek_ending
 	dw CODE_init_kamek_chasing
 
@@ -14280,9 +14290,11 @@ DATA_03ECC3:
 	dw DATA_03F258,DATA_0CF87B,DATA_03F1A4,DATA_03F1A4
 
 ;-------------------------------------------------------------------------
-; Flyguy (sprite $08D) -- the carry-item shyguy with the balloon.  Per-color
-; variant index is in $7400,x; uses tables DATA_03ECBB/DATA_03ECC3 to pick the
-; right OAM frame data and "carried item" sprite ID per variant.
+; Flyguy (sprite $08D) -- the carry-item shyguy. Its cell's column and row
+; parity, index x + 2y, picks what it carries (docs/yi/sprite-variants.md).
+; GenericTable701901 holds twice the index plus one, unless a spawner set
+; it first; it selects DATA_03ECAB's $7040 bits, the payload handler in
+; DATA_03ECB3 and the graphics in DATA_03ECBB/DATA_03ECC3.
 ; See also: ys_enmy3.asm.
 ;-------------------------------------------------------------------------
 YI_NorSpr08D_Flyguy_Init:

@@ -9,7 +9,8 @@ palette: what a pick means is its window's. Only the chrome (lines,
 outline, marks) follows the theme, read from the palette each paint; a
 swatch is its own color. A subclass may say otherwise whether a swatch is
 picked (:meth:`SwatchGrid.pickable`), as the Pixel Editor's pens do, every
-one of which is.
+one of which is. :class:`SwatchStrip` is one only to look at, as the Level
+Header window's.
 """
 
 from __future__ import annotations
@@ -48,9 +49,13 @@ class SwatchGrid(QWidget):
     #: Change was asked of a swatch, by double-click or Return.
     activated = Signal(int)
 
-    def __init__(self, columns: int, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, columns: int, parent: QWidget | None = None, *, cell: int = CELL
+    ) -> None:
         super().__init__(parent)
         self._columns = columns
+        #: A swatch's side, :data:`CELL` unless a smaller one is asked for.
+        self._cell = cell
         self._swatches: tuple[Swatch, ...] = ()
         #: Each swatch's row and column.
         self._cells: tuple[tuple[int, int], ...] = ()
@@ -128,18 +133,20 @@ class SwatchGrid(QWidget):
     # -- where things are ------------------------------------------------------
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(self._columns * CELL + 1, max(1, self._rows) * CELL + 1)
+        cell = self._cell
+        return QSize(self._columns * cell + 1, max(1, self._rows) * cell + 1)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return self.sizeHint()
 
     def rect_of(self, index: int) -> QRect:
         row, column = self._cells[index]
-        return QRect(column * CELL, row * CELL, CELL, CELL)
+        cell = self._cell
+        return QRect(column * cell, row * cell, cell, cell)
 
     def index_at(self, point: QPoint) -> int:
         """The swatch under ``point``, or ``-1``."""
-        cell = (point.y() // CELL, point.x() // CELL)
+        cell = (point.y() // self._cell, point.x() // self._cell)
         if point.x() < 0 or point.y() < 0:
             return -1
         try:
@@ -247,6 +254,23 @@ class SwatchGrid(QWidget):
             painter.drawPolygon(
                 QPolygon([corner, corner + QPoint(MARK, 0), corner + QPoint(0, MARK)])
             )
+
+
+class SwatchStrip(SwatchGrid):
+    """Swatches to look at: no selection, no focus, no Change; each still
+    says what it is in its tooltip."""
+
+    def __init__(
+        self, columns: int, parent: QWidget | None = None, *, cell: int = CELL
+    ) -> None:
+        super().__init__(columns, parent, cell=cell)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        event.ignore()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        event.ignore()
 
 
 def _hatch(painter: QPainter, where: QRect) -> None:

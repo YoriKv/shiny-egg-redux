@@ -17,8 +17,9 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, BinaryIO
 
+from shiny_egg.crash import CrashReport, SuperFX
 from shiny_egg.level_snapshot import LevelSnapshot
-from shiny_egg.play_request import Entry, HeldLevel, Pumped
+from shiny_egg.play_request import Entry, HeldLevel, Item, Pumped
 from shiny_egg.raster import Raster
 from shiny_egg.sprite_art import (
     SpriteArt,
@@ -197,6 +198,10 @@ class Pump:
 
     seen: int = 0
     paused: bool | None = None
+    #: Memory read with a new picture (:class:`~shiny_egg.play_request.Pumped`).
+    reads: tuple[tuple[str, int, int], ...] = ()
+    #: Whether the SuperFX's registers are read with it.
+    superfx: bool = False
 
 
 @dataclass(frozen=True)
@@ -221,6 +226,57 @@ class Idle:
     """Play: pause, releasing the buttons; the session and its states stay."""
 
 
+@dataclass(frozen=True)
+class Advance:
+    """Play: pause when running, then run one frame with what the pad
+    holds."""
+
+
+@dataclass(frozen=True)
+class Give:
+    """Play: one more ``item`` on Yoshi's trail where he stands. Answered
+    with why not, or ``None``."""
+
+    item: Item
+
+
+@dataclass(frozen=True)
+class FillStars:
+    """Play: the star counter at thirty. Answered with why not, or
+    ``None``."""
+
+
+@dataclass(frozen=True)
+class SetInvincible:
+    """Play: Yoshi unhurt by sprites while ``on``, in every level from now
+    on, until the run is idled."""
+
+    on: bool
+
+
+@dataclass(frozen=True)
+class PassBreak:
+    """Play: the run stands stopped before a ``BRK``, ``COP``, ``WDM`` or
+    ``STP``: execute it and run on (``docs/editor/test-debugging.md``)."""
+
+
+@dataclass(frozen=True)
+class SetDebugging:
+    """Play: from the next entry on, stop before every ``BRK``, ``COP``,
+    ``WDM`` and ``STP`` and at the guards while ``on``, at the debugger
+    flag's and the breakpoints' cost."""
+
+    on: bool
+
+
+@dataclass(frozen=True)
+class SetSuperFXTrace:
+    """Play: from the next entry on, keep the SuperFX's last instructions
+    for a report while ``on``, at the trace logger's cost."""
+
+    on: bool
+
+
 Request = (
     Open
     | LoadLevel
@@ -235,6 +291,13 @@ Request = (
     | HoldButtons
     | Peek
     | Idle
+    | Advance
+    | Give
+    | FillStars
+    | SetInvincible
+    | PassBreak
+    | SetDebugging
+    | SetSuperFXTrace
 )
 
 
@@ -313,7 +376,13 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
     if isinstance(request, PowerOn):
         return {"op": "power_on"}, []
     if isinstance(request, Pump):
-        return {"op": "pump", "seen": request.seen, "paused": request.paused}, []
+        return {
+            "op": "pump",
+            "seen": request.seen,
+            "paused": request.paused,
+            "reads": [list(read) for read in request.reads],
+            "superfx": request.superfx,
+        }, []
     if isinstance(request, HoldButtons):
         return {"op": BUTTONS_OP, "buttons": request.buttons}, []
     if isinstance(request, Peek):
@@ -325,6 +394,20 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         }, []
     if isinstance(request, Idle):
         return {"op": "idle"}, []
+    if isinstance(request, Advance):
+        return {"op": "advance"}, []
+    if isinstance(request, Give):
+        return {"op": "give", "item": str(request.item)}, []
+    if isinstance(request, FillStars):
+        return {"op": "stars"}, []
+    if isinstance(request, SetInvincible):
+        return {"op": "invincible", "on": request.on}, []
+    if isinstance(request, PassBreak):
+        return {"op": "pass_break"}, []
+    if isinstance(request, SetDebugging):
+        return {"op": "debugging", "on": request.on}, []
+    if isinstance(request, SetSuperFXTrace):
+        return {"op": "superfx_trace", "on": request.on}, []
     if isinstance(request, DrawPlayer):
         return {"op": "player"}, []
     if isinstance(request, ShowPatches):
@@ -375,13 +458,32 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
     if header["op"] == "power_on":
         return PowerOn()
     if header["op"] == "pump":
-        return Pump(header["seen"], header["paused"])
+        return Pump(
+            header["seen"],
+            header["paused"],
+            tuple(tuple(read) for read in header["reads"]),
+            header["superfx"],
+        )
     if header["op"] == BUTTONS_OP:
         return HoldButtons(header["buttons"])
     if header["op"] == "peek":
         return Peek(header["memory"], header["offset"], header["length"])
     if header["op"] == "idle":
         return Idle()
+    if header["op"] == "advance":
+        return Advance()
+    if header["op"] == "give":
+        return Give(Item(header["item"]))
+    if header["op"] == "stars":
+        return FillStars()
+    if header["op"] == "invincible":
+        return SetInvincible(header["on"])
+    if header["op"] == "pass_break":
+        return PassBreak()
+    if header["op"] == "debugging":
+        return SetDebugging(header["on"])
+    if header["op"] == "superfx_trace":
+        return SetSuperFXTrace(header["on"])
     if header["op"] == "player":
         return DrawPlayer()
     if header["op"] == "patches":
@@ -445,6 +547,20 @@ def describe(request: Request) -> str:
         return f"reading {request.length} bytes of {request.memory}"
     if isinstance(request, Idle):
         return "idling the run"
+    if isinstance(request, Advance):
+        return "advancing the run a frame"
+    if isinstance(request, Give):
+        return f"giving Yoshi one more {request.item}"
+    if isinstance(request, FillStars):
+        return "filling the star counter"
+    if isinstance(request, SetInvincible):
+        return f"turning invincibility {'on' if request.on else 'off'}"
+    if isinstance(request, PassBreak):
+        return "running the test on past where it stopped"
+    if isinstance(request, SetDebugging):
+        return f"turning debugging {'on' if request.on else 'off'}"
+    if isinstance(request, SetSuperFXTrace):
+        return f"turning the SuperFX trace {'on' if request.on else 'off'}"
     if isinstance(request, DrawPlayer):
         return "drawing the player under the patch set"
     if isinstance(request, ShowPatches):
@@ -515,6 +631,22 @@ def _art(
     )
 
 
+def encode_crash(report: CrashReport) -> dict[str, Any]:
+    """The reply to a request the cartridge stopped: a refusal that carries
+    the report."""
+    return {
+        "ok": False,
+        "error": report.title,
+        "crash": report.as_dict(),
+    }
+
+
+def decode_crash(header: dict[str, Any]) -> CrashReport | None:
+    """The report a refusal carries, or ``None`` for one the cartridge did
+    not make."""
+    return CrashReport.from_dict(header["crash"]) if "crash" in header else None
+
+
 def encode_arts(
     arts: tuple[SpriteArt | None, ...],
 ) -> tuple[dict[str, Any], list[bytes]]:
@@ -533,7 +665,7 @@ def encode_arts(
                 pack_characters(art.characters).hex(),
             ]
             for art in arts
-        ]
+        ],
     }
     return header, [bytes(art.raster.pixels) for art in arts if art is not None]
 
@@ -598,6 +730,16 @@ def decode_entry(header: dict[str, Any], blobs: list[bytes]) -> Entry:
     return Entry(header["duration"], header["reused"], header["game_mode"])
 
 
+def encode_declined(declined: str | None) -> tuple[dict[str, Any], list[bytes]]:
+    """A debug control's answer: why it did nothing, in the child's words, or
+    ``None`` when it did what it was asked."""
+    return {"declined": declined}, []
+
+
+def decode_declined(header: dict[str, Any], blobs: list[bytes]) -> str | None:
+    return header["declined"]
+
+
 def encode_pumped(pumped: Pumped) -> tuple[dict[str, Any], list[bytes]]:
     header = {
         "sequence": pumped.sequence,
@@ -606,6 +748,9 @@ def encode_pumped(pumped: Pumped) -> tuple[dict[str, Any], list[bytes]]:
         "game_mode": pumped.game_mode,
         "width": pumped.width,
         "height": pumped.height,
+        "lag": pumped.lag,
+        "reads": [read.hex() for read in pumped.reads],
+        "superfx": pumped.superfx and pumped.superfx.as_dict(),
     }
     return header, [] if pumped.pixels is None else [pumped.pixels]
 
@@ -619,4 +764,7 @@ def decode_pumped(header: dict[str, Any], blobs: list[bytes]) -> Pumped:
         header["width"],
         header["height"],
         blobs[0] if blobs else None,
+        header["lag"],
+        tuple(bytes.fromhex(read) for read in header["reads"]),
+        header["superfx"] and SuperFX.from_dict(header["superfx"]),
     )

@@ -108,6 +108,36 @@ uv run --with fonttools packaging/subset_icon_font.py <the upstream .ttf>
 
 The licence ships beside the font, and Help > About names the set.
 
+## PromptFont
+
+The controller marks Test > Edit Test Controls draws its twelve SNES buttons
+with. Bundled as one font file inside the package,
+`shiny_egg/resources/fonts/promptfont-subset.otf`.
+
+| | |
+|---|---|
+| Upstream | [PromptFont](https://github.com/Shinmera/promptfont) by Yukari Hafner |
+| Licence | SIL OFL 1.1, in `shiny_egg/resources/fonts/promptfont-license.txt` |
+| Version | 1.0 |
+| Modified | subset only: twelve glyphs, no outline is touched |
+
+**Compiled from upstream's own source, not cut from a built face.** PromptFont
+ships as a FontForge `.sfd`. `packaging/subset_prompt_font.py` reads it and
+writes the glyphs named in `shiny_egg.ui.icons.PadIcon` as a CFF font, the
+format upstream releases; each is a plain cubic outline with no references, so
+the outlines come through unchanged. To regenerate it from the upstream
+repository's `promptfont.sfd`:
+
+```bash
+uv run --with fonttools packaging/subset_prompt_font.py <promptfont.sfd>
+```
+
+The OFL lets the font be bundled with a program under another licence, as a
+separate work, so long as the font is not sold by itself and travels with its
+licence. The subset ships inside the editor under the family name
+`PromptFont Subset`, with the licence beside it, and Help > About names the
+set.
+
 ## The AppImage runtime
 
 The small executable at the front of the Linux AppImage

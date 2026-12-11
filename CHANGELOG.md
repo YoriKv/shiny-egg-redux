@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.2 - 2026-12-11
+
+- Extract from either headered or headerless rom
+- Test window buttons for Frame Advance, Egg, Key, Invincible and Stars
+- Automatic project backup with settings in File > Backup Settings
+- Duplicate level button
+- Level Header shows a preview of the selected palettes
+- More color palettes
+- Test > Test Options added Debugging features including for SuperFX
+- Test Controls button icons
+- File > Import ROM improvements
+
 ## v0.1.1 - 2026-12-10
 
 - Test > Place Test Start menu item, use R to place it under the mouse pointer

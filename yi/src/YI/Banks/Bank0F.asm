@@ -11175,7 +11175,7 @@ CODE_0FE055:
 ; In V1.1 (this `if` branch, !ROM_YI_U2 set), %DATATABLE_YI_LevelDataPtrsAndEntranceData
 ; is emitted starting at $0F:E446. The 222-entry `Ptrs:` table itself begins at
 ; $0F:E822 inside that emission. See docs/yi/level-loader.md S3 for the table semantics,
-; and yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm for per-entry annotations.
+; and yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm for per-entry annotations.
 ;
 ; In V1.0 (`else` branch, !ROM_YI_U2 == 0), this byte range is just blank
 ; FF-padding (the table lives in Bank17 at $17:F3E7 instead): 6058 free bytes up to DATA_0FF800,

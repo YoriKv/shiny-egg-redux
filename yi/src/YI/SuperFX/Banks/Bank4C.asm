@@ -1,5 +1,5 @@
 ;#############################################################################################################
-;# yi/SuperFX/Banks/Bank4C.asm -- SuperFX data bank $4C ($4C:0000-$4C:FFFF, 64 KB).
+;# yi/src/YI/SuperFX/Banks/Bank4C.asm -- SuperFX data bank $4C ($4C:0000-$4C:FFFF, 64 KB).
 ;#
 ;# Notable interior addresses (observed):
 ;#   $4C:32A4 -- Map16 page-table OFFSET table (167 entries, dw each, relative
@@ -22,7 +22,7 @@
 ;# region ends at `$4C:D619` (~41 KB / 167 pages). The bytes from
 ;# `$4C:D61A` through `$4D:5619` are DIFFERENT structures (the per-tileset
 ;# template table at $4CD61A + enemy-data pointer table at $4D:0000, see
-;# yi/SuperFX/Banks/Bank4D.asm header).
+;# yi/src/YI/SuperFX/Banks/Bank4D.asm header).
 ;#
 ;# Most of Bank4C is data (graphic asset tables, SuperFX-side decompressed
 ;# bitmaps, enemy character pointer tables) rather than executable code.
@@ -50,7 +50,7 @@
 ;#   chip/Gdefchr.asm                             -- global character defs
 ;#
 ;# Cross-references:
-;#   yi/SuperFX/RoutinePointers.asm                  -- pointer-table entries pointing into 4C
+;#   yi/src/YI/SuperFX/RoutinePointers.asm                  -- pointer-table entries pointing into 4C
 ;#   docs/yi/superfx.md                          -- standalone SuperFX reference
 ;#############################################################################################################
 

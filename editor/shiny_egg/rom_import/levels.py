@@ -42,7 +42,10 @@ derived file or a deleted level is written, or the level data would not fit
 the cartridge's runs, by the build's own pricing
 (:func:`shiny_egg.level_budget.totals`); Expandable graphics too when it fits
 only in the room the compressed graphics leave, as the Graphics and Tilemaps
-kinds, planned before this one, leave them.
+kinds, planned before this one, leave them. A level landing that holds a
+direct tile or a tile pattern asks for Custom tiles, which those records
+are read with: the image's property table says what each record carries
+(:func:`yi_tools.level_data.record_length`).
 
 Qt-free.
 """
@@ -68,7 +71,7 @@ from shiny_egg.rom_import.graphics import after_graphics
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.wording import plural
 from shiny_egg.workspace import Workspace, WorkspaceView
-from yi_tools.features import EXPANDABLE_GRAPHICS, EXPANDABLE_LEVELS
+from yi_tools.features import CUSTOM_TILES, EXPANDABLE_GRAPHICS, EXPANDABLE_LEVELS
 from yi_tools.foreign import (
     LEVEL_LOADER,
     LEVEL_TABLE_READS,
@@ -82,12 +85,16 @@ from yi_tools.level_data import (
     BLANK_SPRITES,
     HEADER_LENGTH,
     POINTER_ROW,
+    PROPERTIES_LENGTH,
+    PROPERTIES_READER,
     SPRITE_RECORD_LENGTH,
     SPRITE_TERMINATOR,
     MissingTerminator,
     TruncatedRecord,
+    pattern_carried,
     pointer_offset,
     record_offsets,
+    word_carried,
 )
 from yi_tools.level_layout import DERIVED
 
@@ -103,10 +110,6 @@ TABLE_READERS: tuple[tuple[Site, int], ...] = (
     (Site("CODE_gm38_load_intro_cutscene", 0x47), 3),
     (Site("CODE_gm38_load_intro_cutscene", 0x4F), 5),
 )
-#: The ``LDA.l DATA_object_property_table,x`` of the object-stream parser.
-PROPERTIES_READER = Site("CODE_108C33", 0x08)
-#: Its bytes: one per object ID.
-PROPERTIES_LENGTH = 0x100
 
 #: The level-data IDs whose rows are empty slots on the cartridge: derived
 #: files of nothing, for both streams.
@@ -126,6 +129,9 @@ class Level:
     #: The screen exits the stream lists on a screen listed again later,
     #: which the game never reads and the project's file leaves out.
     dropped: int = field(default=0, compare=False)
+    #: Whether a record places a cell word: a direct tile or a tile pattern,
+    #: which only a build with Custom tiles reads.
+    places_words: bool = field(default=False, compare=False)
 
     @property
     def blank(self) -> bool:
@@ -149,17 +155,19 @@ def table_offset(rom: Rom) -> int:
     return rom.locate(TABLE_READERS, "the level pointer table")
 
 
-def _objects(rom: Rom, address: int, properties: bytes) -> tuple[bytes, int, Range]:
+def _objects(
+    rom: Rom, address: int, properties: bytes
+) -> tuple[bytes, int, Range, bool]:
     """The object stream at bus ``address`` as the project stores it, the
-    screen exits it drops (:func:`_exits`), and the range the loader
-    reads."""
+    screen exits it drops (:func:`_exits`), the range the loader reads, and
+    whether a record carries a cell word or a tile pattern."""
     at, data = rom.stream(address)
     if len(data) < HEADER_LENGTH:
         raise _Unreadable(
             f"the object stream ends inside its header, {_reach(address, data)}"
         )
     try:
-        _, end = record_offsets(data, properties)
+        starts, end = record_offsets(data, properties)
     except (MissingTerminator, TruncatedRecord):
         raise _Unreadable(
             f"the object records run on, {_reach(address, data)}"
@@ -169,7 +177,15 @@ def _objects(rom: Rom, address: int, properties: bytes) -> tuple[bytes, int, Ran
     except _Unreadable as error:
         raise _Unreadable(f"{error}, {_reach(address, data)}") from None
     stream = data[: end + 1] + exits + b"\xff"
-    return stream, dropped, (at, at + end + 1 + read)
+    words = any(
+        data[one]
+        and (
+            word_carried(properties, data[one])
+            or pattern_carried(properties, data[one])
+        )
+        for one in starts
+    )
+    return stream, dropped, (at, at + end + 1 + read), words
 
 
 def _exits(tail: bytes) -> tuple[bytes, int, int]:
@@ -282,13 +298,15 @@ class Levels:
                 content[level] = BLANK
                 continue
             try:
-                objects, dropped, reached = _objects(rom, pointers[0], properties)
+                objects, dropped, reached, words = _objects(
+                    rom, pointers[0], properties
+                )
                 sprites, reached_sprites = _sprites(rom, pointers[1])
             except (_Unreadable, CannotLocate) as error:
                 content[level] = BLANK if level in EMPTY_SLOTS else str(error)
                 continue
             claims += [reached, reached_sprites]
-            found = Level(objects, sprites, dropped)
+            found = Level(objects, sprites, dropped, words)
             content[level] = BLANK if level in EMPTY_SLOTS and _empty(found) else found
         return Reading(content, tuple(claims))
 
@@ -299,6 +317,7 @@ class Levels:
         replaces: list[Path] = []
         staged: dict[Path, bytes | None] = {}
         derived = False
+        words = False
         for level, found in sorted(theirs.content.items()):
             subject = f"Level {level_name(level)}"
             held = [path for path in _files(level) if view.holds(path)]
@@ -333,6 +352,7 @@ class Levels:
                 derived |= (level, kind) in _DERIVED_FILES or not data
                 if path in held:
                     replaces.append(path)
+            words |= found.places_words
             detail = "deleted" if found.blank else " and ".join(changed) + " changed"
             if found.dropped:
                 detail += (
@@ -342,6 +362,8 @@ class Levels:
                 )
             lands.append(Item(subject, detail))
         features, problems = self._room(view, staged, derived)
+        if words and CUSTOM_TILES.id not in view.project.feature_state:
+            features += (CUSTOM_TILES.id,)
         return KindPlan(
             lands=tuple(lands),
             skipped=tuple(skipped),
@@ -365,7 +387,7 @@ class Levels:
         if not staged:
             return (), ()
         project = view.project
-        data = read_level_data(project)
+        data = read_level_data(project, fill_cold=True)
         pending = {**view.changes, **staged}
         need = derived or bool(
             totals(replace(data, expandable=False), pending).plan.over

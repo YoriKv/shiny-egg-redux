@@ -23,15 +23,15 @@
 ;# cutscene / Welcome). Earlier revisions of this file glossed each define with "Ptrs[$XX] =
 ;# ..." as if the values were record ids -- that conflation is exactly the trap the
 ;# "two ID spaces" warning above exists for. Per-define "plays record" glosses below are derived from
-;# the cart entrance tables (yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm).
+;# the cart entrance tables (yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm).
 ;#
 ;# Each world reserves 12 slots: 8 main + Extra (slot 8) + Bonus tile (slot 9, code-scene
 ;# minigame) + 2 padding -- except World 1, whose slots 10/11 are the engine-loaded intro
 ;# cutscene ($0A) and Welcome To Yoshi's Island ($0B).
 ;#
 ;# Cross-references:
-;#   yi/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm -- entrance tables + Ptrs:.
-;#   yi/Banks/Bank17.asm DATA_17B4BD -- the bonus-tile dispatch (GameMode $2A).
+;#   yi/src/YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm -- entrance tables + Ptrs:.
+;#   yi/src/YI/Banks/Bank17.asm DATA_17B4BD -- the bonus-tile dispatch (GameMode $2A).
 ;#   CODE_player_state_04+$A8 -- the Welcome boot tweak (SMWC $04E1B4).
 ;#   docs/yi/level-loader.md S3 -- the full translevel -> record -> Ptrs resolution.
 ;#############################################################################################################

@@ -1,4 +1,4 @@
-; yi/SuperFX/Banks/Bank56.asm -- SuperFX GFX-only bank $56. Single SuperFX bitmap chunk.
+; yi/src/YI/SuperFX/Banks/Bank56.asm -- SuperFX GFX-only bank $56. Single SuperFX bitmap chunk.
 ; Pure-data; no executable code. The SNES address $560000 is the base of the
 ; "background map character" data the SuperFX reads when drawing scaled / rotated
 ; background tiles.

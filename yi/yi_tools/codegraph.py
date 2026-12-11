@@ -24,8 +24,12 @@ declaration to the end of its routine do:
   indirect operand (``STA [$00],y``) is a read of the pointer, never a write of
   it. On the SuperFX, ``LM``/``SM`` and their short forms, and ``LDW``/``STW``
   and friends through a register an ``IWT``/``IBT`` constant reached
-  (:func:`track_gsu_indirect`).
+  (:func:`track_gsu_indirect`). A 65816 operand is read at the direct page
+  and data bank its line runs under where the source determines them
+  (:mod:`yi_tools.codegraph_state`), and each access says when it rests on
+  one.
 
+A macro invocation inside a routine is read as its expansion (:func:`_expand`).
 A label declared inside asar's ``namespace`` is read under the name the symbol
 files give it (:func:`in_namespace`).
 
@@ -51,7 +55,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from yi_tools import asm_lex
+from yi_tools import asm_lex, codegraph_state
 from yi_tools.build import output_path
 from yi_tools.codegraph_gsu import (
     BRANCH_OPS,
@@ -94,12 +98,14 @@ ANALYSIS_MODULES = (
     "asm_expr",
     "codegraph",
     "codegraph_gsu",
+    "codegraph_state",
     "symbols",
     "symbols_memory",
 )
 
 #: Under the source root, the folders scanned and the ones skipped: the SPC700
-#: programs are assembled into blobs with no symbol file.
+#: programs are another CPU's code, at ARAM addresses (only the sound engine's
+#: pass writes a symbol file, which :mod:`yi_tools.audio` reads).
 SCAN_FOLDERS = (GAME_FOLDER, GLOBAL_FOLDER)
 SKIP_FOLDERS = (f"{GAME_FOLDER}/SPC700",)
 
@@ -132,6 +138,11 @@ _INDEX = re.compile(r",\s*[xysXYS]\s*$")
 _PAREN = re.compile(r"\((.*)\)")
 _CONDITIONAL = re.compile(r"^(if|elseif|else|endif)\b", re.IGNORECASE)
 _NAMESPACE = re.compile(r"^\s*namespace\s+(\w+)\s*$", re.IGNORECASE)
+_NAME_ONLY = re.compile(r"[A-Za-z_][\w.]*")
+_STACK_RELATIVE = re.compile(r",\s*[sS]\s*\)?(?:\s*,\s*[yY])?\s*$")
+_MACRO = re.compile(r"^macro\s+(\w+)\s*\(([^)]*)\)", re.IGNORECASE)
+_ENDMACRO = re.compile(r"^endmacro\b", re.IGNORECASE)
+_INVOCATION = re.compile(r"^%(\w+)\s*\((.*)\)\s*$")
 _SAVE_PC = re.compile(r"\bFROM\s+R15\b", re.IGNORECASE)
 _TO_R15 = re.compile(r"^TO\s+R15$", re.IGNORECASE)
 _ADD_R15 = re.compile(r"^ADD\s+R15\b", re.IGNORECASE)
@@ -174,6 +185,16 @@ class Label:
     reads_at: list[int] = field(default_factory=list)
     writes_at: list[int] = field(default_factory=list)
     rmw_at: list[int] = field(default_factory=list)
+    #: The data bank and direct page the label's line runs under, where the
+    #: source determines them (:mod:`yi_tools.codegraph_state`).
+    dbr: int | None = None
+    dp: int | None = None
+    #: Address -> what its access rests on (``DP $7960``, ``DBR $7E``).
+    based: dict[int, list[str]] = field(default_factory=dict)
+    #: Operands read under an unknown direct page (taken as ``$0000``), and
+    #: absolute ones under an unknown data bank.
+    unknown_dp: int = 0
+    unknown_dbr: int = 0
 
     @property
     def where(self) -> str:
@@ -192,6 +213,7 @@ _LIST_FIELDS = (
     "writes_at",
     "rmw_at",
 )
+_STATE_FIELDS = ("dbr", "dp", "unknown_dp", "unknown_dbr")
 
 
 @dataclass
@@ -208,6 +230,9 @@ class CodeGraph:
     #: Call operands that look like labels but are in neither symbol file.
     unresolved: list[str] = field(default_factory=list)
     files: int = 0
+    #: Memory operands by what their address rests on
+    #: (:data:`_Analyser.tally`'s keys).
+    operands: dict[str, int] = field(default_factory=dict)
     _memory: MemoryMap | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -245,9 +270,14 @@ class CodeGraph:
                 row["f"], row["l"], row["e"] = rec.file, rec.line, rec.end
             if rec.code:
                 row["c"] = 1
-            for key in _LIST_FIELDS:
+            for key in _LIST_FIELDS + _STATE_FIELDS:
                 if value := getattr(rec, key):
                     row[key] = value
+            for key in ("dbr", "dp"):
+                if getattr(rec, key) is not None:
+                    row[key] = getattr(rec, key)
+            if rec.based:
+                row["based"] = [[a, texts] for a, texts in rec.based.items()]
             labels[name] = row
         return {
             "version": self.version,
@@ -255,12 +285,16 @@ class CodeGraph:
             "defines": {n: [d.addr, d.file, d.line] for n, d in self.defines.items()},
             "unresolved": self.unresolved,
             "files": self.files,
+            "operands": self.operands,
         }
 
     @classmethod
     def from_json(cls, data: dict) -> CodeGraph:
         g = cls(
-            version=data["version"], unresolved=data["unresolved"], files=data["files"]
+            version=data["version"],
+            unresolved=data["unresolved"],
+            files=data["files"],
+            operands=data["operands"],
         )
         for name, row in data["labels"].items():
             rec = Label(
@@ -271,9 +305,10 @@ class CodeGraph:
                 row.get("e"),
                 bool(row.get("c")),
             )
-            for key in _LIST_FIELDS:
+            for key in _LIST_FIELDS + _STATE_FIELDS:
                 if key in row:
                     setattr(rec, key, row[key])
+            rec.based = {a: texts for a, texts in row.get("based", ())}
             g.labels[name] = rec
         g.defines = {
             n: MemoryDefine(n, a, f, ln) for n, (a, f, ln) in data["defines"].items()
@@ -392,6 +427,12 @@ class Facts:
     writes_at: set[int] = field(default_factory=set)
     rmw_at: set[int] = field(default_factory=set)
     code: bool = False
+    #: Address -> what its access rests on (``DP $7960``, ``DBR $7E``).
+    based: dict[int, set[str]] = field(default_factory=dict)
+    #: ``(file, line)`` of each operand under an unknown direct page, and of
+    #: each absolute one under an unknown data bank.
+    unknown_dp: set[tuple[str, int]] = field(default_factory=set)
+    unknown_dbr: set[tuple[str, int]] = field(default_factory=set)
 
     def add(self, kind: str, names: Iterable[str], addrs: Iterable[int]) -> None:
         """Credit an access of ``kind`` (``r``, ``w`` or ``m``) to ``names``
@@ -419,11 +460,26 @@ class Facts:
         self.writes_at |= other.writes_at
         self.rmw_at |= other.rmw_at
         self.code = self.code or other.code
+        for addr, texts in other.based.items():
+            self.based.setdefault(addr, set()).update(texts)
+        self.unknown_dp |= other.unknown_dp
+        self.unknown_dbr |= other.unknown_dbr
 
     def copy(self) -> Facts:
         out = Facts()
         out.update(self)
         return out
+
+
+@dataclass(frozen=True)
+class _Operand:
+    addrs: list[int]
+    defines: list[str]
+    indirect: bool
+    #: ``dp`` or ``dbr`` when the address rests on that register, and its
+    #: value when known.
+    rests: str | None
+    base: int | None
 
 
 class _Analyser:
@@ -437,7 +493,13 @@ class _Analyser:
             n: d.addr for n, d in memory.defines.items() if d.addr is not None
         }
         self.unresolved: set[str] = set()
-        self._cache: dict[tuple[str, str], tuple[list[int], list[str], bool]] = {}
+        self._cache: dict[tuple, _Operand] = {}
+        #: Memory operands by what their address rests on: ``dp`` and ``dbr``
+        #: known, ``dp?`` and ``dbr?`` not, ``dbr!`` an operand naming a
+        #: define in another bank than the known data bank reads.
+        self.tally: dict[str, int] = dict.fromkeys(
+            ("dp", "dp?", "dbr", "dbr?", "dbr!"), 0
+        )
 
     def _define_names(self, addrs: Iterable[int]) -> set[str]:
         out: set[str] = set()
@@ -445,18 +507,32 @@ class _Analyser:
             out.update(self.memory.by_addr.get(a, ()))
         return out
 
-    def operand(self, operand: str, width: str) -> tuple[list[int], list[str], bool]:
+    def operand(
+        self, operand: str, width: str, state: tuple[int | None, int | None] | None
+    ) -> _Operand:
         """The memory addresses a 65816 operand touches, the defines it names,
-        and whether it is indirect (the address is a pointer's)."""
-        key = (operand, width)
+        whether it is indirect (the address is a pointer's), and the register
+        its address rests on (``dp`` or ``dbr``), under ``state``, the data
+        bank and direct page the line runs under (``None`` for no 65816
+        line's: a call's pointer, read in its own bank)."""
+        key = (operand, width, state)
         if key in self._cache:
             return self._cache[key]
-        inner = _INDEX.sub("", operand.strip())
+        dbr, dp = state if state is not None else (None, None)
+        inner = operand.strip()
+        if _STACK_RELATIVE.search(inner):
+            # The stack's: where it is is not known here.
+            result = _Operand([], [], False, None, None)
+            self._cache[key] = result
+            return result
+        inner = _INDEX.sub("", inner)
         indirect = inner[:1] in "(["
         if indirect:
             inner = _INDEX.sub("", inner.strip("()[] \t"))
         defines = [d for d in _DEFINE_REF.findall(inner) if d in self.memory.defines]
         addrs: list[int] = []
+        rests: str | None = None
+        base: int | None = None
         try:
             value = evaluate(inner, self.values, self.names)
         except ExpressionError:
@@ -466,28 +542,51 @@ class _Analyser:
                     addrs.append(canonical(a))
         if value is not None:
             literal = HEX_ONLY.match(inner.strip())
-            if not literal:
-                addrs = [canonical(value & 0xFFFFFF)]
-            else:
+            w = width
+            if literal and not w:
                 digits = len(literal.group(1))
-                w = width or ("b" if digits <= 2 else "w" if digits <= 4 else "l")
-                if w == "b":
-                    addrs = [canonical(value & 0xFF)]
-                elif w == "w":
-                    # The data bank is not known here: bank $00's reading, and
-                    # WRAM's unless a define names the first.
-                    low = canonical(value & 0xFFFF)
-                    addrs = [low]
-                    if low not in self.memory.by_addr:
-                        addrs = sorted({low, (WRAM_BANK << 16) | (value & 0xFFFF)})
-                else:
-                    addrs = [canonical(value & 0xFFFFFF)]
+                w = "b" if digits <= 2 else "w" if digits <= 4 else "l"
+            if state is not None and w == "b":
+                rests = "dp"
+            elif state is not None and w == "w":
+                rests = "dbr"
+            if rests == "dp" and dp is not None:
+                base = dp
+                addrs = [canonical((dp + (value & 0xFF)) & 0xFFFF)]
+            elif rests == "dbr" and dbr is not None:
+                base = dbr
+                addrs = [canonical((dbr << 16) | (value & 0xFFFF))]
+            elif not literal:
+                addrs = [canonical(value & 0xFFFFFF)]
+            elif w == "b":
+                addrs = [canonical(value & 0xFF)]
+            elif w == "w":
+                # The data bank is not known here: bank $00's reading, and
+                # WRAM's unless a define names the first.
+                low = canonical(value & 0xFFFF)
+                addrs = [low]
+                if low not in self.memory.by_addr:
+                    addrs = sorted({low, (WRAM_BANK << 16) | (value & 0xFFFF)})
+            else:
+                addrs = [canonical(value & 0xFFFFFF)]
+            if rests == "dbr" and base is not None and not literal:
+                if addrs != [canonical(value & 0xFFFFFF)]:
+                    self.tally["dbr!"] += 1
         addrs = [a for a in addrs if is_memory(a)]
-        result = (addrs, defines, indirect)
+        result = _Operand(addrs, defines, indirect, rests, base)
         self._cache[key] = result
         return result
 
-    def line(self, body: str, gsu: bool) -> Facts | None:
+    def line(
+        self,
+        body: str,
+        gsu: bool,
+        state: tuple[int | None, int | None] | None = None,
+        where: tuple[str, int] = ("", 0),
+    ) -> Facts | None:
+        """What one statement does; ``state`` is the data bank and direct
+        page a 65816 line runs under (:mod:`yi_tools.codegraph_state`), and
+        ``where`` its file and line."""
         if not body or body[0] in "%!":
             return None
         if gsu and SPLIT_DUAL.search(body):
@@ -505,13 +604,27 @@ class _Analyser:
         facts = Facts(code=mnem in INSTRUCTIONS)
         target: str | None = None
 
-        def access(kind: str) -> None:
+        def access(kind: str, under: tuple | None) -> None:
             if not operand or operand.startswith("#"):
                 return
-            addrs, defines, indirect = self.operand(operand, width)
-            if indirect:
-                kind = "r"
-            facts.add(kind, set(defines) | self._define_names(addrs), addrs)
+            found = self.operand(operand, width, under)
+            facts.add(
+                "r" if found.indirect else kind,
+                set(found.defines) | self._define_names(found.addrs),
+                found.addrs,
+            )
+            if found.rests is None:
+                return
+            if found.base is None:
+                self.tally[f"{found.rests}?"] += 1
+                unknown = facts.unknown_dp if found.rests == "dp" else facts.unknown_dbr
+                unknown.add(where)
+                return
+            self.tally[found.rests] += 1
+            digits = 4 if found.rests == "dp" else 2
+            text = f"{found.rests.upper()} ${found.base:0{digits}X}"
+            for addr in found.addrs:
+                facts.based.setdefault(addr, set()).add(text)
 
         if mnem in CALL_OPS and not gsu:
             target = self._call_target(operand)
@@ -519,7 +632,7 @@ class _Analyser:
                 (facts.jumps if mnem in ("JMP", "JML") else facts.calls).add(target)
             if "!" in operand or operand.startswith(("(", "[")):
                 # Through a pointer or a RAM trampoline: a read of it.
-                access("r")
+                access("r", None)
         elif gsu and mnem == "IWT" and reg(operand.split(",")[0]) == 15:
             value = (
                 operand.split(",", 1)[1].strip().lstrip("#") if "," in operand else ""
@@ -530,11 +643,11 @@ class _Analyser:
         elif gsu and mnem in ("LM", "LMS", "SM", "SMS"):
             self._gsu_static(operand, facts, "r" if mnem in ("LM", "LMS") else "w")
         elif not gsu and mnem in READ_OPS:
-            access("r")
+            access("r", state)
         elif not gsu and mnem in WRITE_OPS:
-            access("w")
+            access("w", state)
         elif not gsu and mnem in RMW_OPS:
-            access("m")
+            access("m", state)
         for ref in _IDENT.findall(operand):
             if ref != target and ref in self.names:
                 facts.refs.add(ref)
@@ -653,6 +766,223 @@ def inline_tables(bodies: list[str], entries: list[tuple[int, str]]) -> dict[int
     return out
 
 
+@dataclass
+class _Routine:
+    """One routine of one scanned file: its labels ``block`` (``(line,
+    name)``), lines ``start`` to ``end``."""
+
+    rel: str
+    bodies: list[str]
+    labels_on: dict[int, list[str]]
+    gsu: bool
+    tables: dict[int, str]
+    block: list[tuple[int, str]]
+    start: int
+    end: int
+
+
+@dataclass
+class _Macro:
+    params: list[str]
+    lines: list[str]
+
+
+def _macros(
+    scanned: list[tuple[str, list[str], dict[int, list[str]], bool]],
+    names: Mapping[str, int],
+    mapped: Mapping[str, Mapping[int, int]],
+) -> dict[str, list[_Macro]]:
+    """The macros whose expansion a routine's line stands for, by name. A
+    macro that declares a label the symbol files carry is left out: its body
+    is code where it is written, read there. A name defined in several files
+    takes the definitions in the files the build mapped, when any is."""
+    found: dict[str, list[tuple[bool, _Macro]]] = {}
+    for rel, bodies, labels_on, _gsu in scanned:
+        in_build = rel.lower() in mapped
+        number = 0
+        while number < len(bodies):
+            m = _MACRO.match(bodies[number])
+            number += 1
+            if not m:
+                continue
+            first = number
+            while number < len(bodies) and not _ENDMACRO.match(bodies[number]):
+                number += 1
+            declares = any(
+                name in names
+                for line in range(first + 1, number + 1)
+                for name in labels_on.get(line, ())
+            )
+            if not declares:
+                params = [p.strip() for p in m.group(2).split(",") if p.strip()]
+                macro = _Macro(params, bodies[first:number])
+                found.setdefault(m.group(1), []).append((in_build, macro))
+    out = {}
+    for name, defs in found.items():
+        built = [macro for in_build, macro in defs if in_build]
+        out[name] = built or [macro for _, macro in defs]
+    return out
+
+
+def _arguments(text: str) -> list[str]:
+    """A macro invocation's arguments, split at the commas outside brackets
+    and quotes."""
+    out, depth, quote, part = [], 0, "", []
+    for char in text:
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            out.append("".join(part).strip())
+            part = []
+            continue
+        part.append(char)
+    if part or out:
+        out.append("".join(part).strip())
+    return out
+
+
+def _expand(
+    body: str, macros: Mapping[str, list[_Macro]], within: tuple[str, ...] = ()
+) -> list[str]:
+    """The statements macro invocation ``body`` stands for, invocations in
+    them expanded; a macro already being expanded is not expanded again, as
+    its recursion ends on a condition not evaluated here. Conditionals are
+    not evaluated: every arm counts."""
+    m = _INVOCATION.match(body)
+    if not m or m.group(1) not in macros or m.group(1) in within:
+        return []
+    name = m.group(1)
+    args = _arguments(m.group(2))
+    out: list[str] = []
+    for macro in macros[name]:
+        for line in macro.lines:
+            for param, arg in zip(macro.params, args, strict=False):
+                line = line.replace(f"<{param}>", arg)
+            if line.startswith("%"):
+                out += _expand(line, macros, (*within, name))
+            elif emits_bytes(line):
+                out.append(line)
+    return out
+
+
+#: Code the reset copies into work RAM: the define that names the copy's
+#: start, and the label of the original's. A call through a define into the
+#: copy is a call of the label at the same offset into the original.
+RELOCATED = ("RAM_YI_Global_MainRAMCodeBlock", "YI_MainRAMCodeBlock")
+#: The longest the copy runs.
+RELOCATED_SIZE = 0x4000
+
+
+def _state_op(
+    body: str,
+    table: SymbolTable,
+    analyser: _Analyser,
+    macros: Mapping[str, list[_Macro]],
+) -> codegraph_state.Op | None:
+    """Line ``body`` of a 65816 routine as :mod:`yi_tools.codegraph_state`
+    reads it."""
+    if not body or body.startswith("!"):
+        return None
+    if body.startswith("%"):
+        return codegraph_state.OPAQUE if _expand(body, macros) else None
+    m = _OP.match(body)
+    if not m:
+        return None
+    mnem = m.group(1).upper()
+    if mnem in DATA_DIRECTIVES or mnem == "INCSRC":
+        return codegraph_state.OPAQUE
+    if mnem not in INSTRUCTIONS:
+        return None
+    operand = (m.group(3) or "").strip()
+    target = None
+    if mnem in CALL_OPS or mnem in BRANCH_OPS:
+        if _NAME_ONLY.fullmatch(operand):
+            target = operand
+        elif operand.startswith("!"):
+            target = _relocated(operand, table, analyser)
+    return codegraph_state.Op(mnem, (m.group(2) or "").lower(), operand, target)
+
+
+def _relocated(operand: str, table: SymbolTable, analyser: _Analyser) -> str | None:
+    """The label a call through a define into the copy of :data:`RELOCATED`
+    runs, or ``None``."""
+    copy, original = RELOCATED
+    if copy not in analyser.values or original not in table.names:
+        return None
+    try:
+        value = evaluate(operand, analyser.values, table.names)
+    except ExpressionError:
+        return None
+    offset = value - analyser.values[copy]
+    if not 0 <= offset < RELOCATED_SIZE:
+        return None
+    there = table.by_addr.get(table.names[original] + offset)
+    return preferred(there) if there else None
+
+
+def _line_states(
+    routines: list[_Routine],
+    scanned: list[tuple[str, list[str], dict[int, list[str]], bool]],
+    table: SymbolTable,
+    analyser: _Analyser,
+    macros: Mapping[str, list[_Macro]],
+) -> list[dict[int, tuple[int | None, int | None]]]:
+    """Per routine, line -> the data bank and direct page it runs under
+    (:func:`yi_tools.codegraph_state.resolve`); empty for the SuperFX's."""
+    blocks: list[codegraph_state.Block] = []
+    owners: list[int] = []
+    for index, routine in enumerate(routines):
+        if routine.gsu:
+            continue
+        start, end = routine.start, routine.end
+        ops = [
+            _state_op(routine.bodies[number - 1], table, analyser, macros)
+            for number in range(start, end + 1)
+        ]
+        labels = {
+            number - start: names
+            for number, names in routine.labels_on.items()
+            if start <= number <= end
+        }
+        bank = table.names[routine.block[0][1]] >> 16
+        blocks.append(codegraph_state.Block(bank, ops, labels))
+        owners.append(index)
+    referenced: set[int] = set()
+    for _rel, bodies, _labels_on, _gsu in scanned:
+        for body in bodies:
+            m = _OP.match(body)
+            mnem = m.group(1).upper() if m else ""
+            operand = (m.group(3) or "").strip() if m else ""
+            skip = (
+                operand
+                if (mnem in CALL_OPS or mnem in BRANCH_OPS)
+                and _NAME_ONLY.fullmatch(operand)
+                else None
+            )
+            for name in _IDENT.findall(body):
+                if name in table.names and name != skip:
+                    referenced.add(table.names[name])
+
+    def immediate(text: str) -> int | None:
+        try:
+            return evaluate(text, analyser.values, table.names)
+        except ExpressionError:
+            return None
+
+    found = codegraph_state.resolve(blocks, table.names, referenced, immediate)
+    out: list[dict[int, tuple[int | None, int | None]]] = [{} for _ in routines]
+    for b, index in enumerate(owners):
+        start = routines[index].start
+        out[index] = {i + start: v for i, v in found.lines.get(b, {}).items()}
+    return out
+
+
 def build_graph(
     version_id: str,
     main: SymbolFile,
@@ -727,6 +1057,9 @@ def build_graph(
     facts_of: dict[str, Facts] = {}
     members_of: dict[str, set[str]] = {}
 
+    # Every routine first, then the direct page and data bank under its
+    # lines, then what each line does.
+    routines: list[_Routine] = []
     for rel, bodies, labels_on, gsu in scanned:
         entries = sorted(
             (number, name)
@@ -764,45 +1097,79 @@ def build_graph(
             end = blocks[bi + 1][0][0] - 1 if bi + 1 < len(blocks) else len(bodies)
             while end > start and not bodies[end - 1]:
                 end -= 1
-            indirect: dict[int, list[GsuAccess]] = {}
-            if gsu:
-                local = {
-                    n: number - start
-                    for number, names in labels_on.items()
-                    if start <= number <= end
-                    for n in names
-                }
-                indirect = track_gsu_indirect(
-                    bodies[start - 1 : end], local, analyser.values
-                )
-            accum = Facts()
-            starts = sorted({number for number, _ in block}, reverse=True)
-            snaps: dict[int, Facts] = {}
-            for number in range(end, start - 1, -1):
-                found = analyser.line(bodies[number - 1], gsu)
-                if found:
-                    accum.update(found)
-                if number in tables:
-                    accum.jumps.add(tables[number])
-                if number - start in indirect:
-                    accum.update(analyser.gsu_indirect(indirect[number - start]))
-                if starts and starts[0] == number:
-                    snaps[number] = accum.copy()
-                    starts.pop(0)
-            members = {name for _, name in block}
-            by_addr: dict[int, Facts] = {}
-            for number, name in block:
-                by_addr.setdefault(table.names[name], Facts()).update(snaps[number])
-            for number, name in block:
-                rec = graph.labels[name]
-                rec.file, rec.line, rec.end = rel, number, end
-                facts = by_addr[table.names[name]].copy()
-                # A jump within the routine is its control flow, not a call;
-                # a JSR into its own middle is one, but not to itself.
-                facts.calls |= facts.jumps - members
-                facts.calls -= set(table.by_addr[table.names[name]])
-                members_of[name] = members
-                facts_of[name] = facts
+            routines.append(
+                _Routine(rel, bodies, labels_on, gsu, tables, block, start, end)
+            )
+
+    macros = _macros(scanned, table.names, mapped)
+    states = _line_states(routines, scanned, table, analyser, macros)
+    say(
+        f"code graph: {sum(1 for r in routines if not r.gsu)} 65816 routines "
+        "followed for their direct page and data bank"
+    )
+
+    for routine, state in zip(routines, states, strict=True):
+        rel, bodies, labels_on, gsu = (
+            routine.rel,
+            routine.bodies,
+            routine.labels_on,
+            routine.gsu,
+        )
+        tables, block, start, end = (
+            routine.tables,
+            routine.block,
+            routine.start,
+            routine.end,
+        )
+        indirect: dict[int, list[GsuAccess]] = {}
+        if gsu:
+            local = {
+                n: number - start
+                for number, names in labels_on.items()
+                if start <= number <= end
+                for n in names
+            }
+            indirect = track_gsu_indirect(
+                bodies[start - 1 : end], local, analyser.values
+            )
+        accum = Facts()
+        starts = sorted({number for number, _ in block}, reverse=True)
+        snaps: dict[int, Facts] = {}
+        for number in range(end, start - 1, -1):
+            body = bodies[number - 1]
+            under = None if gsu else state.get(number, (None, None))
+            where = (rel, number)
+            if body.startswith("%"):
+                for line in _expand(body, macros):
+                    # A macro's own lines run under what it sets: unknown here.
+                    unknown = None if gsu else (None, None)
+                    if found := analyser.line(line, gsu, unknown, where):
+                        accum.update(found)
+            elif found := analyser.line(body, gsu, under, where):
+                accum.update(found)
+            if number in tables:
+                accum.jumps.add(tables[number])
+            if number - start in indirect:
+                accum.update(analyser.gsu_indirect(indirect[number - start]))
+            if starts and starts[0] == number:
+                snaps[number] = accum.copy()
+                starts.pop(0)
+        members = {name for _, name in block}
+        by_addr: dict[int, Facts] = {}
+        for number, name in block:
+            by_addr.setdefault(table.names[name], Facts()).update(snaps[number])
+        for number, name in block:
+            rec = graph.labels[name]
+            rec.file, rec.line, rec.end = rel, number, end
+            if not gsu:
+                rec.dbr, rec.dp = state.get(number, (None, None))
+            facts = by_addr[table.names[name]].copy()
+            # A jump within the routine is its control flow, not a call;
+            # a JSR into its own middle is one, but not to itself.
+            facts.calls |= facts.jumps - members
+            facts.calls -= set(table.by_addr[table.names[name]])
+            members_of[name] = members
+            facts_of[name] = facts
 
     for name, facts in facts_of.items():
         rec = graph.labels[name]
@@ -817,6 +1184,9 @@ def build_graph(
         rec.reads_at = sorted(facts.reads_at)
         rec.writes_at = sorted(facts.writes_at)
         rec.rmw_at = sorted(facts.rmw_at)
+        rec.based = {a: sorted(t) for a, t in sorted(facts.based.items())}
+        rec.unknown_dp = len(facts.unknown_dp)
+        rec.unknown_dbr = len(facts.unknown_dbr)
     for name, rec in graph.labels.items():
         for callee in rec.calls:
             graph.labels[callee].called_by.append(name)
@@ -833,14 +1203,22 @@ def build_graph(
             merged = sorted({x for r in recs for x in getattr(r, key)} - set(names))
             for r in recs:
                 setattr(r, key, merged)
+        based: dict[int, set[str]] = {}
+        for r in recs:
+            for a, texts in r.based.items():
+                based.setdefault(a, set()).update(texts)
         for r in recs:
             r.code = code
+            r.based = {a: sorted(t) for a, t in sorted(based.items())}
+            r.unknown_dp = max(x.unknown_dp for x in recs)
+            r.unknown_dbr = max(x.unknown_dbr for x in recs)
     for rec in graph.labels.values():
         rec.called_by.sort()
         rec.referenced_by.sort()
 
     graph.defines = memory.defines
     graph.unresolved = sorted(analyser.unresolved)
+    graph.operands = analyser.tally
     graph.index()
     return graph
 

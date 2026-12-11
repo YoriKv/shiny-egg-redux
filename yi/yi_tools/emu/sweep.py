@@ -41,11 +41,10 @@ from yi_tools.level_data import (
     pointer_offset,
     record_offsets,
 )
-from yi_tools.rom_map import in_bank_of, rom_offset
+from yi_tools.rom_map import free_spans, in_bank_of, rom_offset
 from yi_tools.symbols import (
     SymbolTable,
     format_offset,
-    free_runs,
     load_symbol_file,
     names_a_place,
     preferred,
@@ -68,6 +67,25 @@ BONUS_GAMES = range(1, 7)
 #: Game modes entered by writing the mode from a running level, with the
 #: frames each runs: the death (no lives left: the game over) and the credits.
 SCENES = {0x11: 1200, 0x1B: 20_000}
+#: The units played through yi_tools.emu.progress: a goal's first clear and
+#: a better score's, a file saved in World 6 then the title and the file
+#: menus with it, a middle-ring restart, Baby Mario carried off, the giant
+#: Baby Bowser, and his defeat through the ending and the credits.
+PROGRESS = (
+    "goal:first",
+    "goal:score",
+    "saved-file",
+    "midring",
+    "carry-off",
+    "bowser:giant",
+    "ending",
+)
+#: The slot whose goal the goal units clear (1-1), and the World 6 slot
+#: whose clear saves the file the saved-file unit starts from (6-5).
+GOAL_SLOT = 0x00
+SAVE_SLOT = 0x40
+#: Frames each progress unit plays on in the state it reached.
+PROGRESS_FRAMES = 600
 
 ENTRANCE_INDEXES = "YI_LevelDataPtrsAndEntranceData_DATA_level_entrance_indexes"
 MAP_ENTRANCES = "YI_LevelDataPtrsAndEntranceData_DATA_map_level_entrances"
@@ -83,6 +101,8 @@ SPRITE_CELLS_PER_LEVEL = 3
 #: Frames for the attract loop: the intro plays for some 12,600 frames, the
 #: title some 4,300 before the intro comes round again.
 ATTRACT_FRAMES = 18_000
+#: Frames the title shows before the file menu is asked for.
+ATTRACT_TITLE_FRAMES = 250
 #: Frames between two looks at the game mode.
 LOOK = 30
 #: Frames of a bonus game or a mini-battle, and of a new game's opening.
@@ -151,6 +171,7 @@ def units() -> list[str]:
         *(f"bonus:{game}" for game in BONUS_GAMES),
         *(f"battle:${battle:02X}" for battle in MINI_BATTLES),
         *(f"scene:${mode:02X}" for mode in SCENES),
+        *PROGRESS,
         *(f"level:${level:02X}" for level in LEVELS),
     ]
 
@@ -261,6 +282,38 @@ def sprite_cells(image: bytes, names: Mapping[str, int], level: int) -> list[Arr
         _, x, y = decode_sprite_record(raw)
         cells.append(Arrival(x, y, 0))
     return cells
+
+
+#: ``!Define_YI_NorSpr00D_GoalRing``.
+GOAL_RING = 0x00D
+
+
+def goal_ring(
+    image: bytes, names: Mapping[str, int], slot: int
+) -> tuple[int, Arrival] | None:
+    """The room and cell of the first goal ring reached from map slot
+    ``slot``: its level, then the rooms its screen exits lead to, breadth
+    first. ``None`` for a slot whose rooms hold none (a castle, a fort)."""
+    indexes = rom_offset(names[ENTRANCE_INDEXES])
+    at = int.from_bytes(image[indexes + 2 * slot : indexes + 2 * slot + 2], "little")
+    first = image[rom_offset(names[MAP_ENTRANCES]) + at]
+    properties = _properties(image, names)
+    seen, waiting = {first}, [first]
+    while waiting:
+        level = waiting.pop(0)
+        stream = _stream(image, names, level, "spr")
+        for record in range(0, len(stream), SPRITE_RECORD_LENGTH):
+            raw = stream[record : record + SPRITE_RECORD_LENGTH]
+            if raw[:2] == SPRITE_TERMINATOR:
+                break
+            sprite, x, y = decode_sprite_record(raw)
+            if sprite == GOAL_RING:
+                return level, Arrival(x, y, 0)
+        for destination, *_ in _exits(_stream(image, names, level, "obj"), properties):
+            if destination in LEVELS and destination not in seen:
+                seen.add(destination)
+                waiting.append(destination)
+    return None
 
 
 def spread(cells: list[Arrival], count: int) -> list[Arrival]:
@@ -538,7 +591,7 @@ def play_unit(machine: Machine, name: str) -> Played:
     elif kind == "file-select":
         unit.start(None)
         game.boot_to_title(core)
-        unit.run(250)
+        unit.run(ATTRACT_TITLE_FRAMES)
         unit.press("start", 120)
         for step in ("right",) * 4:
             unit.press(step, 40)
@@ -583,6 +636,8 @@ def play_unit(machine: Machine, name: str) -> Played:
             unit.notes.append("no shipped exit: returns to level $00")
         game.leave_for(core, number, arrival.x, arrival.y, arrival.state)
         unit.play(GAME_FRAMES, LEVEL_INPUT + MENU_INPUT)
+    elif name in PROGRESS:
+        _play_progress(unit, name)
     elif kind == "scene":
         unit.start(machine.in_level)
         game.set_game_mode(core, number)
@@ -592,6 +647,71 @@ def play_unit(machine: Machine, name: str) -> Played:
     else:
         raise ValueError(f"no unit {name!r}")
     return unit.finish()
+
+
+def _play_progress(unit: _Unit, name: str) -> None:
+    """A :data:`PROGRESS` unit: from power-on, through the helpers of
+    :mod:`yi_tools.emu.progress`, then :data:`PROGRESS_FRAMES` frames on."""
+    from yi_tools.emu import game, progress
+
+    machine, core = unit.machine, unit.core
+    symbols = machine.symbols
+    unit.start(None)
+    if name.startswith("goal:"):
+        game.enter_level(core, GOAL_SLOT)
+        if name == "goal:score":
+            progress.cleared(core, GOAL_SLOT, 0)
+        room, ring = goal_ring(machine.image, symbols.names, GOAL_SLOT)
+        progress.touch_goal(core, room, ring.x, ring.y)
+        unit.modes.update(dict.fromkeys(progress.play_clear(core)))
+        unit.run(PROGRESS_FRAMES)
+    elif name == "saved-file":
+        game.enter_level(core, SAVE_SLOT)
+        room, ring = goal_ring(machine.image, symbols.names, SAVE_SLOT)
+        progress.touch_goal(core, room, ring.x, ring.y)
+        progress.play_clear(core)
+        saved = progress.save_data(core)
+        unit.start(None)
+        progress.keep_save_data(core, saved)
+        game.boot_to_title(core)
+        unit.run(ATTRACT_TITLE_FRAMES)
+        unit.press("start", 120)
+        for step in ("right",) * 4:
+            unit.press(step, 40)
+        unit.press("a", 90)  # Copy: the copy menu, a file to copy
+        for step in ("left",) * 4:
+            unit.press(step, 40)
+        unit.press("a", 90)  # file 1
+        unit.press("right", 40)
+        unit.press("a", 90)  # onto file 2
+        unit.press("a", 120)  # copied
+        for step in ("right",) * 4 + ("down",):
+            unit.press(step, 40)
+        unit.press("a", 90)  # Erase: the erase menu
+        for step in ("left",) * 4:
+            unit.press(step, 40)
+        unit.press("a", 90)  # file 1
+        unit.press("a", 90)  # its question
+        unit.press("b", 90)
+        unit.run(PROGRESS_FRAMES)
+    elif name == "midring":
+        game.enter_level(core, GOAL_SLOT)
+        progress.to_midring_prompt(core, symbols, 1)
+        progress.restart_from_midring(core)
+        unit.play(PROGRESS_FRAMES)
+    elif name == "carry-off":
+        game.enter_level(core, GOAL_SLOT)
+        progress.lose_baby_mario(core, symbols)
+        unit.run(PROGRESS_FRAMES)
+    else:
+        game.enter_level(core, GOAL_SLOT)
+        progress.meet_baby_bowser(core)
+        progress.grow_baby_bowser(core)
+        if name == "bowser:giant":
+            unit.play(GAME_FRAMES)
+        else:
+            unit.modes.update(dict.fromkeys(progress.defeat_baby_bowser(core)))
+            unit.modes.update(dict.fromkeys(progress.play_ending(core)))
 
 
 def _play_level(unit: _Unit, level: int) -> None:
@@ -735,13 +855,8 @@ class Labels:
 
 def free_offsets(rom: Path) -> list[tuple[int, int]]:
     """The image ranges of the build's labelled free-byte runs, both passes'."""
-    ranges = []
-    for path in symbol_files(rom):
-        for run in free_runs(load_symbol_file(path)):
-            start = rom_offset(run.start)
-            if start is not None:
-                ranges.append((start, start + run.end - run.start))
-    return sorted(ranges)
+    main, superfx = (load_symbol_file(path) for path in symbol_files(rom))
+    return [(span.start, span.end) for span in free_spans(main, superfx)]
 
 
 def unread_leads(

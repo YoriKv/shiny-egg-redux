@@ -37,16 +37,30 @@ def _address(name: str, src_dir: Path) -> int:
 def wram(name: str, src_dir: Path = SRC_DIR) -> int:
     """``!name`` as an offset into ``wram``: ``$7E:0000`` is 0, ``$7F:0000``
     is ``$10000``, and the low mirror is ``$7E``."""
-    addr = _address(name, src_dir)
-    if addr >> 16 not in (WRAM_BANK, WRAM_BANK + 1):
-        raise ValueError(f"!{name} is ${addr:06X}, not in work RAM")
-    return addr - (WRAM_BANK << 16)
+    return offset("wram", _address(name, src_dir), f"!{name}")
 
 
 def gsuram(name: str, src_dir: Path = SRC_DIR) -> int:
     """``!name`` as an offset into ``gsuram``, the SuperFX RAM bank
     ``$70``, which the 65816 also reaches through ``$6000-$7FFF``."""
-    addr = _address(name, src_dir)
-    if addr >> 16 != GSU_RAM_BANK:
-        raise ValueError(f"!{name} is ${addr:06X}, not in the SuperFX RAM")
-    return addr & 0xFFFF
+    return offset("gsuram", _address(name, src_dir), f"!{name}")
+
+
+def offset(memory: str, addr: int, define: str) -> int:
+    """``define``, at the canonical address ``addr``, as an offset into
+    ``memory``: ``wram`` and ``gsuram`` take the defines in them, ``bus``
+    any. A define in another memory, or another memory, raises by name."""
+    bank = addr >> 16
+    if memory == "wram":
+        if bank not in (WRAM_BANK, WRAM_BANK + 1):
+            raise ValueError(f"{define} is ${addr:06X}, not in work RAM")
+        return addr - (WRAM_BANK << 16)
+    if memory == "gsuram":
+        if bank != GSU_RAM_BANK:
+            raise ValueError(f"{define} is ${addr:06X}, not in the SuperFX RAM")
+        return addr & 0xFFFF
+    if memory == "bus":
+        return addr
+    raise ValueError(
+        f"{define} names a place on the bus, in wram or in gsuram, not in {memory}"
+    )

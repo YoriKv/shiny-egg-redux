@@ -47,7 +47,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from shiny_egg.build import hold_tree
+from shiny_egg.build import hold_priced
 from shiny_egg.graphics_catalog import (
     ADDED_RECORDS,
     FOLDER,
@@ -84,7 +84,7 @@ from shiny_egg.workspace import Reads, Workspace, saved
 from yi_tools.features import EXPANDABLE_GRAPHICS
 from yi_tools.level_data import LEVEL_FOLDER
 from yi_tools.level_layout import AfterGraphics
-from yi_tools.packed import Compiled, Room, fill_end, price
+from yi_tools.packed import Compiled, Room, fill_end
 
 __all__ = [
     "Color",
@@ -521,39 +521,42 @@ def status(reads: Reads, file: GraphicsFile) -> Status:
 def room(project: Project) -> Room:
     """What the project's compressed graphics and tilemaps need as saved --
     a staged edit is not priced -- against the room the next build gives
-    them: the build's own compile step (:func:`yi_tools.packed.price`) over
-    the merged tree, under the features the project asks for, into its build
-    cache. :attr:`Room.over` above zero
-    is a build that will be refused."""
-    with hold_tree(project) as merged:
-        tree = merged.tree
-        return price(
-            tree, tree / ASSETS_NAME, project.rom.parent, project.feature_state
-        ).room
+    them: the build's own compile step over the merged tree, under the
+    features the project asks for, into its build cache
+    (:func:`shiny_egg.build.hold_priced`, which raises
+    :class:`~shiny_egg.build.UnpricedUntilBuilt` on a cold cache while a
+    build is owed). :attr:`Room.over` above zero is a build that will be
+    refused."""
+    with hold_priced(project, project.feature_state) as (_, compiled):
+        return compiled.room
 
 
-def compiled_with(project: Project, features: Sequence[str]) -> tuple[Compiled, int]:
+def compiled_with(
+    project: Project, features: Sequence[str], *, fill_cold: bool = False
+) -> tuple[Compiled, int]:
     """The build's own compile step over ``project``'s merged tree as saved,
     with ``features`` on, into its build cache, and the bus address the fill
     after the streams ends at (:func:`yi_tools.packed.fill_end`): what the
     room the compressed graphics leave the level data is worked out from
-    (:func:`after_graphics`)."""
-    with hold_tree(project) as merged:
-        tree = merged.tree
-        compiled = price(tree, tree / ASSETS_NAME, project.rom.parent, features)
-        return compiled, fill_end(tree)
+    (:func:`after_graphics`). A cold cache is filled only with ``fill_cold``
+    (:func:`shiny_egg.build.hold_priced`)."""
+    with hold_priced(project, features, fill_cold=fill_cold) as (merged, compiled):
+        return compiled, fill_end(merged.tree)
 
 
-def after_graphics(project: Project) -> AfterGraphics:
+def after_graphics(project: Project, *, fill_cold: bool = False) -> AfterGraphics:
     """The room the project's compressed graphics and tilemaps, as saved,
     leave the level data in a build with Expandable levels and Expandable
-    graphics (:class:`yi_tools.level_layout.AfterGraphics`). Kept while the
-    features, the extraction and the overlay's files under ``assets/`` but
-    the level files are as they were, as the level budget is read again on
-    every save and a merge is felt."""
+    graphics (:class:`yi_tools.level_layout.AfterGraphics`), cold cache as
+    :func:`compiled_with` has it. Kept while the features, the extraction and
+    the overlay's files under ``assets/`` but the level files are as they
+    were, as the level budget is read again on every save and a merge is
+    felt."""
     key = (project.root, frozenset(project.feature_state), _asset_stamps(project))
     if key not in _AFTER:
-        compiled, end = compiled_with(project, project.feature_state)
+        compiled, end = compiled_with(
+            project, project.feature_state, fill_cold=fill_cold
+        )
         _AFTER.clear()
         _AFTER[key] = AfterGraphics.of(compiled.room, end)
     return _AFTER[key]

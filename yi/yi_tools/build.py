@@ -18,7 +18,8 @@ checksum    ``3``     writes the header checksum, ``--fix-checksum=off``
 ==========  ========  ========================================================
 
 The first ten write ten different files and read none of each other's, so they
-run :data:`WORKERS` at a time; the last three patch the ROM in order.
+run ``workers`` at a time, :data:`WORKERS` unless a caller says fewer; the
+last three patch the ROM in order.
 :data:`PASSES` is the table.
 
 The framework's ``FileType=6`` pass (a firmware file name) is skipped: the
@@ -27,7 +28,9 @@ SuperFX carries no firmware, and the target is byte-exact without it.
 **Symbols are asked for, never implied.** With ``symbols=True`` the main pass
 writes asar's WLA symbol file beside the ROM (:func:`symbols_path`) and the
 SuperFX pass its own (:func:`superfx_symbols_path`): the GSU program is a
-separate assemble, so its labels are in no other file. Each file's
+separate assemble, so its labels are in no other file. The sound engine's
+pass writes a third (:func:`engine_symbols_path`), its labels at ARAM
+addresses, which :mod:`yi_tools.audio` reads. Each file's
 addr-to-line mapping is then rewritten to the true line of every statement
 (:func:`yi_tools.symbol_lines.correct_lines`): asar writes one less inside a
 macro definition. Neither option moves a byte; without it the passes are
@@ -124,6 +127,7 @@ from yi_tools.paths import ASSETS_DIR as ASSETS_DIR
 from yi_tools.paths import BUILD_DIR as BUILD_DIR
 from yi_tools.paths import DEFAULTS as DEFAULTS
 from yi_tools.paths import (
+    ENGINE_SYMBOLS_SUFFIX,
     GAME_FOLDER,
     GLOBAL_FOLDER,
     SUPERFX_SYMBOLS_SUFFIX,
@@ -143,8 +147,10 @@ ENTRY = f"../{GLOBAL_FOLDER}/AssembleFile.asm"
 
 #: Assembled on their own, then incbin'd by the main pass by these paths.
 SUPERFX_SOURCE = "SuperFX/SuperFXCode_YI"
+#: The sound engine's source, the one SPC700 pass with labels anything reads.
+ENGINE_SOURCE = "SPC700/SPC700_Engine_YI"
 SPC_SOURCES = (
-    "SPC700/SPC700_Engine_YI",
+    ENGINE_SOURCE,
     "SPC700/AthleticSampleBank",
     "SPC700/EndingSampleBank",
     "SPC700/CaveFortBossSampleBank",
@@ -154,8 +160,9 @@ SPC_SOURCES = (
     "SPC700/GlobalSampleBank",
 )
 
-#: How many independent passes run at once. Each is mostly waiting on the
-#: filesystem; past four, the rest wait on the four ahead of them.
+#: How many independent passes run at once, and the most a caller may ask
+#: for. Each is mostly waiting on the filesystem; past four, the rest wait on
+#: the four ahead of them.
 WORKERS = 4
 
 
@@ -166,6 +173,8 @@ class BuildResult:
     #: The main pass's and the SuperFX pass's symbol files, when asked for.
     symbols_path: Path | None = None
     superfx_symbols_path: Path | None = None
+    #: The sound engine pass's, when asked for.
+    engine_symbols_path: Path | None = None
     #: The compile step, for a build that ran one.
     compiled: Compiled | None = None
     #: The features it was built with, in declaration order.
@@ -188,6 +197,16 @@ def symbol_files(rom: Path) -> tuple[Path, Path]:
     return rom.with_suffix(".sym"), rom.with_name(
         f"{rom.stem}{SUPERFX_SYMBOLS_SUFFIX}.sym"
     )
+
+
+def engine_symbol_file(rom: Path) -> Path:
+    """The sound engine pass's symbol file of a built ROM: ARAM labels."""
+    return rom.with_name(f"{rom.stem}{ENGINE_SYMBOLS_SUFFIX}.sym")
+
+
+def engine_symbols_path(version_id: str, output_dir: Path = BUILD_DIR) -> Path:
+    """The sound engine pass's symbol file for a ``symbols=True`` build."""
+    return engine_symbol_file(output_path(version_id, output_dir))
 
 
 def symbols_path(version_id: str, output_dir: Path = BUILD_DIR) -> Path:
@@ -291,6 +310,8 @@ def _passes(
     sym: Path | None,
     superfx_sym: Path | None,
     defines: Sequence[tuple[str, str]] = (),
+    *,
+    engine_sym: Path | None = None,
 ) -> tuple[list[_Run], list[_Run]]:
     """:data:`PASSES` as runs: the ones that run side by side, then the ones
     that run in order. ``defines`` go to every one: a pass that reads none of
@@ -318,6 +339,8 @@ def _passes(
         own, framework = selecting[6:], selecting[:6]
         if step.source == SUPERFX_SOURCE:
             symbols = emit(superfx_sym)
+        elif step.source == ENGINE_SOURCE:
+            symbols = emit(engine_sym)
         elif step.name == "main":
             symbols = emit(sym)
         else:
@@ -347,13 +370,15 @@ def assemble(
     symbols: bool = False,
     defines: Sequence[tuple[str, str]] = (),
     patch_dir: Path | None = None,
+    workers: int = WORKERS,
 ) -> BuildResult:
     """Run the thirteen passes over ``src_dir`` with the game data in
     ``asset_dirs``, searched in that order, each also through its
     ``SPC700/`` folder (where the sample banks' ``Samples/`` paths start).
     ``defines`` are asar defines, as ``(name, value)``, given to every pass.
     ``patch_dir``, a build's patch directory, gets the SuperFX pass's exports
-    before the main pass runs (:mod:`yi_tools.superfx_exports`).
+    before the main pass runs (:mod:`yi_tools.superfx_exports`). ``workers``
+    independent passes run at once.
 
     :func:`build_rom` is this behind the compile step; extraction calls it
     directly on streams cut from the cart.
@@ -369,6 +394,7 @@ def assemble(
             symbols,
             defines,
             patch_dir,
+            workers,
         )
 
 
@@ -382,6 +408,7 @@ def _assemble(
     symbols: bool,
     defines: Sequence[tuple[str, str]],
     patch_dir: Path | None,
+    workers: int,
 ) -> BuildResult:
     """:func:`assemble` with ``output_dir``'s lock held since ``stamp``."""
     info = rom_version(version_id)
@@ -392,15 +419,17 @@ def _assemble(
     rom.unlink(missing_ok=True)
     sym = symbols_path(version_id, output_dir)
     superfx_sym = superfx_symbols_path(version_id, output_dir)
+    engine_sym = engine_symbols_path(version_id, output_dir)
     if symbols:
         # A failed build must not leave the last one's symbols looking current.
         sym.unlink(missing_ok=True)
         superfx_sym.unlink(missing_ok=True)
+        engine_sym.unlink(missing_ok=True)
     asar = asar_binary()
     includes = [p for d in asset_dirs for p in (d.resolve(), d.resolve() / "SPC700")]
 
     with _blobs(output_dir) as blobs:
-        written = blobs / sym.name, blobs / superfx_sym.name
+        written = blobs / sym.name, blobs / superfx_sym.name, blobs / engine_sym.name
         exported = written[1] if symbols else blobs / f"{SUPERFX_SOURCE}.sym"
         independent, ordered = _passes(
             info,
@@ -411,6 +440,7 @@ def _assemble(
             written[0] if symbols else None,
             exported if symbols or patch_dir is not None else None,
             defines,
+            engine_sym=written[2] if symbols else None,
         )
 
         def run(step: _Run) -> None:
@@ -419,7 +449,7 @@ def _assemble(
         if on_progress:
             on_progress(f"assembling {info.label}: init, SuperFX and SPC700 passes")
         # The first failure raises out of here.
-        with ThreadPoolExecutor(WORKERS) as pool:
+        with ThreadPoolExecutor(workers) as pool:
             list(pool.map(run, independent))
         if patch_dir is not None:
             write_exports(exported, patch_dir)
@@ -446,7 +476,9 @@ def _assemble(
                 raise AsarError(
                     f"asar reported success but wrote no symbols beside {rom}"
                 )
-            for path, final in zip(written, (sym, superfx_sym), strict=True):
+            for path, final in zip(
+                written, (sym, superfx_sym, engine_sym), strict=True
+            ):
                 correct_lines(path, game)
                 _publish(path, final, stamp)
     return BuildResult(
@@ -454,6 +486,7 @@ def _assemble(
         output_path=rom,
         symbols_path=sym if symbols else None,
         superfx_symbols_path=superfx_sym if symbols else None,
+        engine_symbols_path=engine_sym if symbols else None,
     )
 
 
@@ -524,6 +557,7 @@ def build_rom(
     features: Iterable[str] = (),
     patches: Sequence[Path] = (),
     level_settings: Iterable[LevelSettings] = (),
+    workers: int = WORKERS,
 ) -> BuildResult:
     """Compile ``assets_dir``'s compressed files, then assemble
     ``version_id`` from ``src_dir`` into ``output_dir``.
@@ -534,7 +568,8 @@ def build_rom(
     (:func:`yi_tools.packed.compile_assets`), and the passes search them before
     ``assets_dir``. A failed pass raises :class:`~yi_tools.asar.AsarError` and
     leaves its output in ``output_dir``'s failure log. ``symbols`` also writes
-    the two WLA symbol files (:func:`symbols_path`, :func:`superfx_symbols_path`).
+    the three WLA symbol files (:func:`symbols_path`, :func:`superfx_symbols_path`,
+    :func:`engine_symbols_path`).
 
     A build stages, from local copies (:mod:`yi_tools.staging`) leaving the
     same files in ``output_dir``, where that is faster, unless ``stage``
@@ -556,6 +591,8 @@ def build_rom(
     With Custom tiles on, the source's declaration
     (:func:`yi_tools.custom_tiles.read`) is refused by name before anything
     runs.
+
+    ``workers`` is how many independent passes :func:`assemble` runs at once.
     """
     rom_version(version_id)
     held = checked(features)
@@ -602,6 +639,7 @@ def build_rom(
                 held,
                 applied,
                 settings,
+                workers,
             )
         else:
             result, compiled, layout, text = _staged_build(
@@ -616,6 +654,7 @@ def build_rom(
                 held,
                 applied,
                 settings,
+                workers,
             )
     result.compiled = compiled
     result.features = held
@@ -644,6 +683,7 @@ def _lay_out_and_assemble(
     features: tuple[str, ...],
     patches: Sequence[Patch],
     settings: tuple[LevelSettings, ...],
+    workers: int,
 ) -> tuple[BuildResult, tuple[Plan, Path] | None, Placement]:
     """What :func:`build_rom` does after the compile step: place the text and
     the level files, write the patches and the levels' settings, and
@@ -666,6 +706,7 @@ def _lay_out_and_assemble(
         symbols,
         _defines(features, patches),
         patch_dir,
+        workers,
     )
     return result, layout, text
 
@@ -682,6 +723,7 @@ def _staged_build(
     features: tuple[str, ...],
     patches: Sequence[Patch],
     settings: tuple[LevelSettings, ...],
+    workers: int,
 ) -> tuple[BuildResult, Compiled, tuple[Plan, Path] | None, Placement]:
     """:func:`build_rom` over copies in ``root``, with its products copied
     back to ``output_dir``, the symbol files dated ``stamp``. The text's and
@@ -738,6 +780,7 @@ def _staged_build(
             features,
             patches,
             settings,
+            workers,
         )
     except AsarError as error:
         raise unstaged(error) from None
@@ -747,9 +790,11 @@ def _staged_build(
     if symbols:
         result.symbols_path = symbols_path(version_id, output_dir)
         result.superfx_symbols_path = superfx_symbols_path(version_id, output_dir)
+        result.engine_symbols_path = engine_symbols_path(version_id, output_dir)
         for final, staged in (
             (result.symbols_path, symbols_path(version_id, out)),
             (result.superfx_symbols_path, superfx_symbols_path(version_id, out)),
+            (result.engine_symbols_path, engine_symbols_path(version_id, out)),
         ):
             part = final.with_name(f".{final.name}.part")
             shutil.copyfile(staged, part)

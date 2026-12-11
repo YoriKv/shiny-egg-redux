@@ -271,6 +271,8 @@ def build(window: MainWindow) -> Actions:
     import_rom = _action(file_menu, "&Import ROM...", None, window.import_rom)
     file_menu.addSeparator()
     _action(file_menu, "Open Projects &Folder", None, window.reveal_projects)
+    _action(file_menu, "Bac&kup Settings...", None, window.backup_settings)
+    _action(file_menu, "E&ditor Settings...", None, window.editor_settings)
     file_menu.addSeparator()
     # Spelled out: Qt's StandardKey.Quit is empty on Windows. Ctrl is Cmd on
     # macOS, so this is the key every platform's applications quit with.
@@ -382,6 +384,9 @@ def build(window: MainWindow) -> Actions:
     open_level = _action(level_menu, "&Open Level...", "Ctrl+L", window.find_level)
     close_level = _action(
         level_menu, "&Close Level", "Ctrl+W", lambda: pane.close_level(pane.level)
+    )
+    duplicate_level = _action(
+        level_menu, "D&uplicate Level...", None, window.duplicate_level
     )
     revert_level = _action(level_menu, "Re&vert Level...", None, window.revert_level)
     export_png = _action(level_menu, "E&xport as PNG...", None, window.export_level_png)
@@ -659,6 +664,7 @@ def build(window: MainWindow) -> Actions:
         ),
         needs_tab=(
             close_level,
+            duplicate_level,
             header,
             level_graphics,
             custom_tiles,

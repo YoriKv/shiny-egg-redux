@@ -3,7 +3,7 @@
 ;#
 ;# Full 64 KB of UNCOMPRESSED graphics; no 65816 code or data, and despite the emit mechanism
 ;# below, no GSU code either. %InsertNextPreCompiledCodeBlock just streams the next chunk of
-;# SuperFXCode_YI.bin -- that .bin is a straight dump of everything the extractor pulls out in
+;# SuperFXCode_YI.bin -- that .bin is the whole SuperFX/SuperFXCode_YI.asm tree assembled as
 ;# one contiguous run, so "next chunk of the blob" does NOT imply "code". Banks $52-$56 hold
 ;# uncompressed graphics: planar 4bpp tiles in this bank, at $53:C000 and from $56:8000, and
 ;# SuperFX chunky bitmaps in the rest. The game addresses them by literal pointers.

@@ -157,12 +157,14 @@ macro PATCH_FREESPACE(Address, bytes, fillbyte)
 endmacro
 
 ; A SuperFX bank's freespace, from the build's generated SuperFXLabels_YI.asm: <Start> its first free byte, <End>
-; one past its last.
-macro SUPERFX_PATCH_FREESPACE(Start, End)
+; one past its last, <Run> the number of the SuperFX pass's free run it is.
+macro SUPERFX_PATCH_FREESPACE(Start, End, Run)
 	!PatchFreespaceBank #= (<Start>>>16)&$7F
 	assert not(defined("PatchFreespace_!{PatchFreespaceBank}_End")), "Bank $", hex(<Start>>>16, 2), " has a second patch freespace region."
 	!{PatchFreespace_!{PatchFreespaceBank}_End} #= <End>
 	!{PatchFreespace_!{PatchFreespaceBank}_Next} #= <Start>
+	!{PatchFreespace_!{PatchFreespaceBank}_Start} #= <Start>
+	!{PatchFreespace_!{PatchFreespaceBank}_SuperFXRun} #= <Run>
 	!PatchFreespaceBytes #= <End>-<Start>
 	if not(defined("PatchFreespace_SuperFXDefault"))
 		!PatchFreespace_SuperFXDefault #= !PatchFreespaceBank
@@ -224,14 +226,18 @@ endmacro
 
 ; At the end of the main pass, once every block is placed: FREE_BYTES_<n>_claimed at the next free byte of
 ; each 65816 region a block claimed bytes of, <n> its free run's number, so the symbol file says where the
-; run's unclaimed bytes start (yi_tools.symbols.free_runs). A SuperFX region's run is the SuperFX pass's and
-; is not labelled so.
+; run's unclaimed bytes start (yi_tools.symbols.free_runs). A SuperFX region's run is numbered in the SuperFX
+; pass, so its claim is FREE_BYTES_SUPERFX_<n>_claimed, in this pass's symbol file all the same.
 macro YI_LabelClaimedFreespace()
 	!PatchFreespaceBank = 0
 	while !PatchFreespaceBank < 128
-		if defined("PatchFreespace_!{PatchFreespaceBank}_Run")
+		if defined("PatchFreespace_!{PatchFreespaceBank}_Start")
 			if !{PatchFreespace_!{PatchFreespaceBank}_Next} != !{PatchFreespace_!{PatchFreespaceBank}_Start}
-				FREE_BYTES_!{PatchFreespace_!{PatchFreespaceBank}_Run}_claimed = !{PatchFreespace_!{PatchFreespaceBank}_Next}
+				if defined("PatchFreespace_!{PatchFreespaceBank}_SuperFXRun")
+					FREE_BYTES_SUPERFX_!{PatchFreespace_!{PatchFreespaceBank}_SuperFXRun}_claimed = !{PatchFreespace_!{PatchFreespaceBank}_Next}
+				else
+					FREE_BYTES_!{PatchFreespace_!{PatchFreespaceBank}_Run}_claimed = !{PatchFreespace_!{PatchFreespaceBank}_Next}
+				endif
 			endif
 		endif
 		!PatchFreespaceBank #= !PatchFreespaceBank+1

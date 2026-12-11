@@ -267,6 +267,11 @@ class SymbolTable:
 #: any block claimed bytes of.
 FREE_BYTES_LABEL = re.compile(r"^FREE_BYTES_(\d+)_(start|end|claimed)$")
 
+#: The claim ``%YI_LabelClaimedFreespace()`` puts in the main pass's symbol
+#: file for a SuperFX patch freespace region a block claimed bytes of:
+#: ``FREE_BYTES_SUPERFX_<n>_claimed``, ``<n>`` the SuperFX pass's run.
+SUPERFX_CLAIMED_LABEL = re.compile(r"^FREE_BYTES_SUPERFX_(\d+)_claimed$")
+
 
 #: The labels the framework's ``%BANK_START`` and ``%BANK_END`` put at each
 #: image bank's two ends. They mark the layout and name nothing in it: an end
@@ -274,17 +279,26 @@ FREE_BYTES_LABEL = re.compile(r"^FREE_BYTES_(\d+)_(start|end|claimed)$")
 BANK_MARKER_LABEL = re.compile(r"^ROMBANK[0-9A-F]{2}_(START|END)$")
 
 
+#: The label the SuperFX pass's ``%PATCH_FREESPACE`` puts beside the end of
+#: the free run it makes a patch freespace region: ``PATCH_FREESPACE_<n>``
+#: for run ``<n>``.
+PATCH_FREESPACE_LABEL = re.compile(r"^PATCH_FREESPACE_(\d+)$")
+
+
 _PLACE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def names_a_place(name: str) -> bool:
     """Whether a place in the ROM is named after label ``name``: not the
-    layout's markers (a free-bytes run's labels, a bank's ends), and not a
+    layout's markers (a free-bytes run's labels, a patch freespace region's,
+    a bank's ends), and not a
     name that is no plain identifier (asar's ``+``/``-`` labels, a struct's
     fields)."""
     return bool(
         _PLACE_NAME.fullmatch(name)
         and not FREE_BYTES_LABEL.match(name)
+        and not SUPERFX_CLAIMED_LABEL.match(name)
+        and not PATCH_FREESPACE_LABEL.match(name)
         and not BANK_MARKER_LABEL.match(name)
     )
 
@@ -301,25 +315,32 @@ class FreeRun:
     end: int
 
 
-def free_runs(symbols: SymbolFile) -> tuple[FreeRun, ...]:
+def free_runs(
+    symbols: SymbolFile, claims: SymbolFile | None = None
+) -> tuple[FreeRun, ...]:
     """The runs of free bytes one symbol file labels, lowest first: from a
     run's claimed label where it has one, so the bytes a patch freespace
-    block took are not free. An empty run is no run, and is left out; a label
-    without its other half, or a claim outside its run, raises."""
-    halves: dict[int, dict[str, int]] = {}
+    block took are not free. ``claims`` is the main pass's symbol file when
+    ``symbols`` is the SuperFX pass's, whose runs' claims it carries
+    (:data:`SUPERFX_CLAIMED_LABEL`). An empty run is no run, and is left out;
+    a label without its other half, or a claim outside its run, raises."""
+    halves: dict[int, dict[str, tuple[str, int]]] = {}
     for name, address in symbols.labels:
         if found := FREE_BYTES_LABEL.match(name):
-            halves.setdefault(int(found[1]), {})[found[2]] = address
+            halves.setdefault(int(found[1]), {})[found[2]] = name, address
+    for name, address in claims.labels if claims is not None else ():
+        if found := SUPERFX_CLAIMED_LABEL.match(name):
+            halves.setdefault(int(found[1]), {})["claimed"] = name, address
     runs = []
     for number, pair in halves.items():
         if not {"start", "end"} <= pair.keys():
             raise ValueError(f"free bytes run {number} is labelled at one end only")
-        half = "claimed" if "claimed" in pair else "start"
-        start = pair[half]
-        if not pair["start"] <= start <= pair["end"]:
+        name, start = pair["claimed" if "claimed" in pair else "start"]
+        end = pair["end"][1]
+        if not pair["start"][1] <= start <= end:
             raise ValueError(f"free bytes run {number}'s claim is outside it")
-        if pair["end"] != start:
-            runs.append(FreeRun(f"FREE_BYTES_{number}_{half}", start, pair["end"]))
+        if end != start:
+            runs.append(FreeRun(name, start, end))
     return tuple(sorted(runs, key=lambda run: run.start))
 
 

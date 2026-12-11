@@ -79,6 +79,12 @@ class ProjectWindow(QDialog):
         self._following.cancel()
         self._reread()
 
+    def built(self) -> None:
+        """A build landed: a window following a workspace reads again what
+        waited on one (:meth:`_built`)."""
+        if self._workspace is not None:
+            self._built()
+
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
         # Closed with the project, or by the person: it follows nothing, its
         # threads end, and it is given the workspace again as it next shows.
@@ -117,6 +123,10 @@ class ProjectWindow(QDialog):
         """What leaving the workspace drops besides, while it is still
         followed."""
 
+    def _built(self) -> None:
+        """What a build landing reads again: what waited on it
+        (:class:`~shiny_egg.build.UnpricedUntilBuilt`)."""
+
 
 class ProjectWindows:
     """The kept windows, one of each class, in the order they were made."""
@@ -142,6 +152,13 @@ class ProjectWindows:
         kept = self.window(kind, make)
         kept.show_workspace(self._workspace())
         return kept
+
+    def built(self) -> None:
+        """A build landed: told to every kept window
+        (:meth:`ProjectWindow.built`)."""
+        for kept in self._kept.values():
+            if isinstance(kept, ProjectWindow):
+                kept.built()
 
     def close(self) -> None:
         """Close every kept window, as the project it read is replaced or

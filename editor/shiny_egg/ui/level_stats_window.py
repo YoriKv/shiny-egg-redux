@@ -254,6 +254,10 @@ class LevelStatsWindow(ProjectWindow):
         self._asked.clear()
         self._pane.loader.forget_counts()
 
+    def _built(self) -> None:
+        """A budget that waited on the build is read again with the rest."""
+        self.stale()
+
     @property
     def busy(self) -> bool:
         """A reading or a count asked for has not landed yet."""

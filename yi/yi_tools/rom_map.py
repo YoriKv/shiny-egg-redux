@@ -164,13 +164,15 @@ class FreeSpan(NamedTuple):
     name: str
 
 
-def free_spans(*passes: SymbolFile) -> list[FreeSpan]:
-    """The runs of free bytes the ``passes`` label, lowest first."""
-    return sorted(
-        FreeSpan(*image_span(run.start, run.end), run.name)
-        for one in passes
-        for run in free_runs(one)
-    )
+def free_spans(main: SymbolFile, superfx: SymbolFile | None = None) -> list[FreeSpan]:
+    """The runs of free bytes the main pass's symbol file labels, and the
+    SuperFX pass's when given, lowest first: each from its claim, the claims
+    of the SuperFX pass's runs read from the main pass's file
+    (:func:`~yi_tools.symbols.free_runs`)."""
+    runs = free_runs(main)
+    if superfx is not None:
+        runs += free_runs(superfx, claims=main)
+    return sorted(FreeSpan(*image_span(run.start, run.end), run.name) for run in runs)
 
 
 def rom_map_file(release: RomVersion) -> PurePosixPath:

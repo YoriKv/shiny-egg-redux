@@ -47,7 +47,7 @@ from yi_tools.patches import (
     slug,
     with_header,
 )
-from yi_tools.paths import GAME_FOLDER
+from yi_tools.paths import FROZEN, GAME_FOLDER, SRC_DIR
 from yi_tools.symbols import load_symbol_file
 
 if TYPE_CHECKING:
@@ -64,9 +64,18 @@ UNCATEGORISED = "Other"
 #: What each importable suffix is converted by.
 IMPORTABLE = (".asm", ".ips", ".bps")
 
+
+def _labels_hint(frozen: bool) -> str:
+    """Where a patch's author finds what lives where: the checkout's command,
+    and in the frozen editor the source it ships."""
+    if frozen:
+        return f"The game's source, where every label is defined, is in\n; {SRC_DIR}"
+    return "`uv run yi symbol <label or address>` says what lives where."
+
+
 #: What a new patch opens as: comments that say how a patch is written, and
 #: nothing that assembles until the person writes some.
-TEMPLATE = """\
+TEMPLATE = f"""\
 ;
 ; An asar patch, assembled at the end of the project's main pass, where every
 ; label of the game is in scope. Name what you change by its label:
@@ -90,7 +99,7 @@ TEMPLATE = """\
 ;
 ; The catalog's Example patch, under Examples, works through all of this.
 ;
-; `uv run yi symbol <label or address>` says what lives where.
+; {_labels_hint(FROZEN)}
 ; Patches apply top to bottom, and a later patch's writes win.
 ; asar's freecode, freedata, freespace and autoclean are refused: the
 ; cartridge's free bytes are fills asar cannot find.

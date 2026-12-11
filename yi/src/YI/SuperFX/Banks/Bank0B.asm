@@ -1,5 +1,5 @@
 ;#############################################################################################################
-;# yi/SuperFX/Banks/Bank0B.asm -- SuperFX/GSU-2 program bank $0B ($0B:8000-$0B:FFFF, ROM 64 KB).
+;# yi/src/YI/SuperFX/Banks/Bank0B.asm -- SuperFX/GSU-2 program bank $0B ($0B:8000-$0B:FFFF, ROM 64 KB).
 ;#
 ;# This bank is mostly DATA for the SuperFX player + rasterisers PLUS the long tail of
 ;# per-rasteriser routines. The opening 256-byte tables at $0B:8000 / $0B:8100 are
@@ -28,7 +28,7 @@
 ;# Cross-references:
 ;#   Raidenthequick bank0B.asm                          -- parallel disassembly, anonymous
 ;#                                                        labels with cart-address comments
-;#   yi/SuperFX/RoutinePointers.asm                    -- entry points exported to 65816
+;#   yi/src/YI/SuperFX/RoutinePointers.asm                    -- entry points exported to 65816
 ;#   docs/yi/superfx.md                            -- standalone SuperFX reference
 ;#############################################################################################################
 
@@ -11478,7 +11478,7 @@ CODE_0BD87E:
 	JMP R11 : NOP
 
 ; --- Tags 10 (every probe), 25 (foot) and 26 (head): hurt. Sets
-; !EXRAM_YI_Player_OnSpikyStakeFlagLo, which the probe pass turns into stop
+; !EXRAM_YI_Player_HurtTileFlagLo, which the probe pass turns into stop
 ; code $14, CODE_player_hit.
 CODE_0BD883:
 	IBT R0, #$01

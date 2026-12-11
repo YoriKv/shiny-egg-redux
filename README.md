@@ -84,8 +84,7 @@ work this tool couldn't exist. So thank you to these folks and many more.
 - **The Cutting Room Floor** - unused-content and debug documentation.
 - **Blumiere (Count Bleck) & Yoshis Fan** - sprite-set compatibility lists.
 - **[Advynia](https://github.com/KarisaAdvynia/Advynia)** (KarisaAdvynia) - the
-  GBA Yoshi's Island editor whose pointer maps and conversion code make
-  importing levels from the Game Boy Advance version possible.
+  GBA Yoshi's Island editor
 - **[asar](https://github.com/RPGHacker/asar)**,
   **[BizHawk](https://github.com/TASEmulators/BizHawk)**,
   **[MesenCE](https://github.com/nesdev-org/MesenCE)**, and **Lunar Compress** -

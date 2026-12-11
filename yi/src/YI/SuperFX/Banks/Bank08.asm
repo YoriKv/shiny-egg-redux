@@ -1,5 +1,5 @@
 ;#############################################################################################################
-;# yi/SuperFX/Banks/Bank08.asm -- SuperFX/GSU-2 program bank $08 ($08:8000-$08:FFFF, ROM 64 KB).
+;# yi/src/YI/SuperFX/Banks/Bank08.asm -- SuperFX/GSU-2 program bank $08 ($08:8000-$08:FFFF, ROM 64 KB).
 ;#
 ;# This bank holds the bulk of YI's SuperFX program code. The GSU-2 in YI is responsible for:
 ;#
@@ -14,10 +14,10 @@
 ;#
 ;# Bridge: the 65816 calls every routine here via a SuperFX hardware register protocol
 ;# (CACHE -> set start address -> GO bit). The framework wires it through:
-;#   yi/SuperFX/RoutinePointers.asm   (emits the per-routine 3-byte pointer table)
-;#   yi/SuperFX/SuperFXPtrs_YI.asm    (reads that table back -> FXCODE_xxxxxx labels
+;#   yi/src/YI/SuperFX/RoutinePointers.asm   (emits the per-routine 3-byte pointer table)
+;#   yi/src/YI/SuperFX/SuperFXPtrs_YI.asm    (reads that table back -> FXCODE_xxxxxx labels
 ;#                                     visible to the 65816 side)
-;#   yi/Banks/Bank08.asm              (LoROM-side stub: incbins SuperFXCode_YI.bin
+;#   yi/src/YI/Banks/Bank08.asm              (LoROM-side stub: incbins SuperFXCode_YI.bin
 ;#                                     into $08:8000 so the GSU sees the code at the
 ;#                                     same physical address the bank was assembled at)
 ;#
@@ -66,9 +66,9 @@
 ;#   chip/Gdefchr.asm                                    -- global character defs
 ;#
 ;# Cross-references:
-;#   yi/SuperFX/RoutinePointers.asm        -- entry points exported to 65816 callers
-;#   yi/SuperFX/SuperFXPtrs_YI.asm         -- FXCODE_08xxxx <-> CODE_08xxxx label bridge
-;#   yi/Banks/Bank08.asm                   -- LoROM-side stub for this bank
+;#   yi/src/YI/SuperFX/RoutinePointers.asm        -- entry points exported to 65816 callers
+;#   yi/src/YI/SuperFX/SuperFXPtrs_YI.asm         -- FXCODE_08xxxx <-> CODE_08xxxx label bridge
+;#   yi/src/YI/Banks/Bank08.asm                   -- LoROM-side stub for this bank
 ;#   Raidenthequick bank08.asm             -- parallel disassembly, anonymous labels with
 ;#                                            cart-address comments
 ;#   docs/yi/superfx.md                -- standalone SuperFX reference
@@ -7523,17 +7523,13 @@ CODE_08A97B:
 ;   - Each variant reads its length operand (5 or 10 bits, sign-extended via SWAP)
 ;   - Inner copy loop is `LDB(R2)/STB(R10)/LOOP` with R12 as length counter
 ;
-; Format: **LC_LZ2** (Lunar Compress `FORMAT=1`). Verified by a
-; three-way byte-exact sweep — 261 / 265 entries in
-; DATA_06F95E match byte-for-byte across decomp.exe FORMAT=1, an
-; independent reference port, and this routine running live in
-; Mesen. The 4 outlier entries 44-47 (LZ2 file IDs $2C-$2F) are NOT LZ2 at
+; Format: **LC_LZ2** (Lunar Compress `FORMAT=1`), for 261 of the 265
+; entries in DATA_06F95E *(unverified)*. The 4 entries 44-47 (LZ2 file IDs $2C-$2F) are NOT LZ2 at
 ; all: they are orphaned LZ16 blobs occupying LZ2-table slots (LC_LZ16
 ; FORMAT=15, 4 KB each; see DATA_589AE6 in Bank57.asm). Decoding them as LZ2
 ; overruns the blob with no terminator and wanders to entry 48's $FF at
 ; $18:B241 — an artifact of the wrong-format decode, not a real shared
-; stream. They are unreferenced (no loader path resolves to LZ2 ID $2C-$2F),
-; so they are excluded from the byte-exact sweep above.
+; stream. They are unreferenced (no loader path resolves to LZ2 ID $2C-$2F).
 ;---------------------------------------------------------------------------
 
 CODE_08A980:

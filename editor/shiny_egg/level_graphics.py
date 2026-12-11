@@ -20,13 +20,16 @@ will hold it with the files chosen.
   outgoing file's character (:func:`compose`); with no picture, the files
   alone. The file a picture was loaded with is read from its header and from
   the settings list as its load had it (:func:`drawn_graphics`).
+- **A selection's marks** (:func:`marks`) place the characters the level
+  pane's selected records draw on the column by their VRAM addresses: a
+  band's cell, or a count for a gap.
 
 ``docs/editor/level-graphics.md`` is the design. Qt-free.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -452,6 +455,47 @@ def column(
     found.extend(_gaps(covered, program == LEVEL_PROGRAM))
     found.sort(key=lambda one: one.start)
     return tuple(found)
+
+
+@dataclass(frozen=True)
+class Marks:
+    """Where a selection's characters lie in a :func:`column`, each part by
+    its index there: a band's cells that cover one, and how many lie in
+    each gap."""
+
+    cells: Mapping[int, frozenset[int]]
+    gaps: Mapping[int, int]
+    #: How many distinct characters, by address.
+    characters: int
+
+
+NO_MARKS = Marks({}, {}, 0)
+
+
+def marks(column: Sequence[Band | Gap], addresses: Iterable[int]) -> Marks:
+    """Where the characters at the VRAM byte ``addresses`` lie in
+    ``column``, which covers all of VRAM: each on the cell of the band that
+    covers its word, whatever bytes are there now, else counted for the gap
+    that holds it."""
+    cells: dict[int, set[int]] = {}
+    gaps: dict[int, int] = {}
+    held = set(addresses)
+    for address in held:
+        word = address // 2
+        index = next(
+            (at for at, one in enumerate(column) if one.start <= word < one.end), None
+        )
+        if index is None:
+            raise ValueError(f"no part of the column holds VRAM ${word:04X}")
+        one = column[index]
+        if isinstance(one, Band):
+            cell = (word - one.start) * 2 // DRAWN[one.file.layout]
+            cells.setdefault(index, set()).add(cell)
+        else:
+            gaps[index] = gaps.get(index, 0) + 1
+    return Marks(
+        {index: frozenset(found) for index, found in cells.items()}, gaps, len(held)
+    )
 
 
 def _gaps(covered: Sequence[tuple[int, int]], known: bool) -> list[Gap]:

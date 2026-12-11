@@ -696,6 +696,28 @@ class _Outcome:
     record: dict
 
 
+def warm(output_dir: Path, features: Sequence[str] = ()) -> bool:
+    """Whether ``output_dir``/:func:`compiled_dir` holds a manifest made under
+    this codec and ``features``' rule: a compile step there reuses what it
+    records, where on a cold cache it encodes every file."""
+    found = _manifest(output_dir / compiled_dir(features) / _MANIFEST)
+    return found.get("basis") == _basis(_codec_digest(), expandable(features))
+
+
+def _basis(codec: str, smallest: bool) -> str:
+    """What a manifest's records are good for: the codec's code and the
+    rule."""
+    return hashlib.sha1(f"{codec} {smallest}".encode()).hexdigest()
+
+
+def _manifest(path: Path) -> dict:
+    """The manifest at ``path``; empty when missing or unreadable."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
 def _price(
     src_dir: Path,
     assets_dir: Path,
@@ -720,11 +742,8 @@ def _price(
     root.mkdir(parents=True, exist_ok=True)
     manifest_path = root / _MANIFEST
     codec = _codec_digest()
-    basis = hashlib.sha1(f"{codec} {smallest}".encode()).hexdigest()
-    try:
-        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        loaded = {}
+    basis = _basis(codec, smallest)
+    loaded = _manifest(manifest_path)
     # Records made under another codec or rule hold nothing this step can use.
     records: dict[str, dict] = (
         loaded.get("files", {}) if loaded.get("basis") == basis else {}

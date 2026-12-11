@@ -11,8 +11,10 @@ level. Nothing here imports the core or ``ctypes``.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
+from shiny_egg.crash import superfx_named_from
 from shiny_egg.emu import protocol
 from shiny_egg.emu.supervisor import (
     OPEN_DEADLINE,
@@ -21,7 +23,7 @@ from shiny_egg.emu.supervisor import (
     Supervisor,
     WorkerLost,
 )
-from shiny_egg.play_request import Entry, HeldLevel, Pumped
+from shiny_egg.play_request import Entry, HeldLevel, Item, Pumped, Read
 
 #: Seconds a child may take to enter a level: placing and trying the held
 #: streams, the load through an exit, and the fade to control.
@@ -137,14 +139,24 @@ class PlaySupervisor(Supervisor):
                 *self._ask(request, self.enter_deadline, patches)
             )
 
-    def pump(self, seen: int = 0, paused: bool | None = None) -> Pumped:
+    def pump(
+        self,
+        seen: int = 0,
+        paused: bool | None = None,
+        reads: Sequence[Read] = (),
+        superfx: bool = False,
+    ) -> Pumped:
         """One turn of the run: ``paused`` applied when given, then the next
-        picture newer than ``seen``, or a heartbeat without pixels once the
-        child's short wait passes. Blocks up to about a frame: that is the
-        pacing."""
-        request = protocol.Pump(seen, paused)
+        picture newer than ``seen`` with ``reads`` read as it shows, and the
+        SuperFX named from the symbols beside the ROM when ``superfx``, or a
+        heartbeat without pixels once the child's short wait passes. Blocks
+        up to about a frame: that is the pacing."""
+        request = protocol.Pump(seen, paused, tuple(reads), superfx)
         with self._lock:
-            return protocol.decode_pumped(*self._ask(request, self.pump_deadline))
+            pumped = protocol.decode_pumped(*self._ask(request, self.pump_deadline))
+        if pumped.superfx is None:
+            return pumped
+        return replace(pumped, superfx=superfx_named_from(pumped.superfx, self.rom))
 
     def hold_buttons(self, buttons: int) -> bool:
         """Hold exactly ``buttons`` (:class:`~shiny_egg.play_request.Buttons`)
@@ -171,10 +183,57 @@ class PlaySupervisor(Supervisor):
             return self._ask(request, self.pump_deadline)[1][0]
 
     def idle(self) -> None:
-        """Pause the run up with nothing held, the child and its kept states
-        staying for the next."""
+        """Pause the run up with nothing held and Yoshi no longer held
+        unhurt, the child and its kept states staying for the next."""
         with self._lock:
             self._ask(protocol.Idle(), self.pump_deadline)
+
+    def advance(self) -> None:
+        """Pause the run up when it runs, then run one frame of it with what
+        the pad holds; its picture comes through the next pump."""
+        with self._lock:
+            self._ask(protocol.Advance(), self.pump_deadline)
+
+    def give(self, item: Item) -> str | None:
+        """One more ``item`` on Yoshi's trail where he stands; why not, in
+        the child's words (not in a level, the trail full), or ``None``."""
+        with self._lock:
+            return protocol.decode_declined(
+                *self._ask(protocol.Give(item), self.pump_deadline)
+            )
+
+    def fill_stars(self) -> str | None:
+        """The star counter at thirty; why not, or ``None``."""
+        with self._lock:
+            return protocol.decode_declined(
+                *self._ask(protocol.FillStars(), self.pump_deadline)
+            )
+
+    def set_invincible(self, on: bool) -> None:
+        """Hold Yoshi unhurt by sprites in every running level while ``on``,
+        until the run is idled."""
+        with self._lock:
+            self._ask(protocol.SetInvincible(on), self.pump_deadline)
+
+    def pass_break(self) -> None:
+        """Run on from the instruction a pump or a frame advance stopped
+        before (:class:`~shiny_egg.emu.supervisor.CrashError`), executing
+        it."""
+        with self._lock:
+            self._ask(protocol.PassBreak(), self.pump_deadline)
+
+    def set_debugging(self, on: bool) -> None:
+        """Stop before every ``BRK``, ``COP``, ``WDM`` and ``STP`` and at
+        the guards while ``on``, at the cost of the debugger flag and the
+        breakpoints; nothing that costs while off."""
+        with self._lock:
+            self._ask(protocol.SetDebugging(on), self.pump_deadline)
+
+    def set_superfx_trace(self, on: bool) -> None:
+        """Keep the SuperFX's last instructions for every report while
+        ``on``, at the trace logger's cost; nothing that costs while off."""
+        with self._lock:
+            self._ask(protocol.SetSuperFXTrace(on), self.pump_deadline)
 
     def _ask(
         self,

@@ -1524,7 +1524,8 @@ class LevelPane(QTabWidget):
         others when they are next selected. The stages are read again from a
         rewritten ROM, or a first one, or under a set that moved their tables,
         and the titles follow them; the current tab is loaded once they land,
-        in the world they give it. What the build held is sent then."""
+        in the world they give it. What the build held is sent then. A level
+        budget that waited on a build is read again."""
         try:
             self._rom_built(rebuilt)
         finally:
@@ -1537,6 +1538,7 @@ class LevelPane(QTabWidget):
         # Against the new ROM: empty, or the edits not saved before it. The
         # stages are read under it, never under the set of the ROM before.
         shown = self._previews.built(rebuilt)
+        self.budget.built()
         rereading = rebuilt or not self.stage_map.stages or self._set_moved()
         if rereading:
             self._reread_stages()

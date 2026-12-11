@@ -1,5 +1,5 @@
 ;#############################################################################################################
-;# yi/SuperFX/Banks/Bank0A.asm -- SuperFX/GSU-2 program bank $0A ($0A:8000-$0A:FFFF, ROM 64 KB).
+;# yi/src/YI/SuperFX/Banks/Bank0A.asm -- SuperFX/GSU-2 program bank $0A ($0A:8000-$0A:FFFF, ROM 64 KB).
 ;#
 ;# This bank holds the SuperFX PLAYER PROGRAM. The community model that
 ;# "SuperFX in YI = graphics only" is wrong: the GSU owns the whole player movement
@@ -48,7 +48,7 @@
 ;# Cross-references:
 ;#   Raidenthequick bank0A.asm                          -- parallel disassembly, anonymous
 ;#                                                        labels with cart-address comments
-;#   yi/SuperFX/RoutinePointers.asm                    -- routine entry points
+;#   yi/src/YI/SuperFX/RoutinePointers.asm                    -- routine entry points
 ;#   docs/yi/superfx.md                            -- standalone SuperFX reference
 ;#############################################################################################################
 
@@ -8767,9 +8767,6 @@ DATA_0AEAFC:
 ; DATA_player_collision_points_regular  : DATA_0AEB0E -- normal upright Yoshi
 ; DATA_player_collision_points_ducking  : DATA_0AEB20 -- ducking (lower side points)
 ; DATA_player_collision_points_swimming : DATA_0AEB32 -- swimming (intermediate)
-;
-; Verified byte-identical against the Lua mirror in
-; yoshis-island-luascripts/BizHawk/*.lua (YI.player_collision_points).
 ;-------------------------------------------------------------------------
 DATA_0AEB0E:
 DATA_player_collision_points_regular:
