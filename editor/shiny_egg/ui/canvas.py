@@ -8,7 +8,7 @@ what the pointer did, as a click or a drag in picture pixels, and not what
 that means. It is as big as its picture and a margin of
 padding round it; :class:`CanvasView` is the scroll area round it, and owns
 everything about navigating: the margins, the scroll bars, the zoom steps
-and Ctrl+wheel.
+and the wheel's zoom.
 
 The zoom is one of :data:`ZOOM_STEPS`, landed on a whole ratio of physical
 pixels to picture pixels (:mod:`shiny_egg.ui.device_pixels`), so the art
@@ -1493,7 +1493,7 @@ class Canvas(QWidget):
 class CanvasView(PictureArea):
     """A scroll area round a :class:`Canvas`, which it pads so that a corner
     of the picture can be scrolled to the middle of the view. Every zoom is
-    anchored: on the pointer for Ctrl+wheel, else on the middle of the view;
+    anchored: on the pointer for the wheel, else on the middle of the view;
     a drag with the middle button, or with the left one while Space is held,
     pans;
     anything else that resizes the canvas or the view holds the picture pixel
@@ -1506,6 +1506,8 @@ class CanvasView(PictureArea):
     picture pixel in the middle of the view stays inside a rectangle through
     every scroll, pan, zoom and resize, each scroll bar's value clamped to
     the values that keep it there."""
+
+    wheel_follows_setting = True
 
     #: The zoom step, after it changed.
     zoom_changed = Signal(float)

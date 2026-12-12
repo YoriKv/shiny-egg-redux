@@ -69,6 +69,7 @@ from PySide6.QtWidgets import (
 from shiny_egg import APP_NAME, patches
 from shiny_egg.build import Build, built_features
 from shiny_egg.crash import CrashReport
+from shiny_egg.editor_settings import ThumbnailSize
 from shiny_egg.emu import EmulatorSupervisor, PlaySupervisor
 from shiny_egg.export import PATCH_SUFFIX, export, export_patch, suffix
 from shiny_egg.graphics import GraphicsError, GraphicsFile
@@ -263,6 +264,7 @@ class MainWindow(QMainWindow):
         self.search_dock = self._dock("Search", "search-dock", self.search_panel, right)
         for panel in (self.object_panel, self.sprite_panel):
             panel.sought.connect(self.find_uses)
+        self._size_thumbnails()
         self.level_pane.catalog_previews.serve(Listing.OBJECTS, self.object_panel)
         self.level_pane.catalog_previews.serve(Listing.SPRITES, self.sprite_panel)
         self.statusBar().addPermanentWidget(self.level_pane.budget)
@@ -851,9 +853,19 @@ class MainWindow(QMainWindow):
 
     def editor_settings(self) -> None:
         """File > Editor Settings: OK applies Prepare Test Level in the
-        background now; the build's processes are read by the next build."""
+        background and the lists' thumbnails now; the build's processes are
+        read by the next build, and the canvas's wheel at its next turn."""
         if EditorSettingsDialog(self).exec():
             self.testing.prepare_ahead(editor_preferences().prepare_ahead)
+            self._size_thumbnails()
+
+    def _size_thumbnails(self) -> None:
+        """Draw the lists' thumbnails at the stored size, and fill them in
+        the background unless the size is None."""
+        size = editor_preferences().thumbnail_size
+        for panel in (self.object_panel, self.sprite_panel):
+            panel.set_thumbnail_size(size)
+        self.level_pane.catalog_previews.fill(size is not ThumbnailSize.NONE)
 
     # -- Project -------------------------------------------------------------
 

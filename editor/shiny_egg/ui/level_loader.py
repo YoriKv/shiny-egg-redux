@@ -45,15 +45,25 @@ for its level takes its place. Its answer is :attr:`LevelLoader.drawn` or
 :attr:`LevelLoader.art_failed`; :meth:`LevelLoader.drawing` says whether a
 part runs.
 
-**A catalog ask waits in the one slot of its own** (:class:`CatalogAsk`):
-the picture of one object or sprite alone, for the lists' hover. A newer ask
-takes the place of the one waiting. It is served after any load or preview
-that waits and before the next part of art, so a hover never waits behind a
-level's art and a level's picture never waits behind a hover. It is not a
+**A catalog ask waits in one of two slots of its own** (:class:`CatalogAsk`):
+the pictures of objects laid out in plots, or of a sprite alone, for the
+lists, answered as a picture for each record proven drawn as alone
+(:mod:`shiny_egg.catalog_preview`), or what a measure makes of a load of
+the empty level (:attr:`CatalogAsk.measure`). A newer ask takes the place of the one
+waiting in its slot. The first slot, the hover's, is
+served after any load or preview that waits and before the next part of
+art, so a hover never waits behind a level's art and a level's picture never
+waits behind a hover. The second, :attr:`CatalogAsk.background`'s, is served
+last of all, once nothing else waits and the answers of the moment are
+handled, after the player's next part: the lists' fill never holds up
+anything, and a hover overtakes it by the one ask that runs at most. A hover
+ask of what the second slot holds takes it from there; one of what runs is
+answered by it. One catalog ask runs at a time. It is not a
 load: :attr:`LevelLoader.busy`, :attr:`LevelLoader.awaited` and
 :meth:`LevelLoader.drawing` leave it out. Its answer is
 :attr:`LevelLoader.catalogued` or :attr:`LevelLoader.catalog_failed`, and is
 dropped once a build replaced the ROM or the loader retires;
+:meth:`LevelLoader.drop_background_catalog` drops the background slot's;
 :meth:`LevelLoader.forget` leaves it, since it is not a picture of the level
 and its asker drops what is no longer of its basis. An ask replaced or
 dropped is :attr:`LevelLoader.catalog_dropped`, and
@@ -82,7 +92,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -90,7 +100,7 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal, SignalInstance, Slo
 
 from shiny_egg.background import Background, background
 from shiny_egg.build import needs_build_to_show
-from shiny_egg.catalog_preview import object_picture
+from shiny_egg.catalog_preview import Plot, object_picture, plotted_pictures
 from shiny_egg.collision import collision_raster
 from shiny_egg.crash import CrashReport, Shown
 from shiny_egg.emu import CrashError, EmulatorError, log_unreported
@@ -102,6 +112,7 @@ from shiny_egg.project import Project
 from shiny_egg.raster import Raster
 from shiny_egg.sprite_art import SpriteArt
 from shiny_egg.ui.messages import failure_text
+from yi_tools.level_data import SPRITE_RECORD_LENGTH, SPRITE_TERMINATOR
 
 _log = logging.getLogger(__name__)
 
@@ -197,23 +208,42 @@ class Request:
 
 @dataclass(frozen=True)
 class CatalogAsk:
-    """A picture of one object or sprite alone in an empty copy of a level
-    (:mod:`shiny_egg.catalog_preview`)."""
+    """Pictures of objects or sprites in an empty copy of a level
+    (:mod:`shiny_egg.catalog_preview`). The answer is a picture by record
+    index, of each record it holds a picture of: an object's ``Raster``, a
+    sprite's :class:`~shiny_egg.sprite_art.SpriteArt`, or ``None`` where the
+    game drew nothing. With :attr:`measure`, the answer is what it makes of
+    the load of :attr:`stream`."""
 
     project: Project
     level: int
     world: int
     seed: int
-    #: The object stream: the level's header, then the one object or none.
+    #: The object stream: the level's header, then the objects laid out in
+    #: :attr:`slots`, or a sprite's companions.
     stream: bytes
-    #: The sprite stream of the one sprite captured; ``None`` asks for the
-    #: object's picture.
+    #: The sprite stream of the sprites captured, each alone; ``None`` asks
+    #: for objects' pictures.
     sprites: bytes | None
     patches: Mapping[int, bytes]
-    #: What the picture is of, and what it was asked over: carried, not read
-    #: here.
+    #: What the pictures are of, and what they were asked over: carried, not
+    #: read here.
     key: object
     basis: object
+    #: Wait in the slot served when nothing else waits, not the hover's.
+    background: bool = field(default=False, kw_only=True)
+    #: The plot of each object record: only a record proven drawn as alone
+    #: there is answered (:func:`~shiny_egg.catalog_preview.plotted_pictures`).
+    plots: tuple[Plot, ...] = field(default=(), kw_only=True)
+    #: The one object alone at :data:`~shiny_egg.catalog_preview.CELL`,
+    #: loaded when record 0 is not proven: its picture is then the answer.
+    alone: bytes | None = field(default=None, kw_only=True)
+    #: Called on the thread with the snapshot of :attr:`stream`'s load,
+    #: instead of drawing pictures; it must not touch Qt
+    #: (:class:`~shiny_egg.sprite_pictures.FactsMeasure`).
+    measure: Callable[[LevelSnapshot], object] | None = field(
+        default=None, kw_only=True
+    )
 
 
 @dataclass(frozen=True)
@@ -232,6 +262,11 @@ class CountAsk:
     measure: Callable[[LevelSnapshot], object]
     #: What the count is of: carried, not read here.
     key: object = None
+
+
+def _twins(held: CatalogAsk | None, ask: CatalogAsk) -> bool:
+    """Whether ``held`` asks for what ``ask`` does, in whichever slot."""
+    return held is not None and replace(held, background=ask.background) == ask
 
 
 class _Lapses:
@@ -373,34 +408,43 @@ class _Worker(QObject):
 
     @Slot(object, bool)
     def catalog(self, ask: CatalogAsk, fresh: bool) -> None:
-        """Answer the picture ``ask`` is for: a ``Raster``, or ``None`` where
-        the game drew nothing."""
+        """Answer the pictures ``ask`` is for, by record index, or what its
+        measure makes of its load."""
         try:
             rom = self._rom_of(ask.project, fresh)
             supervisor = self._supervise(rom)
-            if ask.sprites is None:
-                picture = object_picture(
-                    supervisor.load_level(
-                        ask.level, ask.world, ask.stream, ask.seed, ask.patches
-                    )
+
+            def load(stream: bytes) -> LevelSnapshot:
+                return supervisor.load_level(
+                    ask.level, ask.world, stream, ask.seed, ask.patches
                 )
+
+            if ask.measure is not None:
+                pictures = ask.measure(load(ask.stream))
+            elif ask.sprites is None:
+                pictures = plotted_pictures(load(ask.stream), ask.plots)
+                if ask.alone is not None and 0 not in pictures:
+                    pictures = {0: object_picture(load(ask.alone))}
             else:
-                (art,) = supervisor.sprite_art(
+                count = (
+                    len(ask.sprites) - len(SPRITE_TERMINATOR)
+                ) // SPRITE_RECORD_LENGTH
+                arts = supervisor.sprite_art(
                     ask.level,
                     ask.world,
                     ask.stream,
                     ask.seed,
                     ask.sprites,
-                    (0,),
+                    tuple(range(count)),
                     ask.patches,
                 )
-                picture = None if art is None else art.raster
+                pictures = dict(enumerate(arts))
         except Exception as error:  # noqa: BLE001 - a thread reports everything
             self._report_break(error)
             self.catalog_failed.emit(ask, error)
         else:
             self._report_player()
-            self.catalogued.emit(ask, picture)
+            self.catalogued.emit(ask, pictures)
 
     @Slot(object, bool)
     def count(self, ask: CountAsk, fresh: bool) -> None:
@@ -519,8 +563,8 @@ class LevelLoader(QObject):
     player = Signal(object)
     #: Why the player could not be drawn under a set, in words.
     player_failed = Signal(str)
-    #: A :class:`CatalogAsk` and its picture, a ``Raster``, or ``None``
-    #: where the game drew nothing.
+    #: A :class:`CatalogAsk` and its answer: its pictures by record index,
+    #: or what its measure made of its load.
     catalogued = Signal(object, object)
     #: A :class:`CatalogAsk` and why it failed, in words.
     catalog_failed = Signal(object, str)
@@ -577,8 +621,10 @@ class LevelLoader(QObject):
         self._prepared: tuple[Project, bool] | None = None
         #: The level on show, served first.
         self._preferred: int | None = None
-        #: The catalog ask that waits, and the one that runs.
+        #: The catalog ask that waits in the hover's slot, the one that waits
+        #: in the background slot, and the one that runs.
         self._catalog: CatalogAsk | None = None
+        self._catalog_background: CatalogAsk | None = None
         self._cataloguing: _Lane[CatalogAsk] = _Lane()
         #: A level to the count ask that waits for it, and the one that runs.
         self._counts: dict[int, CountAsk] = {}
@@ -652,19 +698,30 @@ class LevelLoader(QObject):
     def ask_catalog(self, ask: CatalogAsk) -> None:
         """Draw one object or sprite alone; the answer is
         :attr:`catalogued` or :attr:`catalog_failed`, unless a newer ask
-        takes its place while it waits or it is dropped."""
-        if self._ready:
-            self._send_catalog(ask)
-            return
-        replaced, self._catalog = self._catalog, ask
+        takes its place while it waits or it is dropped. A background ask
+        always waits, for the answers of the moment to be handled."""
+        if ask.background:
+            replaced, self._catalog_background = self._catalog_background, ask
+            if self._ready:
+                self._serve_idle_later()
+        else:
+            if _twins(self._cataloguing.live, ask):
+                # Its answer is on its way.
+                return
+            if _twins(self._catalog_background, ask):
+                self._catalog_background = None
+            if self._ready:
+                self._send_catalog(ask)
+                return
+            replaced, self._catalog = self._catalog, ask
         if replaced is not None:
             self.catalog_dropped.emit()
 
     @property
     def catalog_asks(self) -> tuple[CatalogAsk, ...]:
         """The catalog asks an answer is still to be reported for: the one
-        running, unless dropped, and the one waiting."""
-        asks = (self._cataloguing.live, self._catalog)
+        running, unless dropped, and the one waiting in each slot."""
+        asks = (self._cataloguing.live, self._catalog, self._catalog_background)
         return tuple(ask for ask in asks if ask is not None)
 
     def ask_count(self, ask: CountAsk) -> None:
@@ -808,10 +865,18 @@ class LevelLoader(QObject):
         if self._running is not None and self._running.level == level:
             self._lapse()
 
+    def drop_background_catalog(self) -> None:
+        """Drop the catalog ask that waits in the background slot; one that
+        runs is answered."""
+        if self._catalog_background is not None:
+            self._catalog_background = None
+            self.catalog_dropped.emit()
+
     def _forget_catalog(self) -> None:
         """Drop the waiting catalog ask, and the running one's answer."""
         dropped = self.catalog_asks
         self._catalog = None
+        self._catalog_background = None
         self._cataloguing.abandon()
         if dropped:
             self.catalog_dropped.emit()
@@ -934,9 +999,11 @@ class LevelLoader(QObject):
 
     def _serve_next(self) -> None:
         """Send what waits of the first kind that waits: a picture or a
-        preview, then a catalog ask, then a count, then art, then a part of
-        the player; within a kind, the level on show first, then what waits
-        longest. Nothing while held."""
+        preview, then a hover's catalog ask, then a count, then art, then a
+        part of the player, then a background catalog ask; within a kind,
+        the level on show first, then what waits longest. The last two are
+        sent once the answers of the moment are handled. Nothing while
+        held."""
         if self._holds:
             return
         slot = self._first(art=False)
@@ -949,8 +1016,8 @@ class LevelLoader(QObject):
             self._send_count(self._counts.pop(next(iter(self._counts))))
         elif self._waiting:
             self._send(self._waiting.pop(self._first(art=True)))
-        elif self._player_wanted is not None:
-            self._serve_player_later()
+        elif self._player_wanted is not None or self._catalog_background is not None:
+            self._serve_idle_later()
 
     def _first(self, art: bool) -> tuple[int, bool, bool] | None:
         """The slot of art, or of a picture or preview, served next."""
@@ -971,18 +1038,23 @@ class LevelLoader(QObject):
             self._report_player()
             return
         self._player_wanted = (request.project, request.patches)
-        self._serve_player_later()
+        self._serve_idle_later()
 
-    def _serve_player_later(self) -> None:
-        """Send the part of the player that waits once the answers of the
-        moment are handled, if nothing was asked by them: the next part of a
-        level's art is asked in its answer's handler."""
-        QTimer.singleShot(0, self, self._serve_player)
+    def _serve_idle_later(self) -> None:
+        """Send the part of the player that waits, else the background
+        catalog ask, once the answers of the moment are handled, if nothing
+        was asked by them: the next part of a level's art is asked in its
+        answer's handler."""
+        QTimer.singleShot(0, self, self._serve_idle)
 
-    def _serve_player(self) -> None:
-        ready = self._thread is not None and self._ready
-        if self._player_wanted is not None and ready:
+    def _serve_idle(self) -> None:
+        if not self._ready:
+            return
+        if self._player_wanted is not None and self._thread is not None:
             self._send_player()
+        elif self._catalog_background is not None:
+            ask, self._catalog_background = self._catalog_background, None
+            self._send_catalog(ask)
 
     def _broke(self, report: CrashReport) -> None:
         (self.broke if self._shown.first(report) else self.broke_again).emit(report)

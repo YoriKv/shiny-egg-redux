@@ -330,6 +330,13 @@ class Level:
         so only its record's bytes stop it."""
         return self._pulled(item, dx, dy, (None, None))
 
+    def stretched(self, item: LevelObject, x: int, y: int) -> LevelObject:
+        """``item``, landed on a cell of the level but not in it yet, with
+        the far end of each size it carries at cell ``x``, ``y``: stopped
+        where :meth:`pulled` stops a record in the level."""
+        dx, dy = x - _far(item.x, item.width), y - _far(item.y, item.height)
+        return self._pulled(item, dx, dy, (item.x, item.y))[0]
+
     def _pulled(
         self, item: LevelObject, dx: int, dy: int, origin: tuple[int | None, int | None]
     ) -> tuple[LevelObject, tuple[int, int]]:

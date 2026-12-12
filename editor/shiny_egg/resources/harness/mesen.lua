@@ -13,7 +13,7 @@
 -- step at a time from the endFrame event and answered once, "OK" or
 -- "ERR <line>: <why>".
 --
---   WRITE <memory> <hex address> <hex bytes>   memory: wram or rom
+--   WRITE <memory> <hex address> <hex bytes>   memory: wram, gsuram or rom
 --   WAIT <hex wram address> <hex byte> <frames>
 --
 -- A WAIT holds the rest of the program until a frame ends with that byte of
@@ -101,6 +101,7 @@ end
 local MEMORY = {
   wram = emu.memType.snesWorkRam,
   rom = emu.memType.snesPrgRom,
+  gsuram = emu.memType.gsuWorkRam,
 }
 
 -- ── The program ──────────────────────────────────────────────────────────────

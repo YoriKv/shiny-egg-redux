@@ -154,10 +154,12 @@ BASE_SLOT = 0
 
 @dataclass(frozen=True)
 class Write:
-    """A route's write of ``data`` at work RAM offset ``address``."""
+    """A route's write of ``data`` at offset ``address`` of ``memory``, work
+    RAM or the SuperFX's (``gsuram``)."""
 
     address: int
     data: bytes
+    memory: str = "wram"
 
 
 @dataclass(frozen=True)
@@ -197,12 +199,14 @@ def level_route(slot: int) -> Route:
     )
 
 
-def map_route(world: int, worlds: int) -> Route:
+def map_route(world: int, worlds: int, hasty: bool = False) -> Route:
     """From the intro cutscene or a running level onto the world map on
     ``world``'s first slot with worlds 1 to ``worlds`` unlocked
-    (:func:`map_unlocks`), until the map is running (game mode ``$22``)."""
+    (:func:`map_unlocks`) and eggs thrown Hasty when ``hasty``, else Patient
+    (:data:`EGG_THROW`), until the map is running (game mode ``$22``)."""
     return (
         *(Write(offset, data) for offset, data in map_unlocks(worlds)),
+        Write(EGG_THROW, egg_throw(hasty), "gsuram"),
         *_map_route((world - 1) * SLOTS_PER_WORLD),
     )
 
@@ -231,7 +235,7 @@ def taking(
         if isinstance(step, Wait):
             yield from waiting_for_mode(core, step.mode, step.frames, step_frames)
         else:
-            core.write(MemoryType.SNES_WORK_RAM, step.address, step.data)
+            core.write(step.memory, step.address, step.data)
     return core.frame
 
 
@@ -290,17 +294,17 @@ def map_unlocks(worlds: int) -> tuple[tuple[int, bytes], ...]:
     return ((CLEAR_FLAGS, flags), (MAP_TILES, tiles))
 
 
-def enter_map(core: MesenCore, world: int, worlds: int) -> int:
+def enter_map(core: MesenCore, world: int, worlds: int, hasty: bool = False) -> int:
     """From the intro cutscene or a running level, open the world map on
     ``world``'s first slot with worlds 1 to ``worlds`` unlocked
-    (:func:`map_unlocks`), and run until the map is running (game mode
-    ``$22``). Returns the frame.
+    (:func:`map_unlocks`) and eggs thrown Hasty when ``hasty``, and run until
+    the map is running (game mode ``$22``). Returns the frame.
 
     The map plays nothing on arrival, and a clear on it opens nothing new,
     so no walk, world change or high score's sequence follows one."""
     if not 1 <= world <= worlds:
         raise ValueError(f"world {world} is not one of the {worlds} unlocked")
-    return run_out(taking(core, map_route(world, worlds)))
+    return run_out(taking(core, map_route(world, worlds, hasty)))
 
 
 # -- the egg inventory -------------------------------------------------------------
@@ -354,6 +358,46 @@ def skip_tutorials(core: MesenCore) -> None:
     """Have every automatic tutorial message count as shown, so none is:
     written any time before play, and held from then on."""
     core.write(MemoryType.SNES_WORK_RAM, TUTORIAL_FLAGS, TUTORIALS_SHOWN)
+
+
+# -- how eggs are thrown -----------------------------------------------------------
+
+#: How Yoshi throws an egg, a word: :data:`PATIENT` or :data:`HASTY`. Only a
+#: saved file's load (``CODE_load_save_file``), the world map's controls
+#: panel (``CODE_17EDDF``) and a message box (``CODE_09B9CE``) write it, and
+#: no run's route passes through any of them.
+EGG_THROW = ram.gsuram("EXRAM_YI_Global_EggThrowSetting")
+#: A press of A shows the aiming cursor, and another throws.
+PATIENT = 0
+#: A held shows the cursor, and its release throws.
+HASTY = 2
+
+
+def egg_throw(hasty: bool) -> bytes:
+    """The word :data:`EGG_THROW` holds for Hasty, or for Patient."""
+    return (HASTY if hasty else PATIENT).to_bytes(2, "little")
+
+
+def throw_eggs(core: MesenCore, hasty: bool) -> None:
+    """Have Yoshi throw eggs Hasty when ``hasty``, else Patient: written any
+    time before play, and held from then on."""
+    core.write(MemoryType.GSU_WORK_RAM, EGG_THROW, egg_throw(hasty))
+
+
+# -- the debug body ----------------------------------------------------------------
+
+#: The player's normal state, whose first instruction is the release
+#: build's switch over the debug body after it: a ``BRA`` past it
+#: (``!Define_YI_Global_EnableDebugFeatures`` false), two ``NOP`` with the
+#: debug features assembled. The body is the warp to a fort's or castle's
+#: boss room (``ADDR_04F600``) and the free movement (``ADDR_04F718``).
+DEBUG_SWITCH = "CODE_player_state_00_normal"
+#: ``BRA``, the switch's opcode in the release build, and ``NOP``, in a
+#: build with the debug features.
+BRA = 0x80
+NOP = 0xEA
+#: The ``BRA``'s operand that falls into the body: a branch of zero bytes.
+DEBUG_SWITCH_ON = b"\x00"
 
 
 # -- a running level's debug controls ----------------------------------------------

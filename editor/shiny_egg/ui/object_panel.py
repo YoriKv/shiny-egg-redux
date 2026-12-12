@@ -20,7 +20,7 @@ cartridge carries it; the names and descriptions :mod:`shiny_egg.catalog`'s.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QListWidgetItem, QWidget
@@ -99,28 +99,32 @@ class ObjectPanel(CatalogPanel):
             item.setToolTip(f"{item.text()}\n{info.category.capitalize()}\n{SEEK_TIP}")
             item.setData(Qt.ItemDataRole.UserRole, (extended, id))
             item.setData(SOUGHT, f"{item.text()} {info.category}")
-            self.list.addItem(item)
+            self._add_row(item)
         self._narrow()
 
     def _key(self, item: QListWidgetItem) -> tuple[bool, int]:
         return tuple(item.data(Qt.ItemDataRole.UserRole))
+
+    def _has_graphics(self) -> Callable[[tuple[bool, int]], bool]:
+        document = self._document
+        if document is None:
+            return lambda key: True
+        tileset = bg1_tileset(document)
+        return lambda key: catalog.info(*key).in_tileset(tileset)
 
     def _sift(self) -> None:
         """Show the rows whose text or category holds every word typed, a
         ``$`` being the ID's, and that pass each switch that is on."""
         wanted = self._wanted()
         document = self._document
-        tileset = bg1_tileset(document) if self.in_tileset.isChecked() else None
+        has = self._has_graphics() if self.in_tileset.isChecked() else None
         used = used_objects(document) if self.used.isChecked() else None
         exits = self.exits.isChecked()
         for item in self._items():
             extended, id = item.data(Qt.ItemDataRole.UserRole)
             item.setHidden(
                 not self._holds_words(item, wanted)
-                or (
-                    tileset is not None
-                    and not catalog.info(extended, id).in_tileset(tileset)
-                )
+                or (has is not None and not has((extended, id)))
                 or (used is not None and (extended, id) not in used)
                 or (exits and (extended, id) not in exit_triggers.OBJECTS)
             )

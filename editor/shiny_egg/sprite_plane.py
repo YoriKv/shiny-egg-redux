@@ -118,23 +118,20 @@ def pieces(
     return (*art, *marks)
 
 
-def under(drawn: Sequence[Drawn], x: int, y: int) -> list[int]:
-    """The records at picture pixel ``x``, ``y``, as indexes into
-    ``drawn``, the one painted last first: one whose cell holds it, or a
-    pixel of whose picture is there. A sprite's art is mostly transparent
-    round it, and a click there means what is under it."""
-    found = []
-    for piece in reversed(pieces(drawn)):
-        sprite, _ = drawn[piece.record]
-        across, down = x - piece.x, y - piece.y
-        raster = piece.raster
+def under(drawn: Sequence[Drawn], cell: tuple[int, int]) -> list[int]:
+    """The records at ``cell``, as indexes into ``drawn``, the one painted
+    last first: each whose :func:`covers` box reaches into the cell, drawn
+    there or clear. The one wanted of several is picked by going down the
+    stack."""
+    left, top = cell[0] * CELL_SIDE, cell[1] * CELL_SIDE
+    shown, marks = [], []
+    for index, (sprite, art) in enumerate(drawn):
+        x, y, width, height = covers(sprite, art)
         if (
-            sprite.x * CELL_SIDE <= x < (sprite.x + 1) * CELL_SIDE
-            and sprite.y * CELL_SIDE <= y < (sprite.y + 1) * CELL_SIDE
-        ) or (
-            0 <= across < raster.width
-            and 0 <= down < raster.height
-            and raster.pixel(across, down)[ALPHA]
+            x < left + CELL_SIDE
+            and left < x + width
+            and (y < top + CELL_SIDE and top < y + height)
         ):
-            found.append(piece.record)
-    return found
+            # The order of :func:`pieces`, without making their pictures.
+            (marks if art is None or art.hidden else shown).append(index)
+    return [*reversed(marks), *reversed(shown)]

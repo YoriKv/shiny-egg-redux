@@ -155,7 +155,7 @@ class EnterLevel:
     the level's own entry, every one of ``levels`` placed for the run;
     without the entry's short cuts when ``clean``; ``eggs`` green eggs and
     ``keys`` keys following Yoshi; no automatic tutorial message when
-    ``no_tutorials``."""
+    ``no_tutorials``; eggs thrown Hasty when ``hasty``, else Patient."""
 
     world: int
     seed: int
@@ -165,6 +165,7 @@ class EnterLevel:
     eggs: int = 0
     keys: int = 0
     no_tutorials: bool = False
+    hasty: bool = False
 
 
 @dataclass(frozen=True)
@@ -176,13 +177,14 @@ class PrepareLevel(EnterLevel):
 
 @dataclass(frozen=True)
 class EnterMap:
-    """Play: the world map on ``world`` with worlds 1 to ``worlds`` open,
-    every one of ``levels`` placed for the run, left running (Test > Test
-    World Map)."""
+    """Play: the world map on ``world`` with worlds 1 to ``worlds`` open and
+    eggs thrown Hasty when ``hasty``, every one of ``levels`` placed for the
+    run, left running (Test > Test World Map)."""
 
     world: int
     worlds: int
     levels: tuple[HeldLevel, ...]
+    hasty: bool = False
 
 
 @dataclass(frozen=True)
@@ -255,6 +257,14 @@ class SetInvincible:
 
 
 @dataclass(frozen=True)
+class SetMuted:
+    """Play: the run silent while ``on``, at once and in every run from now
+    on, until the run is idled."""
+
+    on: bool
+
+
+@dataclass(frozen=True)
 class PassBreak:
     """Play: the run stands stopped before a ``BRK``, ``COP``, ``WDM`` or
     ``STP``: execute it and run on (``docs/editor/test-debugging.md``)."""
@@ -295,6 +305,7 @@ Request = (
     | Give
     | FillStars
     | SetInvincible
+    | SetMuted
     | PassBreak
     | SetDebugging
     | SetSuperFXTrace
@@ -363,6 +374,7 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
             "eggs": request.eggs,
             "keys": request.keys,
             "no_tutorials": request.no_tutorials,
+            "hasty": request.hasty,
         }
         return header, _held_blobs(request.levels)
     if isinstance(request, EnterMap):
@@ -371,6 +383,7 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
             "world": request.world,
             "worlds": request.worlds,
             "levels": [held.level for held in request.levels],
+            "hasty": request.hasty,
         }
         return header, _held_blobs(request.levels)
     if isinstance(request, PowerOn):
@@ -402,6 +415,8 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         return {"op": "stars"}, []
     if isinstance(request, SetInvincible):
         return {"op": "invincible", "on": request.on}, []
+    if isinstance(request, SetMuted):
+        return {"op": "muted", "on": request.on}, []
     if isinstance(request, PassBreak):
         return {"op": "pass_break"}, []
     if isinstance(request, SetDebugging):
@@ -450,10 +465,14 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             header["eggs"],
             header["keys"],
             header["no_tutorials"],
+            header["hasty"],
         )
     if header["op"] == "map":
         return EnterMap(
-            header["world"], header["worlds"], _held(header["levels"], blobs)
+            header["world"],
+            header["worlds"],
+            _held(header["levels"], blobs),
+            header["hasty"],
         )
     if header["op"] == "power_on":
         return PowerOn()
@@ -478,6 +497,8 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
         return FillStars()
     if header["op"] == "invincible":
         return SetInvincible(header["on"])
+    if header["op"] == "muted":
+        return SetMuted(header["on"])
     if header["op"] == "pass_break":
         return PassBreak()
     if header["op"] == "debugging":
@@ -532,12 +553,14 @@ def describe(request: Request) -> str:
             f"{doing} level ${tested:02X} at {where} (world {request.world}, "
             f"seed {request.seed}, {len(request.levels)} held, "
             f"{request.eggs} eggs, {request.keys} keys"
-            f"{', no tutorials' if request.no_tutorials else ''})"
+            f"{', no tutorials' if request.no_tutorials else ''}"
+            f"{', hasty' if request.hasty else ''})"
         )
     if isinstance(request, EnterMap):
         return (
             f"entering the world map on world {request.world} (worlds 1 to "
-            f"{request.worlds} open, {len(request.levels)} held)"
+            f"{request.worlds} open, {len(request.levels)} held"
+            f"{', hasty' if request.hasty else ''})"
         )
     if isinstance(request, PowerOn):
         return "powering the ROM on"
@@ -555,6 +578,8 @@ def describe(request: Request) -> str:
         return "filling the star counter"
     if isinstance(request, SetInvincible):
         return f"turning invincibility {'on' if request.on else 'off'}"
+    if isinstance(request, SetMuted):
+        return f"{'muting' if request.on else 'unmuting'} the run"
     if isinstance(request, PassBreak):
         return "running the test on past where it stopped"
     if isinstance(request, SetDebugging):

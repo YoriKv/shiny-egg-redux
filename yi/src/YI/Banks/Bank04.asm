@@ -14187,11 +14187,24 @@ CODE_04F56A:
 	REP.b #$10
 	RTS
 
+;-------------------------------------------------------------------------
+; UNK_04F5D0 -- the debug warp's exit records: per world, its stage 4's,
+; then its stage 8's, each the four bytes of a screen exit record (level,
+; X, Y, arrival state) into that stage's boss room.
+;-------------------------------------------------------------------------
 UNK_04F5D0:
 	dw $053D,$0063,$0470,$0078,$BB74,$007A,$04CF,$004D
 	dw $12BF,$0461,$0D7F,$0042,$0682,$0064,$0D86,$0078
 	dw $0A8A,$007A,$03C4,$054B,$49CC,$0264,$04DD,$007A
 
+;-------------------------------------------------------------------------
+; ADDR_04F600 -- the debug warp, run from the debug body at the top of
+; CODE_player_state_00_normal. With exactly A, X, L and R held (both pad
+; bytes, $00F0) in a world's stage 4 or 8 (its slot in the world 3 or 7),
+; it writes UNK_04F5D0's record for the world and stage as exit record 0,
+; saves Yoshi's trail and takes the exit: the player lands in the stage's
+; boss room (1-4's, 1-8's and 2-4's seen; the others unverified).
+;-------------------------------------------------------------------------
 ADDR_04F600:
 	LDA.w $0035
 	CMP.w #$00F0
@@ -14229,6 +14242,15 @@ ADDR_04F61F:
 ADDR_04F64B:
 	RTS
 
+;-------------------------------------------------------------------------
+; CODE_player_state_00_normal -- the player's normal state, every frame he
+; has control. Its first instruction is the switch over the debug body: a
+; BRA past it in the release build, two NOPs with the debug features
+; assembled; the test window's Debug free movement zeroes the BRA's operand.
+; The body runs the warp (ADDR_04F600), then L or R held with Up pressed
+; toggles !RAM_YI_Level_FreeMovementFlag, and while it is set the frame is
+; ADDR_04F718's in place of the state's.
+;-------------------------------------------------------------------------
 CODE_04F64C:
 CODE_player_state_00_normal:                           ; PlayerState00_Normal -- main gameplay loop
 if !Define_YI_Global_EnableDebugFeatures == !TRUE
@@ -14329,6 +14351,12 @@ CODE_04F707:
 UNK_04F708:
 	dw $0000,$0000,$0001,$0004,$FFFF,$FFFC,$FFFF,$FFFC
 
+;-------------------------------------------------------------------------
+; ADDR_04F718 -- the debug free movement: the D-pad moves the player a
+; pixel a frame, four with A held (BIT $34 is A's bit, bit 7 of $35), by
+; UNK_04F708's steps. Nothing else of the normal state runs: no gravity,
+; and nothing in his way.
+;-------------------------------------------------------------------------
 ADDR_04F718:
 	STZ.w $60C0
 	LDA.b $36

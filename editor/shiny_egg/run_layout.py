@@ -1,6 +1,7 @@
 """The ROM a test run plays, read and laid out without a core: the level
 streams of the pointer table, where each level is entered, what a run cannot
-be asked, and where its held levels go in the free room.
+be asked, where its held levels go in the free room, and the patch that opens
+the debug free movement.
 
 The play worker lays a run out in its core's mapped ROM
 (:class:`~shiny_egg.emu.play.PlaySession`); an external run lays the same run
@@ -13,6 +14,7 @@ Loads no native library.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import NamedTuple
 
 from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE
@@ -21,7 +23,7 @@ from shiny_egg.play_request import HeldLevel
 from shiny_egg.preview import ENTRANCE_INDEXES, ENTRANCES
 from shiny_egg.stages import slot_entrances
 from yi_tools import rom_map
-from yi_tools.emu import objects, sprite_capture
+from yi_tools.emu import game, objects, sprite_capture
 from yi_tools.emu.game import INVENTORY_SLOTS
 from yi_tools.level_data import (
     LEVEL_POINTERS,
@@ -254,3 +256,29 @@ def differing_runs(before: bytes, after: bytes) -> list[tuple[int, bytes, bytes]
         runs.append((at, before[at:end], after[at:end]))
         at = end
     return runs
+
+
+def free_movement(rom: Path) -> dict[int, bytes]:
+    """The patch that opens the cartridge's debug body
+    (:data:`~yi_tools.emu.game.DEBUG_SWITCH`) in the built ROM ``rom``, by
+    its symbols beside it: the release build's ``BRA`` over the body made a
+    branch of nothing. Empty for a ROM assembled with the debug features,
+    whose switch is ``NOP`` already. :class:`Refused`, worded for the
+    person, for a ROM with anything else there: a patch of theirs moved or
+    rewrote the switch, and the byte is not the ``BRA``'s operand."""
+    try:
+        address = rom_map.labels_beside(rom, [game.DEBUG_SWITCH])[game.DEBUG_SWITCH]
+    except KeyError:
+        raise Refused(f"{rom.name} has no {game.DEBUG_SWITCH}") from None
+    at = rom_map.rom_offset(address)
+    with rom.open("rb") as image:
+        image.seek(at)
+        opcode = image.read(1)[0]
+    if opcode == game.NOP:
+        return {}
+    if opcode != game.BRA:
+        raise Refused(
+            f"{rom.name} begins {game.DEBUG_SWITCH} with ${opcode:02X}, not the "
+            f"release build's BRA: a patch changed it"
+        )
+    return {at + 1: game.DEBUG_SWITCH_ON}

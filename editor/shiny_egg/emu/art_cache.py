@@ -12,8 +12,8 @@ import struct
 import zlib
 from pathlib import Path
 
-from shiny_egg.emu import keyed_file
-from shiny_egg.emu.keyed_file import Miss
+from shiny_egg import keyed_file
+from shiny_egg.keyed_file import Miss
 from shiny_egg.sprite_art import (
     CHARACTER,
     MASK_BYTES,

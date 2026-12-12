@@ -97,6 +97,7 @@ class _Held:
             | protocol.Give
             | protocol.FillStars
             | protocol.SetInvincible
+            | protocol.SetMuted
             | protocol.PassBreak
             | protocol.SetDebugging
             | protocol.SetSuperFXTrace,
@@ -146,11 +147,14 @@ class _Held:
                     request.eggs,
                     request.keys,
                     request.no_tutorials,
+                    request.hasty,
                 )
             )
         if isinstance(request, protocol.EnterMap):
             return protocol.encode_entry(
-                session.enter_map(request.world, request.worlds, request.levels)
+                session.enter_map(
+                    request.world, request.worlds, request.levels, request.hasty
+                )
             )
         if isinstance(request, protocol.PowerOn):
             return protocol.encode_entry(session.power_on())
@@ -176,6 +180,9 @@ class _Held:
             return protocol.encode_declined(session.fill_stars())
         if isinstance(request, protocol.SetInvincible):
             session.set_invincible(request.on)
+            return {}, []
+        if isinstance(request, protocol.SetMuted):
+            session.set_muted(request.on)
             return {}, []
         if isinstance(request, protocol.PassBreak):
             session.pass_break()

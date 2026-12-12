@@ -139,7 +139,7 @@ class Backups(QObject):
 
 class BackupDialog(QDialog):
     """Backups on or off, how often and how long they are kept, stored on
-    OK; and where ``project``'s are."""
+    OK; and a way to ``project``'s folder of them."""
 
     def __init__(self, project: Project | None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -164,21 +164,10 @@ class BackupDialog(QDialog):
                 "one, unsaved changes included; the newest is always kept."
             )
         )
-        self.where = note()
-        layout.addWidget(self.where)
         if project is None:
-            self.where.setText(
-                f"Each project's backups are in its own folder in "
-                f"{backup.backups_root()}."
-            )
             self.reveal = None
         else:
             folder = backup.backup_folder(project.name)
-            count = len(backup.backups(folder))
-            self.where.setText(
-                f"{project.name}'s backups are in {folder}: "
-                f"{count} backup{'' if count == 1 else 's'}."
-            )
             self.reveal = push_button(
                 "Open Backups &Folder",
                 lambda: show_folder(

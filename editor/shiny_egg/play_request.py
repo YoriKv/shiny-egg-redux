@@ -81,6 +81,8 @@ class Run:
     keys: int = 0
     #: Every automatic tutorial message counted as shown, so none is.
     no_tutorials: bool = False
+    #: Eggs thrown Hasty rather than Patient.
+    hasty: bool = False
 
     @property
     def level(self) -> int:
@@ -92,7 +94,8 @@ class Run:
 class MapRun:
     """What Test > Test World Map asks: the world map with worlds 1 to
     ``worlds`` open, every stage, Extra and bonus in them, and every level it
-    carries as held, so a level chosen on the map loads as held."""
+    carries as held, so a level chosen on the map loads as held and plays
+    with the map's egg throwing."""
 
     #: The world the map opens on, one of the unlocked.
     world: int
@@ -100,6 +103,8 @@ class MapRun:
     levels: tuple[HeldLevel, ...]
     #: The patch set shown over the built ROM, as :attr:`Run.patches`.
     patches: Mapping[int, bytes] = field(default_factory=dict)
+    #: Eggs thrown Hasty rather than Patient, as :attr:`Run.hasty`.
+    hasty: bool = False
 
 
 @dataclass(frozen=True)

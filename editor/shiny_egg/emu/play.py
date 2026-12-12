@@ -75,8 +75,8 @@ class PlaySession(Session):
     """A ROM booted into its base level in a core with video and, unless
     ``audio`` is off, sound; then a level entered and left running. The
     sound is heard only from a run's first frame of play until the run is
-    halted for another or idled: opening, preparing and the way into a run
-    are silent."""
+    halted for another or idled, and not while muted: opening, preparing and
+    the way into a run are silent."""
 
     def __init__(self, audio: bool = True) -> None:
         super().__init__()
@@ -98,6 +98,9 @@ class PlaySession(Session):
         #: Yoshi held unhurt in every running level; read on Mesen's
         #: emulation thread.
         self._invincible = False
+        #: The run kept silent, as the test window asks while it is behind
+        #: another; until :meth:`idle`.
+        self._muted = False
         self._buttons = Buttons.NONE
         self._buttons_lock = threading.Lock()
         # Written on Mesen's threads, read on the worker's.
@@ -169,6 +172,7 @@ class PlaySession(Session):
         eggs: int = 0,
         keys: int = 0,
         no_tutorials: bool = False,
+        hasty: bool = False,
     ) -> Entry:
         """Enter ``levels[0]`` and leave it running. Every one of ``levels``
         is placed in the free room with its row of the pointer table pointed
@@ -176,7 +180,8 @@ class PlaySession(Session):
         is entered through an exit record at ``start``, or where the canvas's
         load enters it; its decorations are drawn from ``seed``; ``eggs``
         green eggs and ``keys`` keys follow Yoshi; no automatic tutorial
-        message is shown when ``no_tutorials``.
+        message is shown when ``no_tutorials``; eggs are thrown Hasty when
+        ``hasty``, else Patient.
 
         The cartridge's own code runs the run: the seeded decorations are put
         back once the tested level is loaded, so a level reached through an
@@ -185,13 +190,20 @@ class PlaySession(Session):
         (:meth:`_reach_play`)."""
         began = time.perf_counter()
         reused = self._ready(
-            world, seed, levels, start, clean, eggs, keys, no_tutorials
+            world, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
         )
         return self._go(began, reused)
 
-    def enter_map(self, world: int, worlds: int, levels: Sequence[HeldLevel]) -> Entry:
+    def enter_map(
+        self,
+        world: int,
+        worlds: int,
+        levels: Sequence[HeldLevel],
+        hasty: bool = False,
+    ) -> Entry:
         """Open the world map on ``world`` with worlds 1 to ``worlds``
-        unlocked (:func:`game.enter_map`) and leave it running. ``levels``
+        unlocked and eggs thrown Hasty when ``hasty`` (:func:`game.enter_map`),
+        and leave it running: a level chosen on it plays with them. ``levels``
         are laid out and tried as an entry's are, so a level chosen on the
         map loads as held; the seeded decorations are not installed, so each
         level draws its own, as the game does."""
@@ -203,7 +215,7 @@ class PlaySession(Session):
         for held in levels:
             self._trial(held)
         self._core.restore(self._base)
-        game.enter_map(self._core, world, worlds)
+        game.enter_map(self._core, world, worlds, hasty)
         return self._go(began, False)
 
     def power_on(self) -> Entry:
@@ -233,12 +245,13 @@ class PlaySession(Session):
         self._core.set_maximum_speed(True)
 
     def _go(self, began: float, reused: bool) -> Entry:
-        """The run reached: the console's speed, the sound up, run free."""
+        """The run reached: the console's speed, the sound up unless muted,
+        run free."""
         self._entered = True
         core = self._core
         mode = game.game_mode(core)
         core.set_maximum_speed(False)
-        core.set_sound(True)
+        core.set_sound(not self._muted)
         self._paused = False
         self._live = True
         self._loop = None
@@ -263,6 +276,7 @@ class PlaySession(Session):
         eggs: int = 0,
         keys: int = 0,
         no_tutorials: bool = False,
+        hasty: bool = False,
     ) -> Entry:
         """Do what :meth:`enter` does up to keeping the state the run starts
         from, and leave the machine halted, the pad released and the sound
@@ -270,7 +284,7 @@ class PlaySession(Session):
         state was kept already."""
         began = time.perf_counter()
         reused = self._ready(
-            world, seed, levels, start, clean, eggs, keys, no_tutorials
+            world, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
         )
         return Entry(time.perf_counter() - began, reused, game.game_mode(self._core))
 
@@ -284,6 +298,7 @@ class PlaySession(Session):
         eggs: int,
         keys: int,
         no_tutorials: bool,
+        hasty: bool,
     ) -> bool:
         """Halt, lay the held levels out and reach the run's first frame of
         play at maximum speed, by a kept state or by entering; keep the state
@@ -299,7 +314,9 @@ class PlaySession(Session):
             eggs,
             keys,
         )
-        key = self._key(world, seed, levels, start, clean, eggs, keys, no_tutorials)
+        key = self._key(
+            world, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
+        )
         core = self._core
         self._hurry()
         self._lay_out(levels)
@@ -315,7 +332,7 @@ class PlaySession(Session):
                 else self._entries.get(levels[0].level, DEFAULT_ENTRY)
             )
             kept = self._reach_play(
-                world, seed, levels, entry, clean, eggs, keys, no_tutorials
+                world, seed, levels, entry, clean, eggs, keys, no_tutorials, hasty
             )
         _keep(self._kept, key, kept, READY_STATES)
         return reused
@@ -330,17 +347,20 @@ class PlaySession(Session):
         eggs: int,
         keys: int,
         no_tutorials: bool,
+        hasty: bool,
     ) -> bytes:
         """Enter ``levels[0]`` at ``entry`` (X, Y, arrival state) to its first
         frame of play, ``eggs`` and ``keys`` following Yoshi, every automatic
-        tutorial counted as shown when ``no_tutorials``; the state there.
+        tutorial counted as shown when ``no_tutorials``, eggs thrown Hasty
+        when ``hasty``; the state there.
 
         The machine at the object loader's return is kept apart from the
-        start, the inventory and the tutorials (:meth:`_loaded_key`), and the
-        player's position, the inventory and the tutorials written for this
-        run whether the state was kept or just made: up to there the start
-        has touched nothing else, the level's player setup reads the
-        inventory after the loader, and only play reads the tutorials. A
+        start, the inventory, the tutorials and the egg throwing
+        (:meth:`_loaded_key`), and the player's position and those three
+        written for this run whether the state was kept or just made: up to
+        there the start has touched nothing else, the level's player setup
+        reads the inventory after the loader, and only play reads the
+        tutorials and the egg throwing. A
         level whose mode places the camera first (``docs/yi/level-canvas.md``)
         keeps its state by the start, and the position its load left is not
         written over. A run not ``clean``
@@ -363,6 +383,7 @@ class PlaySession(Session):
             game.carry(core, eggs, keys)
             if no_tutorials:
                 game.skip_tutorials(core)
+            game.throw_eggs(core, hasty)
             if not self._start_bound(levels):
                 game.place_player(core, x, y)
             game.wait_for_mode(core, game.MODE_LEVEL_LOADED, game.LEVEL_FRAMES)
@@ -414,13 +435,15 @@ class PlaySession(Session):
         eggs: int = 0,
         keys: int = 0,
         no_tutorials: bool = False,
+        hasty: bool = False,
     ) -> bytes:
         """Everything that changes what loads, the patch set shown with it,
-        whether the run is clean, what follows Yoshi and whether the
-        tutorials are shown: a kept state under this key is this run already
-        entered."""
+        whether the run is clean, what follows Yoshi, whether the tutorials
+        are shown and how eggs are thrown: a kept state under this key is
+        this run already entered."""
         return self._digest_of(
-            ("ready", world, seed, start, clean, eggs, keys, no_tutorials), levels
+            ("ready", world, seed, start, clean, eggs, keys, no_tutorials, hasty),
+            levels,
         )
 
     def _loaded_key(
@@ -714,6 +737,15 @@ class PlaySession(Session):
         kept or prepared, which are made before a run goes."""
         self._invincible = on
 
+    def set_muted(self, on: bool) -> None:
+        """Keep the sound off while ``on``: at once in a run that sounds
+        (:meth:`_go`), and in every run entered after, until :meth:`idle`.
+        Called on the serving thread while Mesen's may run the machine free,
+        as Mesen's own front end sets the sound from its window's."""
+        self._muted = on
+        if self._live:
+            self._core.set_sound(not on)
+
     @contextmanager
     def _between_frames(self) -> Iterator[bool]:
         """The machine halted at a quiet frame's end for the block, which is
@@ -757,10 +789,12 @@ class PlaySession(Session):
 
     def idle(self) -> None:
         """Halt with nothing held and the sound off, Yoshi no longer held
-        unhurt; the session and its kept states stay."""
+        unhurt and the sound no longer muted; the session and its kept
+        states stay."""
         self._running()
         self._stop()
         self._invincible = False
+        self._muted = False
 
     # -- pictures --------------------------------------------------------------
 

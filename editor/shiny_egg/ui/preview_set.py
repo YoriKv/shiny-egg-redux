@@ -68,6 +68,7 @@ class PreviewSet(QObject):
         self._held: Held = ()
         self._refusal = ""
         self._patches: dict[int, bytes] = {}
+        self._code_patches: dict[int, bytes] = {}
         #: The set each open level's picture was loaded with.
         self._drawn: dict[int, Mapping[int, bytes]] = {}
 
@@ -75,6 +76,17 @@ class PreviewSet(QObject):
     def patches(self) -> dict[int, bytes]:
         """The set every load shows."""
         return self._patches
+
+    @property
+    def code_patches(self) -> dict[int, bytes]:
+        """:attr:`patches` but the asset set and the level settings' set:
+        the tables' and the custom tiles'."""
+        return self._code_patches
+
+    @property
+    def asset_patches(self) -> dict[int, bytes]:
+        """The graphics and tilemap files' set :attr:`patches` lays in."""
+        return self._asset_patches
 
     @property
     def gathering_assets(self) -> bool:
@@ -195,6 +207,7 @@ class PreviewSet(QObject):
     def _combine(self) -> None:
         below = layer(self._asset_patches, self._settings.patches)
         self._patches = layer(layer(below, self._tiles.patches), self._gather.patches)
+        self._code_patches = layer(self._tiles.patches, self._gather.patches)
 
     def _assets_gathered(
         self, found: tuple[dict[int, bytes], AssetPreviewError | None]

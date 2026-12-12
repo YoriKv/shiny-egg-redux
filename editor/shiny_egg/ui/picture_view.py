@@ -11,10 +11,13 @@ view, the tile sheets' area and the Exits Map's each keep one.
 :func:`zoom_text` is a zoom as every zoom box names it; :class:`ZoomBox`
 is such a box, a row per step.
 
-:func:`scroll_across` is Shift and the wheel in each: across, where Qt's own
-pages down. :class:`ZoomWheel` is Ctrl and the wheel as whole zoom steps.
-:class:`PictureArea` is a scroll area with both, and with a :class:`Panner`'s
-drag where it keeps one; each view zooms and anchors in its own way.
+:func:`scroll_lines` scrolls a bar by a turn of the wheel, as Qt's own does
+for a bare one; :func:`scroll_across` is Shift and the wheel in each, across
+where Qt's own pages down. :class:`WheelSteps` is a turn of the wheel as whole
+steps. :class:`PictureArea` is a scroll area with them, Ctrl and the
+wheel zooming where a bare wheel scrolls, or in a view that follows Editor
+Settings the reverse where it says so; and with a :class:`Panner`'s drag
+where it keeps one. Each view zooms and anchors in its own way.
 :func:`padding` is how far the level canvas's view and the Exits Map's pad
 their picture, so a corner can be scrolled to the middle.
 
@@ -38,8 +41,11 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QScrollArea,
+    QScrollBar,
     QWidget,
 )
+
+from shiny_egg.ui import editor_settings_dialog
 
 #: One detent of a mouse wheel, in Qt's eighths of a degree.
 WHEEL_NOTCH = 120
@@ -75,34 +81,38 @@ class ZoomBox(QComboBox):
         self.setCurrentIndex(self._steps.index(zoom))
 
 
-def scroll_across(area: QAbstractScrollArea, event: QWheelEvent) -> bool:
-    """Scroll ``area`` across by ``event`` where Shift is held, and say
-    whether it was: Qt's own Shift+wheel pages down, and a picture wider
-    than its view wants across."""
-    if not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-        return False
+def scroll_lines(bar: QScrollBar, event: QWheelEvent) -> None:
+    """Scroll ``bar`` by ``event``'s turn up or down, the platform's lines a
+    notch, and accept it: Qt's own pages where Shift or Ctrl is held."""
     event.accept()
-    bar = area.horizontalScrollBar()
     lines = event.angleDelta().y() / WHEEL_NOTCH
     bar.setValue(
         bar.value() - round(lines * QApplication.wheelScrollLines() * bar.singleStep())
     )
+
+
+def scroll_across(area: QAbstractScrollArea, event: QWheelEvent) -> bool:
+    """Scroll ``area`` across by ``event`` where Shift is held, and say
+    whether it was: a picture wider than its view wants across."""
+    if not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        return False
+    scroll_lines(area.horizontalScrollBar(), event)
     return True
 
 
-class ZoomWheel:
-    """Ctrl and the wheel as whole zoom steps. A touchpad reports fractions
-    of a notch, banked until they make a step."""
+class WheelSteps:
+    """A turn of the wheel as whole steps, of a zoom or of a highlight. A
+    touchpad reports fractions of a notch, banked until they make a step."""
 
     def __init__(self) -> None:
         self._banked = 0
 
     def steps(self, event: QWheelEvent) -> int | None:
         """The steps ``event`` completes, up positive, and the event
-        accepted; ``None`` where it is no zoom (no Ctrl, or no turn up or
-        down), for the area to scroll by, banking nothing."""
+        accepted; ``None`` where it turns neither up nor down, for the
+        widget to scroll by, banking nothing."""
         delta = event.angleDelta().y()
-        if not event.modifiers() & Qt.KeyboardModifier.ControlModifier or not delta:
+        if not delta:
             return None
         event.accept()
         self._banked += delta
@@ -274,20 +284,25 @@ class Panner(QObject):
 
 
 class PictureArea(QScrollArea):
-    """A scroll area over a picture. A bare wheel scrolls down, Shift's
-    across (:func:`scroll_across`), and Ctrl's zooms by whole steps through
-    :meth:`_wheel_zoom`, which a view supplies. A view that keeps a
+    """A scroll area over a picture. A bare wheel scrolls down and Ctrl's
+    zooms by whole steps through :meth:`_wheel_zoom`, which a view supplies,
+    or the reverse in a view that follows Editor Settings where it has the
+    wheel zoom, read at each turn (:attr:`wheel_follows_setting`); Shift's
+    scrolls across either way (:func:`scroll_across`). A view that keeps a
     :class:`Panner` sets :attr:`panner`, and the area hands it the mouse."""
 
     #: The drag that pans, where the view keeps one.
     panner: Panner | None = None
+    #: Whether the wheel's scroll and zoom swap as Editor Settings has it; a
+    #: view scrolled mostly down keeps the bare wheel for that.
+    wheel_follows_setting = False
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._wheel = ZoomWheel()
+        self._wheel = WheelSteps()
 
     def _wheel_zoom(self, steps: int, at: QPointF) -> None:
-        """Zoom ``steps`` whole steps, in where positive, for Ctrl and the
+        """Zoom ``steps`` whole steps, in where positive, for a turn of the
         wheel at viewport point ``at``."""
         raise NotImplementedError
 
@@ -306,6 +321,17 @@ class PictureArea(QScrollArea):
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
         if scroll_across(self, event):
+            return
+        ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        swapped = (
+            self.wheel_follows_setting
+            and editor_settings_dialog.preferences().wheel_zooms
+        )
+        if ctrl == swapped:
+            if ctrl:
+                scroll_lines(self.verticalScrollBar(), event)
+            else:
+                super().wheelEvent(event)
             return
         steps = self._wheel.steps(event)
         if steps is None:

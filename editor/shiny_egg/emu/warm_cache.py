@@ -16,8 +16,8 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from shiny_egg.emu import keyed_file
-from shiny_egg.emu.keyed_file import Miss
+from shiny_egg import keyed_file
+from shiny_egg.keyed_file import Miss
 from yi_tools.level_data import WORLDS
 
 #: The folder beside the ROM.

@@ -5,9 +5,10 @@ items stay in its own model, and ``setCurrentIndex``, ``activated`` and the
 closed box's arrow keys are Qt's. A heading is an item that cannot be chosen.
 The popup lists the rows holding every word typed, with their icons and tool
 tips, under the headings that still have one, and Return chooses the row
-highlighted. The highlight follows the arrow keys and the pointer, and each
-row it lands on is ``highlighted`` with its combo row, as Qt's own popup
-says it; ``popup_closed`` is said as the popup goes, chosen from or not.
+highlighted. The highlight follows the arrow keys, the pointer and, where
+Editor Settings says so, the wheel, and each row it lands on is
+``highlighted`` with its combo row, as Qt's own popup says it;
+``popup_closed`` is said as the popup goes, chosen from or not.
 
 A combo given an ``offer`` also turns what is typed into rows of their own,
 above the rest, the first of them highlighted: ``offer`` answers each row's
@@ -18,8 +19,9 @@ A combo given a ``label`` is a menu of actions rather than a selection: closed
 it reads the label, in the text's own colour, and a pick emits ``activated``
 with no row made current.
 
-A :class:`StillComboBox` is one the wheel does not turn while it is closed,
-and a :class:`StillSpinBox` a spin box it turns only while it has the keyboard.
+A :class:`StillComboBox` is one Editor Settings can keep the wheel from
+turning while it is closed, and a :class:`StillSpinBox` a spin box it
+turns only while it has the keyboard.
 """
 
 from __future__ import annotations
@@ -49,7 +51,9 @@ from PySide6.QtWidgets import (
 )
 
 from shiny_egg.text_search import holds_words
+from shiny_egg.ui import editor_settings_dialog
 from shiny_egg.ui.messages import filter_line
+from shiny_egg.ui.picture_view import WheelSteps
 
 #: A heading's item data: a sentinel, so no stored value finds one.
 _HEADING = object()
@@ -79,6 +83,8 @@ class _SearchPopup(QFrame):
         self._combo = combo
         #: Whether it opened above the combo, and so grows upward.
         self._above = False
+        #: Whether :meth:`_highlight` is making its row current and in view.
+        self._scrolling = False
         self.setFrameShape(QFrame.Shape.StyledPanel)
         column = QVBoxLayout(self)
         column.setContentsMargins(2, 2, 2, 2)
@@ -86,7 +92,8 @@ class _SearchPopup(QFrame):
         self.search = filter_line("Search")
         self.search.textChanged.connect(self.rebuild)
         self.search.returnPressed.connect(self._activate)
-        # The arrow keys steer the list while the caret stays in the field.
+        # The arrow keys, and the wheel where it steps, steer the list while
+        # the caret stays in the field.
         self.search.installEventFilter(self)
         column.addWidget(self.search)
         self.view = QListView()
@@ -99,7 +106,10 @@ class _SearchPopup(QFrame):
         self.view.clicked.connect(self._choose)
         self.view.setMouseTracking(True)
         self.view.entered.connect(self._entered)
+        self.view.viewport().installEventFilter(self)
         column.addWidget(self.view)
+        #: The wheel's part notches, where it steps the highlight.
+        self._wheel = WheelSteps()
 
     def open(self) -> None:
         self.rebuild("")
@@ -174,15 +184,21 @@ class _SearchPopup(QFrame):
 
     def _highlight(self, row: int) -> None:
         index = self.model.index(row, 0)
+        # Making a row current scrolls to it, and the scroll moves the rows
+        # under a still pointer, which Qt hears as the pointer entering
+        # another row: that is not the person's.
+        self._scrolling = True
         self.view.setCurrentIndex(index)
         self.view.scrollTo(index, QAbstractItemView.ScrollHint.EnsureVisible)
+        self._scrolling = False
         source = index.data(_SOURCE_ROW) if index.isValid() else None
         if source is not None and source != _TYPED:
             self._combo.highlighted.emit(source)
 
     def _entered(self, index: QModelIndex) -> None:
-        """The pointer is over ``index``: highlighted, unless a heading."""
-        if index.data(_SOURCE_ROW) is not None:
+        """The pointer is over ``index``: highlighted, unless a heading or
+        the rows scrolled under it by a highlight's own scroll."""
+        if not self._scrolling and index.data(_SOURCE_ROW) is not None:
             self._highlight(index.row())
 
     def _fit(self) -> None:
@@ -239,7 +255,23 @@ class _SearchPopup(QFrame):
         if watched is self.search and isinstance(event, QKeyEvent):
             if event.type() == QEvent.Type.KeyPress:
                 return self._search_key(event.key())
+        # The search field and the list's viewport: the list's scroll bar
+        # keeps its own wheel.
+        if isinstance(event, QWheelEvent):
+            return self._wheel_steps(event)
         return super().eventFilter(watched, event)
+
+    def _wheel_steps(self, event: QWheelEvent) -> bool:
+        """Whether ``event`` was the highlight's, to step as the arrow keys
+        do: where Editor Settings says the wheel steps an open dropdown."""
+        if not editor_settings_dialog.preferences().wheel_steps_popup:
+            return False
+        steps = self._wheel.steps(event)
+        if steps is None:
+            return False
+        if steps:
+            self.step(-steps)
+        return True
 
     def _search_key(self, key: int) -> bool:
         """Whether ``key``, pressed in the search field, was the list's."""
@@ -354,11 +386,19 @@ class SearchableComboBox(QComboBox):
 
 
 class StillComboBox(SearchableComboBox):
-    """A :class:`SearchableComboBox` the wheel does not turn while closed: a
-    notch over it scrolls what holds it, and would otherwise choose a row."""
+    """A :class:`SearchableComboBox` Editor Settings can keep the wheel from
+    turning while closed: a notch over it then scrolls what holds it, where
+    it would choose a row, as Qt's own does. One with a ``label`` never
+    turns: a menu of actions has no value to turn."""
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
-        event.ignore()
+        if (
+            self.label is None
+            and editor_settings_dialog.preferences().wheel_turns_dropdowns
+        ):
+            super().wheelEvent(event)
+        else:
+            event.ignore()
 
 
 class StillSpinBox(QSpinBox):

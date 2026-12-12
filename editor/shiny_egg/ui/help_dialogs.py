@@ -9,9 +9,10 @@ submenu's rows are in its menu's section.
 What no menu holds is :data:`MAIN_WINDOW`, :data:`LEVEL_CANVAS`,
 :data:`MINIMAP`, :data:`PREVIEW`, :data:`TILEMAP_EDITOR`,
 :data:`CUSTOM_TILES` and :data:`PIXEL_EDITOR`, written by hand: a gesture
-or a bare key that changes is changed there too. Only the editors' tool
-rows are read, from their ``TOOL_SPECS``. The test window's own keys are
-:func:`test_window_rows`, read from the keys it binds.
+or a bare key that changes is changed there too. Those of a view whose wheel
+follows Editor Settings are shown through :func:`wheel_rows`. Only the
+editors' tool rows are read, from their ``TOOL_SPECS``. The test window's
+own keys are :func:`test_window_rows`, read from the keys it binds.
 
 The guide opens on a filter box: a row stays while its section, name and keys
 between them carry every word typed, in any order. Its page has as many
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import APP_NAME, __version__, pixel_tools, tilemap_tools
 from shiny_egg.text_search import holds_words
+from shiny_egg.ui import editor_settings_dialog
 from shiny_egg.ui.icon_font import app_pixmap
 from shiny_egg.ui.keys import (
     ACTUAL_SIZE_KEY,
@@ -49,7 +51,7 @@ from shiny_egg.ui.keys import (
     key_text,
     label_text,
 )
-from shiny_egg.ui.messages import close_box, filter_line, heading
+from shiny_egg.ui.messages import SectionHeader, close_box, filter_line
 from shiny_egg.ui.play_window import MENUS as TEST_WINDOW_MENUS
 
 #: One titled section of the guide: ``(title, [(what, keys), ...])``.
@@ -134,6 +136,7 @@ LEVEL_CANVAS: tuple[tuple[str, str], ...] = (
         "Right-click",
     ),
     ("Place what is in hand: an object, or a paste", "Click"),
+    ("Place the object in hand at a size", "Drag"),
     ("Place it and keep it in hand", "Shift + click"),
     ("Put down what is in hand", "Esc, or right-click over nothing"),
     ("Clear the selection", "Esc, or click bare level"),
@@ -276,6 +279,22 @@ def native(*keys: QKeySequence.StandardKey | str) -> str:
     )
 
 
+#: A bare and a Ctrl wheel, swapped where Editor Settings has the wheel zoom.
+_WHEEL_SWAP = {"Scroll": "Ctrl + Scroll", "Ctrl + Scroll": "Scroll"}
+
+
+def wheel_rows(rows: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+    """``rows``, written for a wheel that scrolls and Ctrl's that zooms, with
+    each alternative of a row's keys that is one of the two swapped where
+    Editor Settings has the bare wheel zoom."""
+    if not editor_settings_dialog.preferences().wheel_zooms:
+        return list(rows)
+    return [
+        (name, ", or ".join(_WHEEL_SWAP.get(key, key) for key in keys.split(", or ")))
+        for name, keys in rows
+    ]
+
+
 def _zoom_row() -> tuple[str, str]:
     """The editor window's zoom keys, which both its modes take."""
     return (
@@ -348,7 +367,8 @@ def test_window_rows() -> list[tuple[str, str]]:
             if isinstance(row.key, QKeySequence.StandardKey):
                 sequences = QKeySequence.keyBindings(row.key)
             else:
-                sequences = [QKeySequence(row.key)]
+                keys = (row.key,) if isinstance(row.key, str) else row.key
+                sequences = [QKeySequence(one) for one in keys]
             native_keys = (
                 sequence.toString(QKeySequence.SequenceFormat.NativeText)
                 for sequence in sequences
@@ -379,7 +399,7 @@ def shortcut_sections(window: QMainWindow) -> list[Section]:
         if rows := entries(menus[holder]):
             sections.append((label_text(holder), rows))
     sections.append(("Main Window", list(MAIN_WINDOW)))
-    sections.append(("Level Canvas", list(LEVEL_CANVAS)))
+    sections.append(("Level Canvas", wheel_rows(LEVEL_CANVAS)))
     sections.append(("Minimap", list(MINIMAP)))
     sections.append(("Graphics and Tilemaps", list(PREVIEW)))
     sections.append(("Tilemap Editor", tilemap_editor_rows()))
@@ -413,12 +433,7 @@ def _section_widget(title: str, entries: list[tuple[str, str]]) -> QWidget:
     layout = QVBoxLayout(box)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(2)
-    caption = heading(title)
-    rule = QFrame()
-    rule.setFrameShape(QFrame.Shape.HLine)
-    rule.setFrameShadow(QFrame.Shadow.Sunken)
-    layout.addWidget(caption)
-    layout.addWidget(rule)
+    layout.addWidget(SectionHeader(title))
     grid = QGridLayout()
     grid.setContentsMargins(0, 0, 0, 0)
     grid.setHorizontalSpacing(18)

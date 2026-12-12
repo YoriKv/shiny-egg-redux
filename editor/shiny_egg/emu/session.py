@@ -35,7 +35,6 @@ from shiny_egg.emu.art_cache import (
 from shiny_egg.emu.art_session import ART_VERSION, PART_BOUND, ArtCapture
 from shiny_egg.emu.crash_reading import read_report
 from shiny_egg.emu.guards import superfx_guards
-from shiny_egg.emu.keyed_file import key
 from shiny_egg.emu.warm_cache import WARM_CACHE_SUFFIX, WARM_VERSION, Warm
 from shiny_egg.header import (
     BACKGROUND_COLOR,
@@ -44,6 +43,7 @@ from shiny_egg.header import (
     MODE_FIELD,
     fields,
 )
+from shiny_egg.keyed_file import key
 from shiny_egg.level_snapshot import (
     SCREEN_CELLS,
     LevelSnapshot,

@@ -1,6 +1,7 @@
 """The window a level, the world map or the whole ROM is tested in: its
-picture, Restart, Pause and the debug controls on its toolbar and menu bar,
-and the keyboard and gamepads that drive the pad.
+picture, Restart, Pause, Mute, the debug controls and Test Options on its
+toolbar, every action on its menu bar, and the keyboard and gamepads that
+drive the pad.
 
 It is handed a :class:`~shiny_egg.ui.play_controller.PlayController` and never ends one:
 the session is the editor's (:mod:`shiny_egg.ui.testing`), and closing the
@@ -12,8 +13,14 @@ carries the edits held at that moment.
 (:func:`~shiny_egg.pads.open_pads`); both become Mesen codes answered by the
 stored bindings (:mod:`shiny_egg.ui.controls_dialog`), and the pad is told
 what is held, recomputed from everything down. A key no binding uses falls
-through to the window's shortcuts. ``docs/editor/test-level.md`` is the
-design.
+through to the window's shortcuts.
+
+**Behind another window** the run is muted or paused, as Test Options
+say: the window reads them itself at each activation change, and
+again when they are stored while it is open (:meth:`PlayWindow.reload_options`).
+A pause it made is the only one its coming back resumes, and a mute the
+person made outlasts both.
+``docs/editor/test-level.md`` is the design.
 """
 
 from __future__ import annotations
@@ -28,6 +35,7 @@ from shiny_egg import APP_NAME
 from shiny_egg.crash import CrashReport
 from shiny_egg.pads import PadReader, open_pads
 from shiny_egg.play_request import OVERWORLD, RUN_LEVEL, Buttons, Entry, Item
+from shiny_egg.test_options import Unfocused
 from shiny_egg.ui.controls_dialog import bindings as stored_bindings
 from shiny_egg.ui.controls_dialog import deadzone as stored_deadzone
 from shiny_egg.ui.crash_dialog import CONTINUE, RESTART, CrashDialog
@@ -41,12 +49,19 @@ from shiny_egg.ui.play_controller import (
 from shiny_egg.ui.play_picture import PlayPicture
 from shiny_egg.ui.qt_keys import mesen_codes
 from shiny_egg.ui.ram_watch import RamWatch
-from shiny_egg.ui.settings import load_bytes_setting, save_bytes_setting
+from shiny_egg.ui.settings import (
+    load_bool_setting,
+    load_bytes_setting,
+    save_bool_setting,
+    save_bytes_setting,
+)
+from shiny_egg.ui.test_options_dialog import options
 
 #: The window's keys, which the shortcut guide lists by hand.
 RESTART_KEY = "Ctrl+R"
 PAUSE_KEY = "F6"
 ADVANCE_KEY = "F7"
+MUTE_KEYS = ("F5", "M")
 GIVE_EGG_KEY = "F8"
 GIVE_KEY_KEY = "F9"
 INVINCIBLE_KEY = "F10"
@@ -62,6 +77,8 @@ PAD_POLL_MS = 8
 
 #: The window's frame, remembered as it closes.
 GEOMETRY_KEY = "test/geometry"
+#: Whether the person muted the window's runs, remembered for the next window.
+MUTED_KEY = "test/muted"
 
 
 @dataclass(frozen=True)
@@ -71,7 +88,7 @@ class Row:
     says it."""
 
     action: str
-    key: str | QKeySequence.StandardKey | None = None
+    key: str | tuple[str, ...] | QKeySequence.StandardKey | None = None
     guide: str = ""
 
 
@@ -89,6 +106,7 @@ MENUS: tuple[tuple[str, tuple[Row | None, ...]], ...] = (
             ),
             Row("pause_action", PAUSE_KEY, "Pause or resume the run"),
             Row("advance_action", ADVANCE_KEY, "Pause and run one frame"),
+            Row("mute_action", MUTE_KEYS, "Mute or unmute the run"),
             None,
             Row("close_action", QKeySequence.StandardKey.Close, "Close the window"),
         ),
@@ -104,15 +122,31 @@ MENUS: tuple[tuple[str, tuple[Row | None, ...]], ...] = (
                 "Keep enemies from hurting Yoshi, or not",
             ),
             Row("stars_action", STARS_KEY, "Fill the star counter to 30"),
+            None,
+            Row("ram_watch_action", RAM_WATCH_KEY, "Show or hide RAM Watch"),
         ),
     ),
-    ("&View", (Row("ram_watch_action", RAM_WATCH_KEY, "Show or hide RAM Watch"),)),
     ("&Options", (Row("options_action"), Row("controls_action"))),
+)
+
+#: The window's toolbar: the actions it carries as buttons, ``None`` a
+#: separator. Each is a row of :data:`MENUS` too.
+TOOLBAR: tuple[str | None, ...] = (
+    "restart_action",
+    "pause_action",
+    "mute_action",
+    None,
+    "egg_action",
+    "key_action",
+    "invincible_action",
+    "stars_action",
+    None,
+    "options_action",
 )
 
 
 class PlayWindow(QMainWindow):
-    """A running level, Restart, Pause and the debug controls, and what
+    """A running level, Restart, Pause, Mute and the debug controls, and what
     drives its pad."""
 
     #: Restart was asked for: the editor enters the window's level again.
@@ -147,6 +181,19 @@ class PlayWindow(QMainWindow):
         #: window was given a run: one reached again is passed again, and
         #: said in the status bar.
         self._passed: set[int] = set()
+        #: The window paused the run as it left the front: its coming back
+        #: resumes it. Dropped by Restart, the person pausing or resuming,
+        #: and the run idled or stopped.
+        self._paused_behind = False
+        #: The Pause action is being toggled on the window's own account,
+        #: not the person's.
+        self._pausing = False
+        #: The run was idled at a stop the cartridge made, until Restart:
+        #: nothing to pause or resume.
+        self._idle = False
+        #: The crash report is open over the window: its coming and going is
+        #: not the window leaving the front.
+        self._asking = False
 
         self.picture = PlayPicture()
         self.setCentralWidget(self.picture)
@@ -154,6 +201,7 @@ class PlayWindow(QMainWindow):
         self.ram_watch = RamWatch(self)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.ram_watch)
         self.ram_watch.hide()
+        self._build_actions()
         self._build_toolbar()
         self._build_menus()
         self._readout = QLabel()
@@ -181,31 +229,31 @@ class PlayWindow(QMainWindow):
         self.ram_watch.reads_changed.connect(session.set_reads)
         session.read.connect(self.ram_watch.show_reads)
 
-    def _build_toolbar(self) -> None:
-        bar = QToolBar("Test", self)
-        bar.setObjectName("play-bar")
-        bar.setMovable(False)
-        bar.toggleViewAction().setVisible(False)
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
+    def _build_actions(self) -> None:
+        """Every action of the window, which :data:`TOOLBAR` and :data:`MENUS`
+        lay out."""
         self.restart_action = self._action(
             "&Restart",
             RESTART_KEY,
             "Restart the run with the edits held now",
             self.restart,
         )
-        bar.addAction(self.restart_action)
         self.pause_action = self._action("&Pause", PAUSE_KEY, "Pause the run", None)
         self.pause_action.setCheckable(True)
         self.pause_action.toggled.connect(self._set_paused)
-        bar.addAction(self.pause_action)
+        self.mute_action = self._action(
+            "M&ute", MUTE_KEYS, "Mute or unmute the run", None
+        )
+        self.mute_action.setCheckable(True)
+        self.mute_action.setChecked(load_bool_setting(MUTED_KEY, False))
+        self._name_mute()
+        self.mute_action.toggled.connect(self._set_muted)
         self.advance_action = self._action(
             "&Frame Advance",
             ADVANCE_KEY,
             "Pause the run and run one frame of it",
             self._advance,
         )
-        bar.addAction(self.advance_action)
-        bar.addSeparator()
         self.egg_action = self._action(
             "&Egg",
             GIVE_EGG_KEY,
@@ -243,21 +291,45 @@ class PlayWindow(QMainWindow):
         )
         for action in self._level_actions:
             action.setEnabled(False)
-            bar.addAction(action)
-        bar.addSeparator()
         self.ram_watch_action = self.ram_watch.toggleViewAction()
         self.ram_watch_action.setText("&RAM Watch")
         self.ram_watch_action.setShortcut(QKeySequence(RAM_WATCH_KEY))
         self.ram_watch_action.setToolTip(
             keyed("Watch and view RAM as the run goes", self.ram_watch_action)
         )
-        bar.addAction(self.ram_watch_action)
+        self.close_action = QAction("&Close", self)
+        self.close_action.setShortcuts(QKeySequence.StandardKey.Close)
+        self.close_action.setToolTip(keyed("Close the window", self.close_action))
+        self.close_action.triggered.connect(self.close)
+        self.options_action = QAction("Test &Options...", self)
+        self.options_action.setToolTip(
+            "Change the test options: what the run does when the window loses "
+            "focus at once, the rest from the next entry"
+        )
+        self.options_action.triggered.connect(lambda: self.options_requested.emit())
+        self.controls_action = QAction("Edit Test &Controls...", self)
+        self.controls_action.setToolTip("Change what drives the pad")
+        self.controls_action.triggered.connect(lambda: self.controls_requested.emit())
 
-    def _action(self, text: str, key: str, tip: str, act) -> QAction:
-        """A toolbar action on ``key``, its tooltip naming it; ``act`` runs
-        when it is triggered."""
+    def _build_toolbar(self) -> None:
+        """The toolbar, from :data:`TOOLBAR`."""
+        bar = QToolBar("Test", self)
+        bar.setObjectName("play-bar")
+        bar.setMovable(False)
+        bar.toggleViewAction().setVisible(False)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
+        for name in TOOLBAR:
+            if name is None:
+                bar.addSeparator()
+            else:
+                bar.addAction(getattr(self, name))
+
+    def _action(self, text: str, key: str | tuple[str, ...], tip: str, act) -> QAction:
+        """An action on ``key``, or on each of several, its tooltip naming
+        them; ``act`` runs when it is triggered."""
         action = QAction(text, self)
-        action.setShortcut(QKeySequence(key))
+        keys = (key,) if isinstance(key, str) else key
+        action.setShortcuts([QKeySequence(one) for one in keys])
         action.setToolTip(keyed(tip, action))
         if act is not None:
             action.triggered.connect(act)
@@ -268,16 +340,6 @@ class PlayWindow(QMainWindow):
         rows no button carries. A menu opening lets go of the keyboard, as
         the window leaving the front does, and a row acting gives it back to
         the picture."""
-        self.close_action = QAction("&Close", self)
-        self.close_action.setShortcuts(QKeySequence.StandardKey.Close)
-        self.close_action.setToolTip(keyed("Close the window", self.close_action))
-        self.close_action.triggered.connect(self.close)
-        self.options_action = QAction("Test &Options...", self)
-        self.options_action.setToolTip("Change the test options, from the next entry")
-        self.options_action.triggered.connect(lambda: self.options_requested.emit())
-        self.controls_action = QAction("Edit Test &Controls...", self)
-        self.controls_action.setToolTip("Change what drives the pad")
-        self.controls_action.triggered.connect(lambda: self.controls_requested.emit())
         for title, rows in MENUS:
             menu = self.menuBar().addMenu(title)
             menu.setToolTipsVisible(True)
@@ -311,8 +373,11 @@ class PlayWindow(QMainWindow):
         self.statusBar().showMessage(f"Loading {self._name}...")
         self._set_in_level(False)
         self.pause_action.setChecked(False)
+        self._paused_behind = self._idle = False
         self._release_keys()
         self._sync_pads()
+        # Asked first, so the run entered next starts as quiet as wanted.
+        self._session.set_muted(self._mute_wanted())
         self.restart_requested.emit()
 
     def _entered(self, entry: Entry) -> None:
@@ -325,6 +390,9 @@ class PlayWindow(QMainWindow):
         self.picture.setFocus()
 
     def _set_paused(self, paused: bool) -> None:
+        if not self._pausing:
+            # The person's: a pause the window made is theirs now.
+            self._paused_behind = False
         self.pause_action.setText("Resu&me" if paused else "&Pause")
         if paused:
             # Released before the game stops reading, or it is still held
@@ -333,9 +401,21 @@ class PlayWindow(QMainWindow):
         self._session.set_paused(paused)
         self.picture.setFocus()
 
+    def _set_muted(self, muted: bool) -> None:
+        """The person's mute, remembered for the next window."""
+        self._name_mute()
+        save_bool_setting(MUTED_KEY, muted)
+        self._session.set_muted(self._mute_wanted())
+        self.picture.setFocus()
+
+    def _name_mute(self) -> None:
+        """Mute reads Unmute while it is on, as Pause reads Resume."""
+        self.mute_action.setText("&Unmute" if self.mute_action.isChecked() else "M&ute")
+
     def _advance(self) -> None:
         """Pause, the action showing it, then one frame. Held, the key
-        repeats."""
+        repeats. The person's pause, as Pause would be."""
+        self._paused_behind = False
         self.pause_action.setChecked(True)
         self._control(self._session.advance)
 
@@ -374,7 +454,7 @@ class PlayWindow(QMainWindow):
         if self._closing:
             return
         if how == ENDED_ENTRY:
-            self._ask_crash(report, how)
+            self._ask(report, how)
             self.close()
             return
         if how == AT_BREAK and report.place in self._passed:
@@ -382,13 +462,15 @@ class PlayWindow(QMainWindow):
             self._session.pass_break()
             return
         self._release_keys()
-        chosen = self._ask_crash(report, how)
+        chosen = self._ask(report, how)
         if chosen == CONTINUE:
             self._passed.add(report.place)
             self._session.pass_break()
             self.picture.setFocus()
             return
         self._session.idle()
+        self._paused_behind = False
+        self._idle = True
         if chosen == RESTART:
             self.restart()
             return
@@ -397,6 +479,16 @@ class PlayWindow(QMainWindow):
         self.statusBar().showMessage(
             f"The run is stopped at {report.headline}. Restart to test again."
         )
+
+    def _ask(self, report: CrashReport, how: str) -> str | None:
+        """:meth:`_ask_crash`, the window's activation changes ignored while
+        it is open: the run stands stopped under it, and what was paused
+        behind another window stays so."""
+        self._asking = True
+        try:
+            return self._ask_crash(report, how)
+        finally:
+            self._asking = False
 
     def _ask_crash(self, report: CrashReport, how: str) -> str | None:
         """Show ``report`` with the choices ``how`` leaves; the one made,
@@ -487,15 +579,54 @@ class PlayWindow(QMainWindow):
         self._sync_pads()
         self._send()
 
+    def reload_options(self) -> None:
+        """Take up test options stored while the window was open: what the
+        run does when the window loses focus applies at once."""
+        self._follow_front()
+
+    def _mute_wanted(self) -> bool:
+        """Muted by the person, or by the options behind another window: the
+        one answer every path sends, so none unmutes the person's mute."""
+        if self.mute_action.isChecked():
+            return True
+        return options().unfocused == Unfocused.MUTE and not self.isActiveWindow()
+
+    def _follow_front(self) -> None:
+        """Mute the run, or pause or resume it, as the options ask for the
+        window in front or behind. Only a run going by the Pause action is
+        paused, and only the window's own pause resumed, so the person's
+        pause stays and an idled run is never run."""
+        if self._closing or self._asking:
+            return
+        self._session.set_muted(self._mute_wanted())
+        behind = options().unfocused == Unfocused.PAUSE and not self.isActiveWindow()
+        if behind and not (self._idle or self.pause_action.isChecked()):
+            self._pause_for_window(True)
+            self._paused_behind = True
+        elif not behind and self._paused_behind:
+            self._paused_behind = False
+            self._pause_for_window(False)
+
+    def _pause_for_window(self, paused: bool) -> None:
+        """Check or uncheck Pause, the one path that pauses, on the window's
+        own account."""
+        self._pausing = True
+        try:
+            self.pause_action.setChecked(paused)
+        finally:
+            self._pausing = False
+
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         """The window coming to the front or leaving it: the keyboard is let
-        go on the way out, and the pads follow. Activation, not focus: the
-        toolbar taking the keyboard is still somebody playing."""
+        go on the way out, the pads follow, and the run is muted or paused
+        as the options ask (:meth:`_follow_front`). Activation, not focus:
+        the toolbar taking the keyboard is still somebody playing."""
         super().changeEvent(event)
         if event.type() == QEvent.Type.ActivationChange:
             if not self.isActiveWindow():
                 self._release_keys()
             self._sync_pads()
+            self._follow_front()
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
         """Open with the picture at its default scale or larger: a frame

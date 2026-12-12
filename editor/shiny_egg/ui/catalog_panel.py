@@ -1,26 +1,47 @@
 """What the object and sprite lists share: a filter box and three switches
-over a list, a Shift+click that seeks a row's uses, a click that arms it, and the
-picture of the row the pointer rests on.
+over a list, a Shift+click that seeks a row's uses, a click that arms it, and
+each row's picture.
 
 :class:`CatalogPanel` owns the widgets and their wiring, the word test of
 the filter, unpicking a row once what it arms is no longer in hand, and the
-hover: a row whose picture is held shows it at once
+pictures it is given (:mod:`~shiny_egg.ui.catalog_previews` gives them). A
+row with a picture key shows a thumbnail of its picture left of its name, in
+a box of the size File > Editor Settings picks
+(:meth:`CatalogPanel.set_thumbnail_size`: :data:`THUMBNAIL_BOX` times the
+size's factor) that is empty until the picture is held, so names never
+shift; a heading has none, and at a size of None no row has one. The
+thumbnail keeps the picture's transparent pixels, so the row's background
+and highlight show through, and lands on whole device pixels
+(:func:`thumbnail_scale`). A row whose picture
+is held shows it beside the list the moment the pointer enters it
 (:class:`~shiny_egg.ui.hover_preview.HoverPreview`); one without asks for it
 (:attr:`CatalogPanel.wants_preview`) once the pointer has rested on it for
-:data:`~shiny_egg.ui.hover_preview.REST_MS`. A subclass fills the list,
-decides what its first switch keeps, what arming or seeking a row means and
-what a row's picture is keyed by
+:data:`~shiny_egg.ui.hover_preview.REST_MS`. A subclass fills the list
+through :meth:`CatalogPanel._add_row`, decides what its first switch keeps,
+what arming or seeking a row means, what a row's picture is keyed by and
+which rows' graphics the level has
 (:mod:`~shiny_egg.ui.object_panel`, :mod:`~shiny_egg.ui.sprite_panel`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
+from math import ceil, floor
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QHideEvent, QImage, QMouseEvent
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QCursor,
+    QHideEvent,
+    QIcon,
+    QImage,
+    QMouseEvent,
+    QPainter,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QHBoxLayout,
     QListWidget,
@@ -30,7 +51,9 @@ from PySide6.QtWidgets import (
 )
 
 from shiny_egg.edit import Level
+from shiny_egg.editor_settings import ThumbnailSize
 from shiny_egg.text_search import holds_words
+from shiny_egg.ui.device_pixels import Magnification
 from shiny_egg.ui.editing_kinds import Editors
 from shiny_egg.ui.hover_preview import REST_MS, HoverPreview
 from shiny_egg.ui.messages import filter_line
@@ -45,6 +68,70 @@ SEEK_TIP = "Shift+click to find where it is used"
 
 #: The third switch's words, the same in both lists.
 EXITS_SWITCH = "Starts an exit"
+
+#: The box left of a row's name its thumbnail is drawn in at Normal, in
+#: logical pixels: a cell's glyph fits it 1:1. A size of
+#: :class:`~shiny_egg.editor_settings.ThumbnailSize` is this times its factor.
+THUMBNAIL_BOX = (32, 24)
+
+#: What a logical size that is a whole physical one may be off by.
+_SLACK = 1e-6
+
+
+def thumbnail_box(factor: int) -> QSize:
+    """A row's box at ``factor`` times :data:`THUMBNAIL_BOX`, in logical
+    pixels."""
+    width, height = THUMBNAIL_BOX
+    return QSize(width * factor, height * factor)
+
+
+def thumbnail_room(ratio: float, factor: int) -> tuple[int, int]:
+    """:func:`thumbnail_box` in whole physical pixels on a screen of
+    ``ratio``."""
+    box = thumbnail_box(factor)
+    return floor(box.width() * ratio + _SLACK), floor(box.height() * ratio + _SLACK)
+
+
+def thumbnail_scale(
+    width: int, height: int, ratio: float, factor: int
+) -> Magnification:
+    """What a ``width`` by ``height`` picture is drawn at in a row's box of
+    ``factor`` on a screen of ``ratio``: ``factor``:1 where it fits, else the
+    largest whole ratio of physical pixels to picture pixels that fits; never
+    enlarged past ``factor``."""
+    room_x, room_y = thumbnail_room(ratio, factor)
+    whole = Magnification.of(factor, ratio)
+    if whole.end(width) <= room_x and whole.end(height) <= room_y:
+        return whole
+    across = min(room_x // width, room_y // height)
+    if across:
+        return Magnification(across, 1, ratio)
+    return Magnification(1, max(ceil(width / room_x), ceil(height / room_y)), ratio)
+
+
+def thumbnail(image: QImage | None, ratio: float, factor: int) -> QIcon:
+    """``image`` drawn unsmoothed in the middle of a transparent box of
+    ``factor`` (:func:`thumbnail_scale`); the box empty for ``None``, and no
+    icon at all for a factor of 0."""
+    if not factor:
+        return QIcon()
+    room_x, room_y = thumbnail_room(ratio, factor)
+    box = QImage(room_x, room_y, QImage.Format.Format_ARGB32_Premultiplied)
+    box.fill(Qt.GlobalColor.transparent)
+    if image is not None:
+        scale = thumbnail_scale(image.width(), image.height(), ratio, factor)
+        width, height = scale.end(image.width()), scale.end(image.height())
+        shrunk = image.scaled(
+            width,
+            height,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.FastTransformation,
+        )
+        painter = QPainter(box)
+        painter.drawImage((room_x - width) // 2, (room_y - height) // 2, shrunk)
+        painter.end()
+    box.setDevicePixelRatio(ratio)
+    return QIcon(QPixmap.fromImage(box))
 
 
 def remembered_switch(text: str, tip: str, key: str) -> QCheckBox:
@@ -121,11 +208,19 @@ class CatalogPanel(QWidget):
         for switch in (kept, used, exits):
             switch.toggled.connect(lambda: self._narrow())
         self.list = QListWidget()
+        # By the pixel: by the item, Qt scrolls to a row as if no row above
+        # it were hidden, so a pressed row a filter left showing jumps away.
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        #: How many times :data:`THUMBNAIL_BOX` a row's box is: 0 for none.
+        self._factor = ThumbnailSize.NORMAL.factor
+        self.list.setIconSize(thumbnail_box(self._factor))
         self.list.itemClicked.connect(self._arm)
         self.list.itemActivated.connect(self._arm)
         ShiftClicks(self.list, self._seek)
-        #: The pictures given, by row key, and the row the pointer is on.
+        #: The pictures given, by row key, the row of each key, and the row
+        #: the pointer is on.
         self._previews: dict[Hashable, QImage] = {}
+        self._rows: dict[Hashable, QListWidgetItem] = {}
         self._resting: QListWidgetItem | None = None
         self.preview = HoverPreview(self)
         self._rest = QTimer(self)
@@ -177,19 +272,59 @@ class CatalogPanel(QWidget):
         ):
             self.list.setCurrentItem(None)
 
-    # -- the hover picture ----------------------------------------------------
+    # -- the pictures -----------------------------------------------------------
+
+    def _add_row(self, item: QListWidgetItem) -> None:
+        """Add ``item`` at the end of the list, with its thumbnail's box if
+        it has a picture key."""
+        self.list.addItem(item)
+        key = self._key(item)
+        if key is not None:
+            self._rows[key] = item
+            item.setIcon(self._thumbnail(key))
+
+    def _thumbnail(self, key: Hashable) -> QIcon:
+        return thumbnail(
+            self._previews.get(key), self.list.devicePixelRatioF(), self._factor
+        )
+
+    def set_thumbnail_size(self, size: ThumbnailSize) -> None:
+        """Draw every row's box at ``size``: none at all for
+        :attr:`~shiny_egg.editor_settings.ThumbnailSize.NONE`."""
+        self._factor = size.factor
+        self.list.setIconSize(thumbnail_box(self._factor))
+        self._redraw()
+
+    def _redraw(self) -> None:
+        for key, item in self._rows.items():
+            item.setIcon(self._thumbnail(key))
+
+    def fill_order(self) -> list[Hashable]:
+        """The rows' picture keys in the order they are asked for: the rows
+        the filter shows, then those it hides, each with the rows whose
+        graphics the level has (:meth:`_has_graphics`) first, then in row
+        order."""
+        has = self._has_graphics()
+        rows = sorted(
+            self._rows.items(), key=lambda row: (row[1].isHidden(), not has(row[0]))
+        )
+        return [key for key, _ in rows]
 
     def set_preview(self, key: Hashable, image: QImage) -> None:
-        """Hold ``image`` as the picture of the row of ``key``, shown now if
-        the pointer is on it."""
+        """Hold ``image`` as the picture of the row of ``key``: its
+        thumbnail, and its hover, shown now if the pointer is on it."""
         self._previews[key] = image
+        item = self._rows.get(key)
+        if item is not None:
+            item.setIcon(self._thumbnail(key))
         if self._resting is not None and self._key(self._resting) == key:
             self._show_preview()
 
-    def drop_previews(self) -> None:
-        """Hold no picture: the row the pointer is on asks again once it
-        rests."""
-        self._previews.clear()
+    def set_previews(self, images: Mapping[Hashable, QImage]) -> None:
+        """Hold ``images`` alone, by row key: every thumbnail is redrawn,
+        and the row the pointer is on asks once it rests if it has none."""
+        self._previews = dict(images)
+        self._redraw()
         if self._resting is not None:
             self._show_preview()
 
@@ -271,6 +406,7 @@ class CatalogPanel(QWidget):
     def _clear(self) -> None:
         """Empty the list, and forget the row the pointer is on with it."""
         self._hide_preview()
+        self._rows.clear()
         self.list.clear()
 
     # -- the subclass's --------------------------------------------------------
@@ -279,6 +415,12 @@ class CatalogPanel(QWidget):
         raise NotImplementedError
 
     def _sift(self) -> None:
+        raise NotImplementedError
+
+    def _has_graphics(self) -> Callable[[Hashable], bool]:
+        """Whether the current document's tileset or spriteset has the
+        graphics of the row of a picture key: every row's, with no
+        document."""
         raise NotImplementedError
 
     def _key(self, item: QListWidgetItem) -> Hashable | None:

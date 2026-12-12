@@ -13,11 +13,11 @@ the ROM through :mod:`shiny_egg.run_layout`.
 harness beside it (``resources/harness``), which dials back to a localhost
 port and runs one program of WRITE and WAIT lines: :func:`program`, the play
 worker's entry spelled for a script -- for a level, from power-on to the base
-level, then the run's world, seed, inventory and tutorials, an exit record to
-the tested level at its start, the iris ended unless the run is clean, and the
-seeded code put back once the level is loaded; for the world map, from
-power-on to the map with its worlds unlocked. Then the editor lets go and
-the person plays.
+level, then the run's world, seed, inventory, tutorials and egg throwing, an
+exit record to the tested level at its start, the iris ended unless the run
+is clean, and the seeded code put back once the level is loaded; for the
+world map, from power-on to the map with its worlds unlocked and its egg
+throwing. Then the editor lets go and the person plays.
 
 Every failure the person can meet is an :class:`ExternalError` (or a
 :class:`~shiny_egg.run_layout.Refused` run), worded to be shown. **The
@@ -196,7 +196,7 @@ def program(laid: LaidOut, run: Run | MapRun) -> str:
     map's run: ``game.map_route`` from the intro."""
     if isinstance(run, MapRun):
         return "\n".join(
-            _route((*game.BOOTING, *game.map_route(run.world, run.worlds)))
+            _route((*game.BOOTING, *game.map_route(run.world, run.worlds, run.hasty)))
         )
     x, y, state = laid.entry
     lines = [
@@ -204,6 +204,7 @@ def program(laid: LaidOut, run: Run | MapRun) -> str:
         write(game.CURRENT_WORLD, _word((run.world - 1) * 2)),
         write(game.RANDOM_SEED, _word(run.seed & 0xFFFF)),
         write(game.INVENTORY, game.inventory(run.eggs, run.keys)),
+        write(game.EGG_THROW, game.egg_throw(run.hasty), "gsuram"),
         *(
             [write(game.TUTORIAL_FLAGS, game.TUTORIALS_SHOWN)]
             if run.no_tutorials
@@ -230,7 +231,7 @@ def _route(route: game.Route) -> list[str]:
     return [
         wait(step.mode, step.frames)
         if isinstance(step, game.Wait)
-        else write(step.address, step.data)
+        else write(step.address, step.data, step.memory)
         for step in route
     ]
 

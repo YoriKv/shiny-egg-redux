@@ -13,7 +13,7 @@
 -- "PROGRAM\n<lines>" or "BYE". A program is run a step a frame at most and
 -- answered once, "OK" or "ERR <line>: <why>".
 --
---   WRITE <memory> <hex address> <hex bytes>   memory: wram or rom
+--   WRITE <memory> <hex address> <hex bytes>   memory: wram, gsuram or rom
 --   WAIT <hex wram address> <hex byte> <frames>
 --
 -- A WAIT holds the rest of the program until a frame ends with that byte of
@@ -25,7 +25,8 @@ local function log(msg)
   console.log("[shiny egg] " .. tostring(msg))
 end
 
-local MEMORY = { wram = "WRAM", rom = "CARTROM" }
+-- A SuperFX cartridge's RAM is its CARTRAM domain.
+local MEMORY = { wram = "WRAM", rom = "CARTROM", gsuram = "CARTRAM" }
 
 local function parse(text)
   local steps = {}

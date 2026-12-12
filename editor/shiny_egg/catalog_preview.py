@@ -1,24 +1,41 @@
-"""What the object and sprite lists' hover pictures are made of.
+"""What the object and sprite lists' pictures are made of.
 
-A row's picture is the game's: an object loaded alone in an empty copy of the
+A row's picture is the game's: an object loaded in an empty copy of the
 current level, its Layer 1 cropped to the cells it stamped; a sprite captured
 alone in that empty level, with what :data:`COMPANIONS` says it needs
 stamped beside it. :class:`CatalogBasis` is what every picture is a
 function of, so a picture is kept until it changes. ``docs/editor/editing.md``
 "The lists' pictures" is the design.
 
+**An object is drawn at its home plot** (:func:`home_plot`), one of
+:data:`PLOTS`, the boxes of cells a load of several objects lays them out in
+(:func:`plotted_stream`). A record's decorations are drawn from numbers the
+seeded generator restarts at each record from its own ID, cell and size
+(``docs/yi/investigating.md``), whatever the other records are, so an object
+at its home plot draws the same with others in the other plots as alone, as
+long as nothing it stamps or reads reaches another plot: what
+:func:`plotted_pictures` checks. One that does not prove so is drawn alone
+at its home plot, and where it does not prove so there either, alone at
+:data:`CELL` (:func:`object_picture`).
+
 Qt-free.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from shiny_egg.edit import Level
 from shiny_egg.invisible import invisible
 from shiny_egg.level import CELL_SIDE, Layer1
-from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE, LevelSnapshot, cell_of
+from shiny_egg.level_snapshot import (
+    CELLS_TALL,
+    CELLS_WIDE,
+    SCREEN_CELLS,
+    LevelSnapshot,
+    cell_of,
+)
 from shiny_egg.objects import LevelObject, LevelStream, serialize
 from shiny_egg.project import Project
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster
@@ -30,6 +47,52 @@ from shiny_egg.sprites import serialize as serialize_sprites
 #: room to reach on every side and the capture's player, far up and left of
 #: a sprite, stays in the level.
 CELL = (CELLS_WIDE // 2, CELLS_TALL // 2)
+
+
+@dataclass(frozen=True)
+class Plot:
+    """A box of cells an object is laid out in, its record at ``x``, ``y``."""
+
+    left: int
+    top: int
+    x: int
+    y: int
+
+    def holds(self, cells: Collection[int]) -> bool:
+        """Whether every one of ``cells`` lies :data:`PLOT_MARGIN` or more
+        inside the box."""
+        width, height = PLOT_SIZE
+        return all(
+            self.left + PLOT_MARGIN <= x < self.left + width - PLOT_MARGIN
+            and self.top + PLOT_MARGIN <= y < self.top + height - PLOT_MARGIN
+            for x, y in map(cell_of, cells)
+        )
+
+
+#: A plot's size in cells: three screens across and four down, so the
+#: level's 16 by 8 screens hold five by two. Most objects as a click places
+#: them stamp inside one.
+PLOT_SIZE = (3 * SCREEN_CELLS, 4 * SCREEN_CELLS)
+#: Where in its plot a record is placed: a screen's top-left cell, as
+#: :data:`CELL` is, with a screen of room left of it and two above.
+PLOT_RECORD = (SCREEN_CELLS, 2 * SCREEN_CELLS)
+#: The cells a footprint keeps from its plot's edge, so that no two plots'
+#: footprints are neighbours: a stamp reads the cells beside its own
+#: (``docs/yi/level-data-engine.md`` "Behavioural patterns").
+PLOT_MARGIN = 2
+#: Every plot of a level, in rows; a load of several objects holds one in
+#: each at most.
+PLOTS = tuple(
+    Plot(left, top, left + PLOT_RECORD[0], top + PLOT_RECORD[1])
+    for top in range(0, CELLS_TALL - PLOT_SIZE[1] + 1, PLOT_SIZE[1])
+    for left in range(0, CELLS_WIDE - PLOT_SIZE[0] + 1, PLOT_SIZE[0])
+)
+
+
+def home_plot(extended: bool, id: int) -> Plot:
+    """The plot an object is drawn at, alone or with others: one fixed per
+    object, so its picture is the same either way."""
+    return PLOTS[(id + (0x100 if extended else 0)) % len(PLOTS)]
 
 
 @dataclass(frozen=True)
@@ -72,6 +135,15 @@ class CatalogBasis:
     #: The document the header is read from, for its records' sizes; not
     #: part of the basis.
     document: Level = field(compare=False, repr=False)
+    #: :attr:`patches` but the asset set and the level settings' set, and the
+    #: asset set alone: what a shared sprite picture is kept under
+    #: (:mod:`shiny_egg.sprite_pictures`). Not part of the basis.
+    code_patches: Mapping[int, bytes] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+    asset_patches: Mapping[int, bytes] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
 
 def sprite_level(basis: CatalogBasis, id: int) -> bytes:
@@ -89,11 +161,63 @@ def sprite_level(basis: CatalogBasis, id: int) -> bytes:
     )
 
 
+def empty_stream(basis: CatalogBasis) -> bytes:
+    """The level's header alone: the empty copy every picture is taken in."""
+    return _stream(basis, ())
+
+
 def object_stream(basis: CatalogBasis, extended: bool, id: int) -> bytes:
     """The level's header and one record, the object as a click places it,
     at :data:`CELL`."""
     item = basis.document.new(extended, id).moved(*CELL)
     return _stream(basis, (item,))
+
+
+def plotted_stream(basis: CatalogBasis, objects: Sequence[tuple[bool, int]]) -> bytes:
+    """The level's header and a record of each of ``objects``, as a click
+    places it, at its :func:`home_plot`; no two may share one."""
+    plots = [home_plot(*object) for object in objects]
+    if len(set(plots)) != len(plots):
+        raise ValueError(f"{objects} share a plot")
+    return _stream(
+        basis,
+        tuple(
+            basis.document.new(*object).moved(plot.x, plot.y)
+            for object, plot in zip(objects, plots, strict=True)
+        ),
+    )
+
+
+def plotted_pictures(
+    snapshot: LevelSnapshot, plots: Sequence[Plot]
+) -> dict[int, Raster | None]:
+    """The pictures of a load of :func:`plotted_stream`, by record index, of
+    the records proven drawn as alone: each record's Layer 1 cropped to the
+    cells it stamped, ``None`` where the picture shows nothing of it. A
+    record is proven when the loader stamped every record, without stopping,
+    and its footprint is not empty and :meth:`Plot.holds` it; none is
+    otherwise."""
+    footprints = snapshot.footprints
+    if (
+        snapshot.off_grid is not None
+        or snapshot.pages_spent is not None
+        or len(footprints) != len(plots)
+    ):
+        return {}
+    proven = [
+        index
+        for index, (footprint, plot) in enumerate(zip(footprints, plots, strict=True))
+        if footprint and plot.holds(footprint)
+    ]
+    if not proven:
+        return {}
+    layer = Layer1(snapshot)
+    hidden = invisible(footprints, layer.draws)
+    raster = layer.render()
+    return {
+        index: None if index in hidden else cropped(raster, footprints[index])
+        for index in proven
+    }
 
 
 def sprite_stream(id: int) -> bytes:

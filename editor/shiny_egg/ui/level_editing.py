@@ -176,6 +176,18 @@ class _Pulling:
 
 
 @dataclass(frozen=True)
+class _Placing:
+    """A drag placing the one object in hand: the cell pressed, the object
+    as it would be placed, whether Shift keeps it in hand after, and whether
+    the pointer has left that cell."""
+
+    start: Cell
+    item: LevelObject
+    keep: bool
+    followed: bool = False
+
+
+@dataclass(frozen=True)
 class _MovingExit:
     """A drag of a screen exit's label: the exit and the screen it would
     land on."""
@@ -355,7 +367,14 @@ class LevelEditor(QObject):
         self._labels: dict[object, Label] = {}
         self._pointer: Cell | None = None
         self._gesture: (
-            _Moving | _Pulling | _MovingExit | _MovingMarker | _Marquee | _Sweep | None
+            _Moving
+            | _Pulling
+            | _Placing
+            | _MovingExit
+            | _MovingMarker
+            | _Marquee
+            | _Sweep
+            | None
         ) = None
         #: What the gesture under way would make of the level, and what the
         #: loader last said of one.
@@ -410,7 +429,11 @@ class LevelEditor(QObject):
     @property
     def landing(self) -> tuple[Item, ...]:
         """What is in hand where a click would land it, under the pointer;
-        none with nothing in hand or the pointer off the level."""
+        during a drag placing it, the object as it would be placed. None
+        with nothing in hand or the pointer off the level."""
+        gesture = self._gesture
+        if isinstance(gesture, _Placing):
+            return (gesture.item,)
         if not self._armed or self._pointer is None:
             return ()
         return self.document.landing(self._armed, *self._pointer)
@@ -418,8 +441,8 @@ class LevelEditor(QObject):
     @property
     def reached(self) -> Level | None:
         """The level the gesture under way would make: a move or a resize
-        that has left where it began, or what is in hand put down under the
-        pointer. ``None`` with no such gesture."""
+        that has left where it began, or what is in hand put down where it
+        would land (:attr:`landing`). ``None`` with no such gesture."""
         return None if self._reached is None else self._reached.document
 
     def show_reached(
@@ -493,8 +516,8 @@ class LevelEditor(QObject):
                 frozenset({gesture.uid}),
                 (0, 0),
             )
-        if gesture is None and self._armed and self._pointer is not None:
-            landed = document.landing(self._armed, *self._pointer)
+        landed = self.landing
+        if landed and (gesture is None or isinstance(gesture, _Placing)):
             return _Reached(
                 document.added(landed),
                 frozenset(range(document.next_uid, document.next_uid + len(landed))),
@@ -746,18 +769,18 @@ class LevelEditor(QObject):
 
     def stack_at(self, pixel: tuple[int, int]) -> list[int]:
         """Every record under picture pixel ``pixel`` that can be picked,
-        the one on top first: the sprites that cover it, over the objects
+        the one on top first: the sprites that cover its cell, over the objects
         whose glyph is at its cell, as they are painted, over the other
         objects with its cell, over, while the objects are outlined, those
         whose outline's box alone holds it."""
         document = self.document
         sprites = document.sprite_uids
+        cell = cell_at(*pixel)
         found = (
-            [sprites[index] for index in under(self.drawn(), *pixel)]
+            [sprites[index] for index in under(self.drawn(), cell)]
             if self.pickable(RecordKind.SPRITES)
             else []
         )
-        cell = cell_at(*pixel)
         objects = (
             [uid for uid in reversed(document.uids) if cell in self.cells(uid)]
             if self.pickable(RecordKind.OBJECTS)
@@ -1694,7 +1717,8 @@ class LevelEditor(QObject):
         cell = _cell(pixel)
         shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         if self._armed:
-            # A press that wobbled is still one placement, where it was aimed.
+            # A drag of anything but one sized object (_drag_begun) is still
+            # one placement, where it was aimed.
             self._place(cell, keep=shift)
             return None
         if self._placing_exit:
@@ -1854,6 +1878,21 @@ class LevelEditor(QObject):
             self._gesture = _Sweep(_cell(pixel), _cell(pixel))
             self._redraw()
             return
+        armed = self._armed
+        if (
+            len(armed) == 1
+            and isinstance(armed[0], LevelObject)
+            and (armed[0].width is not None or armed[0].height is not None)
+        ):
+            # Placed where a click would put it, its size following the
+            # pointer until the release.
+            self._view.setFocus(Qt.FocusReason.MouseFocusReason)
+            cell = _cell(pixel)
+            (item,) = self.document.landing(armed, *cell)
+            shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+            self._gesture = _Placing(cell, item, keep=shift)
+            self._redraw()
+            return
         pressed = self._pressed(pixel, modifiers)
         if pressed is None:
             return
@@ -1917,6 +1956,15 @@ class LevelEditor(QObject):
             if reach != gesture.reach:
                 self._gesture = replace(gesture, item=item, reach=reach)
                 self._redraw()
+        elif isinstance(gesture, _Placing):
+            if not gesture.followed and cell == gesture.start:
+                # A press that wobbled places the size that was in hand.
+                return
+            item = self.document.stretched(gesture.item, *cell)
+            self._gesture = replace(gesture, item=item, followed=True)
+            if item != gesture.item:
+                self._redraw()
+                self.said.emit(describe(item))
         elif isinstance(gesture, _MovingExit):
             screen = screen_of(*cell)
             if screen != gesture.screen:
@@ -1958,6 +2006,10 @@ class LevelEditor(QObject):
             self._commit(
                 self.document.replaced(gesture.uid, gesture.item), "Resize Object"
             )
+        elif isinstance(gesture, _Placing):
+            # What is in hand is not read: Escape may have put it down.
+            if self._add((gesture.item,), self._placing) and not gesture.keep:
+                self.disarm()
         elif isinstance(gesture, _MovingExit):
             self._move_exit_to(gesture.uid, gesture.screen)
         elif isinstance(gesture, _MovingMarker) and gesture.step != (0, 0):
@@ -2174,12 +2226,7 @@ class LevelEditor(QObject):
                 if placed.uid in self._selection:
                     sprite = placed.sprite
                     held.append(sprite.moved(sprite.x + step[0], sprite.y + step[1]))
-        if self._armed and self._pointer is not None:
-            held += (
-                item
-                for item in document.landing(self._armed, *self._pointer)
-                if isinstance(item, LevelSprite)
-            )
+        held += (item for item in self.landing if isinstance(item, LevelSprite))
         return drawing(mark for sprite in held for mark in self.behaviour(sprite))
 
     # -- the neighbours ----------------------------------------------------------
@@ -2368,14 +2415,13 @@ class LevelEditor(QObject):
             )
         elif self._picking_area and self._pointer is not None:
             marks += ants(boxed(_pixels((*self._pointer, 1, 1))), PLACING)
-        if self._armed and self._pointer is not None:
-            for ghost in document.landing(self._armed, *self._pointer):
-                box = (
-                    covers(ghost, None)
-                    if isinstance(ghost, LevelSprite)
-                    else _pixels(nominal(ghost))
-                )
-                marks += ants(boxed(box), PLACING)
+        for ghost in landed:
+            box = (
+                covers(ghost, None)
+                if isinstance(ghost, LevelSprite)
+                else _pixels(nominal(ghost))
+            )
+            marks += ants(boxed(box), PLACING)
         self._canvas.set_marks([*marks, *behaviour.marks], behaviour.labels)
 
 

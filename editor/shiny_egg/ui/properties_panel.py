@@ -169,6 +169,7 @@ class WrappedLabel(QLabel):
 
     def setText(self, text: str) -> None:  # noqa: N802 - Qt override
         super().setText(text)
+        self._fit()
         self._show_tip()
 
     def setToolTip(self, tip: str) -> None:  # noqa: N802 - Qt override
@@ -180,7 +181,16 @@ class WrappedLabel(QLabel):
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
+        self._fit()
         self._show_tip()
+
+    def _fit(self) -> None:
+        """Hold the text's height at this width as the least height. A form
+        sizes a row from what it measured before the text changed, and the
+        scroll area sizes the column from that: the text would be cut."""
+        # QLabel's height for a width is never under its minimum.
+        self.setMinimumHeight(0)
+        self.setMinimumHeight(self.heightForWidth(self.width()))
 
     def _show_tip(self) -> None:
         cut = super().minimumSizeHint().width() > self.width()

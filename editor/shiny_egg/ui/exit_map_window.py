@@ -95,7 +95,7 @@ HEIGHT_SHARE = 0.45
 #: units, or half the view where that is narrower: four screens, so a map
 #: shorter than the view still reaches each of its edges.
 KEPT = 4 * CELL
-#: The zooms Ctrl and the wheel and the window's keys step through, in view
+#: The zooms the wheel and the window's keys step through, in view
 #: pixels a map unit. The map is lines and text, not pixel art: any ratio.
 ZOOM_STEPS = (0.5, 0.75, 1.0, 1.5, 2.0, 3.0)
 
@@ -525,9 +525,11 @@ class MapArea(PictureArea):
     """Scrolls an :class:`ExitMapView` as the level canvas's view scrolls
     its picture: padded on each axis by the viewport less :data:`KEPT`, so
     a map smaller than the view still pans and a corner can sit in its
-    middle; a bare wheel scrolls down and Shift's across, Ctrl's zooms
-    through :data:`ZOOM_STEPS` about the pointer; a drag with the middle
+    middle; the wheel scrolls and zooms as the level canvas's does, through
+    :data:`ZOOM_STEPS` about the pointer; a drag with the middle
     button, or the left one while Space is held, pans."""
+
+    wheel_follows_setting = True
 
     #: The zoom, after it changed.
     zoomed = Signal(float)
@@ -635,7 +637,7 @@ class ExitMapWindow(QDialog):
         )
         #: The zoom in effect, in percent.
         self.zoom_label = QLabel(zoom_text(1.0))
-        self.zoom_label.setToolTip("The zoom: Ctrl and the wheel, or the View keys")
+        self.zoom_label.setToolTip("The zoom: also the wheel, or the View keys")
         top = QHBoxLayout()
         top.addWidget(self.heading, 1)
         top.addWidget(self.zoom_label)

@@ -18,13 +18,14 @@ nothing is prepared, and closing the window ends the session.
 
 **A run carries what the editor holds** (:meth:`Testing.run_of`): the tested
 level and every other open level with unsaved edits, the level's world and
-seed, its test start, the canvas's patch set, and the eggs, keys and
-tutorials of
-Test > Test Options. It plays the project's built ROM, built first when the
-canvas's own load would build it. Test World Map (:meth:`Testing.map_run`)
-carries the open levels with unsaved edits and the patch set to the world
-map, the options' worlds unlocked. Test ROM is the same window and session on
-the built ROM from power-on, the patch set shown.
+seed, its test start, the canvas's patch set, and the eggs, keys, tutorials
+and egg throwing of Test > Test Options. It plays the project's built ROM,
+built first when the canvas's own load would build it. Test World Map
+(:meth:`Testing.map_run`) carries the open levels with unsaved edits, the
+patch set and the egg throwing to the world map, the options' worlds
+unlocked. Test ROM is the same window and session on the built ROM from
+power-on, the patch set shown. With the debug free movement on, every run's
+patch set carries its patch (:meth:`Testing.patches`).
 
 **The external runs** open the external emulator, chosen with Test >
 External Emulator and kept with the person's preferences. Test ROM
@@ -55,8 +56,9 @@ from shiny_egg.external_emulator import Kind, LaunchError, kind_of, launch
 from shiny_egg.external_run import ExternalError, forget, play_level
 from shiny_egg.nicknames import long_name
 from shiny_egg.play_request import HeldLevel, MapRun, RomRun, Run
+from shiny_egg.preview import layer
 from shiny_egg.project import OUTPUT_DIR, Project
-from shiny_egg.run_layout import Refused
+from shiny_egg.run_layout import Refused, free_movement
 from shiny_egg.ui.controls_dialog import ControlsDialog
 from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.level_pane import LevelPane
@@ -167,6 +169,9 @@ class Testing(QObject):
         self._ahead = editor_preferences().prepare_ahead
         #: The next level to land boots a session, while :attr:`_ahead`.
         self._waiting = True
+        #: The debug free movement's patch for the built ROM, made at the
+        #: first run that asks for it after :meth:`end`.
+        self._free_movement: dict[int, bytes] | None = None
         self._later = QTimer(self)
         self._later.setSingleShot(True)
         self._later.setInterval(PREPARE_DELAY_MS)
@@ -224,8 +229,11 @@ class Testing(QObject):
 
     def edit_options(self, over: QWidget | None = None) -> None:
         """Test > Test Options, over ``over`` or the editor; stored options
-        change the run prepared."""
+        change the run prepared, and an open window takes up what its run
+        does when it loses focus at once."""
         if TestOptionsDialog(self._window if over is None else over).exec():
+            if self.play is not None:
+                self.play.reload_options()
             self.changed()
 
     def edit_controls(self, over: QWidget | None = None) -> None:
@@ -238,9 +246,9 @@ class Testing(QObject):
     def run_of(self, level: int) -> Run:
         """A run of ``level`` as the editor holds it: the level first, then
         every other open level with unsaved edits, so an exit to one loads it
-        as held; its world, its seed, its test start, the patch set the
-        canvas shows, and the eggs, keys and tutorials of the test
-        options."""
+        as held; its world, its seed, its test start, the run's patch set
+        (:meth:`patches`), and the eggs, keys, tutorials and egg throwing of
+        the test options."""
         pane = self._pane
         start = pane.test_start(level)
         chosen = options()
@@ -249,25 +257,56 @@ class Testing(QObject):
             pane.seed(level),
             (pane.held(level), *self._unsaved(level)),
             None if start is None else start.cell,
-            pane.patches,
+            self.patches(),
             eggs=chosen.eggs,
             keys=chosen.keys,
             no_tutorials=chosen.no_tutorials,
+            hasty=chosen.hasty,
         )
 
     def map_run(self) -> MapRun:
         """The world map's run as the editor holds it: the test options'
         worlds unlocked, opened on the current tab's level's world when that
         is one of them, else on the highest; every open level with unsaved
-        edits held, so one chosen on the map loads as held; the patch set
-        the canvas shows."""
+        edits held, so one chosen on the map loads as held; the run's patch
+        set (:meth:`patches`) and the options' egg throwing."""
         pane = self._pane
         chosen = options()
         level = pane.level
         world = 1 if level is None else pane.stage_map.world_of(level)
         return MapRun(
-            chosen.world_for(world), chosen.worlds, self._unsaved(), pane.patches
+            chosen.world_for(world),
+            chosen.worlds,
+            self._unsaved(),
+            self.patches(),
+            chosen.hasty,
         )
+
+    def patches(self) -> dict[int, bytes]:
+        """The patch set every kind of run plays: the canvas's, with the
+        debug free movement's over it when the options ask for it."""
+        shown = self._pane.patches
+        if not options().free_movement:
+            return shown
+        return layer(shown, self._free_movement_patch())
+
+    def _free_movement_patch(self) -> dict[int, bytes]:
+        """The free movement's patch for the project's built ROM, which
+        every run plays and this session opened: made once until
+        :meth:`end`, which a build replacing the ROM calls. A ROM not built
+        yet has none, and the run asked builds it first and is gathered
+        again. One whose switch a patch rewrote has none either, and that is
+        said."""
+        if self._free_movement is None:
+            project = self._project()
+            if not project.built:
+                return {}
+            try:
+                self._free_movement = free_movement(project.rom)
+            except Refused as refused:
+                self._say(f"Debug free movement is not available: {refused}")
+                self._free_movement = {}
+        return self._free_movement
 
     def _unsaved(self, but: int | None = None) -> tuple[HeldLevel, ...]:
         """Every open level with unsaved edits but ``but``, as held."""
@@ -287,6 +326,7 @@ class Testing(QObject):
             self.play.close()
         self._drop()
         self._waiting = True
+        self._free_movement = None
         if self._external_folder is not None:
             forget(self._external_folder)
             self._external_folder = None
@@ -437,7 +477,7 @@ class Testing(QObject):
         if self.play.world_map:
             run = self.map_run()
         elif level is None:
-            run = RomRun(self._pane.patches)
+            run = RomRun(self.patches())
         else:
             run = replace(self.run_of(level), clean=self.play.clean)
         self.session.enter(run, None if self._pane.rom_current else self._project())

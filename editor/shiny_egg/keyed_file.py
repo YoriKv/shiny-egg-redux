@@ -1,11 +1,12 @@
-"""The file format of the caches the worker keeps beside a ROM: a magic line,
-the key the body was made under, the body's digest, and the body.
+"""The file format of the caches kept beside a ROM, the worker's and the
+editor's: a magic line, the key the body was made under, the body's digest,
+and the body.
 
 A file is written whole or not at all: to a file of this process's own beside
 it, then moved over it, so a reader or a second writer never sees part of
 one. Each cache encodes its own body and words its own misses.
 
-Runs in the child, and needs no core.
+Needs no core and no Qt: the child and the editor both use it.
 """
 
 from __future__ import annotations

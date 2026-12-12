@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from shiny_egg.emu import keyed_file
-from shiny_egg.emu.keyed_file import Miss
+from shiny_egg import keyed_file
+from shiny_egg.keyed_file import Miss
 
 #: The file beside the ROM.
 BOOT_CACHE_SUFFIX = ".boot-state"

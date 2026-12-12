@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
-from shiny_egg.emu import keyed_file
+from shiny_egg import keyed_file
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster
 from shiny_egg.sprite_art import PLACED, SpriteArt, pack_placed, unpack_placed
 from shiny_egg.sprite_compose import OamPiece, compose

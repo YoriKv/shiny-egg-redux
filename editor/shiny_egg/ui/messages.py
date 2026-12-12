@@ -12,11 +12,14 @@ from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -27,6 +30,8 @@ from shiny_egg import APP_NAME
 FEATURES = "Project > &Features..."
 #: What a window beside the level shows while no level is loaded.
 NO_LEVEL_LOADED = "No level loaded."
+#: The space above a section's header, between it and the rows before it.
+SECTION_GAP = 6
 
 
 class Choice(Enum):
@@ -190,6 +195,34 @@ def heading(text: str) -> QLabel:
     font.setBold(True)
     label.setFont(font)
     return label
+
+
+class SectionHeader(QWidget):
+    """A section's title in bold over a rule, which divides a column of
+    rows without boxing them."""
+
+    def __init__(self, title: str) -> None:
+        super().__init__()
+        self.title = title
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        rule = QFrame()
+        rule.setFrameShape(QFrame.Shape.HLine)
+        rule.setFrameShadow(QFrame.Shadow.Sunken)
+        layout.addWidget(heading(title))
+        layout.addWidget(rule)
+
+
+def section(column: QVBoxLayout, title: str) -> QFormLayout:
+    """A headed section below what ``column`` holds so far, and the form its
+    rows go in."""
+    if column.count():
+        column.addSpacing(SECTION_GAP)
+    column.addWidget(SectionHeader(title))
+    form = QFormLayout()
+    column.addLayout(form)
+    return form
 
 
 def raw_bytes(tip: str) -> QLabel:

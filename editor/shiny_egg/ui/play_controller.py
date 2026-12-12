@@ -87,6 +87,7 @@ class RunSupervisor(Protocol):
         eggs: int = 0,
         keys: int = 0,
         no_tutorials: bool = False,
+        hasty: bool = False,
     ) -> Entry: ...
 
     def prepare(
@@ -100,6 +101,7 @@ class RunSupervisor(Protocol):
         eggs: int = 0,
         keys: int = 0,
         no_tutorials: bool = False,
+        hasty: bool = False,
     ) -> Entry: ...
 
     def enter_map(
@@ -108,6 +110,7 @@ class RunSupervisor(Protocol):
         worlds: int,
         levels: tuple[HeldLevel, ...],
         patches: Mapping[int, bytes] = ...,
+        hasty: bool = False,
     ) -> Entry: ...
 
     def power_on(self, patches: Mapping[int, bytes] = ...) -> Entry: ...
@@ -131,6 +134,8 @@ class RunSupervisor(Protocol):
     def fill_stars(self) -> str | None: ...
 
     def set_invincible(self, on: bool) -> None: ...
+
+    def set_muted(self, on: bool) -> None: ...
 
     def pass_break(self) -> None: ...
 
@@ -185,6 +190,7 @@ class PlayController(QObject):
     _give_requested = Signal(object)
     _stars_requested = Signal()
     _invincible_requested = Signal(bool)
+    _muted_requested = Signal(bool)
     _pass_requested = Signal()
 
     def __init__(self, supervisor: RunSupervisor) -> None:
@@ -223,6 +229,7 @@ class PlayController(QObject):
         self._give_requested.connect(self._give)
         self._stars_requested.connect(self._fill_stars)
         self._invincible_requested.connect(self._set_invincible)
+        self._muted_requested.connect(self._set_muted)
         self._pass_requested.connect(self._pass_break)
         # Emitted on the ending thread, so the timer is stopped from the one
         # thread it may be.
@@ -293,6 +300,12 @@ class PlayController(QObject):
         """Yoshi unhurt by sprites while ``on``, until the run is idled."""
         self._invincible_requested.emit(bool(on))
 
+    def set_muted(self, on: bool) -> None:
+        """The run silent while ``on``, from now and in every run entered
+        after, until it is idled; asked before a run is up, it holds for
+        the run entered next."""
+        self._muted_requested.emit(bool(on))
+
     def set_reads(self, reads: Sequence[Read], superfx: bool = False) -> None:
         """Read ``reads``, and the SuperFX when ``superfx``, with every new
         picture from the next pump on, and emit them on :attr:`read`;
@@ -350,6 +363,7 @@ class PlayController(QObject):
                 eggs=run.eggs,
                 keys=run.keys,
                 no_tutorials=run.no_tutorials,
+                hasty=run.hasty,
             )
         except Exception as error:  # noqa: BLE001 - quiet: the entry asked next meets it
             log_unreported(_log, error, "level $%02X was not prepared", run.level)
@@ -389,7 +403,7 @@ class PlayController(QObject):
                 entry = self._supervisor.power_on(run.patches)
             elif isinstance(run, MapRun):
                 entry = self._supervisor.enter_map(
-                    run.world, run.worlds, run.levels, run.patches
+                    run.world, run.worlds, run.levels, run.patches, run.hasty
                 )
             else:
                 entry = self._supervisor.enter(
@@ -402,6 +416,7 @@ class PlayController(QObject):
                     eggs=run.eggs,
                     keys=run.keys,
                     no_tutorials=run.no_tutorials,
+                    hasty=run.hasty,
                 )
         except EmulatorError as error:
             if isinstance(error, WorkerLost):
@@ -466,6 +481,17 @@ class PlayController(QObject):
     @Slot(bool)
     def _set_invincible(self, on: bool) -> None:
         self._control(self._supervisor.set_invincible, on)
+
+    @Slot(bool)
+    def _set_muted(self, on: bool) -> None:
+        """Asked of the child with or without a run up: one entered next
+        starts silent."""
+        if self._stopped:
+            return
+        try:
+            self._supervisor.set_muted(on)
+        except Exception as error:  # noqa: BLE001 - a thread reports everything
+            self._fail(error)
 
     @Slot()
     def _pass_break(self) -> None:

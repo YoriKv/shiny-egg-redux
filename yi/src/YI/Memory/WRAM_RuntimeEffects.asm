@@ -291,7 +291,7 @@
 !RAM_YI_Level_NorSpr_NavalPiranhaHealthLo = $001082		; starts $0003, dies on $0000
 !RAM_YI_Level_NorSpr_NavalPiranhaHealthHi = !RAM_YI_Level_NorSpr_NavalPiranhaHealthLo+$01
 
-!RAM_YI_Level_FreeMovementFlag = $0010DA
+!RAM_YI_Level_FreeMovementFlag = $0010DA			; the debug free movement on (ADDR_04F718); only the debug body of CODE_player_state_00_normal toggles it
 
 ;-----------------------------------------------------------------------------
 ; World-map cursor + selection state ($001109-$00112F).

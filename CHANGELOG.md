@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.3 - 2026-12-11
+
+- Various mouse wheel settings in File > Editor Settings
+- Test > Test Options can mute or pause the test window when it loses focus
+- Test > Test Options added Debug free movement
+- Test > Test Options added Egg throwing setting, Patient or Hasty
+- Added object and sprite thumbnails with a setting for None, Normal, or Large
+- Drag placing now resizes objects
+- Lots of other small fixes and improvements
+
 ## v0.1.2 - 2026-12-11
 
 - Extract from either headered or headerless rom

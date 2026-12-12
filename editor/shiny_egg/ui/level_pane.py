@@ -60,6 +60,7 @@ from shiny_egg import level_settings, world_map
 from shiny_egg.art_plan import Basis
 from shiny_egg.catalog_preview import CatalogBasis
 from shiny_egg.edit import Item, Level
+from shiny_egg.header import fields
 from shiny_egg.history import History, walked, walks_first
 from shiny_egg.landmarks import (
     SOURCES,
@@ -100,12 +101,13 @@ from shiny_egg.project_history import (
 )
 from shiny_egg.project_levels import ProjectLevels
 from shiny_egg.sprite_art import SpriteArt
+from shiny_egg.sprite_pictures import FactsMeasure
 from shiny_egg.sprite_spawns import pictured
 from shiny_egg.stages import StageMap, read_stage_map
 from shiny_egg.status_log import Kind
 from shiny_egg.ui.budget_label import BudgetLabel
 from shiny_egg.ui.canvas import Canvas, CanvasView
-from shiny_egg.ui.catalog_previews import CatalogPreviews
+from shiny_egg.ui.catalog_previews import CatalogPreviews, rom_digest
 from shiny_egg.ui.editing_kinds import Editing, RecordKind
 from shiny_egg.ui.keys import CAMERA_PREVIEW_KEY, RENDER_ONLY_KEY
 from shiny_egg.ui.level_editing import LevelEditor
@@ -366,7 +368,7 @@ class LevelPane(QTabWidget):
         self._loader.player_failed.connect(self._player_failed)
         #: The pictures of the object and sprite lists' rows.
         self.catalog_previews = CatalogPreviews(
-            self._loader, lambda: self.catalog_basis, self
+            self._loader, lambda: self.catalog_basis, self, facts=self._level_facts
         )
         self.catalog_previews.set_base(self.canvas_color)
         self.changed.connect(self.catalog_previews.follow)
@@ -1137,6 +1139,26 @@ class LevelPane(QTabWidget):
             self.seed(level),
             self.patches,
             document,
+            self._previews.code_patches,
+            self._previews.asset_patches,
+        )
+
+    def _level_facts(
+        self, basis: CatalogBasis, read_unless: bytes | None
+    ) -> FactsMeasure:
+        """What makes ``basis``'s level's facts for the shared sprite
+        pictures, on the loader's thread, of the workspace as it stands."""
+        document = basis.document
+        return FactsMeasure(
+            self._workspace.view(),
+            basis.level,
+            basis.world,
+            fields(document.header, document.header_bits),
+            basis.project.rom,
+            basis.code_patches,
+            basis.asset_patches,
+            rom_digest,
+            read_unless,
         )
 
     def seed(self, level: int) -> int:

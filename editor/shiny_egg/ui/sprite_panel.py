@@ -19,7 +19,7 @@ descriptions and kinds are :mod:`shiny_egg.sprite_catalog`'s.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
@@ -95,7 +95,7 @@ class SpritePanel(CatalogPanel):
                 item.setToolTip("\n".join([*lines, SEEK_TIP]))
                 item.setData(Qt.ItemDataRole.UserRole, id)
                 item.setData(SOUGHT, item.text())
-                self.list.addItem(item)
+                self._add_row(item)
 
     def _follow(self) -> None:
         """Offer sprites while a level is open, filtered for its document as
@@ -122,6 +122,15 @@ class SpritePanel(CatalogPanel):
     def _key(self, item: QListWidgetItem) -> int | None:
         return item.data(Qt.ItemDataRole.UserRole)  # None for a heading
 
+    def _has_graphics(self) -> Callable[[int], bool]:
+        document = self._document
+        if document is None:
+            return lambda id: True
+        files = spriteset(
+            document, shown_graphics(self._editors.workspace, self._editors.level)
+        )
+        return lambda id: in_spriteset(document.sprite_files, files, id)
+
     def _sift(self) -> None:
         """Show the rows whose text holds every word typed, a ``$`` being the
         ID's, and that pass each switch that is on; and the heading of each
@@ -129,14 +138,7 @@ class SpritePanel(CatalogPanel):
         everything: the list is disabled then."""
         wanted = self._wanted()
         document = self._document
-        files = (
-            spriteset(
-                document,
-                shown_graphics(self._editors.workspace, self._editors.level),
-            )
-            if document is not None and self.in_spriteset.isChecked()
-            else None
-        )
+        has = self._has_graphics() if self.in_spriteset.isChecked() else None
         used = (
             used_sprites(document)
             if document is not None and self.used.isChecked()
@@ -153,10 +155,7 @@ class SpritePanel(CatalogPanel):
             id = item.data(Qt.ItemDataRole.UserRole)
             hidden = (
                 not self._holds_words(item, wanted)
-                or (
-                    files is not None
-                    and not in_spriteset(document.sprite_files, files, id)
-                )
+                or (has is not None and not has(id))
                 or (used is not None and id not in used)
                 or (self.exits.isChecked() and id not in exit_triggers.SPRITES)
             )

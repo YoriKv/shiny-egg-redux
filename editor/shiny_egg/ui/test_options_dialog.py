@@ -1,6 +1,8 @@
-"""Test > Test Options: the eggs and keys Test Level starts with, whether its
-tutorial messages are shown, the worlds Test World Map unlocks, Debugging
-and the SuperFX trace.
+"""Test > Test Options: the eggs and keys Test Level starts with, how eggs
+are thrown, whether its tutorial messages are shown, the worlds Test World Map
+unlocks, Debugging, the SuperFX trace, the debug free movement, and what the
+test window does with its run when it loses focus. Grouped by what they
+touch; each is explained by its tooltip alone.
 
 The options are the person's, so they live in the preference store;
 :func:`options` is how the Test menu reads them. Yoshi carries at most
@@ -24,12 +26,14 @@ from PySide6.QtWidgets import (
 )
 
 from shiny_egg import APP_NAME
-from shiny_egg.test_options import TestOptions
-from shiny_egg.ui.messages import note, ok_cancel_box
+from shiny_egg.test_options import TestOptions, Unfocused
+from shiny_egg.ui.messages import ok_cancel_box, section
 from shiny_egg.ui.settings import (
     load_bool_setting,
+    load_enum_setting,
     load_int_setting,
     save_bool_setting,
+    save_enum_setting,
     save_int_setting,
 )
 from yi_tools.emu.game import INVENTORY_SLOTS
@@ -43,28 +47,55 @@ WORLDS_KEY = "test/worlds"
 NO_TUTORIALS_KEY = "test/no-tutorials"
 DEBUGGING_KEY = "test/debugging"
 SUPERFX_TRACE_KEY = "test/superfx-trace"
+UNFOCUSED_KEY = "test/unfocused"
+FREE_MOVEMENT_KEY = "test/free-movement"
+HASTY_KEY = "test/hasty-eggs"
 #: A stored number that does not read; :meth:`TestOptions.read` makes it the
 #: shipped value.
 _UNREAD = -1
 
-NOTE = (
-    f"Yoshi carries at most {INVENTORY_SLOTS} eggs and keys together, the "
-    "keys on top. Disabled tutorial messages are the ones the game shows on "
-    "its own the first time Baby Mario is lost, a flower is collected or a "
-    "middle ring is passed; hint blocks still show theirs. Test World Map "
-    "opens every stage, Extra and bonus of the worlds unlocked; the later "
-    "worlds stay closed."
+EGGS_TIP = (
+    f"Green eggs Yoshi starts a level with. Eggs and keys together: "
+    f"{INVENTORY_SLOTS} at most."
 )
+KEYS_TIP = (
+    f"Keys Yoshi starts a level with. Eggs and keys together: "
+    f"{INVENTORY_SLOTS} at most."
+)
+NO_TUTORIALS_TIP = (
+    "Skip the messages the game shows the first time Baby Mario is lost, a "
+    "flower is collected or a middle ring is passed. Hint blocks still show "
+    "theirs."
+)
+EGG_THROW_TIP = (
+    "Patient: press A to aim, press again to throw. Hasty: hold A to aim, "
+    "let go to throw. Test ROM uses the save file's setting."
+)
+WORLDS_TIP = "The worlds Test World Map opens, with every stage, Extra and bonus."
 DEBUGGING_TIP = (
-    "Stop the run at every BRK, COP, WDM and STP the cartridge reaches, and "
-    "where the SuperFX runs outside its code, writes outside its RAM or reads "
-    "an unmapped bank, or the 65816 runs work RAM the game never runs; show "
-    "where, the registers, the calls and the stack: how a patch's mistake "
-    "shows itself. Costs up to a tenth of the emulator's speed."
+    "Stop the run when the game crashes or runs something it should not, and "
+    "show where and why: how a patch's mistake shows itself. Up to 10% slower."
 )
 SUPERFX_TRACE_TIP = (
-    "Keep the SuperFX's last instructions and show them in every report of "
-    "a stop. Costs a tenth to a fifth of the emulator's speed."
+    "Show the SuperFX's last instructions in every report of a stop. 10 to 20% slower."
+)
+FREE_MOVEMENT_TIP = (
+    "Turn on the game's debug mode. In a level, hold L or R and press Up to "
+    "fly: the D-pad moves Yoshi through anything, faster with A held; the "
+    "same again lands. Holding exactly A, X, L and R in a world's fourth or "
+    "eighth stage warps to its boss."
+)
+UNFOCUSED_TIP = "What the run does while another window is in front."
+#: The largest count a spin box is made wide enough for: two digits.
+_TWO_DIGITS = 99
+#: The egg throwing modes, as the combo box names them, by
+#: :attr:`TestOptions.hasty`.
+EGG_THROWS = (("Patient", False), ("Hasty", True))
+#: The choices for the window losing focus, as the combo box names them.
+UNFOCUSED = (
+    ("None", Unfocused.NONE),
+    ("Mute", Unfocused.MUTE),
+    ("Pause", Unfocused.PAUSE),
 )
 
 
@@ -81,6 +112,9 @@ def options() -> TestOptions:
         no_tutorials=load_bool_setting(NO_TUTORIALS_KEY, shipped.no_tutorials),
         debugging=load_bool_setting(DEBUGGING_KEY, shipped.debugging),
         superfx_trace=load_bool_setting(SUPERFX_TRACE_KEY, shipped.superfx_trace),
+        unfocused=load_enum_setting(UNFOCUSED_KEY, shipped.unfocused),
+        free_movement=load_bool_setting(FREE_MOVEMENT_KEY, shipped.free_movement),
+        hasty=load_bool_setting(HASTY_KEY, shipped.hasty),
     )
 
 
@@ -91,6 +125,9 @@ def save(chosen: TestOptions) -> None:
     save_bool_setting(NO_TUTORIALS_KEY, chosen.no_tutorials)
     save_bool_setting(DEBUGGING_KEY, chosen.debugging)
     save_bool_setting(SUPERFX_TRACE_KEY, chosen.superfx_trace)
+    save_enum_setting(UNFOCUSED_KEY, chosen.unfocused)
+    save_bool_setting(FREE_MOVEMENT_KEY, chosen.free_movement)
+    save_bool_setting(HASTY_KEY, chosen.hasty)
 
 
 def worlds_label(worlds: int) -> str:
@@ -98,9 +135,36 @@ def worlds_label(worlds: int) -> str:
     return "World 1" if worlds == 1 else f"Worlds 1\N{EN DASH}{worlds}"
 
 
+def _group(layout: QVBoxLayout, title: str) -> QFormLayout:
+    """A headed section of rows under the last one in ``layout``, its fields
+    at their own width."""
+    form = section(layout, title)
+    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+    return form
+
+
+def _row(form: QFormLayout, field: QWidget, tip: str, label: str = "") -> None:
+    """``field`` in ``form``, after ``label`` when given, both explained by
+    ``tip``."""
+    field.setToolTip(tip)
+    if not label:
+        form.addRow(field)
+        return
+    form.addRow(label, field)
+    form.labelForField(field).setToolTip(tip)
+
+
+def _count_box() -> QSpinBox:
+    """A spin box as wide as two digits, which does not stretch."""
+    box = QSpinBox()
+    box.setMaximum(_TWO_DIGITS)
+    box.setFixedWidth(box.sizeHint().width())
+    return box
+
+
 class TestOptionsDialog(QDialog):
-    """Two counts, a switch, a choice of worlds, Debugging and the SuperFX
-    trace, stored on OK."""
+    """The options in groups, Yoshi, Game, Debug and Test window, each
+    explained by its tooltip, stored on OK."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -108,27 +172,37 @@ class TestOptionsDialog(QDialog):
         stored = options()
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
-        self.eggs = QSpinBox()
-        self.keys = QSpinBox()
+        yoshi = _group(layout, "Yoshi")
+        self.eggs = _count_box()
+        _row(yoshi, self.eggs, EGGS_TIP, "&Eggs:")
+        self.keys = _count_box()
+        _row(yoshi, self.keys, KEYS_TIP, "&Keys:")
+        self.egg_throw = QComboBox()
+        for name, hasty in EGG_THROWS:
+            self.egg_throw.addItem(name, hasty)
+        _row(yoshi, self.egg_throw, EGG_THROW_TIP, "Egg t&hrowing:")
+
+        game = _group(layout, "Game")
+        self.no_tutorials = QCheckBox("&Disable tutorial messages")
+        _row(game, self.no_tutorials, NO_TUTORIALS_TIP)
         self.worlds = QComboBox()
         for worlds in range(1, WORLDS + 1):
             self.worlds.addItem(worlds_label(worlds), worlds)
-        form.addRow("&Eggs:", self.eggs)
-        form.addRow("&Keys:", self.keys)
-        self.no_tutorials = QCheckBox("&Disable tutorial messages")
-        form.addRow(self.no_tutorials)
-        form.addRow("&Worlds unlocked:", self.worlds)
+        _row(game, self.worlds, WORLDS_TIP, "&Worlds unlocked:")
+
+        debug = _group(layout, "Debug")
         self.debugging = QCheckBox("De&bugging")
-        self.debugging.setToolTip(DEBUGGING_TIP)
-        form.addRow(self.debugging)
+        _row(debug, self.debugging, DEBUGGING_TIP)
         self.superfx_trace = QCheckBox("SuperFX &trace")
-        self.superfx_trace.setToolTip(SUPERFX_TRACE_TIP)
-        form.addRow(self.superfx_trace)
-        layout.addLayout(form)
-        layout.addWidget(note(NOTE))
-        layout.addWidget(note(DEBUGGING_TIP))
-        layout.addWidget(note(SUPERFX_TRACE_TIP))
+        _row(debug, self.superfx_trace, SUPERFX_TRACE_TIP)
+        self.free_movement = QCheckBox("Debug &free movement")
+        _row(debug, self.free_movement, FREE_MOVEMENT_TIP)
+
+        window = _group(layout, "Test window")
+        self.unfocused = QComboBox()
+        for name, unfocused in UNFOCUSED:
+            self.unfocused.addItem(name, unfocused)
+        _row(window, self.unfocused, UNFOCUSED_TIP, "Window &loses focus:")
 
         layout.addWidget(ok_cancel_box(self))
 
@@ -141,6 +215,9 @@ class TestOptionsDialog(QDialog):
         self.worlds.setCurrentIndex(self.worlds.findData(stored.worlds))
         self.debugging.setChecked(stored.debugging)
         self.superfx_trace.setChecked(stored.superfx_trace)
+        self.egg_throw.setCurrentIndex(self.egg_throw.findData(stored.hasty))
+        self.free_movement.setChecked(stored.free_movement)
+        self.unfocused.setCurrentIndex(self.unfocused.findData(stored.unfocused))
 
     @property
     def shown(self) -> TestOptions:
@@ -152,6 +229,10 @@ class TestOptionsDialog(QDialog):
             self.no_tutorials.isChecked(),
             self.debugging.isChecked(),
             self.superfx_trace.isChecked(),
+            # Qt hands the item's data back as a plain string.
+            unfocused=Unfocused(self.unfocused.currentData()),
+            free_movement=self.free_movement.isChecked(),
+            hasty=self.egg_throw.currentData(),
         )
 
     def _limit(self) -> None:

@@ -198,6 +198,8 @@ class EditorWindow(DocumentWindow):
             row.addWidget(button)
         zoom = load_int_setting(ZOOM_KEY, DEFAULT_ZOOM * 100) / 100
         self.zoom = zoom_box(zoom if zoom in ZOOMS else DEFAULT_ZOOM, ZOOMS)
+        # Its canvases' wheel zooms with Ctrl or bare, as Editor Settings has it.
+        self.zoom.setToolTip("Zoom (also the wheel over the picture)")
         self.zoom.currentIndexChanged.connect(
             lambda _: save_int_setting(ZOOM_KEY, round(self.zoom.currentData() * 100))
         )

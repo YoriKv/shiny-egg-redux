@@ -119,6 +119,8 @@ class TilesPane(QWidget):
         self.pages = QStackedWidget()
         self.sheet = EditSheet()
         self.area = MarkedArea(self.sheet, zoom)
+        # An editing view, unlike the picker's sheet beside it.
+        self.area.wheel_follows_setting = True
         self.pages.addWidget(self.area)
         self.message = QLabel()
         self.message.setWordWrap(True)

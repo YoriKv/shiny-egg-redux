@@ -64,13 +64,14 @@ class PlaySupervisor(Supervisor):
         eggs: int = 0,
         keys: int = 0,
         no_tutorials: bool = False,
+        hasty: bool = False,
     ) -> Entry:
         """Enter ``levels[0]`` in ``world`` and leave it running, every one
         of ``levels`` as held, over the built ROM with ``patches`` shown; at
         the exit cell ``start``, or where the canvas's load enters the
         level; without the entry's short cuts when ``clean``; ``eggs`` green
         eggs and ``keys`` keys following Yoshi; no automatic tutorial message
-        when ``no_tutorials``."""
+        when ``no_tutorials``; eggs thrown Hasty when ``hasty``."""
         return self._level(
             protocol.EnterLevel(
                 world,
@@ -81,6 +82,7 @@ class PlaySupervisor(Supervisor):
                 eggs,
                 keys,
                 no_tutorials,
+                hasty,
             ),
             patches,
         )
@@ -96,6 +98,7 @@ class PlaySupervisor(Supervisor):
         eggs: int = 0,
         keys: int = 0,
         no_tutorials: bool = False,
+        hasty: bool = False,
     ) -> Entry:
         """Do what :meth:`enter` does up to keeping the state the run starts
         from, and leave the child halted: the same run entered next is a
@@ -110,6 +113,7 @@ class PlaySupervisor(Supervisor):
                 eggs,
                 keys,
                 no_tutorials,
+                hasty,
             ),
             patches,
         )
@@ -120,11 +124,15 @@ class PlaySupervisor(Supervisor):
         worlds: int,
         levels: Sequence[HeldLevel],
         patches: Mapping[int, bytes] = protocol.NO_PATCHES,
+        hasty: bool = False,
     ) -> Entry:
         """Open the world map on ``world`` with worlds 1 to ``worlds``
-        unlocked and leave it running, every one of ``levels`` as held, over
-        the built ROM with ``patches`` shown."""
-        return self._level(protocol.EnterMap(world, worlds, tuple(levels)), patches)
+        unlocked and eggs thrown Hasty when ``hasty``, and leave it running,
+        every one of ``levels`` as held, over the built ROM with ``patches``
+        shown."""
+        return self._level(
+            protocol.EnterMap(world, worlds, tuple(levels), hasty), patches
+        )
 
     def power_on(self, patches: Mapping[int, bytes] = protocol.NO_PATCHES) -> Entry:
         """Run the built ROM from power-on with ``patches`` shown, nothing
@@ -183,8 +191,9 @@ class PlaySupervisor(Supervisor):
             return self._ask(request, self.pump_deadline)[1][0]
 
     def idle(self) -> None:
-        """Pause the run up with nothing held and Yoshi no longer held
-        unhurt, the child and its kept states staying for the next."""
+        """Pause the run up with nothing held, Yoshi no longer held unhurt
+        and the sound no longer muted, the child and its kept states staying
+        for the next."""
         with self._lock:
             self._ask(protocol.Idle(), self.pump_deadline)
 
@@ -214,6 +223,13 @@ class PlaySupervisor(Supervisor):
         until the run is idled."""
         with self._lock:
             self._ask(protocol.SetInvincible(on), self.pump_deadline)
+
+    def set_muted(self, on: bool) -> None:
+        """Silence the run while ``on``, at once and in every run after,
+        until the run is idled. Asked with no run up, it holds for the
+        next."""
+        with self._lock:
+            self._ask(protocol.SetMuted(on), self.pump_deadline)
 
     def pass_break(self) -> None:
         """Run on from the instruction a pump or a frame advance stopped

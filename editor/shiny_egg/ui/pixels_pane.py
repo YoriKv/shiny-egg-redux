@@ -209,6 +209,8 @@ class PixelsPane(QWidget):
         self.pages = QStackedWidget()
         self.sheet = PixelSheet()
         self.area = MarkedArea(self.sheet, zoom)
+        # An editing view, unlike the sheets that list tiles.
+        self.area.wheel_follows_setting = True
         self.pages.addWidget(self.area)
         self.message = QLabel()
         self.message.setWordWrap(True)
