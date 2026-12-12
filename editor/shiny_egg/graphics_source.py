@@ -1,7 +1,7 @@
 """Where a level's graphics come from: the graphics file, and the palette,
 of the characters one selected object or sprite draws, what Project >
-Graphics' From Selected Object finds; and for every character the level on
-show draws, the palettes each file is drawn with there (:func:`level_usage`).
+Graphics' From Selected Object finds; and for every character the current
+level draws, the palettes each file is drawn with there (:func:`level_usage`).
 
 One route for all: **character, VRAM address, the scene-program entry that
 loaded it there, file.** An object's characters are those of the cells it

@@ -23,7 +23,7 @@ from typing import BinaryIO
 from shiny_egg.emu import protocol
 from shiny_egg.emu.crash_reading import Hung
 from shiny_egg.emu.play import PlaySession
-from shiny_egg.emu.session import Refused, Session
+from shiny_egg.emu.session import NotDrawn, Refused, Session
 from yi_tools.emu.core import CoreBroke
 
 
@@ -43,6 +43,13 @@ def main() -> int:
         while (message := inbox.get()) is not None:
             try:
                 header, blobs = held.serve(protocol.decode_request(*message))
+            except NotDrawn as refusal:
+                protocol.write_message(
+                    replies,
+                    *protocol.encode_not_drawn(
+                        str(refusal), refusal.mode, refusal.tables
+                    ),
+                )
             except Refused as refusal:
                 protocol.write_message(replies, {"ok": False, "error": str(refusal)})
             except (CoreBroke, Hung) as stopped:

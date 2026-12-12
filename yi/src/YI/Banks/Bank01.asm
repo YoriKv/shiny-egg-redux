@@ -11451,14 +11451,16 @@ DATA_fuzzy_tint_colors:
 	dw $1402,$2000,$00E0,$00C3,$00A5,$0008,$0804,$1004
 
 ;-------------------------------------------------------------------------
-; CODE_opt_fuzzied. Per-tile-mode option 1 (dispatched from
-; gamemode 0F via DATA_offset_per_tile_mode_ptr[1]). Applies the "FUZZY mosaic" effect
+; CODE_opt_fuzzied. The offset-per-tile routine of
+; !EXRAM_YI_Level_SpecialOffsetModeLo = 3 (dispatched from
+; gamemode 0F via DATA_offset_per_tile_mode_ptr). Applies the "FUZZY mosaic" effect
 ; when the player has touched a fuzzy: chromatic-shift palette via
 ; DATA_fuzzy_tint_colors, jittering BG positions via $0D2B / $0D2D / $0D37 / $0D39.
 ; Plays sound $22 when fuzzy ends.
 ; INPUTS: $7FE8 (fuzzy timer), !RAM_YI_Level_FuzzyEffectAmplitudeLo,
 ;         !RAM_YI_Level_FuzzyEffectFrameCounterLo
-; CALLERS: CODE_main_gamemode_0F via DATA_offset_per_tile_mode_ptr[1] when $61CA == 1.
+; CALLERS: CODE_main_gamemode_0F via DATA_offset_per_tile_mode_ptr when $61CA == 3,
+;          which a swallowed Fuzzy sets in any level mode.
 ;-------------------------------------------------------------------------
 CODE_01D92C:
 CODE_opt_fuzzied:
@@ -11604,12 +11606,14 @@ CODE_01DA51:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_opt_moving_platforms. Per-tile-mode option 0
-; (dispatched from gamemode 0F via DATA_offset_per_tile_mode_ptr[0]). Each frame,
-; advances global $0CFD (moving-platform parameter) by -2 unless
-; sprites are frozen, then runs SuperFX FXCODE_089DCE to update
-; per-tile platform positions based on $0CFD + Layer1XPos / Layer1YPos.
-; CALLERS: CODE_main_gamemode_0F via DATA_offset_per_tile_mode_ptr[0].
+; CODE_opt_moving_platforms. The offset-per-tile routine of
+; !EXRAM_YI_Level_SpecialOffsetModeLo = 1, which the level load sets in
+; level mode $03 alone. Each frame, advances $0CFD (the wave's phase) by -2
+; unless sprites are frozen, then runs SuperFX FXCODE_089DCE, which gives
+; each screen column of Layer 1 its offsets: over a rectangle of object $1F
+; (Wavy Lava) the wave its surface follows (DATA_wavy_lava_surface_wave),
+; over a moving 3D stone (objects $F0-$F3) its swing. No platform moves by it.
+; CALLERS: CODE_main_gamemode_0F via DATA_offset_per_tile_mode_ptr when $61CA == 1.
 ;-------------------------------------------------------------------------
 CODE_01DA69:
 CODE_opt_moving_platforms:
@@ -11636,7 +11640,8 @@ CODE_01DA79:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_opt_unused. Per-tile-mode option 2 (DATA_offset_per_tile_mode_ptr[2]).
+; CODE_opt_unused. The offset-per-tile routine of
+; !EXRAM_YI_Level_SpecialOffsetModeLo = 5, which nothing sets by name.
 ; Increments $0CFD modulo $60, then runs SuperFX FXCODE_0B96C3 with
 ; ($0CFD/8) and $60B0 to update some background effect. Not invoked
 ; by any standard level header in the V1.1 cart -- likely a developer-
@@ -13476,15 +13481,17 @@ DATA_01E7A6:
 	db $00,$66,$00,$5E
 
 ;-------------------------------------------------------------------------
-; CODE_load_bg2_tilemap. Called from gm0c.
-; Decompresses the level's BG2 tilemap into VRAM $3800 (size from
-; DATA_bg2_tilemap_gfx_entries). Special-cases:
+; CODE_load_bg2_tilemap. Called from the level load (CODE_01B118).
+; Decompresses the level's BG2 tilemap with CODE_lz2_decompress_to_sram and
+; DMAs it whole, the decompressed length, into VRAM $3800. The BG2 tileset
+; picks its entry of DATA_bg2_tilemap_gfx_entries through
+; DATA_bg2_tilemap_indices (32 entries): byte +0 the entry type, dispatched by
+; DATA_bg2_tilemap_subhandler_ptrs, +1 the tilemap file; a wavy entry adds its
+; HDMA parameters at +2 and +4. Advanced level settings' tilemaps may replace
+; the file (CODE_AdvancedLevelSettings_BG2Tilemap). Special cases:
 ;   - LevelMode $0A: JMP CODE_01E88F, LZ2 $F2 to VRAM $3800. Unreached:
 ;     CODE_01B118, the only caller, skips this routine for modes $09 and $0A.
-;   - LevelMode $03 (cinema cutscene): JSR CODE_01E8D1 (BG2-anim init).
-; Uses DATA_bg2_tilemap_indices (32 entries) to map BG2 tileset ID -> DATA_bg2_tilemap_gfx_entries
-; entry offset; DATA_bg2_tilemap_subhandler_ptrs has 3 sub-handler dispatch entries based
-; on entry-type byte.
+;   - LevelMode $03: JSR CODE_01E8D1 (BG2-anim init).
 ;-------------------------------------------------------------------------
 CODE_01E80A:
 CODE_load_bg2_tilemap:
@@ -13525,8 +13532,14 @@ CODE_load_bg2_tilemap_wavy:                    ; entry-type $04 sub-handler: arm
 	LDA.w DATA_bg2_tilemap_gfx_entries+$04,y
 	STA.w $0D2F
 CODE_01E84F:
-	LDA.w DATA_bg2_tilemap_gfx_entries+$01,y
+if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
+	JSL.l CODE_AdvancedLevelSettings_BG2Tilemap	; in place of the two below, which it runs without the level's own file
+	NOP
+	NOP
+else
+	LDA.w DATA_bg2_tilemap_gfx_entries+$01,y	; the tileset's file
 	AND.w #$00FF
+endif
 	LDX.w #$5800
 	JSL.l CODE_00B756
 	STA.w DMA[$00].SizeLo
@@ -13632,14 +13645,20 @@ DATA_01E9AE:
 	db $81,$01,$04,$89,$02,$04,$00
 
 ;-------------------------------------------------------------------------
-; CODE_load_bg3_tilemap. Called from gm0c.
-; Decompresses the level's BG3 tilemap into VRAM $3400. Indexed by
-; !RAM_YI_Level_LevelHeaderBG3TilesetLo (1..N). Tileset ID 0 = no BG3.
-; Per DATA_bg3_tilemap_table (one 3-byte row per tileset), reads a "special-action
-; byte" that triggers various BG3 modes via DATA_bg3_special_routine dispatch
-; (8 entries: low_water_adjust, transparency, wavy_mist, sun, clouds_mist,
-; screen_des, horiz_scroll).
-; Big DMA: $0800 bytes from $70:5800 into VRAM $3400.
+; CODE_load_bg3_tilemap. Called from the level load (CODE_01B118).
+; Decompresses the level's BG3 tilemap with CODE_lz2_decompress_to_sram and
+; DMAs it whole, the decompressed length, into VRAM $3400. BG3 tileset
+; (!RAM_YI_Level_LevelHeaderBG3TilesetLo) $00 queues the blank tilemap
+; through $0127 instead. Tilesets $01 up each have a 3-byte row of
+; DATA_bg3_tilemap_table: the file word, then an action byte. A file of 0
+; loads nothing and skips the action byte. Advanced level settings' tilemaps
+; may replace the file (CODE_AdvancedLevelSettings_BG3Tilemap). Tileset $16
+; instead copies the decompressed tilemap to $7E:5DA6
+; (CODE_dma_wram_gen_purpose) and queues it through $0127. The action byte: $00 nothing; $FF takes BG3 off the main and sub
+; screens; $01-$7F an offset into DATA_01E9AE, rows CODE_01EAA9 writes to
+; $70:3D4A; $80-$87 a routine of DATA_bg3_special_routine.
+; LevelMode $0A's second DMA after CODE_01EA43 is unreached: CODE_01B118
+; skips this routine for modes $09 and $0A.
 ;-------------------------------------------------------------------------
 CODE_01E9F5:
 CODE_load_bg3_tilemap:
@@ -13649,8 +13668,13 @@ CODE_load_bg3_tilemap:
 	ASL
 	ADC.w !RAM_YI_Level_LevelHeaderBG3TilesetLo
 	TAY
+if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
+	JSL.l CODE_AdvancedLevelSettings_BG3Tilemap	; in place of the two below, which it runs without the level's own file
+	NOP
+else
 	REP.b #$20
-	LDA.w DATA_bg3_tilemap_table-$03,y
+	LDA.w DATA_bg3_tilemap_table-$03,y		; the tileset's file; 0 loads nothing
+endif
 	BEQ.b CODE_01EA40
 	REP.b #$10
 	LDX.w #$5800

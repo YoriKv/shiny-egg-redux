@@ -3,7 +3,7 @@ drawn under, the row it opens under, its row in the list, and the footer.
 
 **A palette row is a display palette and nothing more** (a palette is never a
 fact about a file: ``docs/editor/graphics.md``). The rows come from three
-places, in this order: the level on show (its CGRAM, sixteen rows of sixteen,
+places, in this order: the current level (its CGRAM, sixteen rows of sixteen,
 or BG3's eight groups of four for a 2bpp file), the project's palette
 catalogue (:func:`shiny_egg.palettes.catalogue`), and the grey ramp, which is
 always there. A catalogue entry's row loads into the end of its CGRAM row, as
@@ -27,7 +27,7 @@ from shiny_egg.graphics_layouts import FONT_1BPP, MODE7, PLANAR_2BPP, PLANAR_4BP
 from shiny_egg.graphics_png import BLACK, Color, GraphicsError, read_png
 from shiny_egg.header import BG1_PALETTE, BG2_PALETTE, BG3_PALETTE, SPRITE_PALETTE
 from shiny_egg.header_catalog import field
-from shiny_egg.level_colors import OnShow, WorkspaceColors, shown_colors
+from shiny_egg.level_colors import LevelCurrent, WorkspaceColors, current_colors
 from shiny_egg.palette_map import COLORS, ROW
 from shiny_egg.palettes import Family
 from shiny_egg.project import Project
@@ -44,7 +44,7 @@ NOT_ROWS = frozenset({palettes.BACKDROP_FAMILY, palettes.GRADIENT_FAMILY})
 GROUP = 4
 BG3_GROUPS = 8
 
-#: Which level row Automatic draws a 4bpp file under where the level on show
+#: Which level row Automatic draws a 4bpp file under where the current level
 #: draws none of it (:func:`automatic_row`), by the first of these that names
 #: it (:attr:`GraphicsFile.uses`): a fallback guess, right for under half of
 #: the files a level draws.
@@ -58,8 +58,8 @@ DEFAULT_ROWS = (
 )
 #: A 4bpp file none of them names: a background row.
 BACKGROUND_ROW = 4
-#: Which catalogue palettes Automatic draws a 4bpp file under with no level on
-#: show, by the first of these that names it: the header field that selects
+#: Which catalogue palettes Automatic draws a 4bpp file under with no current
+#: level, by the first of these that names it: the header field that selects
 #: them, whose ``$00`` is taken, found by the title the palette catalogue gives
 #: it (the field's label, :func:`shiny_egg.palettes.catalogue`). World 6's BG1
 #: takes BG1's: its own entries are told apart only by a suffix in words.
@@ -80,11 +80,11 @@ MODE7_GUESSES = {
     0xB8: palettes.HOOKBILL,
     **dict.fromkeys(range(0xB9, 0xBD), palettes.RAPHAEL),
 }
-#: The BG3 group Automatic draws a 2bpp file under with a level on show.
+#: The BG3 group Automatic draws a 2bpp file under with a current level.
 DEFAULT_GROUP = 0
 #: The picker's first entry: each file under its own best guess.
 AUTOMATIC = "Automatic"
-#: A file's usage in the level on show where it has none: no palette.
+#: A file's usage in the current level where it has none: no palette.
 NO_USAGE: Mapping[int, int] = MappingProxyType({})
 
 
@@ -225,18 +225,18 @@ def palette_rows(
 
 
 def rows_for(
-    file: GraphicsFile, colors: WorkspaceColors, shown: OnShow | None
+    file: GraphicsFile, colors: WorkspaceColors, current: LevelCurrent | None
 ) -> list[PaletteRow]:
-    """Every row ``file`` can be drawn under, with ``shown`` the level on
-    show and ``colors`` the palette catalogue as the workspace reads it."""
-    return palette_rows(file, shown_colors(shown), colors.families, colors.blob)
+    """Every row ``file`` can be drawn under, with ``current`` the current level
+    and ``colors`` the palette catalogue as the workspace reads it."""
+    return palette_rows(file, current_colors(current), colors.families, colors.blob)
 
 
 def used_rows(
     file: GraphicsFile, used: Mapping[int, int], rows: Sequence[PaletteRow]
 ) -> dict[str, int]:
     """The rows of ``rows`` (:func:`palette_rows`) ``file`` is drawn with in
-    the level on show, in their order, each with how many of its characters
+    the current level, in their order, each with how many of its characters
     are: the level's rows its ``used`` palettes name
     (:func:`shiny_egg.graphics_source.level_usage`), and each catalogue row
     whose colors are loaded where one of those rows' are, every color with a
@@ -275,13 +275,13 @@ def automatic_row(
     """The name of the row Automatic draws ``file`` under, one of ``rows``
     (:func:`palette_rows`): its best guess at where the file is drawn.
 
-    With a level on show, the level's row ``file`` is drawn with the most in
+    With a current level, the level's row ``file`` is drawn with the most in
     it, the lower on a tie, by its ``used`` palettes
     (:func:`shiny_egg.graphics_source.level_usage`); where it draws none of
     the file, a 2bpp file's first BG3 group, a 4bpp file's row by what names
     it (:data:`DEFAULT_ROWS`). Without one, the first palette (``$00``) the
     matching header field selects in the catalogue
-    (:data:`CATALOGUE_GUESSES`). A Mode 7 file, with a level on show or not,
+    (:data:`CATALOGUE_GUESSES`). A Mode 7 file, with a current level or not,
     under its scene's palette (:data:`MODE7_GUESSES`). Grey for the 1bpp and
     SuperFX layouts and wherever nothing matches."""
     if file.layout is MODE7:
@@ -342,8 +342,8 @@ class RowChoice:
     #: The row the file is drawn and written under: the one picked where
     #: the file has it, else Automatic's.
     row: PaletteRow
-    #: The rows the level on show draws the file with (:func:`used_rows`);
-    #: none with no level on show.
+    #: The rows the current level draws the file with (:func:`used_rows`);
+    #: none with no current level.
     used: dict[str, int]
 
 
@@ -355,7 +355,7 @@ def row_choice(
     used: Mapping[int, int] = NO_USAGE,
 ) -> RowChoice:
     """How the picker's entry ``chosen`` resolves for ``file`` among
-    ``rows``, by its ``used`` palettes in the level on show where
+    ``rows``, by its ``used`` palettes in the current level where
     ``level_shown``."""
     automatic = automatic_row(file, rows, level_shown, used)
     names = {row.name: row for row in rows}

@@ -115,8 +115,8 @@ class LayerArea:
     the CGRAM it was drawn with, its bits a pixel, and the palette its
     palette 0 is, counted in palettes of its size from CGRAM's first color.
 
-    Its colors' sources: ``level``, the level whose colors on show it is
-    drawn in while that level is on show; else ``offsets``, each CGRAM
+    Its colors' sources: ``level``, the level whose colors it is drawn
+    in while it is the current level; else ``offsets``, each CGRAM
     color's blob offset, ``None`` for one with no source, or none at all.
     ``area`` is Layer 1's pick, where its cells are in the level."""
 

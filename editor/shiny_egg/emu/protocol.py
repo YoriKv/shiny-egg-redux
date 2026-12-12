@@ -13,12 +13,12 @@ from __future__ import annotations
 import json
 import struct
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from types import MappingProxyType
 from typing import Any, BinaryIO
 
 from shiny_egg.crash import CrashReport, SuperFX
-from shiny_egg.level_snapshot import LevelSnapshot
+from shiny_egg.level_snapshot import LevelSnapshot, LevelTables
 from shiny_egg.play_request import Entry, HeldLevel, Item, Pumped
 from shiny_egg.raster import Raster
 from shiny_egg.sprite_art import (
@@ -654,6 +654,24 @@ def _art(
     return SpriteArt(
         x, y, Raster(width, height, bytearray(pixels)), hidden, colors, characters
     )
+
+
+def encode_not_drawn(
+    message: str, mode: int, tables: LevelTables
+) -> tuple[dict[str, Any], list[bytes]]:
+    """The reply to a load of a level in a mode the worker does not draw: a
+    refusal that carries the mode and the tables its files are read by."""
+    return {"ok": False, "error": message, "not_drawn": mode}, list(astuple(tables))
+
+
+def decode_not_drawn(
+    header: dict[str, Any], blobs: list[bytes]
+) -> tuple[int, LevelTables] | None:
+    """The mode and the tables a refusal of a level not drawn carries, or
+    ``None`` for any other refusal."""
+    if "not_drawn" not in header:
+        return None
+    return header["not_drawn"], LevelTables(*blobs)
 
 
 def encode_crash(report: CrashReport) -> dict[str, Any]:

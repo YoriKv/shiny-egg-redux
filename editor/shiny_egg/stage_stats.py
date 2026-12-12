@@ -329,7 +329,7 @@ class StageStats:
 
 @dataclass(frozen=True)
 class Reading:
-    """The level on show and each stage it is played in, read from the
+    """The current level and each stage it is played in, read from the
     project as Save would leave it."""
 
     level: int

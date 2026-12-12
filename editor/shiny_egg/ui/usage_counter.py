@@ -1,4 +1,4 @@
-"""The level on show's usage as a window last counted it: which palettes
+"""The current level's usage as a window last counted it: which palettes
 each file is drawn with in the level's picture, counted on a reader's
 thread. Project > Graphics and Level > Level Graphics both keep one.
 """
@@ -14,7 +14,7 @@ from shiny_egg.asset_loading import Loading
 from shiny_egg.graphics import GraphicsError, GraphicsFile
 from shiny_egg.graphics_rows import NO_USAGE
 from shiny_egg.graphics_source import Usage, VramFiles
-from shiny_egg.level_colors import OnShow
+from shiny_egg.level_colors import LevelCurrent
 from shiny_egg.ui.level_tab import LevelTab
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
@@ -22,7 +22,7 @@ from shiny_egg.workspace import WorkspaceView
 
 
 class UsageCounter(QObject):
-    """The level on show's usage (:func:`graphics_source.level_usage`) as a
+    """The current level's usage (:func:`graphics_source.level_usage`) as a
     window last counted it, and the level it was counted in.
 
     :meth:`later` calls the owner's ``settled`` once the events of the
@@ -86,13 +86,13 @@ class UsageCounter(QObject):
 
 def usage_job(
     tab: LevelTab,
-    shown: OnShow,
+    current: LevelCurrent,
     files: Sequence[GraphicsFile],
     read: Loading,
     view: WorkspaceView,
 ) -> Callable[[], Usage]:
-    """The count of the level on show's usage for a reader's thread: its
-    characters gathered here, from ``tab``'s picture of ``shown``, and their
+    """The count of the current level's usage for a reader's thread: its
+    characters gathered here, from ``tab``'s picture of ``current``, and their
     files found there in ``files`` as ``view`` reads them."""
     characters = graphics_source.level_characters(
         tab.snapshot, tab.editor.document, tab.editor.art_plan.art
@@ -100,7 +100,7 @@ def usage_job(
     return lambda: graphics_source.usage(
         characters,
         VramFiles.of_level(
-            files, read, shown.fields, shown.world, graphics=shown.graphics
+            files, read, current.fields, current.world, graphics=current.graphics
         ),
         lambda file: _raw_or_nothing(view, file),
     )

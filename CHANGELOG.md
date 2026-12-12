@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.4 - 2026-12-11
+
+- UX improvements to level header and level graphics with a help box for level modes
+- Test Level and Level Header/Graphics works on levels that can't be rendered
+- Reset All button for settings windows to reset back to default
+
 ## v0.1.3 - 2026-12-11
 
 - Various mouse wheel settings in File > Editor Settings

@@ -303,7 +303,7 @@ class TilemapSession:
     def fill_slots(self) -> None:
         """Each slot's box: None, then what it offers under its files'
         groups, the slot's own first where it is not among them; with a
-        Mode 7 map on show, the other layers' boxes off, saying why."""
+        Mode 7 map shown, the other layers' boxes off, saying why."""
         mode7 = next(
             (one for one in self.slots.values() if one is not None and one.shown.mode7),
             None,
@@ -405,7 +405,7 @@ class TilemapSession:
             self.known,
             window.colors,
             window.project.read,
-            window.on_show,
+            window.level_current,
             self.chosen,
         )
         self.choices = offer.choices

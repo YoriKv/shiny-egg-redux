@@ -55,7 +55,7 @@ from shiny_egg import APP_NAME
 from shiny_egg.graphics import GraphicsError, GraphicsFile
 from shiny_egg.history import Crossing
 from shiny_egg.layer_area import LayerArea
-from shiny_egg.level_colors import OnShow, WorkspaceColors
+from shiny_egg.level_colors import LevelCurrent, WorkspaceColors
 from shiny_egg.level_icons import LevelIcons
 from shiny_egg.pixel_documents import (
     AreaDocument,
@@ -76,7 +76,7 @@ from shiny_egg.ui.keys import (
     Keys,
     window_keys,
 )
-from shiny_egg.ui.level_on_show import ColorFollower
+from shiny_egg.ui.level_current import ColorFollower
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import Choice, note
 from shiny_egg.ui.pixels_pane import PixelsPane, Usage
@@ -226,8 +226,8 @@ class EditorWindow(DocumentWindow):
 
         self.session = TilemapSession(self)
         self._keys()
-        #: The workspace, the palette sources as it reads them and the level
-        #: on show as they color it, read again once a burst of staging has
+        #: The workspace, the palette sources as it reads them and the current
+        #: level as they color it, read again once a burst of staging has
         #: settled or the level changed, while something is open.
         self._follower = ColorFollower(
             pane,
@@ -283,8 +283,8 @@ class EditorWindow(DocumentWindow):
         return self._colors
 
     @property
-    def on_show(self) -> OnShow | None:
-        return self._on_show
+    def level_current(self) -> LevelCurrent | None:
+        return self._level_current
 
     @property
     def follower(self) -> ColorFollower:
@@ -361,7 +361,7 @@ class EditorWindow(DocumentWindow):
             self.pixels.choose_colors()
 
     def usage_moved(self) -> None:
-        """Project > Graphics counted the level on show's usage again: a
+        """Project > Graphics counted the current level's usage again: a
         file's Automatic and the picker follow it."""
         if not self.session.open and self.pixels.document is not None:
             self.pixels.choose_colors()

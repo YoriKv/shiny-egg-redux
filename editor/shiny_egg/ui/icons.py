@@ -47,6 +47,9 @@ class Icon(Enum):
 
     REROLL = "\ueb40"  # casino - a die, for the decorations' new seed
 
+    # The header's matching palettes: a painter's palette, colors to choose.
+    PALETTE = "\ue40a"  # palette
+
     # The canvas's vector badges (``shiny_egg.badges.Symbol``): a fault, a
     # flag where the world map puts Yoshi in, an arrow into a bracket where a
     # warp lands, and the arrows a variant or a generator points by.

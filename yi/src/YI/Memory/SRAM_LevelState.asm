@@ -135,6 +135,9 @@
 ;-------------------------------------------------------------------------
 ; BG1 wavy-effect rectangle table ($1F72-$1FC1)
 ;-------------------------------------------------------------------------
+; The rectangles of object $1F (Wavy Lava), added by CODE_init_lava_or_stone_3d.
+; In level mode $03 the columns of Layer 1 over each follow the wave of the
+; lava's surface (DATA_wavy_lava_surface_wave), through offset-per-tile.
 ; 20 4-byte entries: byte1=left tile X, byte2=top tile Y, byte3=width-1, byte4=height-1.
 ; (All coords/sizes are 16-pixel tiles of the full stage.) When triggered, X is per-column
 ; but Y activates for the entire screen height.

@@ -413,6 +413,13 @@ class LevelEditor(QObject):
         return None if self._history is None else self._history.document
 
     @property
+    def has_picture(self) -> bool:
+        """Whether a picture of the level has landed (:meth:`show_load`): a
+        level the canvas does not draw is edited with none, by its header
+        and its graphics alone."""
+        return self._terrain is not None
+
+    @property
     def history(self) -> History[Level] | None:
         return self._history
 

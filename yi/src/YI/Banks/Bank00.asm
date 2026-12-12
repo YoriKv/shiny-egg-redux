@@ -565,8 +565,9 @@ CODE_008279:
 ; OUTPUTS:  none.
 ; MODIFIES: DMA channel 0 regs ($4300-$4307); $2181-$2183; $420B
 ;           (DMA enable). A clobbered.
-; CALLERS:  CODE_yi_reset (copying interrupt trampoline + main-RAM code block to
-;           WRAM at $7E:0100 and $7E:C000+). Not invoked elsewhere.
+; CALLERS:  many: `uv run yi xref CODE_dma_wram_gen_purpose`; among them
+;           CODE_yi_reset, copying the interrupt trampoline and the main-RAM
+;           code to $7E:0100 and $7E:C000 up, and CODE_load_bg3_tilemap.
 ;-------------------------------------------------------------------------
 CODE_008288:
 CODE_dma_wram_gen_purpose:                         ; Raidenthequick: CODE_dma_wram_gen_purpose
@@ -7418,9 +7419,12 @@ CODE_00C57E:
 
 ;-------------------------------------------------------------------------
 ; CODE_irq_offset_per_tile_levels -- VRAM-transfer IRQ used by
-; the "offset-per-tile" level modes (1-7 secret, 6-4 spike-ceiling). Sets
-; VRAM increment to columns ($80), DMAs $80 bytes from $7E:F2 to VRAM
-; $3600 (the per-tile X-offset table the PPU consumes via mode-3 OPT).
+; level mode $03, the offset-per-tile mode (BG mode 2). DMAs $80 bytes,
+; the horizontal and the vertical offset row of
+; !EXRAM_YI_Level_OPTXOffsetTable, to VRAM $3600, rows 16 and 17 of BG3's
+; tilemap, and sets BG3's scroll to X 0, Y $80, where the PPU reads each
+; column's offsets. The rows hold the wave the surface of Wavy Lava follows
+; and the swing of the moving 3D stones (docs/yi/bg23-rendering.md S6.4).
 ; Raidenthequick: CODE_irq_offset_per_tile_levels.
 ;-------------------------------------------------------------------------
 CODE_00C5FE:
@@ -8642,10 +8646,9 @@ DATA_default_tile_anim_frame_masks:                ; descriptive alias
 ;-------------------------------------------------------------------------
 ; CODE_animate_bg_tilesets -- per-frame BG-tile animation driver.
 ; Dispatches to DATA_tile_animation_ptrs[header] (18 routines, one per animation-
-; tileset header value) which queues the per-frame source pointers for
-; coin / !-block / star tiles, then DMAs the default-anim VRAM dest +
-; source pair into VRAM. If $0CFB is non-zero, also DMAs in the per-frame
-; coin-cycle frames at VRAM $1280 + $1380.
+; tileset header value), each DMAing its own strips, then DMAs one default
+; slot (coin / !-block / !-coin / star, DATA_default_tile_anim_vram_ptrs).
+; If $0CFB is non-zero, also DMAs $100 bytes each to VRAM $1280 and $1380.
 ; Raidenthequick: CODE_animate_bg_tilesets.
 ;-------------------------------------------------------------------------
 CODE_00D65D:
@@ -8706,7 +8709,8 @@ CODE_00D6C1:
 ; the driver then writes a default slot. c is the frame counter
 ; (!EXRAM_YI_Global_SpriteFrameCounterLo); Frame, Frame2, Frame3, Tick,
 ; Tick2 and Tick3 are !RAM_YI_Level_TilesetAnimation<name>Lo, the handlers'
-; own words. The driver adds 1 to Tick before
+; own words. A strip is $100 bytes ($80 words) and one to $2F00 or $7F00
+; $200 bytes, unless said. The driver adds 1 to Tick before
 ; each handler unless !EXRAM_YI_Level_FreezeSpritesFlagLo is set, as it is
 ; through a level's load. A frame is a table's entry; frame 0 its first.
 ;   $00  no animation: $52:B400's $100 bytes to $1000+$80*(c&7), all eight
@@ -8738,7 +8742,7 @@ CODE_00D6C1:
 ;   $0E  Tick2 +1; c even: as $0D's >= 6 branch; c odd: $0C
 ;   $0F  Tick3 +1; >= 6: reset, Frame3 +1, and only then $2F00 <-
 ;        DATA_00DB14[(Frame3/2)&3]
-;   $10  $2F00/$2F80 <- DATA_00DB44/_00DB4C[Tick bits 2-3]
+;   $10  $2F00/$2F80 <- DATA_00DB44/_00DB4C[Tick bits 2-3], $80 bytes each
 ;   $11  c&3 = 0: $03; else $0C
 ; Raidenthequick: DATA_tile_animation_ptrs (entries CODE_tile_animation_00..11).
 ;-------------------------------------------------------------------------
@@ -8828,7 +8832,7 @@ DATA_00D745:
 	dw FXDATA_520000+$D400,FXDATA_520000+$DC00,FXDATA_520000+$C000,FXDATA_520000+$C000,FXDATA_520000+$D600,FXDATA_520000+$DE00,FXDATA_520000+$C000,FXDATA_520000+$C000
 
 CODE_00D765:
-CODE_tile_animation_02:                            ; water animation: cycles 16 frame pairs into VRAM $1000-$1380
+CODE_tile_animation_02:                            ; water animation: cycles 16 frame pairs into VRAM $1000-$13FF
 	LDA.w $7974
 	AND.w #$001E
 	TAY
@@ -8955,7 +8959,7 @@ DATA_00D888:
 	dw FXDATA_520000+$ED00,FXDATA_520000+$EF00,FXDATA_520000+$F100,FXDATA_520000+$F300,FXDATA_520000+$F500,FXDATA_520000+$F700,FXDATA_520000+$F900,FXDATA_520000+$FB00
 
 CODE_00D898:
-CODE_tile_animation_07:                            ; 4-frame cycle, two sub-frames per cycle into VRAM $1000-$1180
+CODE_tile_animation_07:                            ; 4-frame cycle, two sub-frames per cycle into VRAM $1000-$11FF
 	LDA.w !RAM_YI_Level_TilesetAnimationTickLo
 	CMP.w #$000B
 	BCC.b CODE_00D8AD

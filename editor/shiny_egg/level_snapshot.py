@@ -61,6 +61,18 @@ def screen_cell(screen: int) -> tuple[int, int]:
 
 
 @dataclass(frozen=True)
+class LevelTables:
+    """The ROM-wide tables a level's files are read into a document by
+    (:meth:`shiny_egg.edit.Level.read`), as :class:`LevelSnapshot` has
+    them: a level the worker does not draw is answered with these alone."""
+
+    object_properties: bytes
+    header_bits: bytes
+    sprite_files: bytes
+    spriteset_files: bytes
+
+
+@dataclass(frozen=True)
 class LevelSnapshot:
     #: The level-data ID that was loaded.
     level: int
@@ -121,3 +133,12 @@ class LevelSnapshot:
     #: what spent them. At most one of this and :attr:`off_grid` is set
     #: (``yi_tools.emu.objects.PagesSpent``).
     pages_spent: int | None = None
+
+    @property
+    def tables(self) -> LevelTables:
+        return LevelTables(
+            self.object_properties,
+            self.header_bits,
+            self.sprite_files,
+            self.spriteset_files,
+        )

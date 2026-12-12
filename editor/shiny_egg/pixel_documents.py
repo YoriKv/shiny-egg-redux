@@ -46,7 +46,7 @@ from shiny_egg.layer_area import (
     surface_of,
 )
 from shiny_egg.level import CELL_SIDE
-from shiny_egg.level_colors import OnShow
+from shiny_egg.level_colors import LevelCurrent
 from shiny_egg.level_icons import LevelIcons
 from shiny_egg.palettes import BACKGROUND_ROWS
 from shiny_egg.pixel_edit import (
@@ -86,11 +86,11 @@ class PixelDocument(Protocol):
 
     def rows(
         self,
-        shown: OnShow | None,
+        current: LevelCurrent | None,
         blob: bytes,
         picked: Callable[[GraphicsFile], PaletteRow],
     ) -> list[PaletteRow]:
-        """The rows it is drawn under, ``shown`` the level on show, ``blob``
+        """The rows it is drawn under, ``current`` the current level, ``blob``
         the palette blob as the workspace reads it (empty where it cannot be
         read) and ``picked`` the row the picker has chosen for a file."""
         ...
@@ -165,7 +165,7 @@ class FileDocument:
 
     def rows(
         self,
-        shown: OnShow | None,
+        current: LevelCurrent | None,
         blob: bytes,
         picked: Callable[[GraphicsFile], PaletteRow],
     ) -> list[PaletteRow]:
@@ -287,7 +287,7 @@ def layer_rows(
 @dataclass(frozen=True)
 class AreaDocument(_TiledDocument):
     """An area of a level's layer, its tiles the graphics files'
-    characters. ``heading`` names the level, as the level on show's colors
+    characters. ``heading`` names the level, as the current level's colors
     are listed under. ``earlier`` are a tilemap session's readings before
     ``picked``, newest first: the surface's store holds their tiles too, so
     they are read, compared and saved with the area's."""
@@ -374,12 +374,12 @@ class AreaDocument(_TiledDocument):
 
     def rows(
         self,
-        shown: OnShow | None,
+        current: LevelCurrent | None,
         blob: bytes,
         picked: Callable[[GraphicsFile], PaletteRow],
     ) -> list[PaletteRow]:
         """The layer's eight palettes -- background rows of sixteen, or a
-        2bpp layer's groups of four. A level's: the level on show's colors,
+        2bpp layer's groups of four. A level's: the current level's colors,
         each with its blob offset, while it is that level and its colors
         are captured. Otherwise each color is the blob's at its offset, so
         a color edit follows, and the CGRAM the area was read with where it
@@ -387,11 +387,11 @@ class AreaDocument(_TiledDocument):
         area = self.picked
         if (
             area.level is not None
-            and shown is not None
-            and shown.level == area.level
-            and shown.words is not None
+            and current is not None
+            and current.level == area.level
+            and current.words is not None
         ):
-            words, offsets = shown.words, shown.offsets
+            words, offsets = current.words, current.offsets
         else:
             words = blob_words(area.cgram, area.offsets, blob)
             offsets = area.offsets
@@ -463,7 +463,7 @@ class IconsDocument(_TiledDocument):
 
     def rows(
         self,
-        shown: OnShow | None,
+        current: LevelCurrent | None,
         blob: bytes,
         picked: Callable[[GraphicsFile], PaletteRow],
     ) -> list[PaletteRow]:

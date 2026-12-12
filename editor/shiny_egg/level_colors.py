@@ -1,14 +1,14 @@
-"""The palette catalogue as the workspace has it, and the level on show as
+"""The palette catalogue as the workspace has it, and the current level as
 the windows beside the canvas read it: what Project > Graphics and
 Project > Tilemaps draw a file's colors from and filter their lists by.
 
 :class:`WorkspaceColors` is the palette source files as the workspace reads
 them, the edits staged included, read again only when one changed.
-:class:`OnShow` is the current tab's level: its number, its header's fields
-as its document holds them (unsaved edits included), its world, its
+:class:`LevelCurrent` is the current tab's level: its number, its header's
+fields as its document holds them (unsaved edits included), its world, its
 graphics setting as the workspace holds it, and its CGRAM, each color the
 blob's where it is traced, so a staged color edit shows.
-:mod:`shiny_egg.ui.level_on_show` reads it off the pane.
+:mod:`shiny_egg.ui.level_current` reads it off the pane.
 
 Qt-free.
 """
@@ -72,9 +72,10 @@ class WorkspaceColors:
 
 
 @dataclass(frozen=True)
-class OnShow:
-    """The level on show: its number, the heading its colors are listed
-    under, its header's fields, its world, its CGRAM's 256 words and
+class LevelCurrent:
+    """The current level, the currently open one: the level in the pane's
+    current tab. Its number, the heading its colors are listed under, its
+    header's fields, its world, its CGRAM's 256 words and
     each word's blob offset (``None`` for one with no source), both
     ``None`` before its picture is captured, and the graphics setting a load
     of it lays over its header's files
@@ -114,15 +115,15 @@ class OnShow:
         self,
     ) -> tuple[int, tuple[int, ...], int, tuple[int | None, ...] | None]:
         """Its number, fields, world and graphics setting, as
-        :func:`shiny_egg.tilemaps.scenes` takes the level on show."""
+        :func:`shiny_egg.tilemaps.scenes` takes the current level."""
         return self.level, self.fields, self.world, self.graphics
 
 
-def shown_colors(
-    shown: OnShow | None,
+def current_colors(
+    current: LevelCurrent | None,
 ) -> tuple[str, tuple[Color, ...], tuple[int | None, ...]] | None:
-    """The level on show's heading, colors and their blob offsets, or
-    ``None`` with none on show or its colors not yet captured."""
-    if shown is None or shown.words is None:
+    """The current level's heading, colors and their blob offsets, or
+    ``None`` with no current level or its colors not yet captured."""
+    if current is None or current.words is None:
         return None
-    return shown.heading, shown.colors, shown.offsets
+    return current.heading, current.colors, current.offsets

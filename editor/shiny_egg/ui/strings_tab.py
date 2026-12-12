@@ -146,7 +146,7 @@ class TextTab(QSplitter):
     def __init__(self, kind: Kind, over: Callable[[Edit], list[str]]) -> None:
         super().__init__()
         self.kind = kind
-        #: The budget's problems for an edit of the body on show: the
+        #: The budget's problems for an edit of the body shown: the
         #: window's, which knows the room.
         self._over = over
         #: The document as last read, and what the field is worked out

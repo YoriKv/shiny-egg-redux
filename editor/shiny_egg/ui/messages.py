@@ -150,6 +150,44 @@ def ok_cancel_box(dialog: QDialog, ok_text: str | None = None) -> QDialogButtonB
     return buttons
 
 
+#: The button of a settings dialog's :meth:`SettingsDialog.reset_all`.
+RESET_ALL = "&Reset All"
+RESET_QUESTION = "Reset all settings to their defaults?"
+RESET_DETAIL = "Nothing is stored until OK."
+RESET_ACTION = "Reset All"
+
+
+class SettingsDialog(QDialog):
+    """A dialog of the person's settings, which edits a copy on screen and
+    stores it on OK. Reset All puts every setting's shipped default on
+    screen once confirmed; OK stores them and Cancel leaves the store as it
+    was."""
+
+    def reset_all(self) -> None:
+        """Ask, then put every setting's shipped default on screen."""
+        if self._confirm(RESET_QUESTION, RESET_DETAIL, RESET_ACTION):
+            self._reset()
+
+    def _reset(self) -> None:
+        """Put every setting's shipped default on screen."""
+        raise NotImplementedError
+
+    def _confirm(self, message: str, detail: str, action: str) -> bool:
+        """Ask before resetting; a method so a test can answer."""
+        return confirm(self, message, detail, action)
+
+
+def settings_box(dialog: SettingsDialog) -> QDialogButtonBox:
+    """OK and Cancel, as :func:`ok_cancel_box`, and Reset All, which runs
+    ``dialog``'s :meth:`~SettingsDialog.reset_all`."""
+    buttons = ok_cancel_box(dialog)
+    buttons.addButton(
+        push_button(RESET_ALL, dialog.reset_all),
+        QDialogButtonBox.ButtonRole.ResetRole,
+    )
+    return buttons
+
+
 def push_button(text: str, act: Callable[[], object], tip: str = "") -> QPushButton:
     """A button worded ``text`` that runs ``act``, tipped ``tip``, never a
     dialog's default."""

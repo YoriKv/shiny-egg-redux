@@ -49,7 +49,7 @@ class HoverPreview(QWidget):
 
     @property
     def image(self) -> QImage:
-        """What is on show; null when nothing is."""
+        """What is shown; null when nothing is."""
         return self._image
 
     @property

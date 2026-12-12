@@ -75,7 +75,7 @@ CLEAR_DARK = QColor(0x98, 0x98, 0x98)
 CLEAR_SQUARE = 4
 #: A palette picker's tooltip on a row the file is drawn with in the level.
 USED_TIP = (
-    "The level on show draws {tiles} of this file with these colors: its "
+    "The current level draws {tiles} of this file with these colors: its "
     "layers' tilemaps and its sprites' art, not animated tiles or what loads "
     "as the level runs."
 )
@@ -134,7 +134,7 @@ class Offered(Protocol):
 
 def used_text(name: str, count: int) -> str:
     """A row's entry in a palette picker where the file is drawn with it in
-    the level on show: its name and how many of the file's tiles."""
+    the current level: its name and how many of the file's tiles."""
     return f"{name} · {quantity(count, 'tile')} here"
 
 
@@ -149,7 +149,7 @@ def fill_palette_picker(
     """Offer Automatic, naming ``automatic`` where it is known, then ``rows``
     under their headings, ``chosen`` current, unheard; the Graphics and
     Tilemaps windows' palette pickers and their editors'. A row ``used``
-    names says how many of the file's tiles the level on show draws with it
+    names says how many of the file's tiles the current level draws with it
     (:func:`shiny_egg.graphics_rows.used_rows`); an item's data is its row's
     name either way."""
     picker.blockSignals(True)

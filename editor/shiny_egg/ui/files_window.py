@@ -3,15 +3,15 @@ files: a non-modal window per project that follows its workspace, a list of
 files on the left and the one selected on the right.
 
 :class:`FilesWindow` owns the list's column: the filter, the switches for the
-files the project holds and the ones the level on show loads, the table and
+files the project holds and the ones the current level loads, the table and
 the note under it. It reads the catalogue off the UI thread through a
 :class:`~shiny_egg.ui.reader.Reader`, follows the workspace's edits and the
 pane's level switches through a
-:class:`~shiny_egg.ui.level_on_show.ColorFollower`, and sweeps the overlay
+:class:`~shiny_egg.ui.level_current.ColorFollower`, and sweeps the overlay
 for edits made outside whenever the window is activated. A file whose
 pending changes in the workspace moved -- an edit staged, an undo, a save --
 has its status read again at once. A window supplies its catalogue, which
-rows a filter keeps, what the level on show loads, a file's status and
+rows a filter keeps, what the current level loads, a file's status and
 paths, and what shows on the right.
 
 **The selection an act takes is the rows shown** (:attr:`FilesWindow.selected`):
@@ -64,10 +64,10 @@ from shiny_egg import graphics
 from shiny_egg.build import BuildError, UnpricedUntilBuilt
 from shiny_egg.graphics import GraphicsError, State, Status, changed_outside
 from shiny_egg.graphics_rows import ROOM, room_text, room_tip
-from shiny_egg.level_colors import OnShow, WorkspaceColors
+from shiny_egg.level_colors import LevelCurrent, WorkspaceColors
 from shiny_egg.project import ASSETS_NAME, Project, ProjectError
 from shiny_egg.ui.file_list import file_table, list_width
-from shiny_egg.ui.level_on_show import ColorFollower
+from shiny_egg.ui.level_current import ColorFollower
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import (
     FEATURES,
@@ -141,7 +141,7 @@ class FilesWindow(ProjectWindow):
     workspace by :meth:`show_workspace`; closing it ends its threads.
 
     The workspace's pending changes reach it through the
-    :class:`~shiny_egg.ui.level_on_show.ColorFollower`, and the window's own
+    :class:`~shiny_egg.ui.level_current.ColorFollower`, and the window's own
     follower hears the disk alone: :meth:`refresh` runs as the window shows.
     A subclass names its texts and its table in the class attributes below,
     builds its right side and hands it to :meth:`_place`, and supplies the
@@ -180,7 +180,7 @@ class FilesWindow(ProjectWindow):
         #: The workspace's pending changes to the files' paths, at the last
         #: look.
         self._staged: dict[Path, bytes | None] = {}
-        #: The files the level on show loads, or ``None`` with none on show
+        #: The files the current level loads, or ``None`` with no current level
         #: or no catalogue yet.
         self._level_set: frozenset | None = None
 
@@ -229,8 +229,8 @@ class FilesWindow(ProjectWindow):
         self.colors_note = note()
         self.colors_note.setVisible(False)
 
-        #: The workspace, the palette sources as it reads them and the level
-        #: on show as they color it, read again once a burst of staging has
+        #: The workspace, the palette sources as it reads them and the current
+        #: level as they color it, read again once a burst of staging has
         #: settled or the level changed, while the window is open.
         self._follower = ColorFollower(
             pane, self.colors_note, self._colors_changed, self.isVisible, self
@@ -265,7 +265,7 @@ class FilesWindow(ProjectWindow):
         self._follower.leave()
 
     def _reread(self) -> None:
-        """The colors and the level on show, then the catalogue."""
+        """The colors and the current level, then the catalogue."""
         self._read_colors()
         self.reload()
 
@@ -274,8 +274,8 @@ class FilesWindow(ProjectWindow):
         return self._follower.colors
 
     @property
-    def _on_show(self) -> OnShow | None:
-        return self._follower.on_show
+    def _level_current(self) -> LevelCurrent | None:
+        return self._follower.level_current
 
     @property
     def project(self) -> Project:
@@ -443,23 +443,23 @@ class FilesWindow(ProjectWindow):
             cell.setText(self._status_text(held))
             cell.setToolTip(self._status_text(held))
 
-    # -- the level on show -------------------------------------------------------
+    # -- the current level -------------------------------------------------------
 
     def _read_colors(self) -> None:
-        """The palette catalogue as the workspace reads it, and the level on
-        show, its header and colors as they stand, staged edits included."""
+        """The palette catalogue as the workspace reads it, and the current
+        level, its header and colors as they stand, staged edits included."""
         self._follower.read()
         self._level_uses()
 
     def _level_uses(self) -> None:
-        """Which files the level on show's header loads: none with no level
-        on show or no catalogue yet, and then the switch is disabled."""
-        shown = self._on_show
-        self._level_set = None if shown is None else self._loads(shown)
+        """Which files the current level's header loads: none with no current
+        level or no catalogue yet, and then the switch is disabled."""
+        current = self._level_current
+        self._level_set = None if current is None else self._loads(current)
         self.level_only.setEnabled(self._level_set is not None)
 
     def _colors_changed(self, moved: bool) -> None:
-        """The follower read the level on show and the colors again: the
+        """The follower read the current level and the colors again: the
         switch and the right side follow, recolored whether or not they
         moved, for a staged file redrawn."""
         before = self._level_set
@@ -690,8 +690,8 @@ class FilesWindow(ProjectWindow):
         """Whether the filter keeps ``file``."""
         raise NotImplementedError
 
-    def _loads(self, shown: OnShow) -> frozenset | None:
-        """The files ``shown`` loads; ``None`` with no catalogue yet."""
+    def _loads(self, current: LevelCurrent) -> frozenset | None:
+        """The files ``current`` loads; ``None`` with no catalogue yet."""
         raise NotImplementedError
 
     def _status(self, file: Any) -> Status:

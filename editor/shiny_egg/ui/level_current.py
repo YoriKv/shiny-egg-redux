@@ -1,9 +1,10 @@
-"""The level on show read off the pane, and what every window drawn in its
-colors does with them.
+"""The current level read off the pane, and what every window drawn in its
+colors does with them. The current level is the currently open one: the
+level in the pane's current tab.
 
-:func:`on_show` is the current tab's level as a
-:class:`~shiny_egg.level_colors.OnShow`, its CGRAM as the tab's capture has
-it, each color the blob's where :func:`shiny_egg.palettes.level_swatches`
+:func:`level_current` is that level as a
+:class:`~shiny_egg.level_colors.LevelCurrent`, its CGRAM as the tab's capture
+has it, each color the blob's where :func:`shiny_egg.palettes.level_swatches`
 traces it, headed by the level's long name after any nickname
 (:func:`shiny_egg.nicknames.long_name`). :class:`ColorFollower` follows a
 workspace and the pane, reads both again once a burst of staging has settled,
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import QLabel
 
 from shiny_egg import nicknames, palettes, raster
 from shiny_egg.header import fields
-from shiny_egg.level_colors import OnShow, WorkspaceColors
+from shiny_egg.level_colors import LevelCurrent, WorkspaceColors
 from shiny_egg.level_settings import shown_graphics
 from shiny_egg.preview import PALETTE_BLOB
 from shiny_egg.ui.level_pane import LevelPane
@@ -28,9 +29,9 @@ from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.workspace import Workspace
 
 
-def on_show(
+def level_current(
     pane: LevelPane, colors: WorkspaceColors, workspace: Workspace | None
-) -> OnShow | None:
+) -> LevelCurrent | None:
     """The pane's current tab's level, its graphics setting as ``workspace``
     holds it, or ``None`` with no tab or one whose level is not read yet: a
     tab just opened is current before its first load reads it, and the
@@ -61,7 +62,7 @@ def on_show(
             )
             words = tuple(swatch.word for swatch in swatches)
             offsets = tuple(swatch.offset for swatch in swatches)
-    return OnShow(
+    return LevelCurrent(
         tab.level,
         f"Level {nicknames.long_name(stages, pane.nicknames, tab.level)}",
         tuple(fields(document.header, document.header_bits)),
@@ -73,7 +74,7 @@ def on_show(
 
 
 class ColorFollower(QObject):
-    """The palette sources and the level on show for one window, read again
+    """The palette sources and the current level for one window, read again
     as its workspace and the pane change.
 
     A workspace change calls ``heard`` (given to :meth:`follow`) at once and
@@ -81,7 +82,7 @@ class ColorFollower(QObject):
     pane's level switch and a nickname set or removed read at once. Any of
     them reads nothing while there is no workspace or ``active()`` is false,
     and otherwise calls ``changed(moved)`` after the read, ``moved`` saying
-    whether the blob, the problem or the level on show differ from before it.
+    whether the blob, the problem or the current level differ from before it.
     Each read sets ``note``'s text and shows it only with a problem.
     """
 
@@ -102,7 +103,7 @@ class ColorFollower(QObject):
         self._following = WorkspaceFollower(self, self._settled)
         self.workspace: Workspace | None = None
         self.colors = WorkspaceColors()
-        self.on_show: OnShow | None = None
+        self.level_current: LevelCurrent | None = None
         pane.level_changed.connect(self._settled)
         pane.nicknames_changed.connect(self._settled)
 
@@ -128,15 +129,15 @@ class ColorFollower(QObject):
         self._following.later()
 
     def read(self) -> bool:
-        """Read the colors and the level on show now and show the note;
+        """Read the colors and the current level now and show the note;
         whether they moved."""
         colors = self.colors
-        before = (colors.blob, colors.problem, self.on_show)
+        before = (colors.blob, colors.problem, self.level_current)
         colors.read(self.workspace)
-        self.on_show = on_show(self._pane, colors, self.workspace)
+        self.level_current = level_current(self._pane, colors, self.workspace)
         self._note.setText(colors.note)
         self._note.setVisible(bool(colors.problem))
-        return (colors.blob, colors.problem, self.on_show) != before
+        return (colors.blob, colors.problem, self.level_current) != before
 
     def _settled(self) -> None:
         if self.workspace is None or not self._active():

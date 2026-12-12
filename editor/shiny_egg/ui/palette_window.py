@@ -53,6 +53,7 @@ WARNING = (
     "the next build puts it in the ROM."
 )
 NO_LEVEL = "No level is loaded: open one to see its colors."
+NO_PICTURE = "The canvas does not draw this level: its colors are read from a picture."
 NO_GRADIENT = "This level's backdrop is one color, in CGRAM $10."
 STREAMS_NONE = "This level's gradient is replaced by its own effect: none is shown."
 #: The family list's width beside the entries, in pixels.
@@ -265,7 +266,10 @@ class PaletteWindow(ProjectWindow):
         ):
             widget.setVisible(shown)
         if not shown:
-            self.level_title.setText(NO_LEVEL)
+            opened = tab is not None and tab.editor.document is not None
+            self.level_title.setText(
+                NO_PICTURE if opened and snapshot is None else NO_LEVEL
+            )
             for grid in (self.background, self.sprites):
                 grid.set_rows(())
             self._fill_gradient(None, None, None)

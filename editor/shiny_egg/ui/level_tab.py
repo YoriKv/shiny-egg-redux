@@ -28,7 +28,7 @@ from shiny_egg.edit import Level
 from shiny_egg.header import BG1_TILESET, BG3_TILESET, SCROLL_RATE
 from shiny_egg.landmarks import LandmarkKey
 from shiny_egg.level import CELL_SIDE, SCREEN_SIDE, used_screens
-from shiny_egg.level_snapshot import LevelSnapshot, screen_cell
+from shiny_egg.level_snapshot import LevelSnapshot, LevelTables, screen_cell
 from shiny_egg.levels import label
 from shiny_egg.marks import Box, middle
 from shiny_egg.navigation import Look
@@ -253,8 +253,10 @@ class LevelTab(QWidget):
 
     @property
     def needs_load(self) -> bool:
-        """It has no picture, or one of a replaced ROM."""
-        return self.snapshot is None or self.outdated
+        """It has no document, or a picture of a replaced ROM. A level the
+        canvas does not draw has its document and no picture: a load asks
+        for none."""
+        return self.editor.document is None or self.outdated
 
     def show_picture(
         self,
@@ -269,17 +271,7 @@ class LevelTab(QWidget):
         and ``sprites``, its sprite file."""
         first = self.snapshot is None
         if document is None:
-            self.editor.open(
-                Level.read(
-                    snapshot.level,
-                    stream,
-                    snapshot.object_properties,
-                    snapshot.header_bits,
-                    sprites,
-                    sprite_files=snapshot.sprite_files,
-                    spriteset_files=snapshot.spriteset_files,
-                )
-            )
+            self._read(stream, sprites, snapshot.tables)
         elif document is not self.editor.document:
             raise RuntimeError(
                 f"a picture of level {label(snapshot.level)} arrived for a "
@@ -314,6 +306,34 @@ class LevelTab(QWidget):
                 self._centre = middle(self._select_revealed())
             self._open()
         self._preview()
+
+    def show_undrawn(
+        self, tables: LevelTables, mode: int, stream: bytes, sprites: bytes
+    ) -> None:
+        """Open the level from ``stream``, its object file, and ``sprites``,
+        its sprite file, read by ``tables``, with no picture: the worker
+        does not draw level mode ``mode``. The canvas stays blank, and with
+        no picture takes no gesture."""
+        self._read(stream, sprites, tables)
+        self.say(
+            f"Level {label(self.level)} is not drawn: the canvas does not draw "
+            f"level mode {mode}. Level Header, Level Graphics and Test Level "
+            f"work on it."
+        )
+
+    def _read(self, stream: bytes, sprites: bytes | None, tables: LevelTables) -> None:
+        """Edit the level as read from its files by ``tables``."""
+        self.editor.open(
+            Level.read(
+                self.level,
+                stream,
+                tables.object_properties,
+                tables.header_bits,
+                sprites,
+                sprite_files=tables.sprite_files,
+                spriteset_files=tables.spriteset_files,
+            )
+        )
 
     # -- the view modes --------------------------------------------------------
 
@@ -445,7 +465,7 @@ class LevelTab(QWidget):
             tuple(landmarks),
         )
         self._actual = actual
-        if self.editor.document is None:
+        if self.snapshot is None:
             return
         box = self._select_revealed()
         if self._unplaced:
@@ -460,7 +480,7 @@ class LevelTab(QWidget):
     def centre_on(self, point: tuple[float, float], zoom: float | None = None) -> None:
         """Put picture pixel ``point`` in the middle of the view, at ``zoom``
         or the zoom it has: now, or as the first picture opens."""
-        if self.editor.document is None or self._unplaced:
+        if self.snapshot is None or self._unplaced:
             self._centre = point
             if zoom is not None:
                 self._look = (zoom, *point)

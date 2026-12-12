@@ -291,7 +291,7 @@ class CrashReport:
     #: ``!RAM_YI_Global_CurrentGameMode``.
     game_mode: int
     #: The world, 1 to 6, and the world-map slot: the game keeps no
-    #: level-data ID of the level on show.
+    #: level-data ID of the current level.
     world: int
     slot: int
     #: The stack from :attr:`stack_at` upward, at most :data:`MAX_STACK`

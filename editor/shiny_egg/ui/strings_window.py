@@ -8,8 +8,8 @@ each shows, picked in its cell, and **Level Names**, the stages by world and
 the selected name's lines. Then **Intro Story**, **Ending Text** and
 **Credits**, a document each. Messages and the last three are body tabs
 (``ui/strings_tab.py``) over a kind of text
-(:mod:`shiny_egg.strings_kinds`). Under the tabs, the budget of the tab on
-show and the first problem of what is being typed.
+(:mod:`shiny_egg.strings_kinds`). Under the tabs, the budget of the current
+tab and the first problem of what is being typed.
 
 A typed edit is kept when its field is left (focus out, or Return in a line
 field), as one step of the workspace's history; one with a problem is not.
@@ -139,8 +139,8 @@ class StringsWindow(ProjectWindow):
         #: tab's kind, or :data:`NAMES`): its marker step in the project's
         #: history. At most one a field.
         self._markers: dict[str, TypingMarker] = {}
-        #: The tab on show, so leaving it can drop its refused text.
-        self._on_show = 0
+        #: The current tab, so leaving it can drop its refused text.
+        self._current_tab = 0
 
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
@@ -366,8 +366,8 @@ class StringsWindow(ProjectWindow):
 
     def _tab_changed(self, index: int) -> None:
         """Leaving a tab drops the refused text it holds."""
-        left = self.tabs.widget(self._on_show)
-        self._on_show = index
+        left = self.tabs.widget(self._current_tab)
+        self._current_tab = index
         if isinstance(left, TextTab):
             field = left.kind.name
         elif left is self._names_page:
@@ -449,7 +449,7 @@ class StringsWindow(ProjectWindow):
         return rooms.shared_budget(rooms.shared_used(self.text.size, **typed))
 
     def _tab_budget(self, edit: Edit | None, block: int | None) -> TextBudget:
-        """The budget of the tab on show, of ``edit`` or the text block's
+        """The budget of the current tab, of ``edit`` or the text block's
         ``block`` bytes when one is typed."""
         tab = self.tabs.currentWidget()
         return self._budget(tab if isinstance(tab, TextTab) else None, edit, block)
@@ -704,7 +704,7 @@ class StringsWindow(ProjectWindow):
         edit: Edit | None = None,
         block: int | None = None,
     ) -> None:
-        """The budget line: the tab on show's, with ``edit`` or the text
+        """The budget line: the current tab's, with ``edit`` or the text
         block's ``block`` bytes when one is being typed in it."""
         if self.text is None:
             return

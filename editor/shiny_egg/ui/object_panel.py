@@ -67,8 +67,9 @@ class ObjectPanel(CatalogPanel):
         self._listen()
 
     def _follow(self) -> None:
-        """Offer the current level's objects, filtered for its document as it
-        stands, and show no row as picked once nothing is in hand."""
+        """Offer the current level's objects while it is open on its picture,
+        filtered for its document as it stands, and show no row as picked
+        once nothing is in hand."""
         editor = self._editors.editor
         document = None if editor is None else editor.document
         properties = None if document is None else document.properties
@@ -79,7 +80,7 @@ class ObjectPanel(CatalogPanel):
             self._fill()
         elif renewed:
             self._narrow()
-        self.setEnabled(document is not None)
+        self.setEnabled(editor is not None and editor.has_picture)
         self._unpick()
 
     def _arms(self, armed: Sequence[Item], data: tuple[bool, int]) -> bool:

@@ -16,12 +16,14 @@
 ;	%LEVEL_SETTING_END()
 ;	%LEVEL_GRAPHICS($1F, $FF, ...)		; the graphics setting, the same around its thirteen bytes
 ;	%LEVEL_MAP_ARRIVAL($1F, $02)		; the map arrival, the same around its one byte
+;	%LEVEL_TILEMAPS($1F, $00E5, $FFFF)	; the tilemaps, the same around their two words
 ;
 ; <length> is counted by the assembler: written as a placeholder and filled in where the setting closes.
 
 ; The tag of each setting.
 !AdvancedLevelSettings_Tag_Graphics = $01
 !AdvancedLevelSettings_Tag_MapArrival = $02
+!AdvancedLevelSettings_Tag_Tilemaps = $03
 
 ; The bit of !RAM_YI_Level_AdvancedSettingsLevelIDHi set while the level loaded from the map is given a map
 ; arrival; the capture of the next load clears it.
@@ -75,6 +77,20 @@ macro LEVEL_MAP_ARRIVAL(Level, Arrival)
 	assert <Arrival> >= $00 && <Arrival> <= $09, "%LEVEL_MAP_ARRIVAL(<Level>, <Arrival>): an arrival is $00-$09."
 	%LEVEL_SETTING(<Level>, !AdvancedLevelSettings_Tag_MapArrival)
 	db <Arrival>
+	%LEVEL_SETTING_END()
+endmacro
+
+; <Level>'s tilemaps: the file Layer 2's tilemap and Layer 3's decompress, two words, each a row of
+; DATA_lz2_compressed_gfx_ptrs or $FFFF for the file the level's BG2 or BG3 tileset gives.
+macro LEVEL_TILEMAPS(Level, BG2, BG3)
+	if <BG2> != $FFFF
+		assert <BG2> >= $0000 && <BG2> < (DATA_lz16_compressed_gfx_ptrs-DATA_lz2_compressed_gfx_ptrs)/3, "%LEVEL_TILEMAPS(<Level>, <BG2>, <BG3>): Layer 2's file is not a row of DATA_lz2_compressed_gfx_ptrs, nor $FFFF."
+	endif
+	if <BG3> != $FFFF
+		assert <BG3> >= $0000 && <BG3> < (DATA_lz16_compressed_gfx_ptrs-DATA_lz2_compressed_gfx_ptrs)/3, "%LEVEL_TILEMAPS(<Level>, <BG2>, <BG3>): Layer 3's file is not a row of DATA_lz2_compressed_gfx_ptrs, nor $FFFF."
+	endif
+	%LEVEL_SETTING(<Level>, !AdvancedLevelSettings_Tag_Tilemaps)
+	dw <BG2>, <BG3>
 	%LEVEL_SETTING_END()
 endmacro
 
@@ -207,6 +223,62 @@ CODE_AdvancedLevelSettings_LoadGraphics:
 .Done:
 	SEP.b #$20
 	LDY.w #$0000
+	RTL
+
+;---------------------------------------------------------------------------
+; CODE_AdvancedLevelSettings_BG2Tilemap -- Layer 2's file of the tilemaps
+; setting. JSLed from CODE_load_bg2_tilemap (CODE_01E84F), whose plain and
+; wavy entries both reach it, in place of
+; LDA.w DATA_bg2_tilemap_gfx_entries+$01,y : AND.w #$00FF, the tileset's
+; file, which it runs without the setting's.
+;
+; INPUTS:   M and X 16-bit, Y = the tileset's entry in
+;           DATA_bg2_tilemap_gfx_entries.
+; OUTPUTS:  A = the file for CODE_lz2_decompress_to_sram, 16-bit.
+; MODIFIES: X, which the loader sets next.
+;---------------------------------------------------------------------------
+CODE_AdvancedLevelSettings_BG2Tilemap:
+	LDA.w #!AdvancedLevelSettings_Tag_Tilemaps
+	JSL.l CODE_AdvancedLevelSettings_Find
+	BCC.b .Tileset
+	LDA.l YI_AdvancedLevelSettings_Records,x
+	CMP.w #$FFFF
+	BNE.b .Done
+.Tileset:
+	TYX
+	LDA.l DATA_bg2_tilemap_gfx_entries+$01,x
+	AND.w #$00FF
+.Done:
+	RTL
+
+;---------------------------------------------------------------------------
+; CODE_AdvancedLevelSettings_BG3Tilemap -- Layer 3's file of the tilemaps
+; setting. JSLed from CODE_load_bg3_tilemap, once the BG3 tileset is known
+; not to be $00, in place of REP.b #$20 : LDA.w DATA_bg3_tilemap_table-$03,y,
+; the tileset's file, which it runs without the setting's. A file of 0 loads
+; nothing, the setting's as the tileset's: the loader's BEQ skips the load and
+; the tileset's action byte.
+;
+; INPUTS:   M and X 8-bit, Y = the tileset's row of DATA_bg3_tilemap_table
+;           plus 3.
+; OUTPUTS:  M 16-bit, X 8-bit, A = the file, Z set for file 0, as the
+;           displaced LDA leaves them; Y kept.
+; MODIFIES: X.
+;---------------------------------------------------------------------------
+CODE_AdvancedLevelSettings_BG3Tilemap:
+	REP.b #$20
+	LDA.w #!AdvancedLevelSettings_Tag_Tilemaps
+	JSL.l CODE_AdvancedLevelSettings_Find
+	BCC.b .Tileset
+	LDA.l YI_AdvancedLevelSettings_Records+$02,x
+	CMP.w #$FFFF
+	BNE.b .Done
+.Tileset:
+	TYX
+	LDA.l DATA_bg3_tilemap_table-$03,x
+.Done:
+	SEP.b #$10					; X 8-bit, as given
+	ORA.w #$0000					; Z for the file, as the LDA sets it
 	RTL
 
 ;---------------------------------------------------------------------------

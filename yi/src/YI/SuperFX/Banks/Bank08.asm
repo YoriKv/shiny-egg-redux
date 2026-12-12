@@ -5636,7 +5636,11 @@ DATA_089DAC:
 
 ;---------------------------------------------------------------------------
 
+; The wave the surface of Wavy Lava (object $1F) follows: 32 heights, the
+; vertical offset CODE_089DCE gives a column of Layer 1 over one of the
+; rectangles of !EXRAM_YI_Level_BG1WavyRectTable, a step along each frame.
 DATA_089DAE:
+DATA_wavy_lava_surface_wave:
 	db $02,$03,$04,$03,$02,$03,$04,$04,$05,$06,$07,$08,$09,$0A,$0B,$0B
 	db $0B,$0B,$0A,$09,$08,$07,$06,$05,$04,$05,$06,$07,$06,$05,$04,$03
 

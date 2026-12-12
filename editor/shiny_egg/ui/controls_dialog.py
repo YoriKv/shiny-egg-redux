@@ -3,8 +3,9 @@ it came from.
 
 The bindings are the person's, not a project's, so they live in the
 preference store; :func:`bindings` and :func:`deadzone` are how the test
-window reads them. The dialog shows the set, restores the shipped one and
-imports an installed MesenCE's over it; it does not bind a key at a time. An
+window reads them. The dialog shows the set and imports an installed
+MesenCE's over it, or puts the shipped one back with Reset All; it does not
+bind a key at a time. An
 import replaces the whole set: half a configuration beside half the defaults
 is a set nobody chose. ``docs/editor/test-level.md`` is the design.
 """
@@ -18,7 +19,6 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QDialog,
     QDialogButtonBox,
     QFileDialog,
     QHeaderView,
@@ -33,7 +33,13 @@ from shiny_egg.pad_bindings import BUTTON_ORDER, DEFAULT_BINDINGS, Bindings
 from shiny_egg.play_request import Buttons
 from shiny_egg.ui.icon_font import icon_aspect, palette_icon
 from shiny_egg.ui.icons import PadIcon
-from shiny_egg.ui.messages import note, ok_cancel_box, push_button, warn
+from shiny_egg.ui.messages import (
+    SettingsDialog,
+    note,
+    push_button,
+    settings_box,
+    warn,
+)
 from shiny_egg.ui.settings import (
     load_int_setting,
     load_str_setting,
@@ -96,17 +102,13 @@ def save(found: Bindings, *, deadzone_step: int, source: str) -> None:
     save_str_setting(SOURCE_KEY, source)
 
 
-class ControlsDialog(QDialog):
+class ControlsDialog(SettingsDialog):
     """The twelve buttons and what holds each. It edits a set of its own and
     stores it on OK, so an import looked at and cancelled changes nothing."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} - {TITLE}")
-
-        self._bindings = bindings()
-        self._deadzone_step = load_int_setting(DEADZONE_KEY, mesen_config.DEFAULT_STEP)
-        self._source = load_str_setting(SOURCE_KEY)
 
         layout = QVBoxLayout(self)
         self._table = QTableWidget(len(BUTTON_ORDER), len(COLUMNS))
@@ -126,15 +128,18 @@ class ControlsDialog(QDialog):
         self._where = note("")
         layout.addWidget(self._where)
 
-        buttons = ok_cancel_box(self)
-        for button in (
+        buttons = settings_box(self)
+        buttons.addButton(
             push_button("&Import from MesenCE...", self._choose),
-            push_button("Restore &Defaults", self.restore),
-        ):
-            buttons.addButton(button, QDialogButtonBox.ButtonRole.ActionRole)
+            QDialogButtonBox.ButtonRole.ActionRole,
+        )
         layout.addWidget(buttons)
 
-        self._sync()
+        self._show(
+            bindings(),
+            load_int_setting(DEADZONE_KEY, mesen_config.DEFAULT_STEP),
+            load_str_setting(SOURCE_KEY),
+        )
         self.resize(520, 440)
         follow_theme(self, self._remark, scale=True)
 
@@ -143,7 +148,12 @@ class ControlsDialog(QDialog):
         """The set on screen, which OK stores."""
         return self._bindings
 
-    def _sync(self) -> None:
+    def _show(self, found: Bindings, deadzone_step: int, source: str) -> None:
+        """Put ``found`` on screen, with the deadzone it came with and the
+        file it came from, empty for the shipped set."""
+        self._bindings = found
+        self._deadzone_step = deadzone_step
+        self._source = source
         for row, button in enumerate(BUTTON_ORDER):
             bound = self._bindings.for_button(button)
             cells = (
@@ -185,12 +195,8 @@ class ControlsDialog(QDialog):
         for row, button in enumerate(BUTTON_ORDER):
             self._mark(row, button)
 
-    def restore(self) -> None:
-        """Put the shipped set on screen."""
-        self._bindings = DEFAULT_BINDINGS
-        self._deadzone_step = mesen_config.DEFAULT_STEP
-        self._source = ""
-        self._sync()
+    def _reset(self) -> None:
+        self._show(DEFAULT_BINDINGS, mesen_config.DEFAULT_STEP, "")
 
     def _choose(self) -> None:
         start = self._source or str(mesen_config.find_settings() or Path.home())
@@ -213,10 +219,9 @@ class ControlsDialog(QDialog):
         except mesen_config.MesenConfigError as error:
             self._alert("That is not a MesenCE configuration.", str(error))
             return
-        self._bindings = found.bindings
-        self._deadzone_step = mesen_config.deadzone_step(found.deadzone)
-        self._source = str(path)
-        self._sync()
+        self._show(
+            found.bindings, mesen_config.deadzone_step(found.deadzone), str(path)
+        )
         if not found.is_pad:
             self._alert(
                 "SNES port 1 is not set to a controller in that configuration.",

@@ -71,7 +71,7 @@ from shiny_egg.landmarks import (
     landmarks,
 )
 from shiny_egg.level import cell_at, screen_box
-from shiny_egg.level_snapshot import LevelSnapshot, screen_of
+from shiny_egg.level_snapshot import LevelSnapshot, LevelTables, screen_of
 from shiny_egg.level_usage import differs_from_stock
 from shiny_egg.levels import (
     blank_level,
@@ -362,6 +362,7 @@ class LevelPane(QTabWidget):
         self._loader.stale.connect(self._stale)
         self._loader.unbuilt.connect(self._unbuilt)
         self._loader.failed.connect(self._failed)
+        self._loader.undrawn.connect(self._undrawn)
         self._loader.drawn.connect(self._drawn)
         self._loader.art_failed.connect(self._art_failed)
         self._loader.player.connect(self._player_drawn)
@@ -1124,11 +1125,12 @@ class LevelPane(QTabWidget):
     def catalog_basis(self) -> CatalogBasis | None:
         """What the lists' pictures are of: the current tab's level as its
         document stands, over the ROM and the patch set it is drawn from;
-        ``None`` with no document."""
+        ``None`` with no picture: the lists draw nothing of a level the
+        canvas does not draw."""
         editor = self.editor
-        document = None if editor is None else editor.document
-        if document is None:
+        if editor is None or not editor.has_picture:
             return None
+        document = editor.document
         level = document.level
         return CatalogBasis(
             self._project,
@@ -1843,6 +1845,24 @@ class LevelPane(QTabWidget):
                 f"and the picture is the one before it: undo takes the edit back.",
                 Kind.ERROR,
             )
+
+    def _undrawn(
+        self, request: Request, tables: LevelTables, mode: int, message: str
+    ) -> None:
+        """The worker does not draw the level's mode. A first load opens the
+        level from its files with no picture; a redraw of a tab with none
+        leaves its notice; a redraw of one with a picture fails as
+        :meth:`_failed` says."""
+        tab = self._tabs[request.level]
+        if request.document is None:
+            tab.drawn_stream = None
+            tab.show_undrawn(tables, mode, request.stream, request.sprites)
+            if tab is self.tab:
+                self.level_changed.emit()
+        elif tab.snapshot is None:
+            tab.drawn_stream = None
+        else:
+            self._failed(request, message)
 
     # -- the view --------------------------------------------------------------
 

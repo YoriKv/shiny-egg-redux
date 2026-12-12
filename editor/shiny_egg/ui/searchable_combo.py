@@ -16,8 +16,9 @@ text and key, none for no row, and choosing one emits ``typed`` with its key
 and leaves the selection alone.
 
 A combo given a ``label`` is a menu of actions rather than a selection: closed
-it reads the label, in the text's own colour, and a pick emits ``activated``
-with no row made current.
+it reads the label, in the text's own colour, after its ``label_icon`` if it
+has one, and a pick emits ``activated`` with no row made current, so closed,
+a stepping key opens the popup and a typed letter does nothing.
 
 A :class:`StillComboBox` is one Editor Settings can keep the wheel from
 turning while it is closed, and a :class:`StillSpinBox` a spin box it
@@ -63,6 +64,18 @@ _SOURCE_ROW = Qt.ItemDataRole.UserRole + 1
 _TYPED = -1
 #: An offered row's role for its key.
 _KEY = Qt.ItemDataRole.UserRole + 2
+#: The keys that open a closed menu of actions, where Qt would step a row.
+_OPENING_KEYS = frozenset(
+    {
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+        Qt.Key.Key_PageUp,
+        Qt.Key.Key_PageDown,
+        Qt.Key.Key_Home,
+        Qt.Key.Key_End,
+        Qt.Key.Key_Space,
+    }
+)
 #: The rows the popup shows before it scrolls.
 MAX_VISIBLE_ROWS = 16
 
@@ -312,6 +325,8 @@ class SearchableComboBox(QComboBox):
         #: What the closed box always reads, with no row made current by a
         #: pick: see the module.
         self.label: str | None = None
+        #: What the closed box shows before its label; null for nothing.
+        self.label_icon = QIcon()
         #: The popup while it is open.
         self.popup: _SearchPopup | None = None
 
@@ -345,7 +360,7 @@ class SearchableComboBox(QComboBox):
         super().initStyleOption(option)
         if self.label is not None:
             option.currentText = self.label
-            option.currentIcon = QIcon()
+            option.currentIcon = self.label_icon
         # The box is as wide as its sample, not its entry: a longer one is
         # elided, where the style would cut it mid-letter.
         field = self.style().subControlRect(
@@ -363,12 +378,31 @@ class SearchableComboBox(QComboBox):
         self.initStyleOption(option)
         metrics = self.fontMetrics()
         contents = QSize(metrics.horizontalAdvance(self._sample), metrics.height())
+        if self.label is not None and not self.label_icon.isNull():
+            # As Qt's own sizeHint makes room for an item's icon.
+            icon = self.iconSize()
+            contents = QSize(
+                contents.width() + icon.width() + 4,
+                max(contents.height(), icon.height()),
+            )
         return self.style().sizeFromContents(
             QStyle.ContentsType.CT_ComboBox, option, contents, self
         )
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return self.sizeHint()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
+        # A menu of actions has no row to step to: Qt's stepping and its
+        # type-ahead would pick one unseen. A stepping key opens the popup.
+        if self.label is None:
+            super().keyPressEvent(event)
+        elif event.key() in _OPENING_KEYS:
+            self.showPopup()
+        elif event.text():
+            event.ignore()
+        else:
+            super().keyPressEvent(event)
 
     def showPopup(self) -> None:  # noqa: N802 - Qt override
         if self.popup is None:

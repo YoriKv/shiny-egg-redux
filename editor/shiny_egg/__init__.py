@@ -11,7 +11,7 @@ Every other module stays Qt-free, so the model side is testable headless.
 import it to read the disassembly, never the reverse.
 """
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 
 # The name shown to a person: window titles, dialogs, the About box.
 APP_NAME = "Shiny Egg Redux"

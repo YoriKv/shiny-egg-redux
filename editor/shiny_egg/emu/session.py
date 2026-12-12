@@ -47,6 +47,7 @@ from shiny_egg.keyed_file import key
 from shiny_egg.level_snapshot import (
     SCREEN_CELLS,
     LevelSnapshot,
+    LevelTables,
     cell_index,
     screen_cell,
 )
@@ -125,6 +126,17 @@ BG3_TILEMAP_ROW = 3
 class LoaderHangs(Refused):
     """The object loader alone did not return within its budget from a
     stream."""
+
+
+class NotDrawn(Refused):
+    """A level whose header puts it in one of :data:`MODES_NOT_DRAWN`: its
+    ``mode``, and the ``tables`` its files are read by, which open it with
+    no picture."""
+
+    def __init__(self, message: str, mode: int, tables: LevelTables) -> None:
+        super().__init__(message)
+        self.mode = mode
+        self.tables = tables
 
 
 @dataclass
@@ -575,8 +587,15 @@ class Session:
         header = stream[:HEADER_LENGTH]
         mode = fields(header, self._header_bits)[MODE_FIELD]
         if mode in MODES_NOT_DRAWN:
-            raise Refused(
-                f"level ${level:02X} is not drawn from the buffer: level mode {mode}"
+            raise NotDrawn(
+                f"level ${level:02X} is not drawn from the buffer: level mode {mode}",
+                mode,
+                LevelTables(
+                    self._properties,
+                    self._header_bits,
+                    self._sprite_files,
+                    self._spriteset_files,
+                ),
             )
         try:
             records, terminator = objects.record_offsets(stream, self._properties)

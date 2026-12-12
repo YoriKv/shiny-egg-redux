@@ -12,7 +12,7 @@ selection, with Expandable graphics on: a file the cartridge
 ships is made blank (:func:`shiny_egg.graphics.make_blank`), one the project
 added is taken away. Right, the selected file in a
 :class:`~shiny_egg.ui.tile_sheet.SheetPreview` under a palette row
-(:mod:`shiny_egg.graphics_rows`): the level on show's,
+(:mod:`shiny_egg.graphics_rows`): the current level's,
 the palette catalogue's as the workspace reads it, or the grey ramp. A row
 picked is kept by name across files; Automatic, the first and the default,
 draws each file under its own best guess (:func:`graphics_rows.automatic_row`).
@@ -41,7 +41,7 @@ the level canvas
 shows that layer with a tilemap, ask for the whole layer
 (:attr:`GraphicsWindow.layer_requested`, :meth:`GraphicsWindow.read_layer`).
 
-**The level on show's usage** (:func:`graphics_source.level_usage`), the
+**The current level's usage** (:func:`graphics_source.level_usage`), the
 palettes each file is drawn with in it, is counted for every file once a
 picture or a part of its sprite art lands and the burst settles, while the
 window is open: the characters on the UI thread, their files and bytes on a
@@ -107,7 +107,7 @@ from shiny_egg.graphics_rows import (
 )
 from shiny_egg.graphics_source import VramFiles
 from shiny_egg.layer_area import Area, LayerArea
-from shiny_egg.level_colors import OnShow, shown_colors
+from shiny_egg.level_colors import LevelCurrent, current_colors
 from shiny_egg.level_graphics import unused_groups
 from shiny_egg.level_snapshot import LevelSnapshot
 from shiny_egg.sprites import LevelSprite
@@ -171,7 +171,7 @@ LEVEL_ONLY_TIP = (
 REPAIR = (
     "It was saved flattened in place. Import PNG... starts on this file: "
     "importing it over itself makes it indexed again, each pixel matched to "
-    "the stock file's colors under the row on show, so pick the row it was "
+    "the stock file's colors under the current row, so pick the row it was "
     "drawn under first."
 )
 EDIT_PIXELS = "Edit &Pixels..."
@@ -188,7 +188,7 @@ EDIT_AREA_TIP = (
     "Paint a layer of the level in the Pixel Editor as the level draws it; its "
     "Save writes each changed tile back into the graphics file it came from."
 )
-NO_AREA = "Needs the level on show with its picture, and the graphics files read."
+NO_AREA = "Needs the current level with its picture, and the graphics files read."
 #: Edit Level Area's entries, by layer, and what each says.
 LAYER_ENTRIES = {1: "Layer &1 Area...", 2: "Layer &2", 3: "Layer &3"}
 LAYER_TIPS = {
@@ -197,7 +197,7 @@ LAYER_TIPS = {
     3: "The whole of Layer 3's tilemap.",
 }
 #: Said by Layer 2 and 3 where the level shows no tilemap on that layer.
-NO_LAYER = "The level on show draws no Layer {layer} from a tilemap."
+NO_LAYER = "The current level draws no Layer {layer} from a tilemap."
 #: Said under the list when From Selected Object finds no file.
 NO_CHARACTERS = {
     False: (
@@ -216,9 +216,9 @@ NO_FILE = (
     "spawns."
 )
 SOURCE_UNREAD = "Where {record} is drawn from cannot be found: {reason}"
-#: Said under the list when the level on show's usage cannot be counted.
+#: Said under the list when the current level's usage cannot be counted.
 UNCOUNTED = (
-    "Which rows the level on show draws each file with cannot be found: {reason}"
+    "Which rows the current level draws each file with cannot be found: {reason}"
 )
 FOUND = "{record} draws {count} of its {total} characters from {file}."
 COLUMNS = ("File", "Purpose", "Layout", "Tiles", "Status")
@@ -350,7 +350,7 @@ class GraphicsWindow(FilesWindow):
     area_pick_requested = Signal()
     #: Edit Level Area's Layer 2 or 3 was asked for, by its number.
     layer_requested = Signal(int)
-    #: The level on show's usage (:meth:`usage_for`) was counted again and
+    #: The current level's usage (:meth:`usage_for`) was counted again and
     #: moved.
     usage_changed = Signal()
 
@@ -523,17 +523,17 @@ class GraphicsWindow(FilesWindow):
 
     @property
     def _level_shown(self) -> bool:
-        return shown_colors(self._on_show) is not None
+        return current_colors(self._level_current) is not None
 
-    def _loads(self, shown: OnShow) -> frozenset[GraphicsFile] | None:
+    def _loads(self, current: LevelCurrent) -> frozenset[GraphicsFile] | None:
         if self._loading is None:
             return None
         return level_files(
             self.files,
             self._loading,
-            shown.fields,
-            shown.world,
-            graphics=shown.graphics,
+            current.fields,
+            current.world,
+            graphics=current.graphics,
         )
 
     def _recolor(self) -> None:
@@ -558,11 +558,11 @@ class GraphicsWindow(FilesWindow):
         return self._counting.used(file, level)
 
     def _used(self, file: GraphicsFile) -> Mapping[int, int]:
-        shown = self._on_show
-        return self.usage_for(file, None if shown is None else shown.level)
+        current = self._level_current
+        return self.usage_for(file, None if current is None else current.level)
 
     def _rows_of(self, file: GraphicsFile) -> list[PaletteRow]:
-        return rows_for(file, self._colors, self._on_show)
+        return rows_for(file, self._colors, self._level_current)
 
     def _show_file(self, reread: bool = True) -> None:
         """Show the one file selected under its row, or say why none is."""
@@ -718,45 +718,49 @@ class GraphicsWindow(FilesWindow):
         self._sync_source()
 
     def _picture(self) -> bool:
-        """Whether the pane's current tab has a picture, of the level on
-        show, and the catalogue is read."""
+        """Whether the pane's current tab has a picture, of the current level,
+        and the catalogue is read."""
         tab = self._pane.tab
-        shown = self._on_show
+        current = self._level_current
         return not (
             self._workspace is None
             or self._loading is None
             or tab is None
             or tab.snapshot is None
-            or shown is None
-            or shown.level != tab.level
+            or current is None
+            or current.level != tab.level
         )
 
     def _source_record(self) -> Item | None:
         """The one object or sprite selected in the pane's current tab, while
-        that tab has a picture and the level on show and the catalogue are
+        that tab has a picture and the current level and the catalogue are
         read."""
         if not self._picture():
             return None
         editor = self._pane.tab.editor
         return graphics_source.selected_record(editor.document, editor.selection)
 
-    # -- the level on show's usage -----------------------------------------------
+    # -- the current level's usage -----------------------------------------------
 
     def showEvent(self, event) -> None:  # noqa: ANN001, N802 - Qt override
         super().showEvent(event)
         self._counting.later()
 
     def _count(self) -> None:
-        """Count the level on show's usage again, while the window is open
+        """Count the current level's usage again, while the window is open
         on a picture of it: its characters here, their files off the UI
         thread. The last count stays until this one lands."""
         if not self.isVisible() or not self._picture():
             return
-        shown = self._on_show
+        current = self._level_current
         self._counting.count(
-            shown.level,
+            current.level,
             usage_job(
-                self._pane.tab, shown, self.files, self._loading, self._workspace.view()
+                self._pane.tab,
+                current,
+                self.files,
+                self._loading,
+                self._workspace.view(),
             ),
         )
 
@@ -784,7 +788,7 @@ class GraphicsWindow(FilesWindow):
         """``area`` of Layer 1 of the pane's current tab's level as its
         picture stands, each character's file found as From Selected Object
         finds it, and the heading the level is named by; ``None`` while the
-        tab has no picture of the level on show or the catalogue is not
+        tab has no picture of the current level or the catalogue is not
         read. :class:`GraphicsError` for a file that cannot be read."""
         return self._read_level(layer_area.read_area, area)
 
@@ -802,20 +806,20 @@ class GraphicsWindow(FilesWindow):
     ) -> tuple[LayerArea, str] | None:
         if not self._picture():
             return None
-        shown, workspace = self._on_show, self._workspace
+        current, workspace = self._level_current, self._workspace
         picked = reader(
             self._pane.tab.snapshot,
             what,
             VramFiles.of_level(
                 self.files,
                 self._loading,
-                shown.fields,
-                shown.world,
-                graphics=shown.graphics,
+                current.fields,
+                current.world,
+                graphics=current.graphics,
             ),
             lambda file: graphics.raw(workspace, file),
         )
-        return picked, shown.heading
+        return picked, current.heading
 
     def from_selected(self) -> None:
         """Select the file the one selected object or sprite draws the most
@@ -826,7 +830,7 @@ class GraphicsWindow(FilesWindow):
         if record is None:
             return
         editor = self._pane.tab.editor
-        shown = self._on_show
+        current = self._level_current
         named = describe(record)
         workspace = self._workspace
         try:
@@ -837,10 +841,10 @@ class GraphicsWindow(FilesWindow):
                 editor.art_plan.art,
                 self.files,
                 self._loading,
-                shown.fields,
-                shown.world,
+                current.fields,
+                current.world,
                 lambda file: graphics.raw(workspace, file),
-                graphics=shown.graphics,
+                graphics=current.graphics,
             )
         except GraphicsError as error:
             self.list_note.setText(SOURCE_UNREAD.format(record=named, reason=error))
@@ -904,7 +908,7 @@ class GraphicsWindow(FilesWindow):
 
     def import_png(self) -> None:
         """Make a PNG chosen from anywhere the file's overlay picture, read
-        under the row on show. A picture saved flattened in place is offered
+        under the current row. A picture saved flattened in place is offered
         first, so importing it over itself repairs it."""
         file = self.current
         picture = self.project.overlay / file.picture_relative
@@ -927,7 +931,7 @@ class GraphicsWindow(FilesWindow):
         self._wrote([file], f"Imported {chosen.name} as {file.name}.")
 
     def export_png(self) -> None:
-        """Write the file's picture, under the row on show, where the person
+        """Write the file's picture, under the current row, where the person
         asks."""
         file = self.current
         chosen = self._choose_save(
@@ -989,7 +993,7 @@ class GraphicsWindow(FilesWindow):
 
     def add_file(self) -> None:
         """Add a file the cartridge does not ship, through the add dialog:
-        blank, or from a PNG chosen after it, read under the row on show."""
+        blank, or from a PNG chosen after it, read under the current row."""
         if not self._expandable(FEATURE_NEEDED, FEATURE_DETAIL):
             return
         project = self.project

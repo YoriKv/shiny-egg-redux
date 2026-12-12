@@ -362,9 +362,11 @@ def level(
     world: int,
     screen: str,
     graphics: Sequence[int | None] | None,
+    tilemaps: Sequence[int | None] | None = None,
 ) -> Scene:
     """The scene of a level whose header holds ``values``, in ``world``,
-    under its graphics setting ``graphics``."""
+    under its graphics setting ``graphics`` and tilemaps setting
+    ``tilemaps``."""
     return level_scene(
         known.read,
         known.tables,
@@ -373,6 +375,7 @@ def level(
         world,
         screen,
         graphics=graphics,
+        tilemaps=tilemaps,
     )
 
 
@@ -382,8 +385,8 @@ def scenes(
     shown: tuple[int, Sequence[int], int, Sequence[int | None] | None] | None = None,
 ) -> tuple[Scene, ...]:
     """The scenes ``file`` is shown on, the one to draw it on first: the
-    level on show (its number, header fields, world and graphics setting,
-    :attr:`~shiny_egg.level_colors.OnShow.scene_key`) where it loads the
+    current level (its number, header fields, world and graphics setting,
+    :attr:`~shiny_egg.level_colors.LevelCurrent.scene_key`) where it loads the
     file, a level's file's :func:`representative`, then the screens of
     :attr:`TilemapFile.scenes`."""
     found = []

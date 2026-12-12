@@ -8,10 +8,10 @@ window is the active one.
 
 The rows, their names and the edit of a field are
 :class:`~shiny_egg.ui.header_fields.HeaderFields`', which Level > Level
-Graphics shares for the tileset fields. Under each palette field's combo, the
-colors its value selects (:mod:`shiny_egg.header_swatches`), in the
-document's colors: they follow the combo at once, and the workspace's
-changes. ``docs/editor/header.md`` is the design.
+Graphics shares for the tileset, palette and animation fields.
+Under Background Color's combo, the colors its value selects
+(:mod:`shiny_egg.header_swatches`), in the document's colors: they follow the
+combo at once, and the workspace's changes. ``docs/editor/header.md`` is the design.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from shiny_egg import header_catalog, header_swatches
+from shiny_egg.header import BACKGROUND_COLOR, MODE_FIELD
 from shiny_egg.level_colors import WorkspaceColors
 from shiny_egg.palette_map import ROW
 from shiny_egg.ui.header_fields import HeaderEditors, HeaderFields
@@ -52,8 +53,8 @@ CHANGE = "Change"
 #: logical pixels: the rows scroll.
 SCREEN_SHARE = 0.85
 MAX_HEIGHT = 620
-#: A palette swatch's side, in logical pixels: small, as the swatches are
-#: there to recognize a palette, not to pick a color.
+#: A backdrop swatch's side, in logical pixels: small, as the swatches are
+#: there to recognize the colors, not to pick one.
 SWATCH = 12
 COLORS_UNREAD = "The colors cannot be read, so none is shown: {reason}"
 
@@ -73,8 +74,8 @@ class HeaderDialog(LevelWindow):
         self._colors_stale = True
         self._colors_failure = ""
         self._palette_following = WorkspaceFollower(self)
-        #: The palette fields' swatches, by field.
-        self.swatches: dict[int, SwatchStrip] = {}
+        #: Background Color's swatches.
+        self.swatches = SwatchStrip(ROW, cell=SWATCH)
 
         body = QWidget()
         self.nothing = QLabel(NO_LEVEL_LOADED)
@@ -85,7 +86,7 @@ class HeaderDialog(LevelWindow):
         self.header = QWidget()
         column = QVBoxLayout(self.header)
         column.setContentsMargins(0, 0, 0, 0)
-        picture = QGroupBox("Picture")
+        picture = QGroupBox("Graphics")
         play = QGroupBox("Play")
         forms = {
             header_catalog.PICTURE: QFormLayout(picture),
@@ -97,12 +98,17 @@ class HeaderDialog(LevelWindow):
         infos = header_catalog.fields()
 
         def place(index: int, label: QLabel, cell: QWidget) -> None:
-            if index in header_swatches.FIELDS:
-                strip = SwatchStrip(ROW, cell=SWATCH)
+            if index == BACKGROUND_COLOR:
                 # Under the combo, above its detail.
-                cell.layout().insertWidget(1, strip, 0, Qt.AlignmentFlag.AlignLeft)
-                self.swatches[index] = strip
-            forms[infos[index].group].addRow(label, cell)
+                cell.layout().insertWidget(
+                    1, self.swatches, 0, Qt.AlignmentFlag.AlignLeft
+                )
+            form = forms[infos[index].group]
+            if index == MODE_FIELD:
+                # First of its group: it decides how the rest is drawn.
+                form.insertRow(0, label, cell)
+            else:
+                form.addRow(label, cell)
 
         self.fields = HeaderFields(
             editors,
@@ -113,18 +119,17 @@ class HeaderDialog(LevelWindow):
             self._show_now,
             self,
         )
-        #: Each field's row, in header order.
-        self.rows = list(self.fields.rows.values())
-        for index in self.swatches:
-            # At once, before the edit's showing and the canvas's reload.
-            self.fields.rows[index].combo.currentIndexChanged.connect(
-                lambda _row: self._show_swatches()
-            )
+        #: Each field's row, by field.
+        self.rows = self.fields.rows
+        # At once, before the edit's showing and the canvas's reload.
+        self.fields.rows[BACKGROUND_COLOR].combo.currentIndexChanged.connect(
+            lambda _row: self._show_swatches()
+        )
         self.raw = raw_bytes("The header's ten bytes, as the level's file holds them.")
         bytes_form = QFormLayout()
         bytes_form.addRow("Bytes", self.raw)
-        column.addWidget(picture)
         column.addWidget(play)
+        column.addWidget(picture)
         column.addLayout(bytes_form)
 
         layout = QVBoxLayout(body)
@@ -212,8 +217,8 @@ class HeaderDialog(LevelWindow):
         self._show_swatches()
 
     def _show_swatches(self) -> None:
-        """Under each palette field's combo, the colors its value selects in
-        the level's world, as the document has them."""
+        """Under Background Color's combo, the colors its value selects, as
+        the document has them."""
         colors = self._colors
         if self._colors_stale:
             self._colors_stale = False
@@ -230,16 +235,12 @@ class HeaderDialog(LevelWindow):
         self.colors_unread.setText(self._colors_failure)
         self.colors_unread.setVisible(bool(self._colors_failure))
         shown = bool(colors.families) and not self._colors_failure
-        world = self._pane.stage_map.world_of(self._pane.level)
-        for index, strip in self.swatches.items():
-            strip.setVisible(shown)
-            if shown:
-                value = self.fields.rows[index].combo.currentData()
-                strip.set_rows(
-                    header_swatches.swatches(
-                        colors.families, colors.blob, index, value, world
-                    )
-                )
+        self.swatches.setVisible(shown)
+        if shown:
+            value = self.fields.rows[BACKGROUND_COLOR].combo.currentData()
+            self.swatches.set_rows(
+                header_swatches.swatches(colors.families, colors.blob, value)
+            )
 
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
         # Closing ends the thread. Headers in flight are asked for again as

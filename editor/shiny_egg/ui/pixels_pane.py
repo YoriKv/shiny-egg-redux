@@ -61,7 +61,7 @@ from shiny_egg.layer_area import (
     new_tiles,
     painted_pictures,
 )
-from shiny_egg.level_colors import shown_colors
+from shiny_egg.level_colors import current_colors
 from shiny_egg.level_icons import BLOCKS
 from shiny_egg.palettes import Swatch
 from shiny_egg.pixel_documents import AreaDocument, PixelDocument, cut
@@ -388,7 +388,9 @@ class PixelsPane(QWidget):
         under them."""
         window = self._window
         document = self.document
-        self.drawn = document.rows(window.on_show, window.colors.blob, self._picked_row)
+        self.drawn = document.rows(
+            window.level_current, window.colors.blob, self._picked_row
+        )
         self._pen_row = min(self._pen_row, len(self.drawn) - 1)
         self.pens.set_pens(self.drawn, document.colors)
         self.draw()
@@ -397,10 +399,10 @@ class PixelsPane(QWidget):
         """The rows on offer for ``file``, the window's picker filled with
         them, and the one chosen."""
         window = self._window
-        shown = window.on_show
-        level_shown = shown_colors(shown) is not None
-        used = self._usage(file, shown.level) if level_shown else NO_USAGE
-        self.rows = rows_for(file, window.colors, shown)
+        current = window.level_current
+        level_shown = current_colors(current) is not None
+        used = self._usage(file, current.level) if level_shown else NO_USAGE
+        self.rows = rows_for(file, window.colors, current)
         choice = row_choice(file, self.rows, self.chosen, level_shown, used)
         fill_palette_picker(
             window.palette_box,

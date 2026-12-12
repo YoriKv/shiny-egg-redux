@@ -297,6 +297,8 @@ class MainWindow(QMainWindow):
         # Level > Level Graphics, kept alike: see view_level_graphics.
         self._level_graphics = LevelGraphicsWindow(self.level_pane, self)
         self._level_graphics.features_requested.connect(self.edit_features)
+        self._level_graphics.edit_requested.connect(self.edit_pixels)
+        self._level_graphics.tilemap_requested.connect(self.edit_tilemap)
         # A choice of file, and a tileset edit, is an undo step.
         self._undoable(self._level_graphics)
         # Level > Custom Tiles, kept alike: see view_custom_tiles. Each of
@@ -462,16 +464,15 @@ class MainWindow(QMainWindow):
         self.menu_actions.back.setEnabled(pane.trail.can_go_back)
         self.menu_actions.forward.setEnabled(pane.trail.can_go_forward)
         editor = pane.editor
-        drawn = editor is not None and editor.document is not None
+        drawn = editor is not None and editor.has_picture
         self.menu_actions.reroll.setEnabled(drawn)
         self.menu_actions.export_png.setEnabled(drawn)
-        self.menu_actions.test_level.setEnabled(drawn)
-        self.menu_actions.clean_test_level.setEnabled(drawn)
+        self.menu_actions.place_start.setEnabled(drawn)
         self.menu_actions.test_rom_externally.setEnabled(
             project is not None and external_emulator() is not None
         )
         self.menu_actions.test_level_externally.setEnabled(
-            drawn and self.testing.enters_levels_externally
+            level is not None and self.testing.enters_levels_externally
         )
         self.menu_actions.test_map_externally.setEnabled(
             project is not None and self.testing.enters_levels_externally
@@ -491,7 +492,9 @@ class MainWindow(QMainWindow):
             row.setText(f"{verb} {step}" if step else verb)
         rows.undo.setEnabled(pane.can_undo)
         rows.redo.setEnabled(pane.can_redo)
-        opened = editor is not None and editor.document is not None
+        # A level the canvas does not draw has a document and no record the
+        # person can see to act on.
+        opened = editor is not None and editor.has_picture
         # A screen exit is deleted and duplicated; the clipboard, the stream's
         # order and the records' details are the records'. An arrival marker
         # is another level's exit seen from here, edited only by its landing;
@@ -1034,7 +1037,7 @@ class MainWindow(QMainWindow):
         return frozenset() if editor is None else editor.pixel_paths()
 
     def _usage_changed(self) -> None:
-        """Project > Graphics counted the level on show's usage again: the
+        """Project > Graphics counted the current level's usage again: the
         editor window's Automatic follows it."""
         editor = self.project_windows.get(EditorWindow)
         if editor is not None:
@@ -1112,7 +1115,8 @@ class MainWindow(QMainWindow):
 
     def edit_tilemap(self, request: EditRequest) -> None:
         """Open the editor window on ``request``'s file, in Tiles: Project >
-        Tilemaps' Edit and Project > World Map's Edit Map Tilemap. One
+        Tilemaps' Edit, Project > World Map's Edit Map Tilemap and a Level >
+        Level Graphics tilemap row's Edit. One
         window, kept while the project is open, as the Tilemaps window
         is."""
         editor = self.project_windows.show(EditorWindow, self._editor_window)
@@ -1124,9 +1128,9 @@ class MainWindow(QMainWindow):
 
     def edit_pixels(self, file: GraphicsFile, chosen: str) -> None:
         """Open the editor window on ``file`` alone under the palette entry
-        ``chosen``, Project > Graphics' Edit Pixels. Its document, its undo
-        and its Save are its own. A file it cannot open, said, leaves the
-        window as it was."""
+        ``chosen``: Project > Graphics' Edit Pixels and Level > Level
+        Graphics' Edit. Its document, its undo and its Save are its own. A
+        file it cannot open, said, leaves the window as it was."""
         editor = self.project_windows.show(EditorWindow, self._editor_window)
         if editor.open_file(file, chosen):
             bring_forward(editor)

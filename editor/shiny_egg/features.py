@@ -455,6 +455,7 @@ class _AdvancedLevelSettings(FeatureLifecycle):
         where = []
         for what, place in (
             ("graphics", "Level > Level Graphics"),
+            ("tilemaps", "the tilemaps of Level > Level Graphics"),
             ("map_arrival", "the Arrival of their map entrances"),
         ):
             levels = [lv for lv, one in held.items() if getattr(one, what) is not None]

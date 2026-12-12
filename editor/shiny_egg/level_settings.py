@@ -1,6 +1,7 @@
 """A project's Advanced level settings: what its levels have beyond their
-headers, the graphics file each slot loads (Level > Level Graphics) and how
-the player arrives from the world map (an entrance's Arrival).
+headers, the graphics file each slot loads and the file each of Layer 2's
+and Layer 3's tilemaps decompresses (Level > Level Graphics), and how the
+player arrives from the world map (an entrance's Arrival).
 
 The settings live in the overlay's copy of the records include,
 :data:`RECORDS`, at the path the source ships its empty one: the merge carries
@@ -15,9 +16,11 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
 - :func:`with_graphics` is the file's new text for one level's graphics
   changed or cleared, and :func:`set_graphics` stages it as one step of the
   project's history; :func:`map_arrival`, :func:`with_map_arrival` and
-  :func:`set_map_arrival` are the same for its map arrival. Each keeps the
-  other setting. :func:`with_settings` and :func:`set_settings` make every
-  level's settings a given set, as File > Import ROM does.
+  :func:`set_map_arrival` are the same for its map arrival, and
+  :func:`level_tilemaps`, :func:`with_tilemaps` and :func:`set_tilemaps`
+  for its tilemaps. Each keeps the level's other settings.
+  :func:`with_settings` and :func:`set_settings` make every level's
+  settings a given set, as File > Import ROM does.
 - A file :func:`~yi_tools.advanced_level_settings.parse` refuses is a
   :class:`LevelSettingsError`, naming the file and its line: the editor does
   not rewrite a file it cannot read.
@@ -28,6 +31,7 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from shiny_egg.exits import ARRIVALS
@@ -36,6 +40,7 @@ from shiny_egg.workspace import Reads, Workspace
 from yi_tools import advanced_level_settings
 from yi_tools.advanced_level_settings import (
     GRAPHICS_SLOTS,
+    TILEMAP_LAYERS,
     LevelSettings,
     SettingsError,
     fragment,
@@ -52,11 +57,16 @@ RECORDS = Path(GAME_FOLDER, DEFAULTS, *advanced_level_settings.RECORDS.parts)
 #: A level's graphics setting: the file each of the thirteen slots loads,
 #: ``None`` for a slot that keeps the file its header gives.
 type Graphics = tuple[int | None, ...]
+#: A level's tilemaps setting: the file Layer 2's tilemap and Layer 3's
+#: decompress, ``None`` for a layer that keeps the file its tileset gives.
+type Tilemaps = tuple[int | None, ...]
 
 #: The undo step a graphics edit is recorded as.
 CHANGE_LABEL = "Change Level Graphics"
 #: The undo step a map arrival edit is recorded as.
 ARRIVAL_LABEL = "Change Map Arrival"
+#: The undo step a tilemaps edit is recorded as.
+TILEMAPS_LABEL = "Change Level Tilemaps"
 #: The undo step a whole set of settings is written as: File > Import ROM's.
 IMPORT_LABEL = "Import Level Settings"
 #: How a level without a map arrival is entered from the map: the game's own.
@@ -114,10 +124,10 @@ def loaded_graphics(reads: Reads, level: int) -> Graphics | None:
 
 
 def shown_graphics(reads: Reads | None, level: int | None) -> Graphics | None:
-    """:func:`loaded_graphics` for a reader beside the canvas, the level on
-    show's: ``None`` with no workspace or level, and for a records file that
-    cannot be read, whose reason the level pane's gather says in the status
-    bar (:mod:`shiny_egg.settings_preview`)."""
+    """:func:`loaded_graphics` for a reader beside the canvas, the current
+    level's: ``None`` with no workspace or level, and for a records file that
+    cannot be read, whose reason the level pane's gather says in the status bar
+    (:mod:`shiny_egg.settings_preview`)."""
     if reads is None or level is None:
         return None
     try:
@@ -164,13 +174,14 @@ def map_arrivals(reads: Reads, on: bool) -> dict[int, int] | None:
     }
 
 
-def _with(
-    reads: Reads, settings: dict[int, LevelSettings], one: LevelSettings
-) -> bytes:
-    """The records file's bytes with ``one`` in place of its level's entry, or
-    without the entry when ``one`` has neither setting."""
-    if one.graphics is None and one.map_arrival is None:
-        settings.pop(one.level, None)
+def _with(reads: Reads, level: int, **changed: object) -> bytes:
+    """The records file's bytes with ``level``'s settings ``changed``, its
+    others and every other level's kept, or without the level's entry when
+    it is left with no setting."""
+    settings = read_settings(reads)
+    one = replace(settings.get(level, LevelSettings(level)), **changed)
+    if one == LevelSettings(level):
+        settings.pop(level, None)
     else:
         settings[one.level] = one
     if not settings:
@@ -180,7 +191,7 @@ def _with(
 
 def with_graphics(reads: Reads, level: int, graphics: Sequence[int | None]) -> bytes:
     """The records file's bytes with ``level``'s graphics setting made
-    ``graphics``, its map arrival and every other level's kept. A setting
+    ``graphics``, its other settings and every other level's kept. A setting
     whose every slot is ``None`` is no graphics setting, and a level with no
     setting no entry; a file left with no entry is the stock file, which
     :meth:`~shiny_egg.workspace.Workspace.put` takes out of the overlay. A
@@ -192,10 +203,8 @@ def with_graphics(reads: Reads, level: int, graphics: Sequence[int | None]) -> b
             f"level ${level:02X}'s graphics name {len(graphics)} files; there "
             f"are {GRAPHICS_SLOTS} slots"
         )
-    settings = read_settings(reads)
-    arrival = None if level not in settings else settings[level].map_arrival
     kept = None if all(file is None for file in graphics) else graphics
-    return _with(reads, settings, LevelSettings(level, kept, arrival))
+    return _with(reads, level, graphics=kept)
 
 
 def set_graphics(
@@ -214,13 +223,12 @@ def set_graphics(
 
 def with_map_arrival(reads: Reads, level: int, arrival: int | None) -> bytes:
     """The records file's bytes with ``level``'s map arrival made ``arrival``,
-    ``None`` for the level intro, its graphics and every other level's kept;
+    ``None`` for the level intro, its other settings and every other
+    level's kept;
     as :func:`with_graphics` for a level left with no setting. An arrival the
     cartridge cannot carry is a
     :class:`~yi_tools.advanced_level_settings.SettingsError` naming it."""
-    settings = read_settings(reads)
-    graphics = None if level not in settings else settings[level].graphics
-    return _with(reads, settings, LevelSettings(level, graphics, arrival))
+    return _with(reads, level, map_arrival=arrival)
 
 
 def set_map_arrival(workspace: Workspace, level: int, arrival: int | None) -> None:
@@ -230,6 +238,41 @@ def set_map_arrival(workspace: Workspace, level: int, arrival: int | None) -> No
     before = workspace.read_file(RECORDS)
     workspace.put(RECORDS, with_map_arrival(workspace, level, arrival))
     record_files(workspace, {RECORDS: before}, ARRIVAL_LABEL)
+
+
+def level_tilemaps(reads: Reads, level: int) -> Tilemaps | None:
+    """``level``'s tilemaps setting as ``reads`` has it; ``None`` for a level
+    without one."""
+    held = read_settings(reads).get(level)
+    return None if held is None else held.tilemaps
+
+
+def with_tilemaps(reads: Reads, level: int, tilemaps: Sequence[int | None]) -> bytes:
+    """The records file's bytes with ``level``'s tilemaps setting made
+    ``tilemaps``, Layer 2's file then Layer 3's, its other settings and
+    every other level's kept; as :func:`with_graphics` for a setting whose
+    both files are ``None``, which is no tilemaps setting. A setting the
+    cartridge cannot carry is a
+    :class:`~yi_tools.advanced_level_settings.SettingsError` naming it."""
+    tilemaps = tuple(tilemaps)
+    if len(tilemaps) != TILEMAP_LAYERS:
+        raise SettingsError(
+            f"level ${level:02X}'s tilemaps name {len(tilemaps)} files; there "
+            f"are {TILEMAP_LAYERS} layers"
+        )
+    kept = None if all(file is None for file in tilemaps) else tilemaps
+    return _with(reads, level, tilemaps=kept)
+
+
+def set_tilemaps(
+    workspace: Workspace, level: int, tilemaps: Sequence[int | None]
+) -> None:
+    """Make ``level``'s tilemaps setting ``tilemaps`` in ``workspace``,
+    staged for Save, as one step of the project's history called
+    :data:`TILEMAPS_LABEL`; none when nothing changes."""
+    before = workspace.read_file(RECORDS)
+    workspace.put(RECORDS, with_tilemaps(workspace, level, tilemaps))
+    record_files(workspace, {RECORDS: before}, TILEMAPS_LABEL)
 
 
 def with_settings(reads: Reads, settings: Iterable[LevelSettings]) -> bytes:

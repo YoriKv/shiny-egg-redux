@@ -14,7 +14,6 @@ from datetime import datetime, timedelta
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDialog,
     QFormLayout,
     QSpinBox,
     QVBoxLayout,
@@ -25,11 +24,12 @@ from shiny_egg import APP_NAME, backup
 from shiny_egg.backup import Preferences, Taken
 from shiny_egg.project import Project
 from shiny_egg.ui.messages import (
+    SettingsDialog,
     button_row,
     failure_text,
     note,
-    ok_cancel_box,
     push_button,
+    settings_box,
     show_folder,
     warn,
 )
@@ -137,14 +137,13 @@ class Backups(QObject):
         self._digest = taken.digest
 
 
-class BackupDialog(QDialog):
+class BackupDialog(SettingsDialog):
     """Backups on or off, how often and how long they are kept, stored on
     OK; and a way to ``project``'s folder of them."""
 
     def __init__(self, project: Project | None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} - {TITLE}")
-        stored = preferences()
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.enabled = QCheckBox("&Back up the open project automatically")
@@ -177,15 +176,22 @@ class BackupDialog(QDialog):
                 ),
             )
             layout.addLayout(button_row(None, [self.reveal]))
-        layout.addWidget(ok_cancel_box(self))
+        layout.addWidget(settings_box(self))
 
         self.enabled.toggled.connect(self.interval.setEnabled)
         self.enabled.toggled.connect(self.keep.setEnabled)
-        self.enabled.setChecked(stored.enabled)
-        self.interval.setEnabled(stored.enabled)
-        self.keep.setEnabled(stored.enabled)
-        self.interval.setValue(stored.interval)
-        self.keep.setValue(stored.keep)
+        self._show(preferences())
+
+    def _show(self, chosen: Preferences) -> None:
+        """Put ``chosen`` on screen, the minutes enabled with backups."""
+        self.enabled.setChecked(chosen.enabled)
+        self.interval.setEnabled(chosen.enabled)
+        self.keep.setEnabled(chosen.enabled)
+        self.interval.setValue(chosen.interval)
+        self.keep.setValue(chosen.keep)
+
+    def _reset(self) -> None:
+        self._show(Preferences())
 
     @property
     def shown(self) -> Preferences:

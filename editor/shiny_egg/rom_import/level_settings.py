@@ -1,7 +1,7 @@
 """The Level settings kind of the ROM import: the list of Advanced level
 settings, ``YI_AdvancedLevelSettings_Records``, as
 :func:`yi_tools.advanced_level_settings.decode` reads it: each level's
-graphics setting and map arrival, both in the one records file
+graphics setting, map arrival and tilemaps, all in the one records file
 (:mod:`shiny_egg.level_settings`).
 
 **Only an image built by this editor with the feature on holds a list**
@@ -10,13 +10,17 @@ graphics setting and map arrival, both in the one records file
 :mod:`shiny_egg.rom_import.identify`): an image that does not hold it has no
 list, and its content is no settings; one that holds part of it is
 :class:`~yi_tools.foreign.CannotLocate`. The list is at the place the
-identification gives.
+identification gives. An image built before the tilemap setting holds the
+feature without its hooks
+(:func:`~yi_tools.advanced_level_settings.carries_tilemaps`): a tilemaps
+entry in its list is one its code never reads, and is skipped.
 
 **The list is read** entry by entry to its ``$FF`` within its bank, which
 its readers do not leave; the room the build gives it ends at a label the
 image does not say. An entry the model cannot hold (another tag, a graphics
-setting of another length, an arrival past ``$09``, a level and tag given
-again, which Find never reaches) is skipped by name; a list that does not
+setting of another length, an arrival past ``$09``, tilemaps of another
+length or naming a file past the table, a level and tag given again, which
+Find never reaches) is skipped by name; a list that does not
 parse is :class:`~yi_tools.foreign.CannotLocate`.
 
 **The plan** makes the project's settings the image's: a level the image has
@@ -33,7 +37,7 @@ Qt-free.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from shiny_egg import level_settings
 from shiny_egg.graphics_added import declared_in
@@ -47,6 +51,7 @@ from shiny_egg.level_settings import (
 from shiny_egg.levels import label as level_name
 from shiny_egg.rom_import.identify import held, identity
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
+from shiny_egg.tilemap_catalog import lz2_name
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.advanced_level_settings import (
@@ -57,8 +62,13 @@ from yi_tools.advanced_level_settings import (
     LEVELS,
     LIST,
     MAP_ARRIVAL_TAG,
+    TILEMAP_FILES,
+    TILEMAP_LAYERS,
+    TILEMAPS_TAG,
+    TILESET_FILE,
     LevelSettings,
     SettingsError,
+    carries_tilemaps,
     check_declared,
 )
 from yi_tools.features import ADVANCED_LEVEL_SETTINGS
@@ -69,6 +79,10 @@ HEAD = 3
 #: How a plan names each setting.
 GRAPHICS = "graphics"
 MAP_ARRIVAL = "map arrival"
+TILEMAPS = "tilemaps"
+#: Why a tilemaps entry of an image built before the setting is skipped.
+NOT_READ = "tilemaps, which the cartridge's code does not read"
+THE_TILESETS = "the tileset's"
 
 
 @dataclass(frozen=True)
@@ -80,10 +94,30 @@ class Settings:
     refused: tuple[tuple[int, str], ...] = ()
 
 
-def parse(data: bytes) -> tuple[Settings, int]:
+def _tilemaps(payload: bytes) -> tuple[int | None, ...] | None:
+    """A tilemaps payload's two files, ``None`` for the tileset's; ``None``
+    for one of another length or naming a file past the table."""
+    if len(payload) != 2 * TILEMAP_LAYERS:
+        return None
+    words = [int.from_bytes(payload[at : at + 2], "little") for at in (0, 2)]
+    if any(word != TILESET_FILE and word not in TILEMAP_FILES for word in words):
+        return None
+    return tuple(None if word == TILESET_FILE else word for word in words)
+
+
+def _words(payload: bytes) -> str:
+    return ", ".join(
+        f"${int.from_bytes(payload[at : at + 2], 'little'):04X}"
+        for at in range(0, len(payload) - 1, 2)
+    )
+
+
+def parse(data: bytes, tilemaps: bool = True) -> tuple[Settings, int]:
     """The settings of the list at the start of ``data``, all it may reach,
-    and the bytes it takes, its ``$FF`` included. ``ValueError`` for a list
-    that does not parse: it runs past ``data``, or an entry names no level."""
+    and the bytes it takes, its ``$FF`` included; a tilemaps entry is
+    skipped unless the image's code reads ``tilemaps``. ``ValueError`` for
+    a list that does not parse: it runs past ``data``, or an entry names no
+    level."""
     levels: dict[int, dict[str, object]] = {}
     refused: list[tuple[int, str]] = []
     at = 0
@@ -109,6 +143,11 @@ def parse(data: bytes) -> tuple[Settings, int]:
             )
         elif tag == MAP_ARRIVAL_TAG and length == 1 and payload[0] in ARRIVALS:
             field, value = "map_arrival", payload[0]
+        elif tag == TILEMAPS_TAG and not tilemaps:
+            refused.append((level, NOT_READ))
+            continue
+        elif tag == TILEMAPS_TAG and (files := _tilemaps(payload)) is not None:
+            field, value = "tilemaps", files
         elif tag == GRAPHICS_TAG:
             refused.append(
                 (level, f"a {GRAPHICS} setting of {quantity(length, 'byte')}")
@@ -117,6 +156,11 @@ def parse(data: bytes) -> tuple[Settings, int]:
         elif tag == MAP_ARRIVAL_TAG:
             said = f"${payload[0]:02X}" if length == 1 else quantity(length, "byte")
             refused.append((level, f"a {MAP_ARRIVAL} of {said}"))
+            continue
+        elif tag == TILEMAPS_TAG:
+            whole = length == 2 * TILEMAP_LAYERS
+            said = _words(payload) if whole else quantity(length, "byte")
+            refused.append((level, f"{TILEMAPS} of {said}"))
             continue
         else:
             refused.append((level, f"a setting of tag ${tag:02X}"))
@@ -150,6 +194,8 @@ def _parts(one: LevelSettings | None) -> dict[str, object]:
         parts[GRAPHICS] = one.graphics
     if one.map_arrival is not None:
         parts[MAP_ARRIVAL] = one.map_arrival
+    if one.tilemaps is not None:
+        parts[TILEMAPS] = one.tilemaps
     return parts
 
 
@@ -157,7 +203,7 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
     """What changes of a level's settings, by part."""
     before, after = _parts(have), _parts(want)
     said = []
-    for part in (GRAPHICS, MAP_ARRIVAL):
+    for part in (GRAPHICS, MAP_ARRIVAL, TILEMAPS):
         if before.get(part) == after.get(part):
             continue
         if part not in after:
@@ -165,9 +211,20 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
         elif part == GRAPHICS:
             slots = sum(file is not None for file in after[part])  # type: ignore[attr-defined]
             said.append(f"{GRAPHICS} of {quantity(slots, 'slot')}")
+        elif part == TILEMAPS:
+            said.append(f"{TILEMAPS} {_tilemap_files(after[part])}")  # type: ignore[arg-type]
         else:
             said.append(f"{MAP_ARRIVAL} {MAP_ARRIVALS[after[part]]}")  # type: ignore[index]
     return "; ".join(said)
+
+
+def _tilemap_files(files: tuple[int | None, ...]) -> str:
+    """A tilemaps setting in words: ``Layer 2 LZ2 $E5, Layer 3 the
+    tileset's``."""
+    return ", ".join(
+        f"Layer {layer} {THE_TILESETS if file is None else lz2_name(file)}"
+        for layer, file in zip((2, 3), files, strict=True)
+    )
 
 
 def _subject(level: int) -> str:
@@ -186,7 +243,7 @@ class LevelSettingsKind:
         address = identity(rom, ADVANCED_LEVEL_SETTINGS).place(LIST)
         at, data = rom.stream(address, carries=False)
         try:
-            settings, length = parse(data)
+            settings, length = parse(data, carries_tilemaps(rom))
         except ValueError as error:
             raise CannotLocate(
                 f"{LIST} at ${address:06X} does not parse: {error}"
@@ -213,8 +270,9 @@ class LevelSettingsKind:
                     Item(_subject(level), f"{GRAPHICS} not imported: {error}")
                 )
                 graphics = None
-            if graphics is not None or one.map_arrival is not None:
-                target[level] = LevelSettings(level, graphics, one.map_arrival)
+            kept = replace(one, graphics=graphics)
+            if kept != LevelSettings(level):
+                target[level] = kept
         lands = [
             Item(_subject(level), _detail(have.get(level), target.get(level)))
             for level in sorted(have.keys() | target.keys())

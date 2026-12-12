@@ -10,7 +10,7 @@ asked again.
 
 **The fill** asks in the loader's background slot, one ask at a time, so it
 never holds up a picture, art, a count or a hover: the next rows are picked
-each time an answer arrives or an ask is dropped, from the list on show
+each time an answer arrives or an ask is dropped, from the list shown
 first: its rows the filter shows, then those it hides, each with the rows
 whose graphics the level has first, in row order
 (:meth:`~shiny_egg.ui.catalog_panel.CatalogPanel.fill_order`); then the
@@ -398,7 +398,7 @@ class CatalogPreviews(QObject):
                 yield row, False
         if not self._filling:
             return
-        # The list on show first; sorted() keeps the serving order otherwise.
+        # The list shown first; sorted() keeps the serving order otherwise.
         panels = sorted(
             self._panels.items(), key=lambda served: not served[1].isVisible()
         )

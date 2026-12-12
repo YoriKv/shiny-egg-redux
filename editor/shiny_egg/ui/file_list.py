@@ -21,7 +21,7 @@ CELL_PADDING = 16
 GRAPHICS_READING = "Reading the graphics files..."
 GRAPHICS_UNREAD = "The graphics files could not be read: {reason}"
 #: The palette pickers' widths, by a typical entry, the popup widening to its
-#: longest: Graphics' a level row the level on show draws the file with,
+#: longest: Graphics' a level row the current level draws the file with,
 #: Tilemaps' its Automatic.
 ROW_SAMPLE = "Row $F, background · 128 tiles here"
 PALETTE_SAMPLE = "Automatic (BG3 Palette $13)"

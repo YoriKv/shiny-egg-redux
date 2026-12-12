@@ -13,6 +13,7 @@ from shiny_egg.emu.supervisor import (
     CrashError,
     EmulatorError,
     EmulatorSupervisor,
+    UndrawnError,
     WorkerLost,
     log_unreported,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "EmulatorError",
     "EmulatorSupervisor",
     "PlaySupervisor",
+    "UndrawnError",
     "WorkerLost",
     "log_unreported",
 ]

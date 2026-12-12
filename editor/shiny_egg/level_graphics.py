@@ -14,12 +14,18 @@ will hold it with the files chosen.
   :func:`unused_groups` is where each file nothing loads is offered.
 - **VRAM** (:func:`read`, :func:`column`) is the level's scene program, entry
   by entry in VRAM order, as bands of characters, and what lies between them
-  as captioned lines (:class:`Gap`). Its bytes are the tab's picture's
-  VRAM, with each band whose file is not the one the picture was loaded with
-  written over a character at a time, only where the capture still holds the
-  outgoing file's character (:func:`compose`); with no picture, the files
-  alone. The file a picture was loaded with is read from its header and from
-  the settings list as its load had it (:func:`drawn_graphics`).
+  as captioned lines (:class:`Gap`), Layer 2's and Layer 3's tilemaps named
+  with the file a load decompresses there (:mod:`shiny_egg.level_tilemaps`).
+  Its bytes are the tab's picture's VRAM, with each band whose file is not
+  the one the picture was loaded with written over a character at a time,
+  only where the capture still holds the outgoing file's character
+  (:func:`compose`); with no picture, the files alone. The file a picture
+  was loaded with is read from its header and from the settings list as
+  its load had it (:func:`drawn_graphics`).
+- **The tile animation** (:func:`animated`) is the runs of VRAM the
+  header's Animation Tileset writes as the level plays, in every program:
+  runs inside a band (:attr:`Band.animated`), or where no file is loaded a band
+  of their own drawn from the picture (:class:`AnimatedBand`), or a gap.
 - **A selection's marks** (:func:`marks`) place the characters the level
   pane's selected records draw on the column by their VRAM addresses: a
   band's cell, or a count for a gap.
@@ -30,10 +36,10 @@ will hold it with the files chosen.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from shiny_egg import graphics, graphics_catalog
+from shiny_egg import graphics, graphics_catalog, header_catalog, level_tilemaps
 from shiny_egg.asset_loading import (
     MODE_PROGRAMS,
     SETTING_DIRECT_PAGE,
@@ -55,13 +61,15 @@ from shiny_egg.graphics_catalog import (
 from shiny_egg.graphics_layouts import PLANAR_2BPP, PLANAR_4BPP, Layout
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.header import (
+    ANIMATION_TILESET,
     BG1_TILESET,
     BG2_TILESET,
     BG3_TILESET,
     MODE_FIELD,
     SPRITE_TILESET,
 )
-from shiny_egg.level_settings import Graphics
+from shiny_egg.level_settings import Graphics, Tilemaps
+from shiny_egg.level_tilemaps import TilemapsReading
 from shiny_egg.preview import patched
 from shiny_egg.settings_preview import LIST, ROOM_END, built_room
 from shiny_egg.tiles import VRAM_BYTES
@@ -225,20 +233,32 @@ def unused_groups(
     }
 
 
+#: Why a slot's file number is no file to offer or open.
+NO_SUCH_FILE = "the project has no such file"
+
+
+def slot_file(
+    files: Sequence[GraphicsFile], fit: Fit, number: int
+) -> GraphicsFile | None:
+    """File ``number`` of the slot's table, as ``files`` has it; ``None``
+    for a number it has no file of."""
+    return by_slot(files).get((fit.table, number))
+
+
 def slot_file_name(files: Sequence[GraphicsFile], fit: Fit, number: int) -> str:
     """File ``number`` of the slot's table, named as the catalogue names
     it (``Added LZ2 $BE``); a number no file of ``files`` has, by its
     table (``LZ2 $C0``)."""
-    held = by_slot(files).get((fit.table, number))
+    held = slot_file(files, fit, number)
     return graphics_catalog.file_name(fit.table, number) if held is None else held.name
 
 
 def misfit(files: Sequence[GraphicsFile], fit: Fit, number: int) -> str | None:
     """Why file ``number`` of the slot's table is not offered for a slot
     that takes ``fit``; ``None`` when it fits."""
-    held = by_slot(files).get((fit.table, number))
+    held = slot_file(files, fit, number)
     if held is None:
-        return "the project has no such file"
+        return NO_SUCH_FILE
     if fit.holds(held):
         return None
     return f"this slot takes {fit.text}"
@@ -297,9 +317,91 @@ OTHER_VRAM = (
 )
 #: A run of VRAM nothing here accounts for.
 UNLOADED = "not loaded with the level's graphics"
+#: A tilemap's line of :data:`OTHER_VRAM` with the file loaded there, and
+#: what it says for none.
+LOADED_TILEMAP = "{text} · {file}"
+NONE_LOADED = "no file loaded"
 
 #: The bytes of a character of each layout a band is drawn in.
 DRAWN = {PLANAR_4BPP: PLANAR_4BPP.tile_bytes, PLANAR_2BPP: PLANAR_2BPP.tile_bytes}
+
+
+# -- the tile animation -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Animated:
+    """A run of VRAM words the level's tile animation writes, from ``start``
+    to before ``end``, and what it is in a person's words."""
+
+    start: int
+    end: int
+    text: str
+
+
+#: The default slots the animator writes after every handler but ``$04``'s
+#: (``DATA_default_tile_anim_vram_ptrs``), $80 bytes each.
+DEFAULT_SLOTS = (
+    (0x1400, 0x1440, "coins"),
+    (0x1440, 0x1480, "! switch blocks"),
+    (0x1480, 0x14C0, "! switch coins"),
+    (0x14C0, 0x1500, "star blocks"),
+)
+#: The handler that draws nothing, not even the default slots.
+NO_ANIMATION = 0x04
+#: The level mode under which handler ``$06`` writes :data:`_MODE_0A_06`.
+_MODE_0A = 0x0A
+_MODE_0A_06 = ((0x7F00, 0x8000),)
+#: The word runs each handler of ``DATA_tile_animation_ptrs`` writes itself,
+#: by Animation Tileset value; ``$0B``, ``$0D``, ``$0E`` and ``$11`` run
+#: others' and are composed from them.
+_AT_1000 = ((0x1000, 0x1400),)
+_AT_2F00 = ((0x2F00, 0x3000),)
+_OWN: dict[int, tuple[tuple[int, int], ...]] = {
+    0x00: _AT_1000,
+    0x01: _AT_2F00,
+    0x02: _AT_1000,
+    0x03: _AT_2F00,
+    NO_ANIMATION: (),
+    0x05: _AT_2F00,
+    0x06: _AT_2F00,
+    0x07: ((0x1000, 0x1200),),
+    0x08: ((0x1000, 0x1080), (0x1100, 0x1180)),
+    0x09: _AT_2F00,
+    0x0A: _AT_2F00,
+    0x0C: ((0x1000, 0x1200),),
+    0x0F: _AT_2F00,
+    0x10: ((0x2F00, 0x2F40), (0x2F80, 0x2FC0)),
+}
+_OWN[0x0B] = _OWN[0x02] + _AT_2F00
+_OWN[0x0D] = _OWN[0x07] + _AT_2F00
+_OWN[0x0E] = _OWN[0x0C] + _AT_2F00
+_OWN[0x11] = _OWN[0x03] + _OWN[0x0C]
+
+
+def animation_name(value: int) -> str:
+    """Animation Tileset ``value`` as the header names it:
+    ``Animation Tileset $07 Fort lava-water (BG1 tiles)``."""
+    held = header_catalog.field(ANIMATION_TILESET).values.get(value)
+    name = "" if held is None else f" {held.name}"
+    return f"Animation Tileset ${value:02X}{name}"
+
+
+def animated(fields: Sequence[int]) -> tuple[Animated, ...]:
+    """The runs of VRAM the tile animation of a level whose header holds
+    ``fields`` writes, in word order: its handler's, and the default slots.
+    A value with no handler raises: the cartridge would jump to no code."""
+    value = fields[ANIMATION_TILESET]
+    if value not in _OWN:
+        raise GraphicsError(f"Animation Tileset ${value:02X} has no animation routine")
+    own = _OWN[value]
+    if value == 0x06 and fields[MODE_FIELD] == _MODE_0A:
+        own = _MODE_0A_06
+    name = animation_name(value)
+    found = [Animated(start, end, name) for start, end in own]
+    if value != NO_ANIMATION:
+        found.extend(Animated(start, end, text) for start, end, text in DEFAULT_SLOTS)
+    return tuple(sorted(found, key=lambda one: one.start))
 
 
 @dataclass(frozen=True)
@@ -386,6 +488,43 @@ class Band:
     slot: int | None
     file: GraphicsFile
     data: bytes
+    #: The runs of it the tile animation writes over, in word order, each
+    #: stretch of adjacent runs one, named by all of theirs (:func:`animated`).
+    animated: tuple[Animated, ...] = ()
+
+    @property
+    def end(self) -> int:
+        return self.start + len(self.data) // 2
+
+    @property
+    def layout(self) -> Layout:
+        return self.file.layout
+
+    @property
+    def drawn_with(self) -> GraphicsFile:
+        """The file whose palette rows the band is drawn under: its own."""
+        return self.file
+
+    @property
+    def caption(self) -> str:
+        """What the band is: its slot, or fixed, and its file."""
+        what = "Fixed" if self.slot is None else SLOTS[self.slot].name
+        return f"{what} · {self.file.name}"
+
+
+@dataclass(frozen=True)
+class AnimatedBand:
+    """A run of VRAM only the tile animation writes, drawn: its word
+    address, the depth a layer reads it at (:data:`CHARACTER_RUNS`), its
+    bytes as the picture holds them, the file of that depth beside it whose
+    palette rows it is drawn under, and what the animation's runs there
+    are. Every cell is animated."""
+
+    start: int
+    layout: Layout
+    data: bytes
+    drawn_with: GraphicsFile
+    animation: tuple[str, ...]
 
     @property
     def end(self) -> int:
@@ -393,9 +532,7 @@ class Band:
 
     @property
     def caption(self) -> str:
-        """What the band is: its slot, or fixed, and its file."""
-        what = "Fixed" if self.slot is None else SLOTS[self.slot].name
-        return f"{what} · {self.file.name}"
+        return ANIMATED.format(what=", ".join(self.animation))
 
 
 @dataclass(frozen=True)
@@ -408,17 +545,30 @@ class Gap:
     text: str
 
 
+#: One part of :func:`column`.
+Part = Band | AnimatedBand | Gap
+
+
 def column(
     program: int,
     now: Sequence[Placed],
     vram: bytes,
     level_slots: bool,
-) -> tuple[Band | Gap, ...]:
+    animation: Sequence[Animated] = (),
+    loaded: Mapping[int, str] | None = None,
+    captured: bool = False,
+) -> tuple[Part, ...]:
     """VRAM in word order: a :class:`Band` of ``vram`` for each entry of
     ``now`` that decompresses one file of 4bpp or 2bpp characters, a
     :class:`Gap` saying what each other entry writes, and one for each run
-    between them, named by :data:`OTHER_VRAM` in the level's own program. A
-    direct-page entry is its slot where ``level_slots``, else fixed."""
+    between them, named by :data:`OTHER_VRAM` in the level's own program,
+    with the file ``loaded`` gives for the part starting at that word
+    (:data:`LOADED_TILEMAP`). A direct-page entry is its slot where
+    ``level_slots``, else fixed. The runs of ``animation`` are a band's
+    :attr:`Band.animated` runs, and in a gap a part of their own: an
+    :class:`AnimatedBand` of ``vram`` where it is ``captured``, a
+    picture's, and a layer reads it at one depth (:data:`CHARACTER_RUNS`),
+    else a gap (:data:`ANIMATED`)."""
     found: list[Band | Gap] = []
     for one in now:
         entry = one.entry
@@ -431,11 +581,7 @@ def column(
         )
         what = "Fixed" if slot is None else SLOTS[slot].name
         if one.file is None or length is None:
-            reason = (
-                "the project has no such file"
-                if len(one.numbers) == 1
-                else "the game picks which"
-            )
+            reason = NO_SUCH_FILE if len(one.numbers) == 1 else "the game picks which"
             words = (length or 0) // 2
             found.append(Gap(start, start + words, f"{what} · {named}: {reason}"))
             continue
@@ -452,9 +598,134 @@ def column(
         found.append(Band(start, slot, one.file, vram[at : at + length]))
     found.sort(key=lambda one: one.start)
     covered = [(one.start, one.end) for one in found]
-    found.extend(_gaps(covered, program == LEVEL_PROGRAM))
+    found.extend(_gaps(covered, program == LEVEL_PROGRAM, loaded or {}))
     found.sort(key=lambda one: one.start)
-    return tuple(found)
+    bands = [one for one in found if isinstance(one, Band)]
+    depths = CHARACTER_RUNS.get(program, ()) if captured else ()
+    laid: list[Part] = []
+    for one in found:
+        if isinstance(one, Band):
+            laid.append(_animated_band(one, animation))
+            continue
+        for part in _animated_gaps(one, animation):
+            if isinstance(part, Gap):
+                laid.append(part)
+                continue
+            low, high, runs = part
+            layout = _depth(depths, low, high)
+            what = _texts(runs)
+            if layout is None:
+                laid.append(Gap(low, high, ANIMATED.format(what=", ".join(what))))
+                continue
+            laid.append(
+                AnimatedBand(
+                    low,
+                    layout,
+                    vram[low * 2 : high * 2],
+                    _beside(bands, low, layout).file,
+                    what,
+                )
+            )
+    return tuple(laid)
+
+
+#: A run's caption where the tile animation writes it and no file is loaded.
+ANIMATED = "Animated tiles · {what}"
+
+#: The runs of VRAM a background reads as characters of one depth and no
+#: other, by scene program, from the BG mode and character bases of its
+#: level modes' rows of ``DATA_scene_register_layout``
+#: (``docs/yi/bg23-rendering.md`` §3). Program ``$0000``'s modes read BG1's
+#: and BG2's 4bpp characters from ``$7000``, on past VRAM's end to
+#: ``$2FFF``, and BG3's 2bpp ones from ``$2000``; mode ``$0A``'s BG mode 0
+#: reads every layer's 2bpp characters from ``$7000``, on to ``$0FFF``. Mode
+#: ``$09``'s mode 7 reads the animation's runs as no characters at all.
+CHARACTER_RUNS: dict[int, tuple[tuple[int, int, Layout], ...]] = {
+    LEVEL_PROGRAM: ((0x0000, 0x2000, PLANAR_4BPP), (0x7000, 0x8000, PLANAR_4BPP)),
+    MODE_PROGRAMS[0x0A]: (
+        (0x0000, 0x1000, PLANAR_2BPP),
+        (0x7000, 0x8000, PLANAR_2BPP),
+    ),
+}
+
+
+def _depth(
+    depths: Sequence[tuple[int, int, Layout]], low: int, high: int
+) -> Layout | None:
+    """The depth of ``depths`` the words ``low`` to before ``high`` lie in
+    whole; ``None`` where none holds them."""
+    for start, end, layout in depths:
+        if start <= low and high <= end:
+            return layout
+    return None
+
+
+def _beside(bands: Sequence[Band], word: int, layout: Layout) -> Band:
+    """The band of ``layout`` nearest before ``word``, else nearest after:
+    the one an animated run there is drawn under the rows of."""
+    same = [one for one in bands if one.layout is layout]
+    before = [one for one in same if one.end <= word]
+    if before:
+        return before[-1]
+    after = [one for one in same if one.start >= word]
+    if after:
+        return after[0]
+    raise GraphicsError(f"no {layout.label} band to draw VRAM ${word:04X} beside")
+
+
+def _texts(runs: Iterable[Animated]) -> tuple[str, ...]:
+    """What ``runs`` are, each text once, in order."""
+    return tuple(dict.fromkeys(one.text for one in runs))
+
+
+def _animated_band(band: Band, animation: Sequence[Animated]) -> Band:
+    """``band`` with the runs of it ``animation`` writes, each stretch of
+    adjacent runs one."""
+    stretches: list[tuple[int, int, list[Animated]]] = []
+    for one in animation:
+        low, high = max(one.start, band.start), min(one.end, band.end)
+        if low >= high:
+            continue
+        if stretches and stretches[-1][1] == low:
+            stretches[-1] = (stretches[-1][0], high, [*stretches[-1][2], one])
+        else:
+            stretches.append((low, high, [one]))
+    if not stretches:
+        return band
+    runs = tuple(
+        Animated(low, high, ", ".join(_texts(touching)))
+        for low, high, touching in stretches
+    )
+    return replace(band, animated=runs)
+
+
+def _animated_gaps(
+    gap: Gap, animation: Sequence[Animated]
+) -> list[Gap | tuple[int, int, list[Animated]]]:
+    """``gap`` split where ``animation``'s runs write it: the rest gaps, and
+    each stretch of adjacent runs its first word, the word past it and the
+    runs."""
+    stretches: list[tuple[int, int, list[Animated]]] = []
+    for one in animation:
+        low, high = max(one.start, gap.start), min(one.end, gap.end)
+        if low >= high:
+            continue
+        if stretches and stretches[-1][1] == low:
+            stretches[-1] = (stretches[-1][0], high, [*stretches[-1][2], one])
+        else:
+            stretches.append((low, high, [one]))
+    if not stretches:
+        return [gap]
+    found: list[Gap | tuple[int, int, list[Animated]]] = []
+    at = gap.start
+    for low, high, runs in stretches:
+        if low > at:
+            found.append(Gap(at, low, gap.text))
+        found.append((low, high, runs))
+        at = high
+    if at < gap.end:
+        found.append(Gap(at, gap.end, gap.text))
+    return found
 
 
 @dataclass(frozen=True)
@@ -472,11 +743,11 @@ class Marks:
 NO_MARKS = Marks({}, {}, 0)
 
 
-def marks(column: Sequence[Band | Gap], addresses: Iterable[int]) -> Marks:
+def marks(column: Sequence[Part], addresses: Iterable[int]) -> Marks:
     """Where the characters at the VRAM byte ``addresses`` lie in
-    ``column``, which covers all of VRAM: each on the cell of the band that
-    covers its word, whatever bytes are there now, else counted for the gap
-    that holds it."""
+    ``column``, which covers all of VRAM: each on the cell of the band, a
+    file's or the animation's, that covers its word, whatever bytes are
+    there now, else counted for the gap that holds it."""
     cells: dict[int, set[int]] = {}
     gaps: dict[int, int] = {}
     held = set(addresses)
@@ -488,19 +759,22 @@ def marks(column: Sequence[Band | Gap], addresses: Iterable[int]) -> Marks:
         if index is None:
             raise ValueError(f"no part of the column holds VRAM ${word:04X}")
         one = column[index]
-        if isinstance(one, Band):
-            cell = (word - one.start) * 2 // DRAWN[one.file.layout]
-            cells.setdefault(index, set()).add(cell)
-        else:
+        if isinstance(one, Gap):
             gaps[index] = gaps.get(index, 0) + 1
+        else:
+            cell = (word - one.start) * 2 // DRAWN[one.layout]
+            cells.setdefault(index, set()).add(cell)
     return Marks(
         {index: frozenset(found) for index, found in cells.items()}, gaps, len(held)
     )
 
 
-def _gaps(covered: Sequence[tuple[int, int]], known: bool) -> list[Gap]:
+def _gaps(
+    covered: Sequence[tuple[int, int]], known: bool, loaded: Mapping[int, str]
+) -> list[Gap]:
     """A :class:`Gap` for each run of VRAM's words ``covered`` leaves, split
-    where :data:`OTHER_VRAM` names a part when ``known``."""
+    where :data:`OTHER_VRAM` names a part when ``known``, a part ``loaded``
+    has a file for named with it."""
     marks = sorted(covered)
     runs = []
     at = 0
@@ -514,8 +788,10 @@ def _gaps(covered: Sequence[tuple[int, int]], known: bool) -> list[Gap]:
     named = OTHER_VRAM if known else ()
     for start, end in runs:
         at = start
-        for low, high, text in named:
-            low, high = max(low, start), min(high, end)
+        for part, high, text in named:
+            if part in loaded:
+                text = LOADED_TILEMAP.format(text=text, file=loaded[part])
+            low, high = max(part, start), min(high, end)
             if low >= high:
                 continue
             if low > at:
@@ -553,13 +829,16 @@ class Asked:
     world: int
     graphics: Graphics | None
     picture: Picture | None
+    #: The tilemaps setting a load would take, ``None`` for the tileset's.
+    tilemaps: Tilemaps | None = None
 
 
 @dataclass(frozen=True)
 class Reading:
     """One reading for the window: the catalogue, what the loaders read,
     each slot's fit and the files it offers, the header's file for each
-    slot, and VRAM as :func:`column` lays it out."""
+    slot, VRAM as :func:`column` lays it out, and the two tilemaps'
+    reading."""
 
     asked: Asked
     files: tuple[GraphicsFile, ...]
@@ -567,7 +846,8 @@ class Reading:
     fits: tuple[Fit, ...]
     offered: tuple[tuple[GraphicsFile, ...], ...]
     header: tuple[int, ...]
-    column: tuple[Band | Gap, ...]
+    column: tuple[Part, ...]
+    tilemaps: TilemapsReading
 
 
 def _raw_or_nothing(reads: Reads, file: GraphicsFile) -> bytes:
@@ -603,6 +883,13 @@ def read(reads: Reads, asked: Asked) -> Reading:
         return held[file]
 
     vram = compose(captured, was, now, file_bytes)
+    maps = level_tilemaps.read(project, asked.fields, asked.tilemaps)
+    loaded = {
+        layer.address: NONE_LOADED
+        if number is None
+        else level_tilemaps.tilemap_file_name(maps.files, number)
+        for layer, number in zip(level_tilemaps.LAYERS, maps.loaded, strict=True)
+    }
     return Reading(
         asked,
         files,
@@ -610,7 +897,16 @@ def read(reads: Reads, asked: Asked) -> Reading:
         fits,
         tuple(offered(files, fit) for fit in fits),
         header_files(load, asked.fields, asked.world),
-        column(program, now, vram, program == LEVEL_PROGRAM),
+        column(
+            program,
+            now,
+            vram,
+            program == LEVEL_PROGRAM,
+            animated(asked.fields),
+            loaded,
+            captured=captured is not None,
+        ),
+        maps,
     )
 
 

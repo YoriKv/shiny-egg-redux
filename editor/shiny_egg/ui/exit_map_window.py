@@ -1,5 +1,5 @@
-"""Level > Exits Map: the warps between the rooms of the stage the level on
-show is shown under, each room a grid of its screens.
+"""Level > Exits Map: the warps between the rooms of the stage the current
+level is shown under, each room a grid of its screens.
 
 :class:`ExitMapView` paints a :class:`~shiny_egg.exit_map.PlacedMap` and
 says what the pointer did to what, asking the map what is under it;
@@ -162,7 +162,7 @@ class ExitMapView(QWidget):
         self._placed: PlacedMap | None = None
         self._stage_map = StageMap()
         self._nicknames: Nicknames = {}
-        self._on_show: int | None = None
+        self._level_current: int | None = None
         self._selected: Edge | None = None
         #: A left press: its point, what it was on and that node's corner.
         self._press: tuple[QPointF, Hit, tuple[int, int]] | None = None
@@ -189,12 +189,12 @@ class ExitMapView(QWidget):
         shown: PlacedMap | None,
         stage_map: StageMap,
         nicknames: Nicknames,
-        on_show: int | None,
+        level_current: int | None,
         selected: Edge | None,
     ) -> None:
         """Paint ``shown``, naming levels by ``nicknames`` over ``stage_map``
         (:mod:`shiny_egg.nicknames`), the title of
-        ``on_show`` accented and ``selected`` highlighted. A drag under way
+        ``level_current`` accented and ``selected`` highlighted. A drag under way
         keeps the node it moves where the pointer has it."""
         if self._dragging and shown is not None:
             level = self._press[1].level
@@ -202,7 +202,7 @@ class ExitMapView(QWidget):
         self._placed = shown
         self._stage_map = stage_map
         self._nicknames = nicknames
-        self._on_show = on_show
+        self._level_current = level_current
         self._selected = selected
         self._fit()
         self.update()
@@ -378,7 +378,7 @@ class ExitMapView(QWidget):
         shown = self._placed
         title = shown.title_box(room)
         font = small_font(self)
-        if room == self._on_show:
+        if room == self._level_current:
             font.setBold(True)
             painter.setPen(warp_color(palette))
         else:
@@ -725,7 +725,7 @@ class ExitMapWindow(QDialog):
         super().showEvent(event)
 
     def refresh(self) -> None:
-        """Map the stage of the level on show as the index has it now, or
+        """Map the stage of the current level as the index has it now, or
         say why there is no map; only while the window is shown, which
         catches up as it opens."""
         if not self.isVisible():
@@ -808,7 +808,7 @@ class ExitMapWindow(QDialog):
         self.refresh()
 
     def _clicked(self, hit: Hit) -> None:
-        """A click on an exit cell of the level on show selects its exit,
+        """A click on an exit cell of the current level selects its exit,
         on a landing there its first arrival marker; elsewhere it does
         nothing."""
         tab = self._pane.tab

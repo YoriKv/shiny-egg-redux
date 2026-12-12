@@ -636,22 +636,47 @@ def program_tilemaps(
 # -- a level's scene -----------------------------------------------------------
 
 
+def level_tilemap_files(
+    levels: LevelTables,
+    fields: Sequence[int],
+    tilemaps: Sequence[int | None] | None = None,
+) -> tuple[int | None, int | None]:
+    """The file numbers ``CODE_load_bg2_tilemap`` and
+    ``CODE_load_bg3_tilemap`` decompress for a level whose header holds
+    ``fields`` under its tilemaps setting ``tilemaps`` (Layer 2's file, then
+    Layer 3's; ``None`` for the tileset's), ``None`` for a layer that loads
+    none: BG3 tileset ``$00``, a Layer 3 file of 0, and both layers in the
+    level modes with their own scene programs
+    (:data:`~shiny_egg.asset_loading.MODE_PROGRAMS`), which ``CODE_01B118``
+    skips them for (``docs/yi/advanced-level-settings.md``)."""
+    if fields[MODE_FIELD] in MODE_PROGRAMS:
+        return None, None
+    bg2, bg3 = (None, None) if tilemaps is None else tilemaps
+    if bg2 is None:
+        bg2 = levels.bg2[fields[BG2_TILESET]][0]
+    tileset = fields[BG3_TILESET]
+    if bg3 is None:
+        bg3 = levels.bg3[tileset]
+    # Tileset $00 loads no file, setting or not; a file of 0 loads nothing.
+    return bg2, (bg3 if tileset and bg3 else None)
+
+
 def level_placements(
-    levels: LevelTables, fields: Sequence[int]
+    levels: LevelTables,
+    fields: Sequence[int],
+    tilemaps: Sequence[int | None] | None = None,
 ) -> tuple[tuple[str, int], ...]:
     """The tilemaps a level whose header holds ``fields`` loads outside its
-    scene program, by name, with their VRAM word addresses: its BG2 file
-    (``CODE_load_bg2_tilemap``) and its BG3 file
-    (``CODE_load_bg3_tilemap``). ``CODE_01B118`` skips both for the level
-    modes with their own scene programs
-    (:data:`~shiny_egg.asset_loading.MODE_PROGRAMS`), which load their
-    own."""
-    if fields[MODE_FIELD] in MODE_PROGRAMS:
-        return ()
-    found = [(lz2_name(levels.bg2[fields[BG2_TILESET]][0]), BG2_TILEMAP)]
-    if bg3 := levels.bg3[fields[BG3_TILESET]]:
-        found.append((lz2_name(bg3), BG3_TILEMAP))
-    return tuple(found)
+    scene program under its tilemaps setting ``tilemaps``, by name, with
+    their VRAM word addresses: its BG2 file (``CODE_load_bg2_tilemap``) and
+    its BG3 file (``CODE_load_bg3_tilemap``), as
+    :func:`level_tilemap_files` gives them."""
+    bg2, bg3 = level_tilemap_files(levels, fields, tilemaps)
+    return tuple(
+        (lz2_name(number), address)
+        for number, address in ((bg2, BG2_TILEMAP), (bg3, BG3_TILEMAP))
+        if number is not None
+    )
 
 
 def level_scene(
@@ -663,13 +688,15 @@ def level_scene(
     screen: str,
     *,
     graphics: Sequence[int | None] | None,
+    tilemaps: Sequence[int | None] | None = None,
 ) -> Scene:
     """The :class:`Scene` a level whose header holds ``fields`` loads in
-    ``world`` under its graphics setting ``graphics``: its scene program and
-    direct page (:func:`shiny_egg.asset_loading.level_direct_page`), its
-    level mode's register row (``DATA_levelmode_index``), and its BG2 and BG3
-    tilemaps where ``CODE_load_bg2_tilemap`` and ``CODE_load_bg3_tilemap``
-    write them."""
+    ``world`` under its graphics setting ``graphics`` and tilemaps setting
+    ``tilemaps``: its scene program and direct page
+    (:func:`shiny_egg.asset_loading.level_direct_page`), its level mode's
+    register row (``DATA_levelmode_index``), and its BG2 and BG3 tilemaps
+    where ``CODE_load_bg2_tilemap`` and ``CODE_load_bg3_tilemap`` write them
+    (:func:`level_placements`)."""
     program, placed = level_direct_page(read, fields, world, graphics=graphics)
     return Scene(
         screen,
@@ -677,7 +704,7 @@ def level_scene(
         program,
         tuple(sorted((byte, min(numbers)) for byte, numbers in placed.items())),
         tables.levelmode_index[fields[MODE_FIELD]] // 2,
-        level_placements(levels, fields),
+        level_placements(levels, fields, tilemaps),
         fields=tuple(fields),
         world=world,
     )

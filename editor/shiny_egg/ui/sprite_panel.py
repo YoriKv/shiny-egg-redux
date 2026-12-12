@@ -98,10 +98,10 @@ class SpritePanel(CatalogPanel):
                 self._add_row(item)
 
     def _follow(self) -> None:
-        """Offer sprites while a level is open, filtered for its document as
-        it stands and, while In this spriteset is on, its graphics setting,
-        which Level > Level Graphics changes with no other document; show no
-        row as picked once no sprite is in hand."""
+        """Offer sprites while a level is open on its picture, filtered for
+        its document as it stands and, while In this spriteset is on, its
+        graphics setting, which Level > Level Graphics changes with no other
+        document; show no row as picked once no sprite is in hand."""
         editor = self._editors.editor
         document = None if editor is None else editor.document
         graphics = (
@@ -113,7 +113,7 @@ class SpritePanel(CatalogPanel):
             self._document = document
             self._graphics = graphics
             self._narrow()
-        self.setEnabled(document is not None)
+        self.setEnabled(editor is not None and editor.has_picture)
         self._unpick()
 
     def _arms(self, armed: Sequence[Item], data: int) -> bool:

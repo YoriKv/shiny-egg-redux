@@ -138,7 +138,10 @@ FEATURE_OFF = (
     "Custom tiles need Custom tiles, which this project does not have on: its "
     "cartridge has no pages for them."
 )
-LOADING = "The level's picture is loading: the tiles are drawn in its graphics."
+NO_PICTURE = (
+    "The canvas does not draw this level: the tiles are drawn in its "
+    "picture's graphics, and it has none."
+)
 EMPTY = (
     "No custom tiles yet: New makes one of the behaviour chosen on the right, "
     "and a character laid on an empty place makes one there."
@@ -279,7 +282,7 @@ class CustomTilesWindow(LevelWindow):
         self.nothing = QLabel(NO_LEVEL_LOADED)
         feature_row = self._feature_row(FEATURE_OFF)
         self.unreadable = note()
-        self.loading = note(LOADING)
+        self.no_picture = note(NO_PICTURE)
 
         # -- left: the sheet
         left = QWidget()
@@ -392,7 +395,7 @@ class CustomTilesWindow(LevelWindow):
         outer.addWidget(self.nothing)
         outer.addLayout(feature_row)
         outer.addWidget(self.unreadable)
-        outer.addWidget(self.loading)
+        outer.addWidget(self.no_picture)
         outer.addWidget(self.body, 1)
         outer.addWidget(self.said)
         outer.addWidget(close_box(self))
@@ -481,7 +484,7 @@ class CustomTilesWindow(LevelWindow):
         if document is None or workspace is None or not self.isVisible():
             for line in (self.feature_off, self.features_button, self.unreadable):
                 line.setVisible(False)
-            self.loading.setVisible(False)
+            self.no_picture.setVisible(False)
             return
         on = feature_on(workspace)
         self.feature_off.setVisible(not on)
@@ -496,7 +499,7 @@ class CustomTilesWindow(LevelWindow):
         self.unreadable.setVisible(bool(unreadable))
         snapshot = self._pane.tab.snapshot
         self._snapshot = snapshot
-        self.loading.setVisible(snapshot is None)
+        self.no_picture.setVisible(snapshot is None)
         self.body.setEnabled(on and self.held is not None and snapshot is not None)
         if self.held is None or snapshot is None:
             return

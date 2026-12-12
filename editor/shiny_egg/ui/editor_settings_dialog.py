@@ -13,7 +13,6 @@ from __future__ import annotations
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDialog,
     QFormLayout,
     QSpinBox,
     QVBoxLayout,
@@ -26,7 +25,7 @@ from shiny_egg.editor_settings import (
     Preferences,
     ThumbnailSize,
 )
-from shiny_egg.ui.messages import ok_cancel_box, section
+from shiny_egg.ui.messages import SettingsDialog, section, settings_box
 from shiny_egg.ui.settings import (
     load_bool_setting,
     load_enum_setting,
@@ -104,14 +103,13 @@ def save(chosen: Preferences) -> None:
     save_bool_setting(WHEEL_TURNS_DROPDOWNS_KEY, chosen.wheel_turns_dropdowns)
 
 
-class EditorSettingsDialog(QDialog):
+class EditorSettingsDialog(SettingsDialog):
     """The stored preferences, a headed section of rows per subject, stored
     on OK. A new setting is a row in its section's form."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} - {TITLE}")
-        stored = preferences()
         self._column = QVBoxLayout(self)
 
         mouse = self._section("Mouse")
@@ -149,16 +147,22 @@ class EditorSettingsDialog(QDialog):
         build.addRow("&Build processes:", self.build_processes)
         build.labelForField(self.build_processes).setToolTip(BUILD_PROCESSES_TIP)
 
-        self._column.addWidget(ok_cancel_box(self))
+        self._column.addWidget(settings_box(self))
+        self._show(preferences())
 
-        self.prepare_ahead.setChecked(stored.prepare_ahead)
-        self.build_processes.setValue(stored.build_processes)
-        self.wheel_zooms.setChecked(stored.wheel_zooms)
-        self.wheel_steps_popup.setChecked(stored.wheel_steps_popup)
-        self.wheel_turns_dropdowns.setChecked(stored.wheel_turns_dropdowns)
+    def _show(self, chosen: Preferences) -> None:
+        """Put ``chosen`` on screen."""
+        self.prepare_ahead.setChecked(chosen.prepare_ahead)
+        self.build_processes.setValue(chosen.build_processes)
+        self.wheel_zooms.setChecked(chosen.wheel_zooms)
+        self.wheel_steps_popup.setChecked(chosen.wheel_steps_popup)
+        self.wheel_turns_dropdowns.setChecked(chosen.wheel_turns_dropdowns)
         self.thumbnail_size.setCurrentIndex(
-            list(ThumbnailSize).index(stored.thumbnail_size)
+            list(ThumbnailSize).index(chosen.thumbnail_size)
         )
+
+    def _reset(self) -> None:
+        self._show(Preferences())
 
     @property
     def shown(self) -> Preferences:

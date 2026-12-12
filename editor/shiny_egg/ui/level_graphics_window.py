@@ -4,18 +4,31 @@ slot by slot, and VRAM as the level will hold them.
 A modeless window the main window keeps, following the current tab while it
 is shown; hidden, it reads nothing. Left, the choices: the header's four
 tileset fields, the same rows and the same edit as Level > Level Header's
-(:class:`~shiny_egg.ui.header_fields.HeaderFields`), then a row per slot of
+(:class:`~shiny_egg.ui.header_fields.HeaderFields`), and under them its two
+animation fields, which only this window shows; then a row per slot of
 the level's graphics setting under its heading, a searchable dropdown of the
-tileset's file and every file that fits (:mod:`shiny_egg.level_graphics`).
-A choice is one step of the project's history at once
-(:func:`shiny_egg.level_settings.set_graphics`); Undo, Redo and Save are the
-main window's rows, added here. The slot rows are disabled while the project
-has no Advanced level settings, for a level its loader does not hook, and
-while the settings file cannot be read, each said above them.
+tileset's file and every file that fits (:mod:`shiny_egg.level_graphics`),
+and an Edit button that opens the file the dropdown shows in the Pixel
+Editor under the palette entry picked over VRAM
+(:attr:`LevelGraphicsWindow.edit_requested`). Last under Layer 2 and Layer 3,
+a row for the layer's tilemap file built the same way
+(:mod:`shiny_egg.level_tilemaps`), whose Edit opens the file in the Tilemap
+Editor on the level (:attr:`LevelGraphicsWindow.tilemap_requested`). A
+choice is one step of the project's history at once
+(:func:`shiny_egg.level_settings.set_graphics`, ``set_tilemaps``); Undo,
+Redo and Save are the main window's rows, added here. The dropdowns are
+disabled while the project has no Advanced level settings, for a level its
+loader does not hook, and while the settings file cannot be read, each said
+above them, and Layer 3's tilemap under BG3 tileset ``$00``; Edit is
+not.
 
 Right, VRAM in word order (:func:`shiny_egg.level_graphics.read`, off the UI
 thread): a band of characters for each file the level's scene program
-loads, captioned, and a line for each run between. Its bytes are the tab's
+loads, captioned, and a line for each run between. The runs of a band the
+header's tile animation writes over are said under its caption, by their
+words; a run of them between bands is a band of its own, drawn under the
+rows of the file of its depth beside it, where the tab has a picture to draw
+it from, else a line. Its bytes are the tab's
 picture's with the files chosen since written over, so a choice shows before
 any reload. Each band is drawn under the row Automatic picks for its file
 from the level's usage, which Project > Graphics' picker overrules for every
@@ -30,17 +43,18 @@ the design.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 
-from PySide6.QtCore import QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QPainter, QPaintEvent
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QPainter, QPaintEvent, QShowEvent
 from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSplitter,
@@ -48,16 +62,30 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import graphics, graphics_source
+from shiny_egg import graphics, graphics_source, level_tilemaps
 from shiny_egg.graphics_catalog import GraphicsFile
+from shiny_egg.graphics_layouts import Layout
 from shiny_egg.graphics_rows import AUTOMATIC, PaletteRow, row_choice, rows_for
-from shiny_egg.header import BG1_TILESET, BG2_TILESET, BG3_TILESET, SPRITE_TILESET
+from shiny_egg.header import (
+    ANIMATION_PALETTE,
+    ANIMATION_TILESET,
+    BG1_PALETTE,
+    BG1_TILESET,
+    BG2_PALETTE,
+    BG2_TILESET,
+    BG3_PALETTE,
+    BG3_TILESET,
+    SPRITE_PALETTE,
+    SPRITE_TILESET,
+)
 from shiny_egg.header import fields as header_fields
-from shiny_egg.level_colors import OnShow, shown_colors
+from shiny_egg.level_colors import LevelCurrent, current_colors
 from shiny_egg.level_graphics import (
     GROUPS,
     NO_MARKS,
+    NO_SUCH_FILE,
     SLOTS,
+    AnimatedBand,
     Asked,
     Band,
     Gap,
@@ -70,18 +98,25 @@ from shiny_egg.level_graphics import (
     misfit,
     read,
     slot_entry,
+    slot_file,
     slot_file_name,
 )
 from shiny_egg.level_settings import (
     LevelSettingsError,
     feature_on,
     level_graphics,
+    read_settings,
     set_graphics,
+    set_tilemaps,
 )
+from shiny_egg.level_settings import level_tilemaps as level_tilemaps_of
+from shiny_egg.level_tilemaps import LAYERS, TilemapLayer, edit_slot, tilemap_file
+from shiny_egg.tilemap_layers import EditRequest, Slot
+from shiny_egg.tilemaps import Sources, sources
 from shiny_egg.ui.file_list import GRAPHICS_READING, GRAPHICS_UNREAD, ROW_SAMPLE
 from shiny_egg.ui.files_window import REFUSALS
 from shiny_egg.ui.header_fields import HeaderFields
-from shiny_egg.ui.level_on_show import ColorFollower
+from shiny_egg.ui.level_current import ColorFollower
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.level_window import LevelWindow
 from shiny_egg.ui.messages import (
@@ -106,6 +141,7 @@ from shiny_egg.ui.usage_counter import UsageCounter, usage_job
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace
+from yi_tools.advanced_level_settings import LevelSettings
 
 TITLE = "Level Graphics"
 #: Said above the slot rows, each while it holds.
@@ -119,11 +155,23 @@ OTHER_LOADER = (
 )
 #: Said under the VRAM where the level's usage cannot be counted.
 UNCOUNTED = "Which rows the level draws each file with cannot be found: {reason}"
-#: The first entry of a slot's dropdown, the file the header gives it.
+#: The first entry of a slot's dropdown, the file the header gives it, and
+#: a tilemap row's where the tileset gives none.
 TILESET = "Tileset's: {file}"
-#: The headings of a slot's dropdown.
+TILESET_NONE = "Tileset's: no tilemap"
+#: The headings of a slot's dropdown, and of a tilemap row's.
 FITS = "Files that fit this slot"
+TILEMAP_FITS = "Tilemaps that fit this layer"
 KEPT = "Kept: {reason}"
+#: What Layer 3's group says under BG3 tileset $00.
+NO_LAYER_3 = (
+    "BG3 tileset $00 loads no Layer 3 tilemap, so the level takes no Layer 3 file."
+)
+#: A tilemap row's tooltip.
+TILEMAP_TIP = (
+    "{name}: the level's loader decompresses this file and copies it whole "
+    "to VRAM ${address:04X}. The tileset's is the one its {field} row gives."
+)
 #: A slot's tooltip.
 SLOT_TIP = (
     "{name}: the level's scene program decompresses this slot's file "
@@ -138,13 +186,46 @@ FIELD_NAMES = {
     SPRITE_TILESET: "sprite tileset",
 }
 #: The tileset fields, in the header's order.
-TILESET_FIELDS = (BG1_TILESET, BG2_TILESET, BG3_TILESET, SPRITE_TILESET)
+TILESET_FIELDS = (
+    BG1_TILESET,
+    BG2_TILESET,
+    BG3_TILESET,
+    SPRITE_TILESET,
+    ANIMATION_TILESET,
+)
+#: The palette fields, in a group under the tilesets.
+PALETTE_FIELDS = (
+    BG1_PALETTE,
+    BG2_PALETTE,
+    BG3_PALETTE,
+    SPRITE_PALETTE,
+    ANIMATION_PALETTE,
+)
+#: The heading of :data:`PALETTE_FIELDS`' group.
+PALETTES = "Palettes"
 #: The question's button that makes a tileset change.
 CHANGE = "Change"
+#: A slot's Edit button: its tooltip, and why it is disabled.
+EDIT = "Edit"
+EDIT_TIP = (
+    "Edit {name}'s pixels in the Pixel Editor, in the colors the Palette "
+    "picker over VRAM gives"
+)
+EDIT_UNREAD = "The level's graphics files have not been read."
+EDIT_MISSING = f"{{name}} cannot be edited: {NO_SUCH_FILE}."
+#: A tilemap row's Edit button: its tooltip, and why it is disabled.
+TILEMAP_EDIT_TIP = "Edit {name} in the Tilemap Editor, drawn on {screen}"
+TILEMAP_UNREAD = "The tilemaps have not been read."
+TILEMAP_NONE = "No {name} is loaded: there is none to edit."
+TILEMAP_UNDRAWN = "{name} cannot be edited: {reason}."
+TILEMAP_UNSOURCED = "The tilemaps cannot be read: {reason}"
 #: A slot dropdown's width, by a typical entry.
 SLOT_SAMPLE = "Tileset's: LZ16 $5E  sprite sets $04, $0B (file 5)"
 #: A gap's line where the selection draws characters in it.
 IN_GAP = "{text} · {count} of the selection's tiles"
+#: A line under a band's caption per run of it the tile animation writes
+#: over: its words, and what writes them.
+ANIMATED_NOTE = "Animated ${start:04X}-${last:04X}: {what}"
 #: The line beside the zoom while something is selected.
 SELECTION_LINE = "Selection: {tiles}"
 #: The tileset's entry's data in a slot's dropdown.
@@ -152,11 +233,11 @@ HEADER_FILE = -1
 WINDOW_SIZE = (1180, 820)
 
 
-def vram_text(band: Band | Gap) -> str:
+def vram_text(band: Band | AnimatedBand | Gap) -> str:
     """A band's or a gap's words: what it is, and where in VRAM."""
-    if isinstance(band, Band):
-        return f"{band.caption}   ${band.start:04X}"
-    return f"${band.start:04X}-${band.end - 1:04X}   {band.text}"
+    if isinstance(band, Gap):
+        return f"${band.start:04X}-${band.end - 1:04X}   {band.text}"
+    return f"{band.caption}   ${band.start:04X}"
 
 
 class VramSheet(TileSheet):
@@ -184,14 +265,15 @@ class VramSheet(TileSheet):
         painter = QPainter(self)
         painter.scale(1 / scale.ratio, 1 / scale.ratio)
         for index in self._marked:
-            box = self.cell_rect(index)
-            MarkedSheet.draw_ring(
-                painter,
-                MarkedSheet.outline(
-                    scale, box.left(), box.top(), box.width(), box.height()
-                ),
-            )
+            MarkedSheet.draw_ring(painter, self._outline(index))
         painter.end()
+
+    def _outline(self, index: int) -> QRect:
+        """Cell ``index``'s outline in physical pixels."""
+        box = self.cell_rect(index)
+        return MarkedSheet.outline(
+            self.magnification, box.left(), box.top(), box.width(), box.height()
+        )
 
     def cell_box(self, index: int) -> QRect:
         """Cell ``index``'s rectangle in logical pixels."""
@@ -220,16 +302,79 @@ class VramArea(PictureArea):
         self._zooms.setCurrentIndex(min(max(step, 0), self._zooms.count() - 1))
 
 
+def _row(
+    form: QFormLayout,
+    name: str,
+    chosen: Callable[[int], None],
+    edit: Callable[[], None],
+) -> tuple[QLabel, StillComboBox, QPushButton]:
+    """A row of ``form``: the label ``name``, a dropdown whose choice calls
+    ``chosen`` with its row, and an Edit button beside it calling
+    ``edit``."""
+    label = QLabel(name)
+    combo = StillComboBox(SLOT_SAMPLE)
+    combo.activated.connect(chosen)
+    button = QPushButton(EDIT)
+    button.setAutoDefault(False)
+    button.clicked.connect(edit)
+    field = QHBoxLayout()
+    field.addWidget(combo, 1)
+    field.addWidget(button)
+    form.addRow(label, field)
+    return label, combo, button
+
+
+def _fill_choices(
+    combo: StillComboBox,
+    tileset: str,
+    fits: str,
+    offered: Mapping[int, tuple[str, str]],
+    number: int | None,
+    kept: Callable[[], tuple[str | None, str]],
+) -> None:
+    """Fill a row's dropdown: ``tileset``, the tileset's file, first; then
+    under the heading ``fits`` each file ``offered`` by number, its name
+    and what it is; then, where the setting's ``number`` is none of those,
+    the file under :data:`KEPT` with the reason and name ``kept`` gives.
+    The setting's entry is made current, the tileset's for ``None``."""
+    combo.blockSignals(True)
+    combo.clear()
+    combo.addItem(tileset, HEADER_FILE)
+    combo.add_category(fits)
+    for one, (name, purpose) in offered.items():
+        combo.addItem(f"{name}  {purpose}", one)
+        combo.setItemData(combo.count() - 1, purpose, Qt.ItemDataRole.ToolTipRole)
+    if number is not None and number not in offered:
+        reason, name = kept()
+        combo.add_category(KEPT.format(reason=reason))
+        combo.addItem(name, number)
+    combo.setCurrentIndex(combo.findData(HEADER_FILE if number is None else number))
+    combo.blockSignals(False)
+
+
 class LevelGraphicsWindow(LevelWindow):
     """The current tab's level's graphics. Kept by the main window for its
     whole life and given each workspace by :meth:`set_workspace`."""
 
     TITLE = TITLE
+    #: A slot's Edit was clicked: the file it shows, and the palette entry
+    #: picked over VRAM, as Project > Graphics' Edit Pixels asks.
+    edit_requested = Signal(object, str)
+    #: A tilemap row's Edit was clicked: an
+    #: :class:`~shiny_egg.tilemap_layers.EditRequest` on the file it shows,
+    #: as Project > Tilemaps' Edit asks.
+    tilemap_requested = Signal(object)
 
     def __init__(self, pane: LevelPane, parent: QWidget | None = None) -> None:
         super().__init__(pane, parent)
         self._reader = Reader(self)
         self._counter = Reader(self)
+        #: Reads the tilemaps' sources each time the window is shown, which
+        #: a tilemap row's Edit hands the Tilemap Editor.
+        self._sourcing = Reader(self)
+        self._known: Sources | None = None
+        #: Why a tilemap row's Edit opens nothing while there are no sources.
+        self._unsourced = TILEMAP_UNREAD
         self._counting = UsageCounter(
             self, self._counter, self._count, self._counted, self._uncounted
         )
@@ -255,11 +400,15 @@ class LevelGraphicsWindow(LevelWindow):
         column = QVBoxLayout(left)
         column.setContentsMargins(0, 0, 0, 0)
         tilesets = QGroupBox("Tilesets")
+        palettes = QGroupBox(PALETTES)
         tileset_form = QFormLayout(tilesets)
+        palette_form = QFormLayout(palettes)
         self.fields = HeaderFields(
             pane,
-            TILESET_FIELDS,
-            lambda _index, label, cell: tileset_form.addRow(label, cell),
+            TILESET_FIELDS + PALETTE_FIELDS,
+            lambda index, label, cell: (
+                palette_form if index in PALETTE_FIELDS else tileset_form
+            ).addRow(label, cell),
             lambda message, detail: self._ask(message, detail),
             self._later,
             self,
@@ -267,6 +416,7 @@ class LevelGraphicsWindow(LevelWindow):
         self.unread = note()
         self.unread.setVisible(False)
         column.addWidget(tilesets)
+        column.addWidget(palettes)
         column.addWidget(self.unread)
         column.addLayout(self._feature_row(FEATURE_OFF))
         self.other_loader = note(OTHER_LOADER)
@@ -274,24 +424,57 @@ class LevelGraphicsWindow(LevelWindow):
         self.reading_note = note()
         for line in (self.other_loader, self.unreadable, self.reading_note):
             column.addWidget(line)
-        #: Each slot's label and dropdown.
+        #: Each slot's label, dropdown and Edit button.
         self.slot_labels: list[QLabel] = []
         self.slot_combos: list[StillComboBox] = []
+        self.slot_buttons: list[QPushButton] = []
+        #: The file each slot's dropdown shows, as last filled, ``None``
+        #: where the project has no such file, and its button's tooltip.
+        self.slot_files: list[GraphicsFile | None] = [None] * len(SLOTS)
+        self._edit_tips: list[str] = [EDIT_UNREAD] * len(SLOTS)
+        #: Each tilemap row's label, dropdown and Edit button, in
+        #: :data:`~shiny_egg.level_tilemaps.LAYERS` order; the file its Edit
+        #: opens as last filled, or why it opens none. A row is the last of
+        #: its layer's group.
+        self.no_layer_3 = note(NO_LAYER_3)
+        self.no_layer_3.setVisible(False)
+        self.tilemap_labels: list[QLabel] = []
+        self.tilemap_combos: list[StillComboBox] = []
+        self.tilemap_buttons: list[QPushButton] = []
+        self.tilemap_slots: list[Slot | str] = [TILEMAP_UNREAD] * len(LAYERS)
         for group in GROUPS:
             box = QGroupBox(group)
             form = QFormLayout(box)
             for info in SLOTS:
                 if info.group != group:
                     continue
-                label = QLabel(info.name)
-                combo = StillComboBox(SLOT_SAMPLE)
-                combo.activated.connect(
-                    lambda row, slot=info.slot: self._chosen(slot, row)
+                label, combo, button = _row(
+                    form,
+                    info.name,
+                    lambda row, slot=info.slot: self._chosen(slot, row),
+                    lambda _=False, slot=info.slot: self._edit(slot),
                 )
-                form.addRow(label, combo)
                 self.slot_labels.append(label)
                 self.slot_combos.append(combo)
+                self.slot_buttons.append(button)
+            for layer in LAYERS:
+                if group != f"Layer {layer.layer}":
+                    continue
+                label, combo, button = _row(
+                    form,
+                    layer.name,
+                    lambda row, at=layer.index: self._tilemap_chosen(at, row),
+                    lambda _=False, at=layer.index: self._edit_tilemap(at),
+                )
+                self.tilemap_labels.append(label)
+                self.tilemap_combos.append(combo)
+                self.tilemap_buttons.append(button)
+                if layer.layer == 3:
+                    form.addRow(self.no_layer_3)
             column.addWidget(box)
+        if len(self.tilemap_combos) != len(LAYERS):
+            raise ValueError("a tilemap layer has no group of its own")
+        self._sync_edits(False)
         column.addStretch()
         left_scroll = QScrollArea()
         left_scroll.setWidgetResizable(True)
@@ -329,10 +512,14 @@ class LevelGraphicsWindow(LevelWindow):
         )
         self.area.setWidget(self._column_widget)
         vram.addWidget(self.area, 1)
-        #: Each band's sheet and its band, as drawn.
-        self.sheets: list[tuple[Band, VramSheet]] = []
+        #: Each band's sheet and its band, a file's or the animation's, as
+        #: drawn.
+        self.sheets: list[tuple[Band | AnimatedBand, VramSheet]] = []
         #: The captions of the bands and lines, in VRAM order.
         self.captions: list[QLabel] = []
+        #: The line under each band's caption that the tile animation
+        #: writes over, in VRAM order.
+        self.animated_notes: list[QLabel] = []
         #: Each band's sheet and each gap with its line, by its index in the
         #: column.
         self._band_sheets: dict[int, VramSheet] = {}
@@ -347,9 +534,14 @@ class LevelGraphicsWindow(LevelWindow):
         outer.addWidget(self.body, 1)
         outer.addWidget(close_box(self))
         self.resize(*WINDOW_SIZE)
-        self.body.setSizes([WINDOW_SIZE[0] * 4 // 9, WINDOW_SIZE[0] * 5 // 9])
+        self._rows_area = left_scroll
+        #: The palette rows of each layout, and what they were built from.
+        self._rows: dict[Layout, list[PaletteRow]] = {}
+        self._rows_source: tuple | None = None
+        #: Whether the rows have been given their width, once they are filled.
+        self._rows_fitted = False
 
-        #: The palette sources and the level on show, read again as the
+        #: The palette sources and the current level, read again as the
         #: workspace and the pane change while the window is open.
         self._follower = ColorFollower(
             pane, self.colors_note, self._colors_changed, self.isVisible, self
@@ -372,11 +564,15 @@ class LevelGraphicsWindow(LevelWindow):
             self._follower.follow(workspace, self._later)
         self._reader.forget()
         self._counter.forget()
+        self._sourcing.forget()
+        self._known = None
+        self._unsourced = TILEMAP_UNREAD
         self._asked = None
         self.reading_found = None
         self._filled = None
         self._counting.forget()
         self._marked_for = None
+        self._sync_edits(False)
 
     @property
     def _workspace(self) -> Workspace | None:
@@ -390,17 +586,44 @@ class LevelGraphicsWindow(LevelWindow):
             self.fields.reading
             or self._reader.reading
             or self._counter.reading
+            or self._sourcing.reading
             or self._showing.pending
             or self._counting.pending
             or self._marking.pending
         )
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._read_sources()
+
+    def _read_sources(self) -> None:
+        """Read the tilemaps' sources again, off the UI thread: the saved
+        levels and the source may have moved while the window was hidden."""
+        workspace = self._workspace
+        if workspace is None:
+            return
+        project = workspace.project
+        self._sourcing.ask(
+            lambda: sources(project), self._sources_read, self._sources_unread
+        )
+
+    def _sources_read(self, known: Sources) -> None:
+        self._known = known
+        self._filled = None
+        self._fill_slots()
+
+    def _sources_unread(self, error: Exception) -> None:
+        self._known = None
+        self._unsourced = TILEMAP_UNSOURCED.format(reason=failure_text(error, REFUSALS))
+        self._filled = None
+        self._fill_slots()
 
     def _count_later(self) -> None:
         if self.isVisible():
             self._counting.later()
 
     def _colors_changed(self, _moved: bool) -> None:
-        """The palette sources or the level on show were read again: the
+        """The palette sources or the current level were read again: the
         bands recolored, and the level shown again."""
         self._recolor()
         self._later()
@@ -408,7 +631,7 @@ class LevelGraphicsWindow(LevelWindow):
     # -- showing -------------------------------------------------------------
 
     def _show(self) -> None:
-        """Show the current tab's level: the tileset rows, the slot rows'
+        """Show the current tab's level: the header's rows, the slot rows'
         state, and a reading asked for where what it reads moved. Nothing
         is read while the window is hidden."""
         editor = self._pane.editor
@@ -421,8 +644,8 @@ class LevelGraphicsWindow(LevelWindow):
         self.unread.setText(unread)
         self.unread.setVisible(bool(unread))
         self.fields.show_document(document)
-        if self._follower.on_show is None or (
-            self._follower.on_show.level != self._pane.level
+        if self._follower.level_current is None or (
+            self._follower.level_current.level != self._pane.level
         ):
             self._follower.read()
         self._ask_reading(document)
@@ -431,18 +654,20 @@ class LevelGraphicsWindow(LevelWindow):
 
     def _state(self) -> tuple:
         """What the slot rows are filled from besides the reading: the
-        level, the setting it holds (or why the file cannot be read),
-        whether the project has the feature and whether its loader is
-        hooked."""
+        level, its settings (or why the file cannot be read), whether the
+        project has the feature, whether its loader is hooked and the
+        header's fields."""
         workspace = self._workspace
         level = self._pane.level
         try:
-            held: tuple[int | None, ...] | str | None = level_graphics(workspace, level)
+            held: LevelSettings | str = read_settings(workspace).get(
+                level, LevelSettings(level)
+            )
         except LevelSettingsError as error:
             held = str(error)
         document = self._pane.editor.document
         fields = tuple(header_fields(document.header, document.header_bits))
-        return level, held, feature_on(workspace), hooked(fields)
+        return level, held, feature_on(workspace), hooked(fields), fields
 
     def _asked_now(self, document) -> Asked:  # noqa: ANN001
         """The reading the current tab asks for."""
@@ -452,10 +677,10 @@ class LevelGraphicsWindow(LevelWindow):
         fields = tuple(header_fields(document.header, document.header_bits))
         workspace = self._workspace
         try:
-            held = level_graphics(workspace, level)
+            held = read_settings(workspace).get(level, LevelSettings(level))
         except LevelSettingsError:
-            held = None
-        loads = held if feature_on(workspace) else None
+            held = LevelSettings(level)
+        on = feature_on(workspace)
         picture = None
         patches = pane.drawn_patches(level)
         project = workspace.project
@@ -472,7 +697,14 @@ class LevelGraphicsWindow(LevelWindow):
                 project.rom,
                 patches,
             )
-        return Asked(level, fields, pane.stage_map.world_of(level), loads, picture)
+        return Asked(
+            level,
+            fields,
+            pane.stage_map.world_of(level),
+            held.graphics if on else None,
+            picture,
+            held.tilemaps if on else None,
+        )
 
     def _ask_reading(self, document) -> None:  # noqa: ANN001
         """Ask for the files and VRAM where what they are read from moved:
@@ -493,8 +725,8 @@ class LevelGraphicsWindow(LevelWindow):
         self.reading_note.setText("")
         self._fill_slots()
         self._draw()
-        shown = self._on_show
-        if shown is None or self._counting.level != shown.level:
+        current = self._level_current
+        if current is None or self._counting.level != current.level:
             self._count_later()
 
     def _unread(self, error: Exception) -> None:
@@ -510,11 +742,12 @@ class LevelGraphicsWindow(LevelWindow):
 
     def _fill_slots(self) -> None:
         """The slot rows as the reading and the level's setting have them,
-        enabled while a choice can be made; filled again only when what
-        they show moved."""
+        the dropdowns enabled while a choice can be made and the Edit
+        buttons while the reading is the level's; filled again only when
+        what they show moved."""
         if self._pane.editor is None or self._pane.editor.document is None:
             return
-        level, held, on, own_loader = state = self._state()
+        level, held, on, own_loader, fields = state = self._state()
         unreadable = held if isinstance(held, str) else ""
         self.feature_off.setVisible(not on)
         self.features_button.setVisible(not on)
@@ -532,17 +765,71 @@ class LevelGraphicsWindow(LevelWindow):
         )
         for combo in self.slot_combos:
             combo.setEnabled(enabled)
-        if found is None or found.asked.level != level:
+        layer_3 = bool(fields[BG3_TILESET])
+        self.no_layer_3.setVisible(not layer_3)
+        for layer, combo in zip(LAYERS, self.tilemap_combos, strict=True):
+            combo.setEnabled(enabled and (layer.layer == 2 or layer_3))
+        current = found is not None and found.asked.level == level
+        if current:
+            filled = (
+                state,
+                found.files,
+                found.offered,
+                found.header,
+                found.tilemaps,
+                self._known,
+            )
+            if filled != self._filled:
+                self._filled = filled
+                settings = held if isinstance(held, LevelSettings) and on else None
+                setting = None if settings is None else settings.graphics
+                for info, label, combo in zip(
+                    SLOTS, self.slot_labels, self.slot_combos, strict=True
+                ):
+                    self._fill_slot(info.slot, label, combo, found, setting)
+                tilemaps = None if settings is None else settings.tilemaps
+                for layer in LAYERS:
+                    self._fill_tilemap(layer, found, tilemaps)
+                QTimer.singleShot(0, self._fit_rows)
+        self._sync_edits(current)
+
+    def _fit_rows(self) -> None:
+        """The rows at their full width the first time they are filled, so
+        no Edit button starts out clipped."""
+        if self._rows_fitted:
             return
-        filled = (state, found.files, found.offered, found.header)
-        if filled == self._filled:
-            return
-        self._filled = filled
-        setting = held if isinstance(held, tuple) and on else None
-        for info, label, combo in zip(
-            SLOTS, self.slot_labels, self.slot_combos, strict=True
+        self._rows_fitted = True
+        area = self._rows_area
+        held = area.widget()
+        rows = (
+            max(held.sizeHint().width(), held.minimumSizeHint().width())
+            + area.verticalScrollBar().sizeHint().width()
+            + 2 * area.frameWidth()
+        )
+        room = self.body.width() - self.body.handleWidth()
+        self.body.setSizes([rows, room - rows])
+
+    def _sync_edits(self, current: bool) -> None:
+        """Enable each Edit button whose row shows a file it can open, while
+        ``current``: while the last reading is of the current level."""
+        for file, tip, button in zip(
+            self.slot_files, self._edit_tips, self.slot_buttons, strict=True
         ):
-            self._fill_slot(info.slot, label, combo, found, setting)
+            button.setEnabled(current and file is not None)
+            button.setToolTip(tip if current else EDIT_UNREAD)
+        for slot, button in zip(self.tilemap_slots, self.tilemap_buttons, strict=True):
+            opens = isinstance(slot, Slot)
+            button.setEnabled(current and opens)
+            if not current:
+                button.setToolTip(EDIT_UNREAD)
+            elif opens:
+                button.setToolTip(
+                    TILEMAP_EDIT_TIP.format(
+                        name=slot.file.name, screen=slot.scene.screen
+                    )
+                )
+            else:
+                button.setToolTip(slot)
 
     def _fill_slot(
         self,
@@ -553,7 +840,8 @@ class LevelGraphicsWindow(LevelWindow):
         setting: tuple[int | None, ...] | None,
     ) -> None:
         """One slot's row: the tileset's file, the files that fit, and the
-        file the setting names where none of those is it."""
+        file the setting names where none of those is it; and the file its
+        Edit button opens, the one the dropdown shows."""
         info = SLOTS[slot]
         entry = slot_entry(found.loading, slot)
         fit = found.fits[slot]
@@ -569,24 +857,102 @@ class LevelGraphicsWindow(LevelWindow):
             )
         )
         files = {one.ids[0]: one for one in found.offered[slot]}
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem(
-            TILESET.format(file=file_name(lz16, found.header[slot])), HEADER_FILE
-        )
-        combo.add_category(FITS)
-        for number, one in files.items():
-            combo.addItem(f"{one.name}  {one.purpose}", number)
-            combo.setItemData(
-                combo.count() - 1, one.purpose, Qt.ItemDataRole.ToolTipRole
-            )
         number = None if setting is None else setting[slot]
-        if number is not None and number not in files:
-            reason = misfit(found.files, fit, number)
-            combo.add_category(KEPT.format(reason=reason))
-            combo.addItem(slot_file_name(found.files, fit, number), number)
-        combo.setCurrentIndex(combo.findData(HEADER_FILE if number is None else number))
-        combo.blockSignals(False)
+        _fill_choices(
+            combo,
+            TILESET.format(file=file_name(lz16, found.header[slot])),
+            FITS,
+            {number: (one.name, one.purpose) for number, one in files.items()},
+            number,
+            lambda: (
+                misfit(found.files, fit, number),
+                slot_file_name(found.files, fit, number),
+            ),
+        )
+        shows = found.header[slot] if number is None else number
+        file = slot_file(found.files, fit, shows)
+        self.slot_files[slot] = file
+        self._edit_tips[slot] = (
+            EDIT_MISSING.format(name=slot_file_name(found.files, fit, shows))
+            if file is None
+            else EDIT_TIP.format(name=file.name)
+        )
+
+    def _fill_tilemap(
+        self,
+        layer: TilemapLayer,
+        found: Reading,
+        setting: tuple[int | None, ...] | None,
+    ) -> None:
+        """One tilemap row, as :meth:`_fill_slot` fills a slot's: the
+        tileset's file, the files that fit, and the file the setting names
+        where none of those is it; and the file its Edit opens, the one the
+        dropdown shows, on the level where its load places it."""
+        maps = found.tilemaps
+        at = layer.index
+        label = self.tilemap_labels[at]
+        label.setText(f"{layer.name}   ${layer.address:04X}")
+        label.setToolTip(
+            TILEMAP_TIP.format(
+                name=layer.name, address=layer.address, field=FIELD_NAMES[layer.field]
+            )
+        )
+        tileset = maps.tileset[at]
+        number = None if setting is None else setting[at]
+        files = maps.files
+        first = (
+            TILESET_NONE
+            if tileset is None
+            else TILESET.format(file=level_tilemaps.tilemap_file_name(files, tileset))
+        )
+        _fill_choices(
+            self.tilemap_combos[at],
+            first,
+            TILEMAP_FITS,
+            {one.id: (one.name, one.purpose) for one in maps.offered[at]},
+            number,
+            lambda: (
+                level_tilemaps.misfit(files, maps.fits[at], number),
+                level_tilemaps.tilemap_file_name(files, number),
+            ),
+        )
+        shows = tileset if number is None else number
+        self.tilemap_slots[at] = self._tilemap_slot(layer, found, shows, setting)
+
+    def _tilemap_slot(
+        self,
+        layer: TilemapLayer,
+        found: Reading,
+        number: int | None,
+        setting: tuple[int | None, ...] | None,
+    ) -> Slot | str:
+        """What a tilemap row's Edit opens, file ``number`` on the level's
+        scene, or why it opens nothing."""
+        if number is None:
+            return TILEMAP_NONE.format(name=layer.name)
+        files = found.tilemaps.files
+        file = tilemap_file(files, number)
+        if file is None:
+            return TILEMAP_UNDRAWN.format(
+                name=level_tilemaps.tilemap_file_name(files, number),
+                reason=level_tilemaps.NO_SUCH_TILEMAP,
+            )
+        known = self._known
+        if known is None:
+            return self._unsourced
+        asked = found.asked
+        shown = edit_slot(
+            file,
+            known,
+            asked.level,
+            asked.fields,
+            asked.world,
+            asked.graphics,
+            setting,
+        )
+        if isinstance(shown, Slot):
+            return shown
+        return TILEMAP_UNDRAWN.format(name=file.name, reason=shown)
 
     def _chosen(self, slot: int, row: int) -> None:
         """Make slot ``slot`` load the file of its dropdown's ``row``: one
@@ -603,18 +969,57 @@ class LevelGraphicsWindow(LevelWindow):
         # The sprite list's In this spriteset follows the pane's changed.
         self._pane.changed.emit()
 
+    def _edit(self, slot: int) -> None:
+        """Ask for the Pixel Editor on the file slot ``slot`` shows, in the
+        palette entry picked over VRAM."""
+        self.edit_requested.emit(self.slot_files[slot], self.chosen)
+
+    def _tilemap_chosen(self, at: int, row: int) -> None:
+        """Make the tilemap row ``at`` load the file of its dropdown's
+        ``row``: one step of the project's history, none when it already
+        does."""
+        level = self._pane.level
+        workspace = self._workspace
+        data = self.tilemap_combos[at].itemData(row)
+        held = level_tilemaps_of(workspace, level) or (None,) * len(LAYERS)
+        wanted = list(held)
+        wanted[at] = None if data == HEADER_FILE else data
+        if tuple(wanted) == held:
+            return
+        set_tilemaps(workspace, level, wanted)
+
+    def _edit_tilemap(self, at: int) -> None:
+        """Ask for the Tilemap Editor on the file tilemap row ``at`` shows,
+        drawn on the level, under Automatic's colors."""
+        slot = self.tilemap_slots[at]
+        assert isinstance(slot, Slot)  # the button is enabled only for one
+        self.tilemap_requested.emit(EditRequest(self._known, slot, AUTOMATIC))
+
     # -- VRAM ---------------------------------------------------------------------
 
     @property
-    def _on_show(self) -> OnShow | None:
-        return self._follower.on_show
+    def _level_current(self) -> LevelCurrent | None:
+        return self._follower.level_current
 
     def _used(self, file: GraphicsFile) -> Mapping[int, int]:
-        shown = self._on_show
-        return self._counting.used(file, None if shown is None else shown.level)
+        current = self._level_current
+        return self._counting.used(file, None if current is None else current.level)
 
     def _rows_of(self, file: GraphicsFile) -> list[PaletteRow]:
-        return rows_for(file, self._follower.colors, self._on_show)
+        """Every row ``file`` can be drawn under. The rows are its layout's,
+        so they are built once for the bands of a layout and kept while the
+        palette catalogue and the level on show are the same."""
+        colors = self._follower.colors
+        source = (colors.blob, colors.families, self._level_current)
+        held = self._rows_source
+        if held is None or any(
+            mine is not theirs for mine, theirs in zip(held, source, strict=True)
+        ):
+            self._rows_source = source
+            self._rows = {}
+        if file.layout not in self._rows:
+            self._rows[file.layout] = rows_for(file, colors, self._level_current)
+        return self._rows[file.layout]
 
     def row_for(self, file: GraphicsFile) -> PaletteRow:
         """The row ``file``'s band is drawn under: the one picked where
@@ -623,7 +1028,7 @@ class LevelGraphicsWindow(LevelWindow):
             file,
             self._rows_of(file),
             self.chosen,
-            shown_colors(self._on_show) is not None,
+            current_colors(self._level_current) is not None,
             self._used(file),
         ).row
 
@@ -652,6 +1057,7 @@ class LevelGraphicsWindow(LevelWindow):
                 item.widget().deleteLater()
         self.sheets = []
         self.captions = []
+        self.animated_notes = []
         self._band_sheets = {}
         self._gap_lines = {}
         found = self.reading_found
@@ -671,6 +1077,14 @@ class LevelGraphicsWindow(LevelWindow):
             if isinstance(one, Gap):
                 self._gap_lines[index] = (one, caption)
                 continue
+            for run in one.animated if isinstance(one, Band) else ():
+                line = note(
+                    ANIMATED_NOTE.format(
+                        start=run.start, last=run.end - 1, what=run.text
+                    )
+                )
+                self.animated_notes.append(line)
+                self._column.addWidget(line)
             frame = QFrame()
             frame.setFrameShape(QFrame.Shape.Box)
             frame.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -686,12 +1100,13 @@ class LevelGraphicsWindow(LevelWindow):
             self._paint(one, sheet)
         self._mark()
 
-    def _paint(self, band: Band, sheet: VramSheet) -> None:
-        """Draw ``band``'s characters on ``sheet`` under its row."""
-        file = replace(band.file, size=len(band.data))
+    def _paint(self, band: Band | AnimatedBand, sheet: VramSheet) -> None:
+        """Draw ``band``'s characters on ``sheet`` under the row of the file
+        it is drawn with."""
+        file = replace(band.drawn_with, size=len(band.data))
         pixels = file.layout.decode(band.data)
         image = raster_to_image(
-            graphics.raster(file, pixels, self.row_for(band.file).colors)
+            graphics.raster(file, pixels, self.row_for(band.drawn_with).colors)
         ).copy()
         sheet.set_sheet(image, None, file.layout.cell)
         sheet.setFixedSize(sheet.sizeHint())
@@ -804,22 +1219,22 @@ class LevelGraphicsWindow(LevelWindow):
 
     def _count(self) -> None:
         """Count which rows the level draws each file with, off the UI
-        thread, while it shows a picture of the level on show and the files
+        thread, while it shows a picture of the current level and the files
         are read. The last count stays until this one lands."""
         tab = self._pane.tab
-        shown = self._on_show
+        current = self._level_current
         found = self.reading_found
         if (
             tab is None
             or tab.snapshot is None
-            or shown is None
-            or shown.level != tab.level
+            or current is None
+            or current.level != tab.level
             or found is None
         ):
             return
         self._counting.count(
-            shown.level,
-            usage_job(tab, shown, found.files, found.loading, self._workspace.view()),
+            current.level,
+            usage_job(tab, current, found.files, found.loading, self._workspace.view()),
         )
 
     def _counted(self, moved: bool) -> None:
@@ -839,6 +1254,7 @@ class LevelGraphicsWindow(LevelWindow):
         self.fields.close()
         self._reader.close()
         self._counter.close()
+        self._sourcing.close()
         self._asked = None
         super().done(result)
 

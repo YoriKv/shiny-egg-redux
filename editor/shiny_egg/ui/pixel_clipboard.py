@@ -4,7 +4,7 @@ and what the clipboard holds read back as one.
 :func:`put` writes the indices under :data:`PIXELS_MIME`, which a paste back
 here reads exactly, and beside them a picture, which any other program
 receives. :func:`taken` reads the indices where they are there, else any
-other program's picture matched by color under the palette on show
+other program's picture matched by color under the current palette
 (:func:`shiny_egg.pixel_edit.matched`, the redmean matching
 :func:`shiny_egg.graphics.import_png` uses), a transparent pixel color 0.
 """

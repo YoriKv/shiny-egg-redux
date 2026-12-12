@@ -4,8 +4,10 @@ The names of the values are partly inferred and some fields have none
 (:mod:`shiny_egg.header_catalog`); which of the project's levels hold a value
 is a fact of its files. It is read from every level's header as Save would
 leave it: the saved files, read once (:func:`saved_headers`), under the
-documents open in the editor. ``docs/editor/header.md`` "Names from usage" is
-the design.
+documents open in the editor. The same headers say which palettes the other
+levels pair a tileset with (:func:`matching_palettes`).
+``docs/editor/header.md`` "Names from usage" and "Matching palettes" are the
+design.
 
 Qt-free.
 """
@@ -16,9 +18,23 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 
 from shiny_egg import catalog
-from shiny_egg.header import fields, position
+from shiny_egg.header import (
+    ANIMATION_PALETTE,
+    ANIMATION_TILESET,
+    BG1_PALETTE,
+    BG1_TILESET,
+    BG2_PALETTE,
+    BG2_TILESET,
+    BG3_PALETTE,
+    BG3_TILESET,
+    SPRITE_PALETTE,
+    SPRITE_TILESET,
+    fields,
+    position,
+)
 from shiny_egg.levels import label, level_ids, read_objects
 from shiny_egg.objects import HEADER_LENGTH, LevelObject
+from shiny_egg.palette_map import DARK_WORLD
 from shiny_egg.project import Project
 from shiny_egg.stages import Stage, StageMap
 
@@ -29,6 +45,15 @@ LISTED_RECORDS = 8
 
 #: An unnamed value no level uses.
 UNUSED = "Unused"
+
+#: Each tileset field, and the palette field paired with it.
+PAIRED_PALETTES = {
+    BG1_TILESET: BG1_PALETTE,
+    BG2_TILESET: BG2_PALETTE,
+    BG3_TILESET: BG3_PALETTE,
+    SPRITE_TILESET: SPRITE_PALETTE,
+    ANIMATION_TILESET: ANIMATION_PALETTE,
+}
 
 #: Per field, each value used and the levels that hold it, ascending.
 type Usage = tuple[dict[int, tuple[int, ...]], ...]
@@ -53,6 +78,38 @@ def usage(headers: Mapping[int, bytes], bits: bytes) -> Usage:
     return tuple(
         {value: tuple(levels) for value, levels in sorted(held.items())}
         for held in found
+    )
+
+
+def matching_palettes(
+    headers: Mapping[int, bytes],
+    bits: bytes,
+    level: int,
+    tileset: int,
+    stage_map: StageMap,
+) -> tuple[tuple[int, tuple[int, ...]], ...]:
+    """Each value of the palette paired with field ``tileset`` that the
+    other levels of ``headers`` holding ``level``'s tileset hold, with those
+    levels ascending: most levels first, then by value. For BG1 only the
+    levels on ``level``'s side of World 6 count, where both values select
+    others."""
+    paired = PAIRED_PALETTES[tileset]
+    held = fields(headers[level], bits)[tileset]
+    dark = stage_map.world_of(level) == DARK_WORLD
+    found: dict[int, list[int]] = {}
+    for other in sorted(headers):
+        if other == level or (
+            tileset == BG1_TILESET and (stage_map.world_of(other) == DARK_WORLD) != dark
+        ):
+            continue
+        values = fields(headers[other], bits)
+        if values[tileset] == held:
+            found.setdefault(values[paired], []).append(other)
+    return tuple(
+        sorted(
+            ((value, tuple(levels)) for value, levels in found.items()),
+            key=lambda match: (-len(match[1]), match[0]),
+        )
     )
 
 
@@ -127,4 +184,17 @@ def reread_question(
         "Under BG1 tileset $02 a width byte is 1 to 256 cells rightwards; under"
         " any other, a byte of $80 or more is leftwards. The bytes stay as they"
         " are.\n\n" + "\n".join(lines),
+    )
+
+
+def examples(
+    curated: Sequence[int], holding: Sequence[int], stage_map: StageMap
+) -> tuple[tuple[int, str], ...]:
+    """The levels of ``curated`` that still hold the value, ``holding``
+    being those that do, each with the label of the first stage that holds
+    it, ``""`` for none."""
+    return tuple(
+        (level, held[0].label if (held := stage_map.stages_of(level)) else "")
+        for level in curated
+        if level in holding
     )

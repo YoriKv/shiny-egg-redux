@@ -3416,7 +3416,7 @@ DATA_water_decor_stamp_ptrs:                                     ; Low-word tabl
 	dw CODE_water_decor_mushroom_flower-$01,CODE_water_decor_mushroom_flower-$01
 
 CODE_129448:
-CODE_init_lava_or_stone_3d:                                     ; Combined init for object $1F (Wavy lava -> CODE_lava_stamp) and object $20 (3D stone -> CODE_stone_3d_stamp). Index x = ($15 & $01) = object-id & 1, so $20 (even) selects table entry 0 and $1F (odd) selects entry 1. Builds a parity bit from $1B's two nibbles into $A1, optionally writes a 4-byte effect-block entry into $7F:7472+ (held-effect descriptor for the lava-bubble / stone animation), then dispatches via DATA_lava_or_stone_3d_stamp_banks/DC/DE/E2/E6 to the selected stamp handler with per-variant extent.
+CODE_init_lava_or_stone_3d:                                     ; Combined init for object $1F (Wavy lava -> CODE_lava_stamp) and object $20 (3D stone -> CODE_stone_3d_stamp). Index x = ($15 & $01) = object-id & 1, so $20 (even) selects table entry 0 and $1F (odd) selects entry 1. Builds a parity bit from $1B's two nibbles into $A1, for object $1F alone adds its rectangle (cell, width, height) to !EXRAM_YI_Level_BG1WavyRectTable, the area whose columns of Layer 1 follow the wave of the lava's surface in level mode $03, then dispatches via DATA_lava_or_stone_3d_stamp_banks/DC/DE/E2/E6 to the selected stamp handler with per-variant extent.
 	LDA.b $15
 	AND.b #$01
 	TAX

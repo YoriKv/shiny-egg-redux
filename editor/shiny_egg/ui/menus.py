@@ -61,7 +61,8 @@ class Actions:
     reroll: QAction
     export_png: QAction
     place_start: QAction
-    #: Test's rows that test the current tab's level.
+    #: Test's rows that test the current tab's level, which needs no
+    #: picture: a run enters a level the canvas does not draw.
     test_level: QAction
     clean_test_level: QAction
     test_level_externally: QAction
@@ -675,6 +676,7 @@ def build(window: MainWindow) -> Actions:
             zoom_in,
             zoom_out,
             actual_size,
-            place_start,
+            test_level,
+            clean_test_level,
         ),
     )

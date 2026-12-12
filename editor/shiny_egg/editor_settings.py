@@ -54,7 +54,7 @@ class Preferences:
     wheel_steps_popup: bool = False
     #: Whether the wheel over a closed dropdown that can keep still
     #: chooses its previous or next option, as the arrow keys do.
-    wheel_turns_dropdowns: bool = True
+    wheel_turns_dropdowns: bool = False
 
     @classmethod
     def read(

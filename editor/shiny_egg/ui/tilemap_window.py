@@ -59,7 +59,7 @@ from PySide6.QtWidgets import (
 from shiny_egg import graphics
 from shiny_egg.asset_preview import Held, held_graphics
 from shiny_egg.graphics import State, Status
-from shiny_egg.level_colors import OnShow
+from shiny_egg.level_colors import LevelCurrent
 from shiny_egg.raster import Raster, colors
 from shiny_egg.tilemap_catalog import (
     FOLDER,
@@ -419,13 +419,13 @@ class TilemapWindow(FilesWindow):
         """The screens the file shown is drawn on, as the picker names them."""
         return [screen_text(scene) for scene in self.scenes]
 
-    # -- the level on show -------------------------------------------------------
+    # -- the current level -------------------------------------------------------
 
-    def _loads(self, shown: OnShow) -> frozenset[TilemapFile] | None:
+    def _loads(self, current: LevelCurrent) -> frozenset[TilemapFile] | None:
         known = self.known
         if known is None:
             return None
-        return level_tilemaps(self.files, known.read, known.levels, shown.fields)
+        return level_tilemaps(self.files, known.read, known.levels, current.fields)
 
     def _recolor(self) -> None:
         self._show_file()
@@ -463,13 +463,15 @@ class TilemapWindow(FilesWindow):
             self._can_edit(None, UNREADABLE.format(name=file.name, reason=held.reason))
             return
         known = self.known
-        shown_key = self._on_show.scene_key if self._on_show is not None else None
-        self.scenes = scenes(file, known, shown_key)
+        current_key = (
+            self._level_current.scene_key if self._level_current is not None else None
+        )
+        self.scenes = scenes(file, known, current_key)
         picked = next(
             (scene for scene in self.scenes if scene.screen == self._screen), None
         )
         if picked is None:
-            scene, shown = first_placement(file, known, shown_key)
+            scene, shown = first_placement(file, known, current_key)
         else:
             scene, shown = picked, placement(file, picked, known)
         self._drawn_on = None if scene is None else scene.screen
@@ -485,7 +487,7 @@ class TilemapWindow(FilesWindow):
             known,
             self._colors,
             self.project.read,
-            self._on_show,
+            self._level_current,
             self.chosen,
         )
         self.choices = offer.choices

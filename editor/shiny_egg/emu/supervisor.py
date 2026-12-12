@@ -23,7 +23,7 @@ from typing import Any, Self
 
 from shiny_egg.crash import CrashReport, named_from
 from shiny_egg.emu import protocol
-from shiny_egg.level_snapshot import LevelSnapshot
+from shiny_egg.level_snapshot import LevelSnapshot, LevelTables
 from shiny_egg.sprite_art import SpriteArt
 
 _log = logging.getLogger(__name__)
@@ -64,6 +64,17 @@ class CrashError(EmulatorError):
     def __init__(self, message: str, report: CrashReport) -> None:
         super().__init__(message)
         self.report = report
+
+
+class UndrawnError(EmulatorError):
+    """The level asked for is in a level mode the worker does not draw,
+    :attr:`mode`. :attr:`tables` are the ROM's tables its files are read
+    by, which open it with no picture. The worker is still running."""
+
+    def __init__(self, message: str, mode: int, tables: LevelTables) -> None:
+        super().__init__(message)
+        self.mode = mode
+        self.tables = tables
 
 
 class WorkerLost(EmulatorError):
@@ -277,6 +288,9 @@ class Supervisor:
                 raise CrashError(
                     header["error"], self._named(report, protocol.describe(request))
                 )
+            undrawn = protocol.decode_not_drawn(header, blobs)
+            if undrawn is not None:
+                raise UndrawnError(header["error"], *undrawn)
             raise EmulatorError(header["error"])
         return header, blobs
 
@@ -334,7 +348,8 @@ class EmulatorSupervisor(Supervisor):
     ) -> LevelSnapshot:
         """Level-data ID ``level``, entered in ``world``, as the game's loader
         leaves the whole object stream ``stream``, its decorations drawn from
-        ``seed``, over the built ROM with ``patches`` shown."""
+        ``seed``, over the built ROM with ``patches`` shown.
+        :class:`UndrawnError` for a level mode the worker does not draw."""
         request = protocol.LoadLevel(level, world, seed, stream)
         with self._lock:
             return protocol.decode_snapshot(

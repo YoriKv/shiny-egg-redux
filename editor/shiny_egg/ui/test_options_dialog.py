@@ -18,7 +18,6 @@ from dataclasses import replace
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDialog,
     QFormLayout,
     QSpinBox,
     QVBoxLayout,
@@ -27,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import APP_NAME
 from shiny_egg.test_options import TestOptions, Unfocused
-from shiny_egg.ui.messages import ok_cancel_box, section
+from shiny_egg.ui.messages import SettingsDialog, section, settings_box
 from shiny_egg.ui.settings import (
     load_bool_setting,
     load_enum_setting,
@@ -162,15 +161,13 @@ def _count_box() -> QSpinBox:
     return box
 
 
-class TestOptionsDialog(QDialog):
+class TestOptionsDialog(SettingsDialog):
     """The options in groups, Yoshi, Game, Debug and Test window, each
     explained by its tooltip, stored on OK."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} - {TITLE}")
-        stored = options()
-
         layout = QVBoxLayout(self)
         yoshi = _group(layout, "Yoshi")
         self.eggs = _count_box()
@@ -204,20 +201,31 @@ class TestOptionsDialog(QDialog):
             self.unfocused.addItem(name, unfocused)
         _row(window, self.unfocused, UNFOCUSED_TIP, "Window &loses focus:")
 
-        layout.addWidget(ok_cancel_box(self))
+        layout.addWidget(settings_box(self))
 
-        self.eggs.setValue(stored.eggs)
-        self.keys.setValue(stored.keys)
-        self._limit()
         self.eggs.valueChanged.connect(self._limit)
         self.keys.valueChanged.connect(self._limit)
-        self.no_tutorials.setChecked(stored.no_tutorials)
-        self.worlds.setCurrentIndex(self.worlds.findData(stored.worlds))
-        self.debugging.setChecked(stored.debugging)
-        self.superfx_trace.setChecked(stored.superfx_trace)
-        self.egg_throw.setCurrentIndex(self.egg_throw.findData(stored.hasty))
-        self.free_movement.setChecked(stored.free_movement)
-        self.unfocused.setCurrentIndex(self.unfocused.findData(stored.unfocused))
+        self._show(options())
+
+    def _show(self, chosen: TestOptions) -> None:
+        """Put ``chosen`` on screen."""
+        # Both counts drop to none first, so neither is clipped by the
+        # maximum the other's old count left.
+        self.eggs.setValue(0)
+        self.keys.setValue(0)
+        self._limit()
+        self.eggs.setValue(chosen.eggs)
+        self.keys.setValue(chosen.keys)
+        self.no_tutorials.setChecked(chosen.no_tutorials)
+        self.worlds.setCurrentIndex(self.worlds.findData(chosen.worlds))
+        self.debugging.setChecked(chosen.debugging)
+        self.superfx_trace.setChecked(chosen.superfx_trace)
+        self.egg_throw.setCurrentIndex(self.egg_throw.findData(chosen.hasty))
+        self.free_movement.setChecked(chosen.free_movement)
+        self.unfocused.setCurrentIndex(self.unfocused.findData(chosen.unfocused))
+
+    def _reset(self) -> None:
+        self._show(TestOptions())
 
     @property
     def shown(self) -> TestOptions:

@@ -4,7 +4,7 @@ file's standing in the project, and the words the list shows.
 
 A :class:`PaletteChoice` is a whole CGRAM, 256 colors as 512 bytes, as the
 drawing reads them. The choices are Automatic's pick
-(:func:`automatic_choice`), then the level on show's CGRAM, then the palette
+(:func:`automatic_choice`), then the current level's CGRAM, then the palette
 catalogue's BG2 or BG3 entries placed where the level loader places them,
 then the screen's own colors where its palette program is read, then a grey
 ramp.
@@ -58,11 +58,12 @@ from shiny_egg.tilemaps import (
 )
 from shiny_egg.workspace import Reads, Workspace
 
-#: The level on show as :func:`shiny_egg.tilemaps.scenes` takes it: its
-#: number, header fields and world.
-type OnShow = tuple[int, Sequence[int], int]
+#: The current level as :func:`shiny_egg.tilemaps.scenes` takes it: its
+#: number, header fields, world and graphics setting
+#: (:attr:`shiny_egg.level_colors.LevelCurrent.scene_key`).
+type LevelCurrentKey = tuple[int, Sequence[int], int, tuple[int | None, ...] | None]
 
-LEVEL_ON_SHOW = "Level on show"
+LEVEL_CURRENT = "Current level"
 #: The catalogue family a layer's entries come from, and the header field
 #: that picks one.
 FAMILIES = {
@@ -205,12 +206,12 @@ def palette_choices(
 ) -> list[PaletteChoice]:
     """Every set of colors ``shown`` can be drawn under, Automatic's first
     (:func:`automatic_choice`), as the picker lists them: ``level``, the
-    level on show's CGRAM and its colors' blob offsets, where there is one;
+    current level's CGRAM and its colors' blob offsets, where there is one;
     the catalogue's entries; the scene's own colors; the grey ramp."""
     found = []
     if level is not None:
         words, offsets = level
-        found.append(PaletteChoice(LEVEL_ON_SHOW, LEVEL_ON_SHOW, words, tuple(offsets)))
+        found.append(PaletteChoice(LEVEL_CURRENT, LEVEL_CURRENT, words, tuple(offsets)))
     found += catalogue_choices(shown, known, blob)
     if shown.mode7:
         own = mode7_colors(shown.scene, known, blob)
@@ -223,16 +224,16 @@ def palette_choices(
 
 
 def automatic_choice(
-    shown: Shown, choices: Sequence[PaletteChoice], on_show: bool, known: Sources
+    shown: Shown, choices: Sequence[PaletteChoice], is_current: bool, known: Sources
 ) -> str:
     """The name of the choice of ``choices`` Automatic draws ``shown`` under:
-    the level on show's colors where ``shown`` is that level's scene
-    (``on_show``); on another level's scene, the entry its header selects;
+    the current level's colors where ``shown`` is that level's scene
+    (``is_current``); on another level's scene, the entry its header selects;
     the screen's own colors where they are read; else the grey ramp."""
     names = [choice.name for choice in choices]
     scene = shown.scene
-    if on_show:
-        return LEVEL_ON_SHOW
+    if is_current:
+        return LEVEL_CURRENT
     if scene.fields is not None and shown.layer in FAMILIES:
         _, header_field = FAMILIES[shown.layer]
         return entry_names(known, shown.layer)[scene.fields[header_field]]
@@ -243,13 +244,13 @@ def automatic_choice(
 # -- the list ------------------------------------------------------------------
 
 
-def is_on_show(scene: Scene, shown: OnShow | None) -> bool:
-    """Whether ``scene`` is the level on show's (``shown``), as
-    :func:`scenes` puts it first: the scene whose colors are the level on
-    show's CGRAM, for :func:`automatic_choice`."""
-    if shown is None:
+def is_level_current(scene: Scene, current: LevelCurrentKey | None) -> bool:
+    """Whether ``scene`` is the current level's (``current``), as
+    :func:`scenes` puts it first: the scene whose colors are the current
+    level's CGRAM, for :func:`automatic_choice`."""
+    if current is None:
         return False
-    number, values, world, _ = shown
+    number, values, world, _ = current
     return (
         scene.screen == level_screen(number)
         and scene.fields == tuple(values)
@@ -273,32 +274,32 @@ def offer_palettes(
     known: Sources,
     colors: level_colors.WorkspaceColors,
     read_saved: Callable[[Path], bytes],
-    on_show: level_colors.OnShow | None,
+    current: level_colors.LevelCurrent | None,
     chosen: str,
 ) -> PaletteOffer:
     """The choices ``shown``, on ``scene``, is offered (:func:`palette_choices`),
     from ``colors``' blob, else the project's as saved (``read_saved``) where
-    the workspace's cannot be read; Automatic's pick, the level on show's
-    colors where ``scene`` is ``on_show``'s; and the choice named
+    the workspace's cannot be read; Automatic's pick, the current level's
+    colors where ``scene`` is ``current``'s; and the choice named
     ``chosen``, else Automatic's."""
-    level = on_show.with_offsets if on_show is not None else None
+    level = current.with_offsets if current is not None else None
     blob = palettes.read_blob(read_saved) if colors.problem else colors.blob
     choices = palette_choices(shown, known, blob, level)
-    key = on_show.scene_key if on_show is not None else None
+    key = current.scene_key if current is not None else None
     automatic = automatic_choice(
-        shown, choices, level is not None and is_on_show(scene, key), known
+        shown, choices, level is not None and is_level_current(scene, key), known
     )
     names = {choice.name: choice for choice in choices}
     return PaletteOffer(choices, automatic, names.get(chosen, names[automatic]))
 
 
 def first_placement(
-    file: TilemapFile, known: Sources, shown: OnShow | None = None
+    file: TilemapFile, known: Sources, current: LevelCurrentKey | None = None
 ) -> tuple[Scene | None, Shown | NotDrawn]:
     """The scene ``file`` is drawn on first and how, or why it is not drawn:
-    the first of :func:`scenes` (the level on show, ``shown``, first where
+    the first of :func:`scenes` (the current level, ``current``, first where
     it loads the file) it is drawn on, else the first's reason."""
-    found = scenes(file, known, shown)
+    found = scenes(file, known, current)
     if not found:
         return None, NotDrawn(
             "nothing the catalogue reads says where it lands: its loader "

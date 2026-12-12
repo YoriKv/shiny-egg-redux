@@ -1,7 +1,7 @@
 """The Exits Map: the warps between the rooms of one stage, each room a grid
 of its screens.
 
-What is mapped (:func:`map_of`) is the stage the level on show is shown
+What is mapped (:func:`map_of`) is the stage the current level is shown
 under, its rooms and every level the live warp index reaches from them; a
 level no stage reaches maps what it reaches itself. A level outside them
 that warps in is a **stub**. Each warp from a room or a stub into a room is
@@ -217,8 +217,8 @@ def map_of(index: WarpIndex, rooms: Sequence[int], listed: Collection[int]) -> E
 
 
 def subject(stage_map: StageMap, level: int) -> tuple[Stage | None, tuple[int, ...]]:
-    """What is mapped for ``level`` on show: the stage it is shown under and
-    its rooms, or none and the level alone."""
+    """What is mapped for ``level`` as the current level: the stage it is shown
+    under and its rooms, or none and the level alone."""
     held = stage_map.stages_of(level)
     if held:
         return held[0], held[0].rooms

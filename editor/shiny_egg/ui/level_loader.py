@@ -14,7 +14,7 @@ runs there too.
 load cannot be interrupted short of killing the emulator, which costs more
 than waiting for it. So a request made while one runs waits in its level's
 slot, served in the order the levels first joined, and a later request for
-the same level takes its place. The level on show
+the same level takes its place. The current level
 (:meth:`LevelLoader.prefer`) is served first among pictures and previews,
 and among art. The answer of a load that a request for its level waits
 behind is dropped, as is the answer of a load whose level
@@ -103,7 +103,7 @@ from shiny_egg.build import needs_build_to_show
 from shiny_egg.catalog_preview import Plot, object_picture, plotted_pictures
 from shiny_egg.collision import collision_raster
 from shiny_egg.crash import CrashReport, Shown
-from shiny_egg.emu import CrashError, EmulatorError, log_unreported
+from shiny_egg.emu import CrashError, EmulatorError, UndrawnError, log_unreported
 from shiny_egg.emu.protocol import PatchItems, patch_items
 from shiny_egg.invisible import invisible
 from shiny_egg.level import Layer1
@@ -553,6 +553,10 @@ class LevelLoader(QObject):
     unbuilt = Signal(object)
     #: A request and why it failed, in words for the person.
     failed = Signal(object, str)
+    #: A request for a level in a level mode the worker does not draw: the
+    #: ``LevelTables`` its files are read by, the mode, and the refusal in
+    #: words for the person.
+    undrawn = Signal(object, object, int, str)
     #: An art request and what the game drew for each sprite record.
     drawn = Signal(object, object)
     #: An art request and why it failed, in words for the person.
@@ -619,7 +623,7 @@ class LevelLoader(QObject):
         #: The prepare that waits for the holds to end, and whether it
         #: checks.
         self._prepared: tuple[Project, bool] | None = None
-        #: The level on show, served first.
+        #: The current level, served first.
         self._preferred: int | None = None
         #: The catalog ask that waits in the hover's slot, the one that waits
         #: in the background slot, and the one that runs.
@@ -816,7 +820,7 @@ class LevelLoader(QObject):
             self._keep.emit(*self._kept)
 
     def prefer(self, level: int | None) -> None:
-        """``level`` is on show: what waits for it is served before what
+        """``level`` is current: what waits for it is served before what
         waits for other levels, among pictures and previews and among
         art."""
         self._preferred = level
@@ -1001,7 +1005,7 @@ class LevelLoader(QObject):
         """Send what waits of the first kind that waits: a picture or a
         preview, then a hover's catalog ask, then a count, then art, then a
         part of the player, then a background catalog ask; within a kind,
-        the level on show first, then what waits longest. The last two are
+        the current level first, then what waits longest. The last two are
         sent once the answers of the moment are handled. Nothing while
         held."""
         if self._holds:
@@ -1164,6 +1168,9 @@ class LevelLoader(QObject):
     def _failed(self, _sent: Request, error: Exception) -> None:
         request = self._answered()
         if request is not None:
+            if isinstance(error, UndrawnError) and not request.art:
+                self.undrawn.emit(request, error.tables, error.mode, str(error))
+                return
             # A bug is worded too, rather than lost on the thread.
             signal = self.art_failed if request.art else self.failed
             signal.emit(request, failure_text(error, EmulatorError))

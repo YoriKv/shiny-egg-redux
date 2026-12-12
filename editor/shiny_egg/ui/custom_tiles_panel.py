@@ -49,8 +49,8 @@ from shiny_egg.tilemap_tools import Box
 from shiny_egg.ui.custom_tiles_parts import CollisionSwitch, CustomTileSheet
 from shiny_egg.ui.custom_tiles_window import (
     FEATURE_OFF,
-    LOADING,
     NO_DIRECT_TILE,
+    NO_PICTURE,
 )
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import NO_LEVEL_LOADED, note
@@ -141,7 +141,6 @@ class CustomTilesPanel(QWidget):
         top.addWidget(self.open_button)
         top.addStretch(1)
         self.unreadable = note()
-        self.loading = note(LOADING)
         self.empty = note(EMPTY)
         self.sheet = CustomTileSheet()
         self.area = MarkedArea(self.sheet, self.zoom)
@@ -157,11 +156,10 @@ class CustomTilesPanel(QWidget):
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addLayout(top)
         layout.addWidget(self.unreadable)
-        layout.addWidget(self.loading)
         layout.addWidget(self.empty)
         layout.addWidget(self.area, 1)
         layout.addWidget(self.hint)
-        for line in (self.unreadable, self.loading, self.empty):
+        for line in (self.unreadable, self.empty):
             line.setVisible(False)
 
         pane.changed.connect(self._follow)
@@ -205,6 +203,8 @@ class CustomTilesPanel(QWidget):
         workspace = self._pane.workspace
         if document is None or workspace is None:
             offer = (False, NO_LEVEL_LOADED)
+        elif not editor.has_picture:
+            offer = (False, NO_PICTURE)
         elif not feature_on(workspace):
             offer = (False, FEATURE_OFF_TIP)
         elif document.properties is None or not word_carried(
@@ -238,7 +238,6 @@ class CustomTilesPanel(QWidget):
         self.unreadable.setText(unreadable)
         self.unreadable.setVisible(bool(unreadable))
         snapshot = self._pane.tab.snapshot
-        self.loading.setVisible(snapshot is None)
         held = self.held
         empty = held is not None and not held.declared.tiles
         self.empty.setVisible(empty)

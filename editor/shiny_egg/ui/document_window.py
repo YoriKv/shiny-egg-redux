@@ -10,7 +10,7 @@ modified marker as the history stands, writes through
 shows the level pane's standing asset refusal above the foot
 (:meth:`DocumentWindow._refusal_line`), so a save past the streams' room is
 said where it was made, and reads the workspace through the subclass's
-:class:`~shiny_egg.ui.level_on_show.ColorFollower` (``self._follower``).
+:class:`~shiny_egg.ui.level_current.ColorFollower` (``self._follower``).
 Everything else -- opening, saving's staging, settling, the workspace
 followed -- is the editor window's own. ``docs/editor/tilemap-editor.md`` is
 the design.
@@ -26,10 +26,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QPalette
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QWidget
 
-from shiny_egg.level_colors import OnShow, WorkspaceColors
+from shiny_egg.level_colors import LevelCurrent, WorkspaceColors
 from shiny_egg.project import Project, ProjectError
 from shiny_egg.ui.keys import Keys, window_keys
-from shiny_egg.ui.level_on_show import ColorFollower
+from shiny_egg.ui.level_current import ColorFollower
 from shiny_egg.ui.messages import (
     Choice,
     ask_to_save,
@@ -163,8 +163,8 @@ class DocumentWindow(QDialog):
         return self._follower.colors
 
     @property
-    def _on_show(self) -> OnShow | None:
-        return self._follower.on_show
+    def _level_current(self) -> LevelCurrent | None:
+        return self._follower.level_current
 
     @property
     def project(self) -> Project:

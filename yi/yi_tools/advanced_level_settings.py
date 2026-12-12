@@ -62,6 +62,12 @@ FILES = range(0x00, 0xFF)
 #: ``CODE_04DB68`` maps through ``DATA_04DB52``, but for ``$0A``, Raphael's
 #: room's, which does not load from the map.
 ARRIVALS = range(0x00, 0x0A)
+#: The file numbers a tilemap may name: the rows of
+#: ``DATA_lz2_compressed_gfx_ptrs``, which ``CODE_lz2_decompress_to_sram``
+#: reads a 16-bit number from; ``$FFFF`` in the list is "the tileset's".
+TILEMAP_FILES = range(0x0000, 0x0109)
+#: The tilemaps setting's layers: Layer 2's file, then Layer 3's.
+TILEMAP_LAYERS = 2
 
 #: Where a build writes the fragment, under its output directory: the root
 #: the include path gets.
@@ -83,19 +89,22 @@ class LevelSettings:
     ``graphics`` is the file each of the thirteen slots loads, ``None`` for a
     slot that keeps the file its header gives. ``map_arrival`` is the arrival
     state the level is entered in from the world map, in place of the level
-    intro.
+    intro. ``tilemaps`` is the file Layer 2's tilemap and Layer 3's
+    decompress, ``None`` for a layer that keeps the file its tileset gives.
     """
 
     level: int
     graphics: tuple[int | None, ...] | None = None
     map_arrival: int | None = None
+    tilemaps: tuple[int | None, ...] | None = None
 
 
 def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
     """``settings`` ascending by level. Refuses, by level, one outside
     ``$00``-``$DD``, one given twice or given no setting, a graphics setting
-    that is not thirteen files, a file number outside ``$00``-``$FE``, and a
-    map arrival outside ``$00``-``$09``."""
+    that is not thirteen files, a file number outside ``$00``-``$FE``, a
+    map arrival outside ``$00``-``$09``, and tilemaps that are not two files
+    of :data:`TILEMAP_FILES`."""
     seen: dict[int, LevelSettings] = {}
     for one in settings:
         if one.level not in LEVELS:
@@ -106,10 +115,12 @@ def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
         name = f"level ${one.level:02X}"
         if one.level in seen:
             raise SettingsError(f"{name} is given settings twice")
-        if one.graphics is None and one.map_arrival is None:
+        if one.graphics is None and one.map_arrival is None and one.tilemaps is None:
             raise SettingsError(f"{name} is given no setting")
         if one.graphics is not None:
             _check_graphics(name, one.graphics)
+        if one.tilemaps is not None:
+            _check_tilemaps(name, one.tilemaps)
         if one.map_arrival is not None and one.map_arrival not in ARRIVALS:
             raise SettingsError(
                 f"{name}'s map arrival is {one.map_arrival:#x}; an arrival is $00-$09"
@@ -129,6 +140,20 @@ def _check_graphics(name: str, graphics: tuple[int | None, ...]) -> None:
             raise SettingsError(
                 f"{name}'s graphics slot {slot} names file {file:#x}; "
                 f"a file number is $00-$FE"
+            )
+
+
+def _check_tilemaps(name: str, tilemaps: tuple[int | None, ...]) -> None:
+    if len(tilemaps) != TILEMAP_LAYERS:
+        raise SettingsError(
+            f"{name}'s tilemaps name {len(tilemaps)} files; there "
+            f"are {TILEMAP_LAYERS} layers"
+        )
+    for layer, file in zip((2, 3), tilemaps, strict=True):
+        if file is not None and file not in TILEMAP_FILES:
+            raise SettingsError(
+                f"{name}'s Layer {layer} tilemap names file {file:#x}; a tilemap "
+                f"file is ${TILEMAP_FILES[0]:04X}-${TILEMAP_FILES[-1]:04X}"
             )
 
 
@@ -153,9 +178,19 @@ def check_declared(
 GRAPHICS_TAG = 0x01
 #: The map arrival's tag.
 MAP_ARRIVAL_TAG = 0x02
+#: The tilemaps setting's tag.
+TILEMAPS_TAG = 0x03
 #: What ends the list, in an entry's level byte; also a graphics slot's
 #: "the header's file".
 END = 0xFF
+#: A tilemap's "the tileset's file".
+TILESET_FILE = 0xFFFF
+#: Each tag's macro, which :func:`fragment` writes its entry with.
+_MACROS = {
+    GRAPHICS_TAG: "LEVEL_GRAPHICS",
+    MAP_ARRIVAL_TAG: "LEVEL_MAP_ARRIVAL",
+    TILEMAPS_TAG: "LEVEL_TILEMAPS",
+}
 
 _GRAPHICS_LINE = re.compile(
     r"^%LEVEL_GRAPHICS\(\$([0-9A-F]{2}), ((?:\$[0-9A-F]{2}, ){12}\$[0-9A-F]{2})\)$"
@@ -163,6 +198,20 @@ _GRAPHICS_LINE = re.compile(
 _MAP_ARRIVAL_LINE = re.compile(
     r"^%LEVEL_MAP_ARRIVAL\(\$([0-9A-F]{2}), \$([0-9A-F]{2})\)$"
 )
+_TILEMAPS_LINE = re.compile(
+    r"^%LEVEL_TILEMAPS\(\$([0-9A-F]{2}), \$([0-9A-F]{4}), \$([0-9A-F]{4})\)$"
+)
+
+
+def _words(payload: bytes) -> list[int]:
+    return [
+        int.from_bytes(payload[at : at + 2], "little")
+        for at in range(0, len(payload), 2)
+    ]
+
+
+def _tilemaps(words: Iterable[int]) -> tuple[int | None, ...]:
+    return tuple(None if word == TILESET_FILE else word for word in words)
 
 
 def _entries(settings: Iterable[LevelSettings]) -> list[tuple[int, int, bytes]]:
@@ -175,6 +224,12 @@ def _entries(settings: Iterable[LevelSettings]) -> list[tuple[int, int, bytes]]:
             entries.append((one.level, GRAPHICS_TAG, files))
         if one.map_arrival is not None:
             entries.append((one.level, MAP_ARRIVAL_TAG, bytes((one.map_arrival,))))
+        if one.tilemaps is not None:
+            words = b"".join(
+                (TILESET_FILE if file is None else file).to_bytes(2, "little")
+                for file in one.tilemaps
+            )
+            entries.append((one.level, TILEMAPS_TAG, words))
     return sorted(entries)
 
 
@@ -187,9 +242,11 @@ def fragment(settings: Iterable[LevelSettings]) -> str:
         "; Advanced level settings (docs/yi/advanced-level-settings.md).",
     ]
     for level, tag, payload in _entries(settings):
-        given = ", ".join(f"${byte:02X}" for byte in payload)
-        macro = "LEVEL_GRAPHICS" if tag == GRAPHICS_TAG else "LEVEL_MAP_ARRIVAL"
-        lines.append(f"%{macro}(${level:02X}, {given})")
+        if tag == TILEMAPS_TAG:
+            given = ", ".join(f"${word:04X}" for word in _words(payload))
+        else:
+            given = ", ".join(f"${byte:02X}" for byte in payload)
+        lines.append(f"%{_MACROS[tag]}(${level:02X}, {given})")
     return "\n".join(lines) + "\n"
 
 
@@ -205,8 +262,8 @@ def encode(settings: Iterable[LevelSettings]) -> bytes:
 def decode(data: bytes) -> tuple[LevelSettings, ...]:
     """The settings of the list :func:`encode` makes, read from ``data``'s
     first entry up to its ``$FF``; what follows it is not read. Checked; an
-    entry of another tag, a map arrival of another length and a setting
-    given twice are refused."""
+    entry of another tag, a map arrival or tilemaps of another length and a
+    setting given twice are refused."""
     found: dict[int, dict[str, object]] = {}
     at = 0
     while at < len(data) and data[at] != END:
@@ -220,6 +277,10 @@ def decode(data: bytes) -> tuple[LevelSettings, ...]:
             field, value = "map_arrival", payload[0]
         elif tag == MAP_ARRIVAL_TAG:
             raise SettingsError(f"{name}'s map arrival is {length} bytes")
+        elif tag == TILEMAPS_TAG and length == 2 * TILEMAP_LAYERS:
+            field, value = "tilemaps", _tilemaps(_words(payload))
+        elif tag == TILEMAPS_TAG:
+            raise SettingsError(f"{name}'s tilemaps are {length} bytes")
         else:
             raise SettingsError(f"{name}'s entry has tag {tag:#04x}")
         fields = found.setdefault(level, {})
@@ -248,6 +309,9 @@ def parse(text: str) -> tuple[LevelSettings, ...]:
         elif given := _MAP_ARRIVAL_LINE.match(line):
             field, what = "map_arrival", "map arrival"
             value = int(given[2], 16)
+        elif given := _TILEMAPS_LINE.match(line):
+            field, what = "tilemaps", "tilemaps"
+            value = _tilemaps(int(word, 16) for word in given.groups()[1:])
         else:
             raise SettingsError(
                 f"line {number} is not a line of Advanced level settings' "
@@ -310,6 +374,10 @@ class Routine:
 #: displace, and the routine it calls.
 KEEP_LEVEL = Hook(Site("CODE_load_level_data_pointers", 0x00), 4)  # AND.w #$00FF : ASL
 LOAD_GRAPHICS = Hook(Site("CODE_load_level_gfx", 0x60), 5)  # SEP.b #$20 : LDY.w #0
+# LDA.w DATA_bg2_tilemap_gfx_entries+$01,y : AND.w #$00FF
+BG2_TILEMAP = Hook(Site("CODE_01E84F", 0x00), 6)
+# REP.b #$20 : LDA.w DATA_bg3_tilemap_table-$03,y
+BG3_TILEMAP = Hook(Site("CODE_load_bg3_tilemap", 0x0C), 5)
 ARRIVAL_HOLD = Hook(Site("CODE_01B139", 0x36), 4)  # JSL.l CODE_04DC28
 ARRIVAL = Hook(Site("CODE_map_entrance_title_card_done", 0x00), 5)  # SEP : STZ $0121
 # INC.w !RAM_YI_Global_CurrentGameMode : STZ.w !EXRAM_YI_Player_CurrentStateLo
@@ -317,16 +385,25 @@ ARRIVAL_KEEP = Hook(Site("CODE_108DB5", 0x00), 6)
 HOOKS: tuple[tuple[Hook, Routine], ...] = (
     (KEEP_LEVEL, Routine("CODE_AdvancedLevelSettings_KeepLevel", 9)),
     (LOAD_GRAPHICS, Routine("CODE_AdvancedLevelSettings_LoadGraphics", 50)),
+    (BG2_TILEMAP, Routine("CODE_AdvancedLevelSettings_BG2Tilemap", 27)),
+    (BG3_TILEMAP, Routine("CODE_AdvancedLevelSettings_BG3Tilemap", 31)),
     (ARRIVAL_HOLD, Routine("CODE_AdvancedLevelSettings_MapArrivalHold", 33)),
     (ARRIVAL, Routine("CODE_AdvancedLevelSettings_MapArrival", 52)),
     (ARRIVAL_KEEP, Routine("CODE_AdvancedLevelSettings_MapArrivalKeep", 13)),
 )
+#: The tilemap setting's hooks, which a build made before it lacks: an image
+#: with neither still holds the feature, its list read without tilemaps.
+TILEMAP_HOOKS = (BG2_TILEMAP, BG3_TILEMAP)
 FIND = Routine("CODE_AdvancedLevelSettings_Find", 89)
 #: The hooks whose routine looks a setting up, and the step into that routine
 #: to its ``JSL.l CODE_AdvancedLevelSettings_Find``.
 FINDERS: tuple[tuple[Hook, Step], ...] = (
     # LDA.w #!AdvancedLevelSettings_Tag_Graphics : JSL.l <Find>
     (LOAD_GRAPHICS, Step("CODE_AdvancedLevelSettings_LoadGraphics", 0x03, JSL)),
+    # LDA.w #!AdvancedLevelSettings_Tag_Tilemaps : JSL.l <Find>
+    (BG2_TILEMAP, Step("CODE_AdvancedLevelSettings_BG2Tilemap", 0x03, JSL)),
+    # REP.b #$20 : LDA.w #!AdvancedLevelSettings_Tag_Tilemaps : JSL.l <Find>
+    (BG3_TILEMAP, Step("CODE_AdvancedLevelSettings_BG3Tilemap", 0x05, JSL)),
     # LDA.w #!AdvancedLevelSettings_Tag_MapArrival : JSL.l <Find>
     (ARRIVAL_HOLD, Step("CODE_AdvancedLevelSettings_MapArrivalHold", 0x03, JSL)),
     # PHP : LDA.w #!AdvancedLevelSettings_Tag_MapArrival : JSL.l <Find>
@@ -343,27 +420,56 @@ LIST_READS: tuple[tuple[Step, int], ...] = (
 _NAME = "Advanced level settings"
 
 
+def carries_tilemaps(rom: Rom) -> bool:
+    """Whether both of :data:`TILEMAP_HOOKS` hold a ``JSL`` in ``rom``: an
+    image :func:`identify` finds holding the feature without them was built
+    before the tilemap setting, and its code reads no tilemaps entry."""
+    return hooked(rom, TILEMAP_HOOKS, _NAME) is None
+
+
 def identify(rom: Rom) -> Identified:
     """Whether ``rom`` holds the feature: every hook a ``JSL`` to its
     routine, the finders' ``JSL`` to Find agreeing, and Find's reads of the
     list agreeing, each instruction holding the build's opcode. Its own:
     the hooks and the routines. Its place: :data:`LIST`, whose bytes the
-    reader of the list claims."""
-    found = hooked(rom, (hook for hook, _ in HOOKS), _NAME)
-    if found is not None:
+    reader of the list claims.
+
+    A build made before the tilemap setting holds every hook but
+    :data:`TILEMAP_HOOKS`, both sites stock's: it holds the feature, those
+    hooks left out (:func:`carries_tilemaps`). One of them without the other
+    is part of it."""
+    every = tuple(hook for hook, _ in HOOKS)
+    found = hooked(rom, every, _NAME)
+    tilemaps = hooked(rom, TILEMAP_HOOKS, _NAME)
+    older = (
+        found is not None
+        and tilemaps is not None
+        and tilemaps.state is Holding.NONE
+        and hooked(rom, (one for one in every if one not in TILEMAP_HOOKS), _NAME)
+        is None
+    )
+    if found is not None and not older:
         return found
     sites = tuple(
         (at, at + hook.displaced)
         for hook, _ in HOOKS
         for at in (rom.site_offset(hook.site),)
     )
+    left_out = TILEMAP_HOOKS if older else ()
+    held = tuple((hook, routine) for hook, routine in HOOKS if hook not in left_out)
     try:
-        ranges = list(sites)
-        for hook, routine in HOOKS:
+        ranges = [
+            (at, at + hook.displaced)
+            for hook, _ in held
+            for at in (rom.site_offset(hook.site),)
+        ]
+        for hook, routine in held:
             start = rom.offset(rom.hook(hook.site, JSL))
             ranges.append((start, start + routine.length))
         finds: dict[int, list[str]] = {}
         for hook, step in FINDERS:
+            if hook in left_out:
+                continue
             routine = rom.hook(hook.site, JSL)
             finds.setdefault(rom.step_operand(routine, step), []).append(str(step))
         find = agreed(finds, FIND.name)
