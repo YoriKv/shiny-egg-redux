@@ -18,6 +18,13 @@
 ;# CODE_AddedGraphics_LZ2Source, which %ADDED_GRAPHICS_CODE() places in the default patch freespace
 ;# (%YI_InsertFeatureCode()).
 ;#
+;# With MSU-1 data on too, the files are in the MSU-1 data file, stored decoded, and no stream is placed: a
+;# file's row is a file row, bit 23 set over the file's offset in the data file, which
+;# AddedGraphics/Offsets.asm on the include path gives (yi_tools/added_graphics.py writes it; the source's,
+;# in Features/Defaults/, gives none). CODE_decompress_gfx_file sends a file row's bytes from the data file
+;# to VRAM through the hook CODE_AddedGraphics_FileRow, which %ADDED_GRAPHICS_FILE_CODE() places after
+;# MSU1.asm's readers.
+;#
 ;# Only a build with !Define_YI_Feature_ExpandableGraphics places them; without it a declared file fails the
 ;# assembly. Banks/Bank06.asm includes this file with the feature on or off, and it places nothing itself.
 ;#############################################################################################################
@@ -51,6 +58,11 @@
 !AddedGraphics_LZ16First = $BB
 !AddedGraphics_LZ2First = $BE
 
+; Bit 23 of a row: set, the row is a file row, its low 23 bits an offset into the MSU-1 data file; clear, a
+; ROM address. No ROM address the rows name has it: the run of streams is in banks $40-$5F
+; (yi_tools.added_graphics.FILE_ROW).
+!AddedGraphics_FileRow = $800000
+
 ; The rows both kinds together may take: the 342 bytes of the patch freespace after the LZ16 table, which
 ; gives way to them (yi_tools.added_graphics.ROWS_ROOM).
 !AddedGraphics_RowsRoom #= 342/3
@@ -82,16 +94,22 @@ macro AddedGraphics_File(Number, Kind, Suffix, Stem, Reading, Gap)
 	if !AddedGraphics_Reading == !AddedGraphics_Count
 		!{AddedGraphics_<Kind>Rows_Count} #= <Number>-!AddedGraphics_<Kind>First+1
 	elseif !AddedGraphics_Reading == <Reading>
-		if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
-			error "Added graphics files build USA V1.0 only."
-		endif
+		%FEATURE_USA_V10_ONLY("Expandable graphics with added files")
 		while !AddedGraphics_Row < <Number>
 			dl <Gap>						; no file: the kind's $00 stream
 			!AddedGraphics_Row #= !AddedGraphics_Row+1
 		endwhile
 		!AddedGraphics_Row #= <Number>+1
-		dl DATA_added_<Suffix>_!{AddedGraphics_Name}
-	elseif !AddedGraphics_Reading == !AddedGraphics_Streams
+		if !Define_YI_Feature_MSU1 == !TRUE
+			if not(defined("AddedGraphics_Offset_<Stem>!{AddedGraphics_Name}"))
+				error "AddedGraphics/Offsets.asm gives no offset in the MSU-1 data file for <Kind> file <Number>."
+			endif
+			assert !{AddedGraphics_Offset_<Stem>!{AddedGraphics_Name}} < !AddedGraphics_FileRow, "<Kind> file <Number>'s offset in the MSU-1 data file passes the 23 bits a file row holds."
+			dl !AddedGraphics_FileRow|!{AddedGraphics_Offset_<Stem>!{AddedGraphics_Name}}	; a file row
+		else
+			dl DATA_added_<Suffix>_!{AddedGraphics_Name}
+		endif
+	elseif !AddedGraphics_Reading == !AddedGraphics_Streams && !Define_YI_Feature_MSU1 != !TRUE
 		; The path is a define so that yi_tools.packed.registry, which reads the incbins of the source, does
 		; not take it for a file of the cartridge.
 		!AddedGraphics_Stream = "Graphics/GFX_<Stem>!{AddedGraphics_Name}.<Suffix>"
@@ -110,6 +128,9 @@ macro ADDED_GRAPHICS_ROWS()
 	; Rows past the room are not written, so that this fails rather than the bank border the region ends at.
 	assert !AddedGraphics_LZ16Rows_Count+!AddedGraphics_LZ2Rows_Count <= !AddedGraphics_RowsRoom, "The added graphics files take ", dec(!AddedGraphics_LZ16Rows_Count+!AddedGraphics_LZ2Rows_Count), " rows, ", dec(!AddedGraphics_LZ16Rows_Count), " LZ16 and ", dec(!AddedGraphics_LZ2Rows_Count), " LZ2; the freespace after the LZ16 table holds ", dec(!AddedGraphics_RowsRoom), "."
 	if !Define_YI_Feature_ExpandableGraphics == !TRUE && !AddedGraphics_LZ16Rows_Count+!AddedGraphics_LZ2Rows_Count <= !AddedGraphics_RowsRoom
+		if !Define_YI_Feature_MSU1 == !TRUE
+			incsrc "AddedGraphics/Offsets.asm"
+		endif
 		!AddedGraphics_Reading = !AddedGraphics_LZ16Rows
 		!AddedGraphics_Row #= !AddedGraphics_LZ16First
 		incsrc "AddedGraphics/Files.asm"
@@ -120,7 +141,8 @@ DATA_added_lz2_gfx_ptrs:
 	endif
 endmacro
 
-; The streams of the added files, inside the run of compressed streams.
+; The streams of the added files, inside the run of compressed streams; none with MSU-1 data on, which keeps
+; the files in its data file.
 macro ADDED_GRAPHICS_STREAMS()
 	if !Define_YI_Feature_ExpandableGraphics == !TRUE
 		!AddedGraphics_Reading = !AddedGraphics_Streams
@@ -163,6 +185,97 @@ CODE_AddedGraphics_LZ2Source:
 	STA.w !REGISTER_SuperFX_R4_LMULTResultLo
 	STZ.b $0C
 	RTL
+
+	%endpatchcode()
+endmacro
+
+; The file rows' hook, in the default patch freespace after MSU1.asm's code: %YI_InsertFeatureCode() runs it
+; with Expandable graphics and MSU-1 data both on, whether or not a file is declared.
+macro ADDED_GRAPHICS_FILE_CODE()
+	%patchcode()
+
+;---------------------------------------------------------------------------
+; CODE_AddedGraphics_FileRow -- an added file whose row is a file row goes
+; from the MSU-1 data file straight to VRAM, where the stock path decodes it
+; to the cartridge RAM's buffer and sends that. JMLed to from
+; CODE_decompress_gfx_file in place of the six instructions it opens with,
+; which it runs. A ROM row, and every stock number, goes on with the stock
+; path at CODE_decompress_gfx_file_format. For a file row it seeks to the
+; file's part (its length, a word, then its bytes), sends to the slot's VRAM
+; address what the stock DMA would -- an LZ2 file's length, which the
+; decoder returns; for an LZ16 file the scene program's size, past the
+; part's length word -- and returns from CODE_decompress_gfx_file by its
+; RTS, CODE_decompress_gfx_file_return, with Y as the stock path leaves it:
+; past an LZ16 entry's size word.
+;
+; An added number reaches it only from a level's graphics setting, through
+; CODE_load_level_gfx, which runs in forced blank with the NMI, the IRQ and
+; HDMA off, as CODE_MSU1_DmaToVram needs (docs/yi/added-graphics.md).
+;
+; INPUTS:   M 8-bit, X 16-bit; A = the file number; $0E = the VRAM word
+;           address, bit 15 set for an LZ16 file; Y = the entry of
+;           DATA_scene_gfx_layout; DBR $00.
+; OUTPUTS:  a ROM row: at CODE_decompress_gfx_file_format, M 16-bit,
+;           $0C = the number, X = the number times three, as the displaced
+;           instructions leave them. A file row: returns from
+;           CODE_decompress_gfx_file, M 8-bit.
+; MODIFIES: A; $0C-$0D; for a file row, $0A-$0B (LZ16), X, DMA channel 0
+;           and the VRAM address.
+;---------------------------------------------------------------------------
+CODE_AddedGraphics_FileRow:
+	REP.b #$20
+	AND.w #$00FF
+	STA.b $0C
+	ASL
+	ADC.b $0C
+	TAX
+	BIT.b $0E
+	BMI.b .LZ16
+	CPX.w #!AddedGraphics_LZ2First*3
+	BCC.b .Rom
+	LDA.l DATA_added_lz2_gfx_ptrs-(!AddedGraphics_LZ2First*3)+$01,x
+	BPL.b .Rom					; bit 23 clear: a ROM row
+	AND.w #$7F00
+	XBA
+	PHA
+	LDA.l DATA_added_lz2_gfx_ptrs-(!AddedGraphics_LZ2First*3),x
+	PLX
+	JSL.l CODE_MSU1_Seek
+	SEP.b #$20
+	LDA.w !REGISTER_MSU1_Read_DataReadPort
+	XBA
+	LDA.w !REGISTER_MSU1_Read_DataReadPort
+	XBA
+	REP.b #$20					; A = the part's length: the bytes the decoder returns
+	BRA.b .Send
+
+.Rom:
+	JML.l CODE_decompress_gfx_file_format		; the stock path
+
+.LZ16:
+	CPX.w #!AddedGraphics_LZ16First*3
+	BCC.b .Rom
+	LDA.l DATA_lz16_compressed_gfx_ptrs+$01,x
+	BPL.b .Rom					; bit 23 clear: a ROM row
+	AND.w #$7F00
+	XBA
+	PHA
+	LDA.l DATA_lz16_compressed_gfx_ptrs,x
+	PLX
+	JSL.l CODE_MSU1_Seek
+	SEP.b #$20
+	LDA.w !REGISTER_MSU1_Read_DataReadPort
+	LDA.w !REGISTER_MSU1_Read_DataReadPort		; past the part's length
+	REP.b #$20
+	LDA.w DATA_scene_gfx_layout+$03,y		; the entry's size, which the stock DMA sends
+	STA.b $0A
+	INY
+	INY
+.Send:
+	LDX.b $0E
+	JSL.l CODE_MSU1_DmaToVram
+	SEP.b #$20
+	JML.l CODE_decompress_gfx_file_return
 
 	%endpatchcode()
 endmacro

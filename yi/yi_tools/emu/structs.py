@@ -24,6 +24,8 @@ class MemoryType(IntEnum):
 
     #: The 65816's 24-bit bus, mirrors and registers included.
     SNES_MEMORY = 0
+    #: The SPC700's own bus, ARAM with its I/O page and IPL ROM.
+    SPC_MEMORY = 1
     #: The SuperFX's own bus, as the GSU addresses it.
     GSU_MEMORY = 4
     #: The cartridge image, by file offset.
@@ -733,7 +735,11 @@ class AudioConfig(ctypes.Structure):
     @classmethod
     def playing(cls, device: ctypes.c_char_p, enabled: bool) -> AudioConfig:
         """The header's defaults, with ``device``, and the sound fed to it
-        when ``enabled``."""
+        when ``enabled``. Mesen plays a ``.spc`` as a music player that moves
+        on to the next file in its folder after a track length or three
+        seconds of silence; both are off, so a song loops as its engine loops
+        it and an effect ends in its own silence. A cartridge has no
+        player."""
         return cls(
             audio_device=device,
             enable_audio=enabled,
@@ -742,9 +748,9 @@ class AudioConfig(ctypes.Structure):
             audio_latency=60,
             reduce_sound_in_background=True,
             volume_reduction=75,
-            audio_player_enable_track_length=True,
+            audio_player_enable_track_length=False,
             audio_player_track_length=120,
-            audio_player_auto_detect_silence=True,
+            audio_player_auto_detect_silence=False,
             audio_player_silence_delay=3,
         )
 

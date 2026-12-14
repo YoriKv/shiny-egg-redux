@@ -1153,19 +1153,7 @@ GarbageDataPointersEnd:
 ;--------------------------------------------------------------------
 
 SPCDataPointersStart:
-	dl $1C969C,$1CA3BF,DATA_4E169C,DATA_4E169CEnd
-	dl $1CA3BF,$1CAC39,DATA_4E23BF,DATA_4E23BFEnd
-	dl $1CAC39,$1CB8D2,DATA_4E2C39,DATA_4E2C39End
-	dl $1CB8D2,$1CBE90,DATA_4E38D2,DATA_4E38D2End
-	dl $1DBBEC,$1DD0FE,DATA_4EBBEC,DATA_4EBBECEnd
-	dl $1DD0FE,$1DD5D0,DATA_4ED0FE,DATA_4ED0FEEnd
-	dl $1DD5D0,$1DE279,DATA_4ED5D0,DATA_4ED5D0End
-	dl $1EA05D,$1EB3F0,DATA_4F205D,DATA_4F205DEnd
-	dl $1EB3F0,$1EC122,DATA_4F33F0,DATA_4F33F0End
-	dl $1EC122,$1EDC48,DATA_4F4122,DATA_4F4122End
-	dl $1EDC48,$1EEE5A,DATA_4F5C48,DATA_4F5C48End
-	dl $1FFCB2,$208342,DATA_4FFCB2,DATA_4FFCB2End
-	dl $20A423,$20B074,TitleScreenMusic,TitleScreenMusicEnd
+	; none: the music blocks and the title song are source (YI/SPC700/Music/)
 SPCDataPointersEnd:
 
 ;--------------------------------------------------------------------
@@ -4158,48 +4146,6 @@ DATA_5FFCE4:
 	db "DATA_5FFCE4_YI_U2.bin"
 DATA_5FFCE4End:
 endif
-
-;--------------------------------------------------------------------
-
-DATA_4E169C:
-	db "DATA_4E169C.bin"
-DATA_4E169CEnd:
-DATA_4E23BF:
-	db "DATA_4E23BF.bin"
-DATA_4E23BFEnd:
-DATA_4E2C39:
-	db "DATA_4E2C39.bin"
-DATA_4E2C39End:
-DATA_4E38D2:
-	db "DATA_4E38D2.bin"
-DATA_4E38D2End:
-DATA_4EBBEC:
-	db "DATA_4EBBEC.bin"
-DATA_4EBBECEnd:
-DATA_4ED0FE:
-	db "DATA_4ED0FE.bin"
-DATA_4ED0FEEnd:
-DATA_4ED5D0:
-	db "DATA_4ED5D0.bin"
-DATA_4ED5D0End:
-DATA_4F205D:
-	db "DATA_4F205D.bin"
-DATA_4F205DEnd:
-DATA_4F33F0:
-	db "DATA_4F33F0.bin"
-DATA_4F33F0End:
-DATA_4F4122:
-	db "DATA_4F4122.bin"
-DATA_4F4122End:
-DATA_4F5C48:
-	db "DATA_4F5C48.bin"
-DATA_4F5C48End:
-DATA_4FFCB2:
-	db "DATA_4FFCB2.bin"
-DATA_4FFCB2End:
-TitleScreenMusic:
-	db "TitleScreenMusic.bin"
-TitleScreenMusicEnd:
 
 ;--------------------------------------------------------------------
 

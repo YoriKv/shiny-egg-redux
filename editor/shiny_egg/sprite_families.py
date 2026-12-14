@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
+from shiny_egg import sprite_catalog
 from shiny_egg.sprites import LevelSprite
 
 #: How a member the game crashes on is said, after its words.
@@ -266,7 +267,10 @@ _BY_ID = by_id(FAMILIES)
 
 def family(record: LevelSprite) -> tuple[Family, int] | None:
     """The family ``record`` is a member of and which member, or ``None``
-    for a sprite in none."""
+    for a sprite in none. A custom sprite is in none, a clone too: its
+    base's members are other IDs, which switching would make it."""
+    if sprite_catalog.custom(record.id) is not None:
+        return None
     found = _BY_ID.get(record.id)
     return None if found is None else (found, found.index(record.id))
 

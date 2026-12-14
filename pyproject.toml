@@ -77,6 +77,8 @@ testpaths = ["yi/tests", "editor/tests"]
 #
 # `-n` runs the suite in parallel, capped because every worker is a process
 # and the window tests wait on timers that starve on a crowded host.
+# Past one per physical core nothing is gained, and at one per logical core
+# the window tests' build threads starve and abort their workers.
 # `--dist loadfile` keeps a module on one worker, so a module-scoped fixture
 # (a booted core, a level) is made once. `-n0` puts everything back in this
 # process, which `-s`, a `pdb` breakpoint and a readable traceback need.

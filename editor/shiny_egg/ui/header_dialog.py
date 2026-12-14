@@ -4,7 +4,9 @@ edit by name.
 A :class:`~shiny_egg.ui.level_window.LevelWindow`, following the current tab
 while it is shown: the canvas redraws behind it as a field changes. Undo, Redo
 and Save are the main window's rows, added here so their keys work while this
-window is the active one.
+window is the active one. The Music row's Play plays through the editor's one
+audition, which the main window hands it; closing the window stops what it
+plays.
 
 The rows, their names and the edit of a field are
 :class:`~shiny_egg.ui.header_fields.HeaderFields`', which Level > Level
@@ -31,6 +33,7 @@ from shiny_egg import header_catalog, header_swatches
 from shiny_egg.header import BACKGROUND_COLOR, MODE_FIELD
 from shiny_egg.level_colors import WorkspaceColors
 from shiny_egg.palette_map import ROW
+from shiny_egg.ui.audition_player import AuditionPlayer
 from shiny_egg.ui.header_fields import HeaderEditors, HeaderFields
 from shiny_egg.ui.level_window import LevelWindow
 from shiny_egg.ui.messages import (
@@ -65,7 +68,12 @@ class HeaderDialog(LevelWindow):
 
     TITLE = TITLE
 
-    def __init__(self, editors: HeaderEditors, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        editors: HeaderEditors,
+        audition: AuditionPlayer,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(editors, parent)
         self._workspace: Workspace | None = None
         #: The document's colors, read again once the workspace changed,
@@ -118,6 +126,7 @@ class HeaderDialog(LevelWindow):
             # At once: a question declined puts its combo back.
             self._show_now,
             self,
+            audition,
         )
         #: Each field's row, by field.
         self.rows = self.fields.rows

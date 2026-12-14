@@ -134,10 +134,14 @@ class PlaySupervisor(Supervisor):
             protocol.EnterMap(world, worlds, tuple(levels), hasty), patches
         )
 
-    def power_on(self, patches: Mapping[int, bytes] = protocol.NO_PATCHES) -> Entry:
-        """Run the built ROM from power-on with ``patches`` shown, nothing
-        laid out or entered, and leave it running."""
-        return self._level(protocol.PowerOn(), patches)
+    def power_on(
+        self,
+        levels: Sequence[HeldLevel] = (),
+        patches: Mapping[int, bytes] = protocol.NO_PATCHES,
+    ) -> Entry:
+        """Run the built ROM from power-on with ``patches`` shown, every one
+        of ``levels`` as held, nothing entered, and leave it running."""
+        return self._level(protocol.PowerOn(tuple(levels)), patches)
 
     def _level(self, request: protocol.Request, patches: Mapping[int, bytes]) -> Entry:
         """Ask for a run, ``patches`` shown first, within the entry's

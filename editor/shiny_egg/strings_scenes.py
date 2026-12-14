@@ -11,7 +11,7 @@ formats. Qt-free.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 
 from shiny_egg.raster import Raster
 from shiny_egg.strings_font import (
@@ -20,19 +20,18 @@ from shiny_egg.strings_font import (
     LINE_GAP,
     PAPER,
     RULE,
+    Codec,
     Font,
     MarkupError,
     bits,
     fill,
-    glyphs_named,
     pieces,
-    spell,
-    table_codes,
 )
 from yi_tools.scene_text import (
     BIG,
     CLEAR,
     COLUMN,
+    INTRO_END,
     NEXT_PAGE,
     ROW,
     SECOND_LINE,
@@ -77,6 +76,8 @@ INTRO_WIDTH = 2 * INTRO_BAND
 INTRO_LINE_PITCH = 24
 #: The column after which a glyph's advance moves the next to the next band.
 INTRO_WRAP = 0x7F
+#: The bytes the intro reads as its controls, not glyphs.
+INTRO_CODES = frozenset({CLEAR, ROW, COLUMN, BIG, INTRO_END})
 
 
 def intro_runs(items: Sequence[IntroItem]) -> list[list[int]]:
@@ -90,7 +91,7 @@ def intro_runs(items: Sequence[IntroItem]) -> list[list[int]]:
     return [run for run in runs if run]
 
 
-def intro_markup(items: Sequence[IntroItem], names: Mapping[int, str]) -> str:
+def intro_markup(items: Sequence[IntroItem], codec: Codec) -> str:
     """An intro body as markup: a line of the field for each run of text and
     the controls before it, the controls after the last on a line of their
     own. :func:`parse_intro` runs the lines on as one."""
@@ -102,14 +103,14 @@ def intro_markup(items: Sequence[IntroItem], names: Mapping[int, str]) -> str:
             run.append(item.code)
             continue
         if run:
-            line.append(spell(run, names))
+            line.append(codec.spell(run))
             lines.append("".join(line))
             line, run = [], []
         if item.byte == BIG:
             line.append(f"[{BIG_WORD}]")
         else:
             line.append(f"[{INTRO_WORDS[item.byte]} {item.parameter}]")
-    line.append(spell(run, names))
+    line.append(codec.spell(run))
     lines.append("".join(line))
     return "\n".join(one for one in lines if one)
 
@@ -120,14 +121,15 @@ def parse_intro(text: str, font: Font) -> tuple[IntroItem, ...]:
     for number, line in enumerate(text.split("\n"), 1):
         for kind, piece in pieces(line, number):
             if kind == "text":
-                items += [
-                    Glyph(code) for code in table_codes(piece, font.table, number)
-                ]
+                codes = font.codec.encode(
+                    piece, number, INTRO_CODES, "a control of the intro, not a glyph"
+                )
+                items += [Glyph(code) for code in codes]
                 continue
             if piece.lower() == BIG_WORD:
                 items.append(Code(BIG))
                 continue
-            if (glyphs := glyphs_named(piece)) is not None:
+            if (glyphs := font.codec.glyphs_named(piece)) is not None:
                 items += [Glyph(code) for code in glyphs]
                 continue
             for byte, word in INTRO_WORDS.items():
@@ -182,7 +184,7 @@ def intro_problems(items: Sequence[IntroItem], font: Font) -> list[str]:
         if band > 1:
             problems.append(
                 f"The text runs past the line's {INTRO_WIDTH} pixels "
-                f"(at {font.names.get(code, f'${code:02X}')!r})"
+                f"(at {font.codec.character(code)!r})"
             )
             break
         if row + tall > INTRO_LINES * INTRO_LINE_ROWS:
@@ -214,7 +216,7 @@ PAGE_WORD = "page"
 ENDING_LINE = 192
 
 
-def ending_markup(items: Sequence[EndingItem], names: Mapping[int, str]) -> str:
+def ending_markup(items: Sequence[EndingItem], codec: Codec) -> str:
     """The ending as markup: ``[line2]`` on a line of its own before the
     second line, ``[page]`` after a page."""
     pieces: list[str] = []
@@ -223,7 +225,7 @@ def ending_markup(items: Sequence[EndingItem], names: Mapping[int, str]) -> str:
         if isinstance(item, Glyph):
             run.append(item.code)
             continue
-        pieces.append(spell(run, names))
+        pieces.append(codec.spell(run))
         run = []
         if item.byte == SECOND_LINE:
             pieces.append(f"\n[{LINE2_WORD}]")
@@ -231,7 +233,7 @@ def ending_markup(items: Sequence[EndingItem], names: Mapping[int, str]) -> str:
             pieces.append(f"[{PAGE_WORD}]\n")
         else:
             pieces.append(f"[${item.byte:02X}FF]\n")
-    pieces.append(spell(run, names))
+    pieces.append(codec.spell(run))
     return "".join(pieces).strip("\n")
 
 
@@ -242,16 +244,14 @@ def parse_ending(text: str, font: Font) -> tuple[EndingItem, ...]:
     for number, line in enumerate(text.split("\n"), 1):
         for kind, piece in pieces(line, number):
             if kind == "text":
-                items += [
-                    Glyph(code) for code in table_codes(piece, font.table, number)
-                ]
+                items += [Glyph(code) for code in font.codec.encode(piece, number)]
             elif piece.lower() == LINE2_WORD:
                 items.append(Code(SECOND_LINE))
             elif piece.lower() == PAGE_WORD:
                 items.append(Code(NEXT_PAGE))
             elif hexed := HEX_CONTROL.fullmatch(piece):
                 items.append(Code(int(hexed[1], 16)))
-            elif (glyphs := glyphs_named(piece)) is not None:
+            elif (glyphs := font.codec.glyphs_named(piece)) is not None:
                 items += [Glyph(code) for code in glyphs]
             else:
                 raise MarkupError(f"line {number}: [{piece}] is no token")
@@ -347,13 +347,19 @@ def credits_markup(lines: Sequence[CreditsLine], font: Font) -> str:
     out = []
     for line in lines:
         pieces = [f"[{AT_WORD} {line.x} {line.y}]"]
+        run: list[int] = []
         for letter in line.letters:
-            pieces.append(spell([letter.code], font.names))
+            run.append(letter.code)
             extra = _extra(letter, font)
+            if not extra:
+                continue
+            pieces.append(font.codec.spell(run))
+            run = []
             if extra == CREDITS_SPACE:
                 pieces.append(" ")
-            elif extra:
+            else:
                 pieces.append(f"[{GAP_WORD} {extra}]")
+        pieces.append(font.codec.spell(run))
         out.append("".join(pieces))
     return "\n".join(out)
 
@@ -380,12 +386,14 @@ def parse_credits(text: str, font: Font) -> tuple[CreditsLine, ...]:
         extras: list[int] = []
         for kind, piece in pieces(line, number):
             if kind == "text":
-                for character in piece:
-                    if character == " ":
+                # A space is a gap, so the table's text is read between them.
+                for word in re.split("( )", piece):
+                    if word == " ":
                         _gap(extras, CREDITS_SPACE, number)
-                    else:
-                        codes += table_codes(character, font.table, number)
-                        extras.append(0)
+                    elif word:
+                        found = font.codec.encode(word, number)
+                        codes += found
+                        extras += [0] * len(found)
                 continue
             if (values := _numbers(piece, AT_WORD, 2, number)) is not None:
                 if codes or at is not None:
@@ -395,7 +403,7 @@ def parse_credits(text: str, font: Font) -> tuple[CreditsLine, ...]:
                 if gap[0] == 0:
                     raise MarkupError(f"line {number}: [{GAP_WORD} 0] adds nothing")
                 _gap(extras, gap[0], number)
-            elif (glyphs := glyphs_named(piece)) is not None:
+            elif (glyphs := font.codec.glyphs_named(piece)) is not None:
                 codes += glyphs
                 extras += [0] * len(glyphs)
             else:
@@ -448,7 +456,7 @@ def credits_problems(lines: Sequence[CreditsLine], font: Font) -> list[str]:
             if x + LETTER_WIDTH > SCREEN_WIDTH:
                 problems.append(
                     f"Line {number} runs past the screen's right edge at "
-                    f"{font.names.get(code, f'${code:02X}')!r}"
+                    f"{font.codec.character(code)!r}"
                 )
                 break
     return problems

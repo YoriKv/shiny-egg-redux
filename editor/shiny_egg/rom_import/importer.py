@@ -3,7 +3,8 @@ verify the project's next build against the image.
 
 **Opening** (:func:`open_rom`) reads the image (:func:`yi_tools.foreign.
 read_image`) and refuses one whose level loader is not the stock
-cartridge's (:func:`yi_tools.foreign.check_base`).
+cartridge's (:func:`yi_tools.foreign.check_base`), and one that holds MSU-1
+data without its own data file beside it (:func:`check_data_file`).
 
 **Planning** (:func:`plan_import`) reads every kind out of the image and out
 of the stock cartridge (:func:`read_import`, the expensive part) and asks
@@ -44,17 +45,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shiny_egg import features as project_features
+from shiny_egg import ring_population
 from shiny_egg.project import Project
 from shiny_egg.rom_import import identify
 from shiny_egg.rom_import.identify import Identity
 from shiny_egg.rom_import.kind import Item, Kind, KindPlan, Reading
 from shiny_egg.rom_import.registry import KINDS
+from shiny_egg.stages import read_stage_map
 from shiny_egg.stock_build import Stock
 from shiny_egg.wording import plural
 from shiny_egg.workspace import Workspace, WorkspaceView
-from yi_tools.features import checked
+from yi_tools.features import ADVANCED_LEVEL_SETTINGS, MSU1, checked
 from yi_tools.foreign import (
     CannotLocate,
+    ForeignError,
     Holding,
     Range,
     Rom,
@@ -63,6 +67,7 @@ from yi_tools.foreign import (
     read_image,
     subtract,
 )
+from yi_tools.msu import STAMP, STAMP_BYTES, msu_path
 from yi_tools.patch_formats import Span
 from yi_tools.patch_import import Anchors
 from yi_tools.rom_map import FreeSpan, free_spans, image_span
@@ -85,16 +90,44 @@ def labels(stock: Stock) -> dict[str, int]:
 def open_rom(path: Path, stock: Stock) -> Rom:
     """The image at ``path`` read through the stock build's labels, refused
     by name (:class:`yi_tools.foreign.ForeignError`) when it is not a hack of
-    the stock cartridge."""
+    the stock cartridge, or holds MSU-1 data without its own data file beside
+    it (:func:`check_data_file`), which it reads once as :attr:`Rom.data`
+    for the kinds."""
     rom = Rom(read_image(path), stock.image, labels(stock))
     check_base(rom, path.name)
+    rom.data = check_data_file(rom, path)
     return rom
+
+
+def check_data_file(rom: Rom, path: Path) -> bytes | None:
+    """The MSU-1 data file beside ``rom``, the image at ``path``, where it
+    holds MSU-1 data, read whole; ``None`` for an image that holds the
+    feature partly, or not, which is not asked. Refused by name when the file
+    (:func:`yi_tools.msu.msu_path`) is missing or does not start with the
+    stamp the image holds: the image's data is in that file."""
+    found = identify.identity(rom, MSU1)
+    if found.state is not Holding.HELD:
+        return None
+    data = msu_path(path)
+    said = f"{path.name} holds {MSU1.name}, and {data.name}"
+    try:
+        held = data.read_bytes()
+    except FileNotFoundError:
+        raise ForeignError(f"{said} is not beside it") from None
+    except OSError as error:
+        raise ForeignError(f"{said} cannot be read: {error.strerror}") from None
+    if held[:STAMP_BYTES] != rom.read(found.place(STAMP), STAMP_BYTES):
+        raise ForeignError(f"{said} is another build's")
+    return held
 
 
 def built_rom(path: Path, stock: Stock) -> Rom:
     """A cartridge this editor built, read as a foreign one is: through the
-    stock build's labels, not its own."""
-    return Rom(path.read_bytes(), stock.image, labels(stock))
+    stock build's labels, not its own, with its data file
+    (:func:`check_data_file`)."""
+    rom = Rom(path.read_bytes(), stock.image, labels(stock))
+    rom.data = check_data_file(rom, path)
+    return rom
 
 
 @dataclass(frozen=True)
@@ -396,11 +429,19 @@ def apply_import(
         if feature_id not in project.feature_state:
             if on_progress:
                 on_progress(f"switching on {feature_id}")
-            project_features.enable(project, feature_id)
+            project_features.enable(project, feature_id, workspace.view().changes)
     for result in plan.applied:
         if on_progress:
             on_progress(f"writing {result.kind.title}")
         result.kind.apply(result.plan, workspace)  # type: ignore[arg-type]
+    if ADVANCED_LEVEL_SETTINGS.id in project.feature_state and ring_population.owed(
+        workspace
+    ):
+        # The image's code reads no checkpoints: its rings restart as the
+        # stock game's do, its midway records and levels now the project's.
+        if on_progress:
+            on_progress("giving the middle rings their checkpoints")
+        ring_population.populate(workspace, read_stage_map(project, {}))
     workspace.inputs_changed()
 
 

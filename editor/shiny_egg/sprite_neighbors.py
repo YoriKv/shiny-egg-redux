@@ -134,7 +134,7 @@ def _placed(*ids: int):
                 key,
             )
             for key, other in around.sprites.items()
-            if other.id in wanted
+            if sprite_catalog.stock(other.id) in wanted
         )
         records = tuple(key for _, key in found)
         return bool(records), (), records
@@ -233,7 +233,9 @@ def needs(sprite: LevelSprite, around: Surroundings) -> tuple[Need, ...]:
     Before the first picture the needs of terrain are left out."""
     found = []
     for rule in RULES:
-        if sprite.id not in rule.ids or (rule.terrain and around.terrain is None):
+        if sprite_catalog.stock(sprite.id) not in rule.ids or (
+            rule.terrain and around.terrain is None
+        ):
             continue
         met, cells, records = rule.judge(sprite, around)
         found.append(Need(rule.text, rule.missing, rule.required, met, cells, records))
@@ -244,7 +246,7 @@ def generates(sprite: LevelSprite, around: Surroundings) -> bool:
     """Whether ``sprite`` is one of :data:`PIPE_GENERATORS` on a pipe mouth,
     and so pours out copies of itself; ``False`` before the first
     picture."""
-    if sprite.id not in PIPE_GENERATORS or around.terrain is None:
+    if sprite_catalog.stock(sprite.id) not in PIPE_GENERATORS or around.terrain is None:
         return False
     return _pipe_mouth(sprite, around)[0]
 
@@ -253,6 +255,7 @@ def summary(id: int) -> str:
     """Sprite ``id``'s needs as the sprite list's hover says them, a line
     each for what it needs and what it can use; ``""`` for none."""
     lines = []
+    id = sprite_catalog.stock(id)
     for required, lead in ((True, "Needs"), (False, "Can use")):
         texts = [
             rule.text[0].lower() + rule.text[1:]

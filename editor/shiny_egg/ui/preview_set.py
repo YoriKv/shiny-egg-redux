@@ -11,8 +11,9 @@ inputs or the staged assets change. :attr:`PreviewSet.patches` lays the ASM
 data's over the custom tiles', over the settings', over the assets'. A set
 that cannot be gathered is said on :attr:`PreviewSet.warned`; a set that
 changes from what is pending or an asset gather landing is said on
-:attr:`PreviewSet.changed`, while a gather the owner asks for itself answers
-whether it changed. The asset set's refusal stands in
+:attr:`PreviewSet.patches_changed`, and on :attr:`PreviewSet.changed` when
+it changed where a picture depends on it, while a gather the owner asks for
+itself answers whether it did. The asset set's refusal stands in
 :attr:`PreviewSet.asset_refusal` until a gather makes the set, for the
 editor windows to show.
 ``docs/editor/preview.md`` is the design.
@@ -30,9 +31,10 @@ from shiny_egg.asset_preview import (
     Held,
     held_assets,
 )
-from shiny_egg.build import UnpricedUntilBuilt
+from shiny_egg.build import UnpricedUntilBuilt, built_features
 from shiny_egg.custom_tiles_preview import TilesGather, TilesPreviewError
-from shiny_egg.preview import Gather, PreviewError, SourceTable, layer
+from shiny_egg.levels import level_ids
+from shiny_egg.preview import Gather, PreviewError, SourceTable, layer, tables
 from shiny_egg.settings_preview import SettingsGather, SettingsPreviewError
 from shiny_egg.ui.messages import failure_text
 from shiny_egg.ui.reader import Reader
@@ -40,7 +42,10 @@ from shiny_egg.workspace import Workspace
 
 
 class PreviewSet(QObject):
-    #: The set differs, from a pending change or an asset gather landing.
+    #: :attr:`patches` differs, from a pending change or an asset gather
+    #: landing; said before :attr:`changed`.
+    patches_changed = Signal()
+    #: The set differs where a picture depends on it.
     changed = Signal()
     #: A sentence for the status bar that is an error: a set that cannot be
     #: gathered, and is not shown.
@@ -68,6 +73,8 @@ class PreviewSet(QObject):
         self._held: Held = ()
         self._refusal = ""
         self._patches: dict[int, bytes] = {}
+        #: :attr:`patches` less the tables no picture depends on.
+        self._drawn_set: dict[int, bytes] = {}
         self._code_patches: dict[int, bytes] = {}
         #: The set each open level's picture was loaded with.
         self._drawn: dict[int, Mapping[int, bytes]] = {}
@@ -104,7 +111,7 @@ class PreviewSet(QObject):
         and nothing asked before landing. The first gathers are asked for
         by :meth:`regather` and :meth:`gather_assets`."""
         self._workspace = workspace
-        self._gather = Gather()
+        self._gather = self._tables_gather()
         self._settings = SettingsGather()
         self._tiles = TilesGather()
         self._asset_reader.forget()
@@ -118,8 +125,9 @@ class PreviewSet(QObject):
         settings are gathered against it, read anew, and the assets asked
         for again. One that ``rebuilt`` it wrote the assets, so their set is
         empty until a gather against the new ROM says otherwise. Whether
-        the set changed."""
-        self._gather.forget()
+        the set changed where a picture depends on it."""
+        # The tables a ROM holds follow the features it was built with.
+        self._gather = self._tables_gather()
         self._settings.forget()
         self._tiles.forget()
         if rebuilt:
@@ -130,9 +138,11 @@ class PreviewSet(QObject):
 
     def regather(self) -> bool:
         """Gather the tables, the settings and the custom tiles again;
-        whether the set changed. One that cannot be gathered is said, and
-        none is shown."""
-        before = self._patches
+        whether the set changed where a picture depends on it: a change to
+        the autoscroll tables alone (``preview.UNDRAWN``) loads no level
+        again, and a test run carries it all the same. One that cannot be
+        gathered is said, and none is shown."""
+        before = self._drawn_set
         project = self._workspace.project
         rom = project.rom if project.built else None
         try:
@@ -140,7 +150,9 @@ class PreviewSet(QObject):
         except PreviewError as error:
             self.warned.emit(f"The edited ASM data is not shown: {error}")
         try:
-            self._settings.gather(self._workspace.read_file, rom)
+            self._settings.gather(
+                self._workspace.read_file, rom, lambda: level_ids(project)
+            )
         except SettingsPreviewError as error:
             self.warned.emit(f"The edited level settings are not shown: {error}")
         try:
@@ -148,7 +160,7 @@ class PreviewSet(QObject):
         except TilesPreviewError as error:
             self.warned.emit(f"The edited custom tiles are not shown: {error}")
         self._combine()
-        return self._patches != before
+        return self._drawn_set != before
 
     def gather_assets(self) -> None:
         """Gather the asset set again off the UI thread, of the workspace as
@@ -166,11 +178,15 @@ class PreviewSet(QObject):
     def sources_changed(self) -> None:
         """What is pending changed: the asset set is gathered again when the
         staged graphics or tilemaps moved, any other change costing their
-        comparison, and :attr:`changed` says when the tables' or the
-        settings' set changed."""
+        comparison, and :attr:`patches_changed` and :attr:`changed` say
+        when the tables' or the settings' set changed."""
         if held_assets(self._workspace.view().changes) != self._held:
             self.gather_assets()
-        if self.regather():
+        patches = self._patches
+        drawn = self.regather()
+        if self._patches != patches:
+            self.patches_changed.emit()
+        if drawn:
             self.changed.emit()
 
     def drew(self, level: int, patches: Mapping[int, bytes]) -> None:
@@ -204,9 +220,18 @@ class PreviewSet(QObject):
         """End the asset gather's thread, waiting for a gather in flight."""
         self._asset_reader.close()
 
+    def _tables_gather(self) -> Gather:
+        """A gather of the tables the workspace's built ROM holds."""
+        if self._workspace is None:
+            return Gather()
+        return Gather(tables(built_features(self._workspace.project)))
+
     def _combine(self) -> None:
-        below = layer(self._asset_patches, self._settings.patches)
-        self._patches = layer(layer(below, self._tiles.patches), self._gather.patches)
+        below = layer(
+            layer(self._asset_patches, self._settings.patches), self._tiles.patches
+        )
+        self._patches = layer(below, self._gather.patches)
+        self._drawn_set = layer(below, self._gather.drawn)
         self._code_patches = layer(self._tiles.patches, self._gather.patches)
 
     def _assets_gathered(
@@ -240,10 +265,11 @@ class PreviewSet(QObject):
             self.refusal_changed.emit(sentence)
 
     def _show_assets(self, patches: dict[int, bytes]) -> None:
-        """:attr:`changed` says when ``patches`` differs from the asset set
-        shown."""
+        """:attr:`patches_changed` and :attr:`changed` say when ``patches``
+        differs from the asset set shown."""
         if patches == self._asset_patches:
             return
         self._asset_patches = patches
         self._combine()
+        self.patches_changed.emit()
         self.changed.emit()

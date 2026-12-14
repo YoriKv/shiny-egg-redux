@@ -51,6 +51,16 @@ endmacro
 
 ;---------------------------------------------------------------------------
 
+; Fails the assembly of USA V1.1, naming <Feature>, a string: where a feature that builds USA V1.0 only places
+; its code or data.
+macro FEATURE_USA_V10_ONLY(Feature)
+	if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
+		error "<Feature> builds USA V1.0 only."
+	endif
+endmacro
+
+;---------------------------------------------------------------------------
+
 ; A run of level files: LevelPools/<Name>.asm, which lists them in the cartridge's order and declares
 ; !LevelPool_<Name>_Room, the bytes from the run's start to the end of the free bytes after it. With
 ; Expandable levels on, the build's own ExpandableLevels/<Name>.asm takes its place: the files of the run
@@ -60,9 +70,7 @@ endmacro
 macro LEVEL_DATA_POOL(Name)
 	!LevelPool_<Name>_Start #= pc()
 	if !Define_YI_Feature_ExpandableLevels == !TRUE
-		if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
-			error "Expandable levels builds USA V1.0 only."
-		endif
+		%FEATURE_USA_V10_ONLY("Expandable levels")
 		incsrc "ExpandableLevels/<Name>.asm"
 	else
 		incsrc "LevelPools/<Name>.asm"
@@ -112,11 +120,49 @@ endmacro
 ; feature builds USA V1.0 only.
 macro MOVED_TEXT(File)
 	if !Define_YI_Feature_ExpandableStrings == !TRUE
-		if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
-			error "Expandable strings builds USA V1.0 only."
-		endif
+		%FEATURE_USA_V10_ONLY("Expandable strings")
 		incsrc "ExpandableStrings/<File>.asm"
 	endif
+endmacro
+
+;---------------------------------------------------------------------------
+
+; A hook site: stock instructions a feature replaces in place with a call to its own code, padded with NOPs to
+; the same bytes, so nothing after it moves. <Bytes> is the stock arm's size, stated once:
+;
+;	%HOOK_START(<Bytes>)
+;	if !Define_YI_Feature_<Name> == !TRUE
+;		JSL.l <the feature's routine>
+;		%HOOK_PAD()
+;	else
+;		<the stock instructions>
+;	endif
+;	%HOOK_END()
+;
+; %HOOK_START() emits nothing; %HOOK_PAD() emits NOPs up to the site's end and refuses an arm already past it;
+; %HOOK_END() refuses a site whose arm is not <Bytes>. Every build runs %HOOK_END(), the stock one included,
+; so the byte gate checks the stated size against the stock arm. One site is open at a time.
+
+macro HOOK_START(Bytes)
+	assert not(defined("HookSiteEnd")), "A hook site is open; close it with %HOOK_END() first."
+	!HookSiteBytes #= <Bytes>
+	!HookSiteEnd #= pc()+<Bytes>
+endmacro
+
+macro HOOK_PAD()
+	assert defined("HookSiteEnd"), "%HOOK_PAD() has no %HOOK_START() before it."
+	assert pc() <= !HookSiteEnd, "The hook at $", hex(!HookSiteEnd-!HookSiteBytes, 6), " runs ", dec(pc()-!HookSiteEnd), " bytes past the ", dec(!HookSiteBytes), " its site states."
+	!HookSitePad #= !HookSiteEnd-pc()
+	if !HookSitePad > 0
+		rep !HookSitePad : NOP
+	endif
+endmacro
+
+macro HOOK_END()
+	assert defined("HookSiteEnd"), "%HOOK_END() has no %HOOK_START() before it."
+	assert pc() == !HookSiteEnd, "The hook site at $", hex(!HookSiteEnd-!HookSiteBytes, 6), " is ", dec(pc()-(!HookSiteEnd-!HookSiteBytes)), " bytes where %HOOK_START() states ", dec(!HookSiteBytes), "."
+	undef "HookSiteEnd"
+	undef "HookSiteBytes"
 endmacro
 
 ;---------------------------------------------------------------------------

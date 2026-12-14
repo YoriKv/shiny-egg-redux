@@ -25,6 +25,7 @@ from pathlib import Path
 
 from shiny_egg import graphics, level_graphics
 from shiny_egg.asset_loading import loading
+from shiny_egg.custom_sprites import readable
 from shiny_egg.graphics_catalog import (
     ADDED_KINDS,
     ADDED_RECORDS,
@@ -52,6 +53,7 @@ from yi_tools.added_graphics import (
     refusal,
     rows_refusal,
 )
+from yi_tools.custom_sprites import CustomSprite, spelled
 
 
 @dataclass(frozen=True)
@@ -254,8 +256,9 @@ def delete(reads: Reads, file: GraphicsFile) -> None:
     """Take the added file ``file`` away: its picture, an overlay raw form
     of it and its record line, in one save; a records file left with no line
     is the stock one, and leaves the overlay. Refused for a file the
-    cartridge ships, and while a level's graphics setting as ``reads`` has
-    it (a staged one counts) names its number in a slot of its table."""
+    cartridge ships, while a level's graphics setting as ``reads`` has it
+    (a staged one counts) names its number in a slot of its table, and
+    while a custom sprite of the project names it (:func:`sprites_naming`)."""
     if not file.added:
         raise GraphicsError(
             f"{file.name} cannot be deleted: the cartridge ships it; Revert "
@@ -297,21 +300,46 @@ def naming(reads: Reads, file: GraphicsFile) -> list[int]:
     ]
 
 
+def sprites_naming(project: Project, file: GraphicsFile) -> list[CustomSprite]:
+    """The custom sprites of ``project``, by ID, whose graphics row names
+    ``file``: a file of the spriteset's LZ16 table, by the number
+    :func:`shiny_egg.custom_sprite_choices.number_of` gives it."""
+    if file.table != table_of(True):
+        return []
+    return [one for one in readable(project) if one.graphics == file.ids[0]]
+
+
+def said_sprites(sprites: Sequence[CustomSprite]) -> str:
+    """``sprites`` as a refusal names them: ``$04D  Snifit Two``, by comma."""
+    return ", ".join(f"{spelled(one.id)}  {one.name}" for one in sprites)
+
+
 def _deletable(reads: Reads, file: GraphicsFile) -> None:
     """Refuse to take ``file`` away while a level's graphics setting as
-    ``reads`` has it names it."""
+    ``reads`` has it names it, or a custom sprite of the project does."""
     try:
         levels = naming(reads, file)
     except LevelSettingsError as error:
         raise GraphicsError(f"{file.name} cannot be deleted: {error}") from None
+    sprites = sprites_naming(reads.project, file)
+    holders = []
     if levels:
         named = ", ".join(f"${level:02X}" for level in levels)
-        plural = "s" if len(levels) > 1 else ""
-        raise GraphicsError(
-            f"{file.name} cannot be deleted: level{plural} {named} load it; "
-            f"give {'them' if plural else 'it'} another file in Level > Level "
+        many = len(levels) > 1
+        holders.append(
+            f"level{'s' if many else ''} {named} load{'' if many else 's'} it; "
+            f"give {'them' if many else 'it'} another file in Level > Level "
             f"Graphics first"
         )
+    if sprites:
+        many = len(sprites) > 1
+        holders.append(
+            f"custom sprite{'s' if many else ''} {said_sprites(sprites)} "
+            f"name{'' if many else 's'} it; give {'them' if many else 'it'} "
+            f"another file in Project > Sprites first"
+        )
+    if holders:
+        raise GraphicsError(f"{file.name} cannot be deleted: {'; '.join(holders)}")
 
 
 def replacing(
@@ -327,7 +355,8 @@ def replacing(
     keeps the picture ``reads`` has, so it must be declared already with
     its length. Refused as :func:`add` refuses ``files`` together
     (:func:`yi_tools.added_graphics.checked`), and as :func:`delete` refuses
-    a declared file left out that a level's setting names; Expandable
+    a declared file left out that a level's setting or a custom sprite
+    names; Expandable
     graphics is the caller's to switch on."""
     try:
         wanted = checked(files)

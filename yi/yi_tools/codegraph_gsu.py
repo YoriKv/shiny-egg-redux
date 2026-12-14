@@ -67,7 +67,7 @@ def _imm(token: str | None, defines: Mapping[str, int]) -> int | None:
     return None
 
 
-def _split_op(op: str) -> tuple[str, list[str]] | None:
+def split_op(op: str) -> tuple[str, list[str]] | None:
     m = re.match(r"^([A-Za-z][A-Za-z0-9]*)(?:\s+(.*))?$", op.strip())
     if not m:
         return None
@@ -113,7 +113,7 @@ def track_gsu_indirect(
     r13: int | None = None
     for i, body in enumerate(bodies):
         for op in SPLIT_DUAL.split(body):
-            parsed = _split_op(op)
+            parsed = split_op(op)
             if parsed is None:
                 continue
             mnem, args = parsed
@@ -179,7 +179,7 @@ def track_gsu_indirect(
         if not body or body[0] in "%!":
             continue
         for op in SPLIT_DUAL.split(body):
-            parsed = _split_op(op)
+            parsed = split_op(op)
             if parsed is None:
                 continue
             mnem, args = parsed

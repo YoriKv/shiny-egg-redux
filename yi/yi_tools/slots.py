@@ -25,39 +25,14 @@ import tempfile
 import time
 from pathlib import Path
 
+from yi_tools.file_lock import try_lock, unlock
+
 #: How many slots there are; ``0`` turns them off.
 COUNT_ENV = "YI_TEST_SLOTS"
 #: Set in the environment of a process that holds a slot, and its children's.
 HELD_ENV = "YI_TEST_SLOT_HELD"
 #: How often a waiter tries the slots again, in seconds.
 POLL = 0.25
-
-if os.name == "nt":
-    import msvcrt
-
-    def _try_lock(fd: int) -> bool:
-        try:
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
-        return True
-
-    def _unlock(fd: int) -> None:
-        os.lseek(fd, 0, os.SEEK_SET)
-        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-
-else:
-    import fcntl
-
-    def _try_lock(fd: int) -> bool:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return False
-        return True
-
-    def _unlock(fd: int) -> None:
-        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def count(environ: dict[str, str] | os._Environ = os.environ) -> int:
@@ -120,7 +95,7 @@ class Slots:
             return
         fd, self._fd = self._fd, None
         try:
-            _unlock(fd)
+            unlock(fd)
         finally:
             os.close(fd)
 
@@ -128,7 +103,7 @@ class Slots:
         """A locked file that says this process waits, for as long as it does."""
         path = self.folder / f"waiting-{os.getpid()}-{id(self)}"
         fd = os.open(path, os.O_RDWR | os.O_CREAT)
-        if not _try_lock(fd):
+        if not try_lock(fd):
             raise RuntimeError(f"{path} is locked by another process")
         return fd, path
 
@@ -140,7 +115,7 @@ class Slots:
                 fd = os.open(path, os.O_RDWR)
             except FileNotFoundError:
                 continue
-            if not _try_lock(fd):
+            if not try_lock(fd):
                 os.close(fd)
                 return True
             _unmark((fd, path))
@@ -149,7 +124,7 @@ class Slots:
     def _try_all(self) -> int | None:
         for index in range(self.total):
             fd = os.open(self.folder / f"slot-{index}", os.O_RDWR | os.O_CREAT)
-            if _try_lock(fd):
+            if try_lock(fd):
                 return fd
             os.close(fd)
         return None
@@ -157,7 +132,7 @@ class Slots:
 
 def _unmark(marker: tuple[int, Path]) -> None:
     fd, path = marker
-    _unlock(fd)
+    unlock(fd)
     os.close(fd)
     # On Windows another process may hold the file open: it deletes it later.
     with contextlib.suppress(FileNotFoundError, PermissionError):

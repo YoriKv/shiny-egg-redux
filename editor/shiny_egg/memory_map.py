@@ -1,10 +1,11 @@
 """What is in the project's last build, bank by bank, and where its free bytes
 are.
 
-Read from the build alone: :attr:`Project.rom` and the two symbol files beside
-it. The banks are the ROM map's (:func:`yi_tools.rom_map.banks`), read through
-the project so an overlaid map wins. Four kinds of run are laid over them,
-each from labels the build wrote:
+Read from the build alone: :attr:`Project.rom`, the two symbol files beside
+it and the build state. The banks are the ROM map's
+(:func:`yi_tools.rom_map.banks`), read through the project so an overlaid
+map wins. Four kinds of run are laid over them, each from labels the build
+wrote:
 
 - **level data**: a run of level files back to back, from the first label of
   the run to the next label that is not a level file's;
@@ -20,6 +21,11 @@ Everything else is ``other``, and is not materialised: a bank is the ground
 its runs lie on. Runs are measured in image offsets, and one that crosses a
 bank is split there, so every segment lies inside one bank.
 
+**The MSU-1 data file** a build with MSU-1 data writes beside the ROM is a
+bar of its own (:class:`DataFile`), from the build state's record of its
+parts (:func:`shiny_egg.build.built_data_file`): the stamp, then each part,
+its kind what :func:`yi_tools.msu.owner` says it holds.
+
 Qt-free: :mod:`shiny_egg.ui.memory_map_dialog` paints what this produces.
 """
 
@@ -30,9 +36,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from shiny_egg.build import needs_build
+from shiny_egg.build import built_data_file, needs_build
 from shiny_egg.project import TARGET, Project
-from yi_tools import rom_map
+from yi_tools import msu, rom_map
 from yi_tools.packed import RUN_END, RUN_START
 from yi_tools.paths import GAME_FOLDER
 from yi_tools.strings_layout import (
@@ -56,6 +62,8 @@ GRAPHICS = "graphics"
 FREE = "free"
 TEXT = "text"
 OTHER = "other"
+#: The data file's stamp, the kind of its first segment.
+STAMP = "stamp"
 
 #: What each run of moved text holds, by its file's name.
 _MOVED = {
@@ -130,13 +138,50 @@ class Named:
 
 
 @dataclass(frozen=True)
+class DataFile:
+    """The MSU-1 data file of a project's last build: the stamp, then each
+    part, as segments measured in offsets into the file, each part's kind
+    its owner (:func:`yi_tools.msu.owner`) and its name the part's. It has
+    no capacity: its size is what its parts take."""
+
+    segments: tuple[Segment, ...]
+
+    @property
+    def size(self) -> int:
+        return self.segments[-1].end
+
+    def segment_at(self, offset: int) -> Segment:
+        return next(one for one in self.segments if one.offset <= offset < one.end)
+
+    @property
+    def kinds(self) -> dict[str, int]:
+        """Each kind's bytes, in the order the file first holds it."""
+        found: dict[str, int] = {}
+        for one in self.segments:
+            found[one.kind] = found.get(one.kind, 0) + one.size
+        return found
+
+
+def data_file(parts: Iterable[tuple[str, int]]) -> DataFile:
+    """The data file of ``parts``, each a part's name and length in the
+    file's order after the stamp."""
+    segments = [Segment(STAMP, STAMP, 0, msu.STAMP_BYTES)]
+    for name, length in parts:
+        at = segments[-1].end
+        segments.append(Segment(msu.owner(name), name, at, length))
+    return DataFile(tuple(segments))
+
+
+@dataclass(frozen=True)
 class MemoryMap:
-    """Every bank of a project's last build, in image order."""
+    """Every bank of a project's last build, in image order, and its MSU-1
+    data file, ``None`` for a build without one."""
 
     banks: tuple[Bank, ...]
     #: The main pass's labels, less the free bytes' own and the bank markers,
     #: by which a byte is named (:meth:`named`).
     names: SymbolTable
+    data_file: DataFile | None = None
 
     @property
     def size(self) -> int:
@@ -223,7 +268,10 @@ def memory_map(project: Project) -> MemoryMap:
             ]
         )
     )
-    return MemoryMap(_by_bank(runs, skeleton), names)
+    parts = built_data_file(project)
+    return MemoryMap(
+        _by_bank(runs, skeleton), names, None if parts is None else data_file(parts)
+    )
 
 
 def _graphics(main: SymbolFile) -> Segment:

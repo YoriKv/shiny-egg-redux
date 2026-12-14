@@ -14,7 +14,7 @@ the fields' reading rather than the project refusing after the typing.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
@@ -94,17 +94,6 @@ def parse_number(text: str) -> int | None:
         return int(cleaned, 16) if cleaned else None
     except ValueError:
         return None
-
-
-def answered[T](dialog: QDialog, answer: Callable[[], T]) -> T | None:
-    """Ask ``dialog``, hand back ``answer()`` where it was accepted and
-    ``None`` where it was taken back, and let the dialog go: each ask is
-    parented to the window, which would otherwise keep it until it
-    closed."""
-    accepted = dialog.exec() == QDialog.DialogCode.Accepted.value
-    held = answer() if accepted else None
-    dialog.deleteLater()
-    return held
 
 
 class FileNumberEdit(QLineEdit):

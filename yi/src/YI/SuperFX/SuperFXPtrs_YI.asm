@@ -190,6 +190,7 @@
 %YI_SetNextPreCompiledCodePointer(FXCODE_09AEC1, YI_SuperFXCode, "SuperFX/SuperFXCode_YI.bin")
 %YI_SetNextPreCompiledCodePointer(FXCODE_09AF4A, YI_SuperFXCode, "SuperFX/SuperFXCode_YI.bin")
 %YI_SetNextPreCompiledCodePointer(FXCODE_09B03E, YI_SuperFXCode, "SuperFX/SuperFXCode_YI.bin")
+%YI_SetNextPreCompiledCodePointer(FXDATA_09BD2F, YI_SuperFXCode, "SuperFX/SuperFXCode_YI.bin")
 %YI_SetNextPreCompiledCodePointer(FXCODE_09E92F, YI_SuperFXCode, "SuperFX/SuperFXCode_YI.bin")
 %YI_SetNextPreCompiledCodePointer(FXCODE_09E9AF, YI_SuperFXCode, "SuperFX/SuperFXCode_YI.bin")
 %YI_SetNextPreCompiledCodePointer(FXCODE_09EB9E, YI_SuperFXCode, "SuperFX/SuperFXCode_YI.bin")

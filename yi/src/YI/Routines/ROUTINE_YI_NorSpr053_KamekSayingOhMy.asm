@@ -8,8 +8,10 @@
 ;# triggers the !RAM_YI_Level_MessageBoxState handshake when the line completes.
 ;#
 ;# Emit sites (only ONE compiles per build, version-gated by !ROM_YI_U2):
-;#   DATA_ambient_sprite_routines    %ROUTINE_YI_NorSpr053_KamekSayingOhMy($0085DC) -- V1.0 (Init at $00:85DC, Main at $00:85E5)
-;#   init_giant_milde    %ROUTINE_YI_NorSpr053_KamekSayingOhMy($0F9328) -- V1.1
+;#   Banks/Bank00.asm    %ROUTINE_YI_NorSpr053_KamekSayingOhMy($0085DC)  -- V1.0
+;#   Banks/Bank0F.asm    %ROUTINE_YI_NorSpr053_KamekSayingOhMy($0F9328)  -- V1.1
+;# Init and Main are entered from sprite $053's rows of DATA_sprite_inits and
+;# DATA_sprite_mains (Bank03).
 ;#
 ;# Cross-references:
 ;#   docs/yi/sprite-state-engine.md                            -- sprite engine architecture

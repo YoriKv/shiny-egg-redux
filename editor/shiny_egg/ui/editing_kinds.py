@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
     from shiny_egg.stages import StageMap
     from shiny_egg.ui.level_editing import LevelEditor
+    from shiny_egg.uses import UseIndex
     from shiny_egg.workspace import Workspace
 
 
@@ -46,11 +47,28 @@ class Editors(Protocol):
     def workspace(self) -> Workspace | None: ...
 
     @property
+    def use_index(self) -> UseIndex | None:
+        """Every use of every target in the project's levels."""
+        ...
+
+    @property
     def level(self) -> int | None:
         """The level-data ID of the editor's level."""
         ...
 
     #: The editor changed, or is another one.
     changed: SignalInstance
+    #: Play Autoscroll started or stopped: whether it plays now.
+    playing_set: SignalInstance
+
+    @property
+    def playing(self) -> bool:
+        """Play Autoscroll drives the editor's view."""
+        ...
+
+    def stop_autoscroll(self) -> None:
+        """Stop Play Autoscroll as Escape does."""
+        ...
+
     #: The stages the project's levels are rooms of.
     stage_map: StageMap

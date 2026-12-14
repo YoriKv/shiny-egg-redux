@@ -13,7 +13,7 @@ and routes them here. ``docs/editor/canvas.md`` is the design.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
@@ -21,6 +21,7 @@ from PySide6.QtGui import QColor, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from shiny_egg import parallax
+from shiny_egg.autoscroll_run import CameraRun
 from shiny_egg.background import backdrop_lines
 from shiny_egg.collision import collision_raster
 from shiny_egg.custom_tiles_sheet import ghost_pieces
@@ -38,6 +39,7 @@ from shiny_egg.raster import Raster
 from shiny_egg.sprite_art import SpriteArt
 from shiny_egg.sprite_plane import pieces
 from shiny_egg.status_log import Kind
+from shiny_egg.ui.autoscroll_play import Playback
 from shiny_egg.ui.canvas import CanvasView, Plane, Preview
 from shiny_egg.ui.level_editing import LevelEditor
 from shiny_egg.ui.level_loader import Picture
@@ -49,6 +51,7 @@ from shiny_egg.ui.render import (
     start_plane,
 )
 from shiny_egg.warps import WarpKey
+from yi_tools.advanced_level_settings import Checkpoint
 
 #: The zooms Camera Preview pins the view to.
 CAMERA_ZOOMS = (1, 2, 3, 4)
@@ -105,6 +108,11 @@ class LevelTab(QWidget):
         #: The last preview's stream and its answer, a snapshot and its
         #: picture: the picture of the edit, should the gesture end there.
         self.previewed: tuple[bytes, LevelSnapshot, Picture] | None = None
+        #: The level's stored ring checkpoints its document is opened with,
+        #: ``None`` for a document carrying none: the pane's to set.
+        self.stored_checkpoints: Callable[[], tuple[Checkpoint, ...] | None] = lambda: (
+            None
+        )
         #: The collision overlay of :attr:`snapshot`, while View shows it:
         #: ``None`` for a picture loaded while it was hidden.
         self.collision: Raster | None = None
@@ -155,6 +163,9 @@ class LevelTab(QWidget):
             tuple[tuple[int, int], CameraSettings, LevelSnapshot, Level] | None
         ) = None
         self._gradient: tuple[LevelSnapshot, list[bytes] | None] | None = None
+        #: Play Autoscroll's run while it drives the view; Camera Snap does
+        #: not apply meanwhile.
+        self.playback: Playback | None = None
 
         self.view = CanvasView(SCREEN_SIDE)
         #: Laid over the top of the view and outside the layout, so that
@@ -278,6 +289,9 @@ class LevelTab(QWidget):
                 f"document that is no longer the one being edited"
             )
         self.snapshot = snapshot
+        if self.playback is not None:
+            # The level loaded again: the run is of the level as it was.
+            self.playback.interrupt()
         self.pictured = self.editor.document
         self.outdated = False
         self.editor.show_load(snapshot, picture.invisible)
@@ -332,6 +346,7 @@ class LevelTab(QWidget):
                 sprites,
                 sprite_files=tables.sprite_files,
                 spriteset_files=tables.spriteset_files,
+                checkpoints=self.stored_checkpoints(),
             )
         )
 
@@ -380,7 +395,8 @@ class LevelTab(QWidget):
                 self._framed = None
                 self.canvas.set_preview(None)
             return
-        self._camera = parallax.camera_at(*self.view.centre, settings.snap)
+        snap = parallax.Snap.NONE if self.playback is not None else settings.snap
+        self._camera = parallax.camera_at(*self.view.centre, snap)
         framed = self._framed
         # The snapshot and the document by identity: each is a new one
         # wherever the frame would change with it.
@@ -416,6 +432,21 @@ class LevelTab(QWidget):
                 settings.mask,
             )
         )
+
+    def play(self, run: CameraRun) -> Playback:
+        """Drive the view in Camera Preview by ``run`` from now on, until
+        :meth:`stop_playing`."""
+        self.playback = Playback(self.view, run, parent=self)
+        self.playback.start()
+        self._preview()
+        return self.playback
+
+    def stop_playing(self) -> None:
+        """Stop the run driving the view, the view left where it is."""
+        playback, self.playback = self.playback, None
+        playback.halt()
+        playback.deleteLater()
+        self._preview()
 
     def _gradient_lines(self) -> list[bytes] | None:
         """The backdrop of each line of the snapshot's gradient; ``None``

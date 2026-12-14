@@ -113,7 +113,11 @@ class RunSupervisor(Protocol):
         hasty: bool = False,
     ) -> Entry: ...
 
-    def power_on(self, patches: Mapping[int, bytes] = ...) -> Entry: ...
+    def power_on(
+        self,
+        levels: tuple[HeldLevel, ...] = ...,
+        patches: Mapping[int, bytes] = ...,
+    ) -> Entry: ...
 
     def pump(
         self,
@@ -400,7 +404,7 @@ class PlayController(QObject):
                 self._supervisor.set_superfx_trace(superfx_trace)
                 self._superfx_trace = superfx_trace
             if isinstance(run, RomRun):
-                entry = self._supervisor.power_on(run.patches)
+                entry = self._supervisor.power_on(run.levels, run.patches)
             elif isinstance(run, MapRun):
                 entry = self._supervisor.enter_map(
                     run.world, run.worlds, run.levels, run.patches, run.hasty

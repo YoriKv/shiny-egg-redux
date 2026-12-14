@@ -25,6 +25,8 @@ from yi_tools.emu.structs import CpuType
 TAGS = {CpuType.SNES: "65816", CpuType.GSU: "GSU", CpuType.SPC: "SPC"}
 
 _FIELD = re.compile(r"\b([A-Z][A-Z0-9]*):([0-9A-Fa-f]+)\b")
+#: The columns the formats print in decimal: scanline, H clock, frame count.
+_DECIMAL = frozenset({"V", "H", "F"})
 _EFFECTIVE = re.compile(r"\[\$([0-9A-Fa-f]{2,6})\]")
 
 
@@ -35,7 +37,7 @@ class Row:
     #: The instruction as the core disassembled it, e.g. ``LDA $0118``.
     instruction: str
     effective_address: int | None
-    #: Every ``NAME:hex`` column of the row, e.g. ``{"A": 0x1234}``.
+    #: Every ``NAME:value`` column of the row, e.g. ``{"A": 0x1234}``.
     registers: dict[str, int]
 
     @property
@@ -65,7 +67,10 @@ def rows(lines: Iterable[str]) -> Iterator[Row]:
         except ValueError:
             continue
         rest = parts[2]
-        registers = {name: int(value, 16) for name, value in _FIELD.findall(rest)}
+        registers = {
+            name: int(value, 10 if name in _DECIMAL else 16)
+            for name, value in _FIELD.findall(rest)
+        }
         head = re.split(r"\s{2,}|\s[A-Z][A-Z0-9]*:", rest, maxsplit=1)[0]
         effective = _EFFECTIVE.search(head)
         instruction = _EFFECTIVE.sub("", head).strip()

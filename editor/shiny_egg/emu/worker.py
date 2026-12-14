@@ -5,7 +5,8 @@ are the protocol's; anything else this process prints goes to stderr, where
 the supervisor keeps the tail for the error that reports a death.
 
 The open says which session the child holds: a :class:`Session` that draws
-levels, or a :class:`PlaySession` that plays one. A thread of its own reads
+levels, a :class:`PlaySession` that plays one, or an
+:class:`AuditionSession` that plays ``.spc`` files. A thread of its own reads
 the pipe, so a play child applies a press the moment it is read while the
 serving thread holds a pump's reply open.
 """
@@ -18,9 +19,11 @@ import queue
 import sys
 import threading
 import traceback
+from pathlib import Path
 from typing import BinaryIO
 
 from shiny_egg.emu import protocol
+from shiny_egg.emu.audition import AuditionSession
 from shiny_egg.emu.crash_reading import Hung
 from shiny_egg.emu.play import PlaySession
 from shiny_egg.emu.session import NotDrawn, Refused, Session
@@ -72,7 +75,7 @@ class _Held:
     """The child's one session, made by the open."""
 
     def __init__(self) -> None:
-        self.session: Session | None = None
+        self.session: Session | AuditionSession | None = None
         #: A press that raised on the reading thread, which has no reply to
         #: say it in: the next pump raises it.
         self.press_failure: Exception | None = None
@@ -81,12 +84,23 @@ class _Held:
         if isinstance(request, protocol.Open):
             if self.session is not None:
                 raise Refused("this worker has a ROM open already")
+            if request.mode == protocol.MODE_AUDITION:
+                self.session = AuditionSession()
+                return protocol.encode_opened(self.session.open())
             self.session = (
                 PlaySession(request.audio)
                 if request.mode == protocol.MODE_PLAY
                 else Session()
             )
             return protocol.encode_opened(self.session.open(request.rom))
+        if isinstance(request, protocol.Audition | protocol.Silence):
+            if not isinstance(self.session, AuditionSession):
+                raise Refused("this worker does not audition")
+            if isinstance(request, protocol.Audition):
+                self.session.play(Path(request.spc))
+            else:
+                self.session.stop()
+            return {}, []
         if isinstance(request, protocol.ShowPatches):
             if self.session is None:
                 raise Refused("this worker has no ROM open")
@@ -164,7 +178,7 @@ class _Held:
                 )
             )
         if isinstance(request, protocol.PowerOn):
-            return protocol.encode_entry(session.power_on())
+            return protocol.encode_entry(session.power_on(request.levels))
         if isinstance(request, protocol.Pump):
             failure, self.press_failure = self.press_failure, None
             if failure is not None:

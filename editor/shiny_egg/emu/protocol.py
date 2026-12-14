@@ -71,6 +71,8 @@ BUTTONS_OP = "buttons"
 #: (``docs/editor/test-level.md``).
 MODE_RENDER = "render"
 MODE_PLAY = "play"
+#: A child that plays ``.spc`` files, no ROM at all (``docs/editor/audio.md``).
+MODE_AUDITION = "audition"
 #: The empty patch set: the built ROM as it is.
 NO_PATCHES: Mapping[int, bytes] = MappingProxyType({})
 
@@ -79,8 +81,9 @@ type PatchItems = tuple[tuple[int, bytes], ...]
 
 
 def patch_items(patches: Mapping[int, bytes]) -> PatchItems:
-    """A patch set (headerless ROM offset to the bytes shown there) in the
-    one order two equal sets share."""
+    """A patch set (headerless ROM offset, or an offset into the MSU-1 data
+    file under :data:`~shiny_egg.preview.DATA_FILE`, to the bytes shown
+    there) in the one order two equal sets share."""
     return tuple(sorted((offset, bytes(data)) for offset, data in patches.items()))
 
 
@@ -92,6 +95,19 @@ class Open:
     rom: str
     mode: str = MODE_RENDER
     audio: bool = True
+
+
+@dataclass(frozen=True)
+class Audition:
+    """Audition: play the ``.spc`` at ``spc`` from its start until told
+    otherwise, in place of what was playing."""
+
+    spc: str
+
+
+@dataclass(frozen=True)
+class Silence:
+    """Audition: stop what is playing; nothing playing is no error."""
 
 
 @dataclass(frozen=True)
@@ -130,8 +146,9 @@ class DrawPlayer:
 
 @dataclass(frozen=True)
 class ShowPatches:
-    """Show ``patches`` over the built ROM from now on, in place of the set
-    shown before: the bytes that set replaced are the built ROM's again.
+    """Show ``patches`` over the built ROM and its MSU-1 data file from now
+    on, in place of the set shown before: the bytes that set replaced are
+    the build's again.
     Sent only when the set changes, and to every new child before its first
     request that carries one."""
 
@@ -189,8 +206,11 @@ class EnterMap:
 
 @dataclass(frozen=True)
 class PowerOn:
-    """Play: the built ROM from power-on, the patch set shown and nothing
-    laid out or entered, left running (Test > Test ROM)."""
+    """Play: the built ROM from power-on, the patch set shown and every one
+    of ``levels`` placed for the run, nothing entered, left running (Test >
+    Test ROM)."""
+
+    levels: tuple[HeldLevel, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -309,6 +329,8 @@ Request = (
     | PassBreak
     | SetDebugging
     | SetSuperFXTrace
+    | Audition
+    | Silence
 )
 
 
@@ -387,7 +409,11 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         }
         return header, _held_blobs(request.levels)
     if isinstance(request, PowerOn):
-        return {"op": "power_on"}, []
+        header = {
+            "op": "power_on",
+            "levels": [held.level for held in request.levels],
+        }
+        return header, _held_blobs(request.levels)
     if isinstance(request, Pump):
         return {
             "op": "pump",
@@ -425,6 +451,10 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         return {"op": "superfx_trace", "on": request.on}, []
     if isinstance(request, DrawPlayer):
         return {"op": "player"}, []
+    if isinstance(request, Audition):
+        return {"op": "audition", "spc": request.spc}, []
+    if isinstance(request, Silence):
+        return {"op": "silence"}, []
     if isinstance(request, ShowPatches):
         offsets = [offset for offset, _ in request.patches]
         return {"op": "patches", "offsets": offsets}, [
@@ -475,7 +505,7 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             header["hasty"],
         )
     if header["op"] == "power_on":
-        return PowerOn()
+        return PowerOn(_held(header["levels"], blobs))
     if header["op"] == "pump":
         return Pump(
             header["seen"],
@@ -507,6 +537,10 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
         return SetSuperFXTrace(header["on"])
     if header["op"] == "player":
         return DrawPlayer()
+    if header["op"] == "audition":
+        return Audition(header["spc"])
+    if header["op"] == "silence":
+        return Silence()
     if header["op"] == "patches":
         return ShowPatches(tuple(zip(header["offsets"], blobs, strict=True)))
     if header["op"] == "keep":
@@ -588,6 +622,10 @@ def describe(request: Request) -> str:
         return f"turning the SuperFX trace {'on' if request.on else 'off'}"
     if isinstance(request, DrawPlayer):
         return "drawing the player under the patch set"
+    if isinstance(request, Audition):
+        return f"playing {request.spc}"
+    if isinstance(request, Silence):
+        return "stopping the audition"
     if isinstance(request, ShowPatches):
         size = sum(len(data) for _, data in request.patches)
         return f"showing {len(request.patches)} patches ({size} bytes) over the ROM"

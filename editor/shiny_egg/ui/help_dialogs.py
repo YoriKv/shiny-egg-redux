@@ -346,6 +346,7 @@ def tilemap_editor_rows() -> list[tuple[str, str]]:
             "Cut, copy, paste tiles",
             native(standard.Cut, standard.Copy, standard.Paste),
         ),
+        ("Select all", native(standard.SelectAll)),
         (
             "Undo, redo the window's steps, in the mode each was made in",
             native(standard.Undo, standard.Redo),

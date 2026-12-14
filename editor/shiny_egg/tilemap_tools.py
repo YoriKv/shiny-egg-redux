@@ -20,6 +20,10 @@ moved. With no surface, the layered view, every tool is inert.
   goes and committed as one step on release. The Fill lays it as a pattern
   over the cells joined to the one clicked that hold its word, the Replace
   over every cell that holds it.
+- **The clipboard** is :attr:`Tools.clipboard`, a stamp in memory. A
+  :class:`SystemClipboard` port, where the window gives one, puts each copy
+  on the system clipboard too and retires the stamp once anything else is
+  copied after it: a paste then lands nothing and says so.
 - **The right button** picks up the word under the pointer, or a right drag
   grabs a rectangle as a stamp; Alt and a click is the pick's spelling.
 - **The selection**, under Select, is one rectangle of cells: a click
@@ -74,6 +78,8 @@ INERT = (
 NOTHING_IN_HAND = (
     "Take a tile in hand first: click one in Tiles or right-click one on the tilemap."
 )
+#: Said for a paste once something else was copied since the tiles were.
+NO_TILES = "The clipboard holds no tiles to paste."
 
 
 class Tool(Enum):
@@ -186,18 +192,32 @@ class Surface(Protocol):
         """Draw the file as it reads again, dropping what :meth:`show` drew."""
 
 
+class SystemClipboard(Protocol):
+    """The system clipboard as the tools see it."""
+
+    def copied(self, box: Box) -> None:
+        """``box`` of the layer edited was just copied: put what stands for
+        it on the system clipboard."""
+
+    def current(self) -> bool:
+        """Whether the system clipboard still holds the last copy put."""
+
+
 class Tools:
     """The gestures over one layer at a time. ``say`` takes a sentence for
     the status line, ``describe`` the word the attribute controls should
     read, and ``changed`` hears that a mark moved: the hand, its ghost, the
-    selection or a right drag's box."""
+    selection or a right drag's box. ``system``, where given, is told of
+    each copy and asked before a paste."""
 
     def __init__(
         self,
         say: Callable[[str], None],
         describe: Callable[[int], None],
         changed: Callable[[], None],
+        system: SystemClipboard | None = None,
     ) -> None:
+        self._system = system
         self._say = say
         self._describe = describe
         self._changed = changed
@@ -563,6 +583,15 @@ class Tools:
             self.put_down()
         self._select(box)
 
+    def select_all(self) -> None:
+        """The whole layer as the selection, by :meth:`select`, said as a
+        swept one is."""
+        if self._inert():
+            return
+        wide, tall = self.surface.size
+        self.select(Box(0, 0, wide, tall))
+        self._say_selected()
+
     def _select(self, box: Box | None) -> None:
         if box == self.selection:
             return
@@ -610,6 +639,8 @@ class Tools:
         self.clipboard = Stamp.taken(
             self.surface.word, box.left, box.top, box.width, box.height
         )
+        if self._system is not None:
+            self._system.copied(box)
         self._say(f"Copied {_cells(box.count)}.")
 
     def cut(self) -> None:
@@ -633,8 +664,14 @@ class Tools:
         """Land the clipboard at the selection's corner, else under the
         pointer, else centred on ``middle`` and kept inside the layer, as
         one step; select what landed and say what fell off the edge. Each
-        corner is a cell of the layer, so something always lands."""
-        if self._inert() or self.clipboard is None:
+        corner is a cell of the layer, so something always lands. Nothing
+        lands, said, where the system clipboard holds another copy since."""
+        if self._inert():
+            return
+        if self._system is not None and not self._system.current():
+            self._say(NO_TILES)
+            return
+        if self.clipboard is None:
             return
         held = self.clipboard
         self.put_down()

@@ -47,7 +47,7 @@ from shiny_egg.header import MODE_FIELD, SPRITE_TILESET
 from shiny_egg.keyed_file import Miss
 from shiny_egg.level_settings import shown_graphics
 from shiny_egg.level_snapshot import LevelSnapshot
-from shiny_egg.list_filters import COMMON_ANYWAY, COMMON_PAGE, spriteset_row
+from shiny_egg.list_filters import COMMON_PAGE, sprite_file, spriteset_row
 from shiny_egg.raster import BYTES_PER_PIXEL
 from shiny_egg.sprite_art import (
     CHARACTER,
@@ -100,11 +100,9 @@ def shareable(id: int) -> bool:
 def placement(sprite_files: bytes, spriteset: bytes, id: int) -> Placement:
     """Where sprite ``id``'s own file is among ``spriteset``, a level's six
     files; ``sprite_files`` is ``DATA_sprite_gfx_file_table``
-    (:func:`shiny_egg.list_filters.in_spriteset`)."""
-    if id * 2 >= len(sprite_files) or id in COMMON_ANYWAY:
-        return None
-    file = sprite_files[id * 2]
-    if file == COMMON_PAGE:
+    (:func:`shiny_egg.list_filters.sprite_file`)."""
+    file = sprite_file(sprite_files, id)
+    if file is None or file == COMMON_PAGE:
         return None
     return tuple(slot for slot, held in enumerate(spriteset) if held == file)
 

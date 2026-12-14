@@ -32,7 +32,7 @@ from shiny_egg.palette_map import COLORS, ROW
 from shiny_egg.palettes import Family
 from shiny_egg.project import Project
 from shiny_egg.text_search import holds_words
-from shiny_egg.wording import bytes_used
+from shiny_egg.wording import DATA_FILE, bytes_used, plural
 from yi_tools.packed import Room
 
 #: The heading of the grey ramp, and its row's name.
@@ -439,11 +439,18 @@ def flattened(project: Project, file: GraphicsFile) -> bool:
 ROOM = "Compressed graphics and tilemaps"
 
 
-def room_text(room: Room) -> str:
+def room_text(room: Room, in_file: int | None = None) -> str:
     """Whether the graphics fit, in a status line: used against the room,
-    and the build refused when over."""
+    and the build refused when over; then, where the added files are in the
+    MSU-1 data file rather than the run, their ``in_file`` bytes there
+    (:func:`shiny_egg.graphics.in_data_file`)."""
     line = f"{ROOM}: {bytes_used(room.used, room.room)}"
-    return f"{line}: build refused" if room.over > 0 else line
+    if room.over > 0:
+        line = f"{line}: build refused"
+    if in_file is not None:
+        held = f"{in_file:,} {plural(in_file, 'byte')}"
+        line = f"{line}; added files: {held} in the {DATA_FILE}"
+    return line
 
 
 def room_tip(room: Room) -> str:

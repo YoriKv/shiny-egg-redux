@@ -4,22 +4,23 @@ A build first compiles the assets root's compressed files into the streams the
 source ``incbin``\\ s (:func:`yi_tools.packed.compile_assets`), into a cache in
 the output directory that the passes search ahead of the assets root, then
 runs the passes. ``Global/AssembleFile.asm`` is a dispatcher selected by
-``--define FileType``, and a ROM takes thirteen passes over it:
+``--define FileType``, and a ROM takes twenty-five passes over it:
 
 ==========  ========  ========================================================
 pass        FileType  what it does
 ==========  ========  ========================================================
 init        ``0``     lays down the ROM, ``--fix-checksum=on``
 SuperFX     ``5``     assembles the GSU program to ``SuperFX/SuperFXCode_YI.bin``
-SPC700 x8   ``4``     the sound engine and seven sample banks, each to a ``.bin``
+SPC700 x20  ``4``     the sound engine, seven sample banks and twelve music
+                      blocks, each to a ``.bin``
 main        ``1``     the game, which incbins those blobs and the assets
 finalize    ``2``     end-of-ROM fixups
 checksum    ``3``     writes the header checksum, ``--fix-checksum=off``
 ==========  ========  ========================================================
 
-The first ten write ten different files and read none of each other's, so they
-run ``workers`` at a time, :data:`WORKERS` unless a caller says fewer; the
-last three patch the ROM in order.
+The first twenty-two write twenty-two different files and read none of each
+other's, so they run ``workers`` at a time, :data:`WORKERS` unless a caller
+says fewer; the last three patch the ROM in order.
 :data:`PASSES` is the table.
 
 The framework's ``FileType=6`` pass (a firmware file name) is skipped: the
@@ -56,15 +57,27 @@ for each file left out and the rows that point at their stand-ins
 (:func:`yi_tools.packed.write_removal`). With Advanced level settings on,
 ``level_settings`` are written as the list's records ahead of the source's
 own, which holds none (:func:`yi_tools.advanced_level_settings.write_records`).
-A build given none is the stock cartridge, which is all the gate ever
-assembles.
+With MSU-1 data on, the data file is laid out first, with Expandable
+graphics' added files as its parts (:func:`yi_tools.added_graphics.parts`), and
+its stamp and the files' offsets written on the include path; with custom-audio
+and songs, it is laid out again once the songs are placed, their streams after
+the graphics (:func:`_msu_file`), and its stamp written again before the final
+assembly. The file is written beside the ROM once the passes succeed
+(:mod:`yi_tools.msu`). With it off, a file an earlier build left there is
+removed. With MSU-1 music on, the tracks' table is written on the include
+path, and the track files beside the ROM once the passes succeed
+(:mod:`yi_tools.msu_music`); without it, those an earlier build left are
+removed. A build given none is the
+stock cartridge, which is all the gate ever assembles.
 
 **Patches are asked for, never implied.** ``patches`` are the paths of a
 build's own asar patches (:mod:`yi_tools.patches`), refused by name before
 asar runs for a bad or repeated id or a freespace directive. They are copied
 with the list the hook includes into the output directory, on the include
-path, and :data:`~yi_tools.patches.HOOK_DEFINE` goes to every pass. The
-SuperFX pass then also writes its symbol file, beside the blobs unless
+path, and :data:`~yi_tools.patches.HOOK_DEFINE` goes to every pass; for a
+level or game-mode patch the hook sites it needs are switched on by a fragment
+written there too (:mod:`yi_tools.patch_hooks`). The SuperFX pass then also
+writes its symbol file, beside the blobs unless
 ``symbols`` asks for it, and the GSU program's labels and patch freespace are
 written beside the list before the main pass runs
 (:mod:`yi_tools.superfx_exports`).
@@ -92,10 +105,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from yi_tools import added_graphics
 from yi_tools.advanced_level_settings import (
     LevelSettings,
     SettingsError,
+    check_built,
     check_declared,
     write_records,
 )
@@ -103,14 +119,32 @@ from yi_tools.advanced_level_settings import checked as checked_settings
 from yi_tools.advanced_level_settings import read as read_settings
 from yi_tools.asar import AsarError, asar_binary, run_asar
 from yi_tools.build_lock import build_lock
+from yi_tools.custom_songs import CustomSongError
+from yi_tools.custom_songs import checked as checked_songs
+from yi_tools.custom_songs import read_folder as read_songs
+from yi_tools.custom_sprites import (
+    CustomSprite,
+    check_command_sprites,
+    patch_entries,
+    with_stand_ins,
+    write_rows,
+)
 from yi_tools.custom_tiles import read as read_custom_tiles
 from yi_tools.features import (
     ADVANCED_LEVEL_SETTINGS,
+    CUSTOM_AUDIO,
     CUSTOM_TILES,
+    MSU1,
+    MSU1_MUSIC,
     build_defines,
     checked,
 )
-from yi_tools.level_layout import Plan, lay_out
+from yi_tools.level_data import built_levels
+from yi_tools.level_layout import TAILS, Plan, lay_out, tail_name, tail_spans
+from yi_tools.msu import MsuFile, Part, write_beside, write_stamp
+from yi_tools.msu import lay_out as lay_out_msu
+from yi_tools.msu_music import Track, check_files, place_files, write_table
+from yi_tools.msu_music import tracks as music_tracks
 from yi_tools.packed import (
     Compiled,
     added,
@@ -118,7 +152,9 @@ from yi_tools.packed import (
     compiled_dir,
     write_removal,
 )
+from yi_tools.patch_hooks import write_hooks
 from yi_tools.patches import HOOK_DEFINE, Patch, write_patch_dir
+from yi_tools.patches import check_built as check_built_patches
 from yi_tools.patches import checked as checked_patches
 
 # At home in yi_tools.paths; named here too for the callers that read them
@@ -134,7 +170,12 @@ from yi_tools.paths import (
     relative_or_absolute,
 )
 from yi_tools.paths import SRC_DIR as SRC_DIR
+
+if TYPE_CHECKING:
+    from yi_tools.audio_plan import Plan as AudioPlan
+    from yi_tools.audio_songs import Placed, Prepared, Stock
 from yi_tools.rom_versions import version as rom_version
+from yi_tools.sprite_bases import checked as checked_sprites
 from yi_tools.staging import copy_tree, scratch, staging_would_help
 from yi_tools.strings_layout import Placement
 from yi_tools.strings_layout import lay_out as lay_out_strings
@@ -158,6 +199,24 @@ SPC_SOURCES = (
     "SPC700/BowserSampleBank",
     "SPC700/IntroMapCastleFortSampleBank",
     "SPC700/GlobalSampleBank",
+    # The music blocks (yi_tools.audio_source writes them).
+    *(
+        f"SPC700/Music/Block{block}"
+        for block in (
+            "04",
+            "07",
+            "0A",
+            "0D",
+            "10",
+            "13",
+            "1C",
+            "1F",
+            "28",
+            "2E",
+            "34",
+            "3A",
+        )
+    ),
 )
 
 #: How many independent passes run at once, and the most a caller may ask
@@ -185,6 +244,25 @@ class BuildResult:
     strings_layout: Placement | None = None
     #: The ids of the patches it was built with, in apply order.
     patches: tuple[str, ...] = ()
+    #: The custom sprites it was built with.
+    sprites: tuple[CustomSprite, ...] = ()
+    #: The sprites whose rows it wrote: :attr:`sprites` and the stand-ins of
+    #: the sprite patches for stock IDs none of them holds
+    #: (:func:`yi_tools.custom_sprites.with_stand_ins`).
+    rows: tuple[CustomSprite, ...] = ()
+    #: Where audio RAM's pieces went, for a build with custom-audio on.
+    audio_plan: AudioPlan | None = None
+    #: The songs it was built with, placed, and the bytes of bank ``$50``'s
+    #: tail they took of those left free (:mod:`yi_tools.audio_songs`).
+    songs: tuple[Placed, ...] = ()
+    song_room: tuple[int, int] | None = None
+    #: The MSU-1 data file beside the ROM, and the file laid out, its parts'
+    #: offsets by name, for a build with MSU-1 data on.
+    msu_path: Path | None = None
+    msu: MsuFile | None = None
+    #: The MSU-1 tracks, each with its file beside the ROM, for a build with
+    #: MSU-1 music on (:mod:`yi_tools.msu_music`).
+    tracks: tuple[Track, ...] = ()
 
 
 def output_path(version_id: str, output_dir: Path = BUILD_DIR) -> Path:
@@ -230,7 +308,7 @@ def _blobs(output_dir: Path) -> Iterator[Path]:
     root = Path(tempfile.mkdtemp(prefix=".blobs-", dir=output_dir))
     try:
         (root / "SuperFX").mkdir()
-        (root / "SPC700").mkdir()
+        (root / "SPC700" / "Music").mkdir(parents=True)
         yield root
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -280,7 +358,7 @@ class Pass:
         return tuple(found)
 
 
-#: The thirteen passes, in the order they are listed and started.
+#: The twenty-five passes, in the order they are listed and started.
 PASSES = (
     Pass("init", 0, "init", options=("--fix-checksum=on",)),
     Pass(SUPERFX_SOURCE, 5, "superfx", SUPERFX_SOURCE, ("--no-title-check",)),
@@ -372,7 +450,7 @@ def assemble(
     patch_dir: Path | None = None,
     workers: int = WORKERS,
 ) -> BuildResult:
-    """Run the thirteen passes over ``src_dir`` with the game data in
+    """Run the twenty-five passes over ``src_dir`` with the game data in
     ``asset_dirs``, searched in that order, each also through its
     ``SPC700/`` folder (where the sample banks' ``Samples/`` paths start).
     ``defines`` are asar defines, as ``(name, value)``, given to every pass.
@@ -558,6 +636,8 @@ def build_rom(
     patches: Sequence[Path] = (),
     level_settings: Iterable[LevelSettings] = (),
     workers: int = WORKERS,
+    sprites: Iterable[CustomSprite] = (),
+    music: Path | None = None,
 ) -> BuildResult:
     """Compile ``assets_dir``'s compressed files, then assemble
     ``version_id`` from ``src_dir`` into ``output_dir``.
@@ -579,11 +659,15 @@ def build_rom(
     :func:`yi_tools.features.checked` if they cannot be built together.
 
     ``patches`` are patch files, assembled in that order at the end of the
-    main pass (:mod:`yi_tools.patches`).
+    main pass (:mod:`yi_tools.patches`), refused by name when a level patch
+    is for a level the build does not have, and when a level of
+    ``assets_dir`` places a new command sprite no sprite patch among them
+    targets (:func:`yi_tools.custom_sprites.check_command_sprites`).
 
     ``level_settings`` are the levels' Advanced level settings
     (:mod:`yi_tools.advanced_level_settings`), refused by name when that
-    feature is not among ``features`` or the cartridge cannot carry them;
+    feature is not among ``features``, the cartridge cannot carry them or
+    they name a level the build does not have;
     with the feature on, these or else the source's own are refused by name
     when a graphics slot names an added file the source does not declare
     (:func:`yi_tools.advanced_level_settings.check_declared`).
@@ -593,17 +677,37 @@ def build_rom(
     runs.
 
     ``workers`` is how many independent passes :func:`assemble` runs at once.
+
+    ``sprites`` are the custom sprites (:mod:`yi_tools.custom_sprites`),
+    refused by name when one cannot be built; their rows are derived from
+    ``src_dir``'s tables and the sprite patches among ``patches``. A sprite
+    patch for a stock sprite's ID none of them holds is built as if one that
+    is its own base held it; one for a stub none holds is refused by name.
+
+    ``music`` is a music folder of songs (:mod:`yi_tools.custom_songs`).
+    An imported song only a build with custom-audio on carries: each is
+    compiled before anything is assembled, placed and written as its upload
+    stream (:mod:`yi_tools.audio_songs`), refused by name when it cannot be.
+    A track only a build with MSU-1 music on carries: the table is written
+    before anything is assembled, the track files beside the ROM once the
+    passes succeed (:mod:`yi_tools.msu_music`); a build without it removes
+    those an earlier build left.
     """
     rom_version(version_id)
     held = checked(features)
     applied = checked_patches(patches)
+    check_built_patches(applied, held)
     settings = checked_settings(level_settings)
+    customs = checked_sprites(sprites, src_dir)
+    patch_entries(customs, applied)
+    rowed = with_stand_ins(customs, applied)
     if settings and not ADVANCED_LEVEL_SETTINGS.on(held):
         raise SettingsError(
             f"levels {', '.join(f'${one.level:02X}' for one in settings)} have "
             f"settings, which only a build with {ADVANCED_LEVEL_SETTINGS.name} "
             f"on carries"
         )
+    check_built(settings, held)
     _game(src_dir)
     if ADVANCED_LEVEL_SETTINGS.on(held):
         # Given settings replace the source's; a slot naming an added number
@@ -612,8 +716,15 @@ def build_rom(
     if CUSTOM_TILES.on(held):
         # The assembly checks only the room; the rest is refused here by name.
         read_custom_tiles(src_dir)
+    rom = output_path(version_id, output_dir.resolve())
+    songs, tracks = _songs(music, held, src_dir, rom)
     if not assets_dir.is_dir():
         raise AsarError(f"no assets at {assets_dir} -- extract them from the cart")
+    graphics = None
+    if MSU1.on(held):
+        in_file = added(src_dir, held) if added_graphics.in_file(held) else ()
+        graphics = added_graphics.parts(in_file, assets_dir)
+    check_command_sprites(assets_dir, built_levels(held), applied)
     output_dir = output_dir.resolve()
     with (
         build_lock(output_dir, on_progress) as stamp,
@@ -624,6 +735,7 @@ def build_rom(
             on_progress,
         ) as root,
     ):
+        files = check_files(tracks)
         if root is None:
             compiled = compile_assets(
                 src_dir, assets_dir, output_dir, on_progress, held
@@ -640,6 +752,10 @@ def build_rom(
                 applied,
                 settings,
                 workers,
+                rowed,
+                songs,
+                graphics,
+                tracks,
             )
         else:
             result, compiled, layout, text = _staged_build(
@@ -655,13 +771,47 @@ def build_rom(
                 applied,
                 settings,
                 workers,
+                rowed,
+                songs,
+                graphics,
+                tracks,
             )
+        result.msu_path = write_beside(result.output_path, result.msu)
+        place_files(result.output_path, tracks, files)
+        result.tracks = tracks
     result.compiled = compiled
     result.features = held
     result.level_layout = layout[0] if layout else None
     result.strings_layout = text
     result.patches = tuple(patch.id for patch in applied)
+    result.sprites = customs
+    result.rows = rowed
     return result
+
+
+def _songs(
+    music: Path | None, features: tuple[str, ...], src_dir: Path, rom: Path
+) -> tuple[tuple[Prepared, ...], tuple[Track, ...]]:
+    """The songs of the music folder ``music``: the imported ones compiled,
+    refused by name without custom-audio; and the tracks of the ROM at
+    ``rom``, refused by name without MSU-1 music."""
+    if music is None:
+        return (), ()
+    from yi_tools.audio_songs import prepare
+
+    songs = checked_songs(read_songs(music))
+    imported = tuple(song for song in songs if not song.track)
+    recorded = tuple(song for song in songs if song.track)
+    for held, feature, what in (
+        (imported, CUSTOM_AUDIO, "a song"),
+        (recorded, MSU1_MUSIC, "a track"),
+    ):
+        if held and not feature.on(features):
+            raise CustomSongError(
+                f"{', '.join(song.filename for song in held)}: {what} is carried "
+                f"only by a build with {feature.name} on"
+            )
+    return prepare(music, imported), music_tracks(music, recorded, rom, src_dir)
 
 
 def _defines(
@@ -684,31 +834,262 @@ def _lay_out_and_assemble(
     patches: Sequence[Patch],
     settings: tuple[LevelSettings, ...],
     workers: int,
+    sprites: tuple[CustomSprite, ...],
+    songs: tuple[Prepared, ...] = (),
+    graphics: tuple[Part, ...] | None = None,
+    tracks: tuple[Track, ...] = (),
 ) -> tuple[BuildResult, tuple[Plan, Path] | None, Placement]:
     """What :func:`build_rom` does after the compile step: place the text and
-    the level files, write the patches and the levels' settings, and
-    assemble. The include roots these write go ahead of the compile cache and
-    the assets root."""
+    the level files, write the patches, the levels' settings and the MSU-1
+    file's stamp, and assemble. The include roots these write go ahead of the
+    compile cache and the assets root. ``graphics`` are the added graphics
+    files' parts of the MSU-1 data file, ``None`` with MSU-1 data off; the
+    result's :attr:`~BuildResult.msu` is the file laid out. ``tracks`` are
+    MSU-1 music's, whose table is written."""
+    laid = None if graphics is None else _msu_file(graphics, ())
     text, text_root = lay_out_strings(src_dir, output_dir, features)
     layout = lay_out(
         src_dir, assets_dir, output_dir, features, text.claim, compiled.room
     )
     patch_dir = write_patch_dir(output_dir, patches)
+    hooks = write_hooks(output_dir, patches)
     removed = write_removal(src_dir, output_dir, features)
     records = write_records(output_dir, settings)
-    written = [patch_dir, text_root, layout[1] if layout else None, removed, records]
+    rows = write_rows(output_dir, sprites, src_dir, patches)
+    stamp = write_stamp(output_dir, laid)
+    table = write_table(output_dir, tracks)
+    offsets = added_graphics.write_offsets(
+        output_dir,
+        added(src_dir, features) if added_graphics.in_file(features) else (),
+        laid,
+    )
+    written = [
+        patch_dir,
+        hooks,
+        rows,
+        text_root,
+        layout[1] if layout else None,
+        removed,
+        records,
+        stamp,
+        table,
+        offsets,
+    ]
+    roots = [*(root for root in written if root is not None), compiled.root, assets_dir]
+    defines = _defines(features, patches)
+    planned, placed = None, None
+    if CUSTOM_AUDIO.on(features):
+        planned, audio_roots, placed = _plan_audio(
+            version_id,
+            src_dir,
+            roots,
+            output_dir,
+            on_progress,
+            defines,
+            patch_dir,
+            workers,
+            songs,
+            layout[0] if layout else None,
+            laid is not None,
+        )
+        roots[:0] = audio_roots
+        if placed is not None:
+            from yi_tools import audio_songs
+
+            offsets = None
+            if graphics is not None:
+                # The songs' streams are final and do not depend on where
+                # they go in the file: lay it out again, and write the stamp
+                # the final assembly reads.
+                laid = _msu_file(graphics, placed.songs)
+                write_stamp(output_dir, laid)
+                offsets = laid.offsets
+            songs_root = audio_songs.write(
+                output_dir, placed.stock, placed.songs, offsets
+            )
+            assert songs_root is not None
+            roots.insert(0, songs_root)
     result = assemble(
         version_id,
         src_dir,
-        [*(root for root in written if root is not None), compiled.root, assets_dir],
+        roots,
         output_dir,
         on_progress,
         symbols,
-        _defines(features, patches),
+        defines,
         patch_dir,
         workers,
     )
+    result.audio_plan = planned
+    result.msu = laid
+    if placed is not None:
+        if laid is None:
+            _check_songs_placed(result.output_path.read_bytes(), placed)
+        result.songs = placed.songs
+        result.song_room = placed.used, placed.free
     return result, layout, text
+
+
+def _msu_file(graphics: Sequence[Part], songs: Sequence[Placed]) -> MsuFile:
+    """The MSU-1 data file: the added graphics files' parts first, as
+    :func:`yi_tools.added_graphics.offsets` counts them, then the songs'
+    streams in their order (:func:`yi_tools.audio_songs.parts`)."""
+    from yi_tools import audio_songs
+
+    return lay_out_msu((*graphics, *audio_songs.parts(songs)))
+
+
+#: Where a build with custom-audio assembles itself in the stand-in audio
+#: layout, and writes the layout planned from it, inside its output directory;
+#: and where a build with songs assembles itself in that layout without them.
+AUDIO_STAND_IN_DIR = ".audio-stand-in"
+AUDIO_LAYOUT_DIR = ".audio-layout"
+AUDIO_PLANNED_DIR = ".audio-planned"
+
+
+@dataclass(frozen=True)
+class _SongsPlaced:
+    """The songs placed, the tables they were placed in, where their streams
+    start in the ROM, and the bytes of bank ``$50``'s tail they take of those
+    free after the sound engine."""
+
+    songs: tuple[Placed, ...]
+    stock: Stock
+    #: The image offset the first stream starts at, or the tables' copies
+    #: with the streams in the MSU-1 data file.
+    start: int
+    used: int
+    free: int
+
+
+def _plan_audio(
+    version_id: str,
+    src_dir: Path,
+    roots: Sequence[Path],
+    output_dir: Path,
+    on_progress: Callable[[str], None] | None,
+    defines: Sequence[tuple[str, str]],
+    patch_dir: Path | None,
+    workers: int,
+    songs: Sequence[Prepared],
+    levels: Plan | None,
+    in_file: bool = False,
+) -> tuple[AudioPlan, list[Path], _SongsPlaced | None]:
+    """Custom-audio's layout (:mod:`yi_tools.audio_plan`): the build assembled
+    once in the stand-in layout of ``Features/Defaults``, whose streams the
+    plan reads, sized for ``songs``' rows and entries, and the plan written as
+    an include root of its own, which goes ahead of ``roots``. With songs,
+    the build assembled again in that layout and the songs placed in it
+    (:mod:`yi_tools.audio_songs`), for the caller to write; refused by name
+    when their streams and tables, the tables alone with the streams
+    ``in_file``, are past the free bytes of bank ``$50``'s tail that the
+    sound engine and the level data ``levels`` placed there leave."""
+    # Here rather than at the top: yi_tools.audio reaches this module through
+    # yi_tools.rom_map.
+    from yi_tools import audio_plan, audio_songs
+    from yi_tools.rom_map import rom_offset
+    from yi_tools.symbols import load_symbol_file
+
+    if on_progress:
+        on_progress("custom audio: assembling in the cartridge's audio layout")
+    stand_in = _assemble_in(
+        version_id, src_dir, roots, output_dir / AUDIO_STAND_IN_DIR, on_progress,
+        defines, patch_dir, workers,
+    )  # fmt: skip
+    tables = audio_plan.read_build(
+        stand_in.output_path.read_bytes(),
+        stand_in.symbols_path,
+        stand_in.superfx_symbols_path,
+        stand_in.engine_symbols_path,
+    )
+    stand_in_layout = audio_plan.read_stand_in(
+        _game(src_dir) / DEFAULTS / audio_plan.FRAGMENT
+    )
+    planned = audio_plan.plan(tables, stand_in_layout)
+    if songs:
+        audio_songs.check_sets(tables, songs)
+        planned = audio_plan.plan(
+            tables, stand_in_layout, audio_songs.need(tables, planned, songs)
+        )
+    root = output_dir / AUDIO_LAYOUT_DIR
+    audio_plan.write(planned, root)
+    # A root an earlier build with songs left is never read by this one.
+    audio_songs.write(output_dir, None, ())
+    if not songs:
+        return planned, [root], None
+    if on_progress:
+        on_progress("custom audio: assembling in the planned layout for the songs")
+    second = _assemble_in(
+        version_id, src_dir, [root, *roots], output_dir / AUDIO_PLANNED_DIR,
+        on_progress, defines, patch_dir, workers,
+    )  # fmt: skip
+    image = second.output_path.read_bytes()
+    tables = audio_plan.read_build(
+        image,
+        second.symbols_path,
+        second.superfx_symbols_path,
+        second.engine_symbols_path,
+    )
+    labels = dict(load_symbol_file(second.symbols_path).labels)
+    stock = audio_songs.read_stock(image, tables, labels)
+    placed = audio_songs.place_songs(tables, stock.entry_songs, songs, in_file)
+    bank = TAILS[-1]
+    tail_start, tail_end = tail_spans(src_dir)[tail_name(bank)]
+    start = rom_offset(labels[ENGINE_LABEL]) + tables.engine.size
+    levels_used = 0
+    if levels is not None:
+        levels_used = next(
+            (r.used for r in levels.regions if r.name == tail_name(bank)), 0
+        )
+    free = rom_offset(tail_start) + (tail_end - tail_start) - start - levels_used
+    used = audio_songs.check_room(stock, placed, free, levels_used, in_file)
+    return planned, [root], _SongsPlaced(placed, stock, start, used, free)
+
+
+#: The label of the sound engine's stream, which the songs' follow.
+ENGINE_LABEL = "YI_SPCEngine"
+
+
+def _assemble_in(
+    version_id: str,
+    src_dir: Path,
+    roots: Sequence[Path],
+    scratch: Path,
+    on_progress: Callable[[str], None] | None,
+    defines: Sequence[tuple[str, str]],
+    patch_dir: Path | None,
+    workers: int,
+) -> BuildResult:
+    """The build assembled with symbols into ``scratch``, for its audio
+    tables."""
+    scratch.mkdir(parents=True, exist_ok=True)
+    built = assemble(
+        version_id,
+        src_dir,
+        roots,
+        scratch,
+        on_progress,
+        True,
+        defines,
+        patch_dir,
+        workers,
+    )
+    assert built.symbols_path and built.superfx_symbols_path
+    assert built.engine_symbols_path
+    return built
+
+
+def _check_songs_placed(image: bytes, placed: _SongsPlaced) -> None:
+    """Raise when the assembled ``image`` does not hold the songs' streams
+    where they were measured to go: the sound engine's stream moved since."""
+    at = placed.start
+    for one in placed.songs:
+        if image[at : at + len(one.stream)] != one.stream:
+            raise AsarError(
+                f"{one.song.filename}'s stream is not at image offset ${at:06X}, "
+                "where the build placed it"
+            )
+        at += len(one.stream)
 
 
 def _staged_build(
@@ -724,6 +1105,10 @@ def _staged_build(
     patches: Sequence[Patch],
     settings: tuple[LevelSettings, ...],
     workers: int,
+    sprites: tuple[CustomSprite, ...],
+    songs: tuple[Prepared, ...] = (),
+    graphics: tuple[Part, ...] | None = None,
+    tracks: tuple[Track, ...] = (),
 ) -> tuple[BuildResult, Compiled, tuple[Plan, Path] | None, Placement]:
     """:func:`build_rom` over copies in ``root``, with its products copied
     back to ``output_dir``, the symbol files dated ``stamp``. The text's and
@@ -781,6 +1166,10 @@ def _staged_build(
             patches,
             settings,
             workers,
+            sprites,
+            songs,
+            graphics,
+            tracks,
         )
     except AsarError as error:
         raise unstaged(error) from None

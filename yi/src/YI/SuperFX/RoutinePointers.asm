@@ -1,7 +1,7 @@
 ;#############################################################################################################
 ;# yi/src/YI/SuperFX/RoutinePointers.asm -- pointer table that exposes every SuperFX entry point
 ;# to the 65816 side. Emitted at the head of SuperFXCode_YI.bin as a flat dl ... list of
-;# CODE_ / DATA_ labels (305 entries + sentinel), each three bytes wide.
+;# CODE_ / DATA_ labels (306 entries + sentinel), each three bytes wide.
 ;#
 ;# Companion: yi/src/YI/SuperFX/SuperFXPtrs_YI.asm reads this table back at assembly time
 ;# and binds each entry to an FXCODE_xxxxxx / FXDATA_xxxxxx label that the 65816
@@ -210,6 +210,7 @@
 %YI_SuperFXRoutinePointer(CODE_09AEC1)
 %YI_SuperFXRoutinePointer(CODE_09AF4A)
 %YI_SuperFXRoutinePointer(CODE_09B03E)
+%YI_SuperFXRoutinePointer(DATA_09BD2F)
 %YI_SuperFXRoutinePointer(CODE_09E92F)
 %YI_SuperFXRoutinePointer(CODE_09E9AF)
 %YI_SuperFXRoutinePointer(CODE_09EB9E)

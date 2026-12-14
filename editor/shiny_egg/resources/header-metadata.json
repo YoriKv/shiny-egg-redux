@@ -199,24 +199,7 @@
    "0E": {"name": "BG2 H/2 (no vertical)"},
    "0F": {"name": "None (both layers locked)"}
   }},
-  {"label": "Music", "group": "play", "hint": "The music the level plays. The names are the game's own music table's.", "values": {
-   "00": {"name": "Flower Garden"},
-   "01": {"name": "Overworld (above ground)"},
-   "02": {"name": "Castle / Fortress"},
-   "03": {"name": "Boss"},
-   "04": {"name": "Underground"},
-   "05": {"name": "Boss (instant-boss variant)"},
-   "06": {"name": "Bonus Game"},
-   "07": {"name": "Big Boss"},
-   "08": {"name": "Big Boss (instant-boss variant)"},
-   "09": {"name": "Big Boss (hard-mode variant)"},
-   "0A": {"name": "Athletic"},
-   "0B": {"name": "Invincible Mario (star)"},
-   "0C": {"name": "King Bowser"},
-   "0D": {"name": "Special 4"},
-   "0E": {"name": "Free $0E (silent)", "detail": "Silent in the shipped game."},
-   "0F": {"name": "Free $0F (silent)", "detail": "Silent in the shipped game."}
-  }},
+  {"label": "Music", "group": "play", "hint": "The music the level plays. Each setting reads as the song it starts in the last build, or the project's song on it.", "values": {}},
   {"label": "Item Memory", "group": "play", "hint": "Which of four pages keeps what has been collected: coins, flowers, red coins, keys and doors opened. Two connected levels that both hold collectables use different pages, or each forgets what was collected in the other.", "values": {
    "00": {"name": "Page 0"},
    "01": {"name": "Page 1"},

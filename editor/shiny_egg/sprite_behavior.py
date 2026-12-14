@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from shiny_egg import sprite_catalog
 from shiny_egg.collision import PIPE, cell_tag
 from shiny_egg.level import CELL_SIDE, HEIGHT, cell_word
 from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE, LevelSnapshot, cell_index
@@ -268,9 +269,10 @@ def _platforms(record: LevelSprite, _: LevelSnapshot | None) -> list[Mark]:
     its X plus 8 and that Y."""
     y = record.y * CELL_SIDE - 8
     words = ""
-    if record.id == 0x056:
+    id = sprite_catalog.stock(record.id)
+    if id == 0x056:
         radius = TIGHT
-    elif record.id == 0x064:
+    elif id == 0x064:
         radius = WIDE if y & 0x10 else TIGHT
         words = " On an even row the ring is wide, on an odd one tight."
     else:
@@ -337,5 +339,5 @@ def marks(record: LevelSprite, level: LevelSnapshot | None) -> tuple[Mark, ...]:
     """What ``record`` does, as geometry in level pixels; none for a sprite
     no entry covers. ``level`` is the last picture's snapshot, which a probe
     reads; with none, a sprite that needs one has no marks."""
-    entry = ENTRIES.get(record.id)
+    entry = ENTRIES.get(sprite_catalog.stock(record.id))
     return () if entry is None else tuple(entry(record, level))

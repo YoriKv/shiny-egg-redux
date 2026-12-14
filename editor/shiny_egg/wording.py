@@ -11,6 +11,8 @@ from shiny_egg.sprites import LevelSprite
 
 #: What is said of a sprite whose art is :attr:`SpriteArt.hidden`.
 HIDDEN = "hidden until woken"
+#: What the file beside a build with MSU-1 data is called.
+DATA_FILE = "MSU-1 data file"
 
 
 def plural(count: int, word: str) -> str:

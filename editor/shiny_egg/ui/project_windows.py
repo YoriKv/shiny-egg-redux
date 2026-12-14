@@ -5,14 +5,16 @@ closed with the project; it is kept, closed, for the next project.
 
 :class:`ProjectWindow` is the workspace lifecycle most of them share: the
 workspace followed, its changes read again once they settle while the window
-shows, and the window's readers forgotten as it leaves a workspace and closed
-with it.
+shows, the signals of objects that outlive it heard only while it shows a
+workspace, and the window's readers forgotten as it leaves a workspace and
+closed with it.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, TypeVar
 
+from PySide6.QtCore import QMetaObject, QObject, SignalInstance
 from PySide6.QtWidgets import QDialog, QWidget
 
 from shiny_egg import APP_NAME
@@ -34,7 +36,10 @@ class ProjectWindow(QDialog):
 
     A subclass names its :attr:`TITLE`, makes its readers with
     :meth:`_reader_for`, and supplies :meth:`_reread`; the other hooks do
-    nothing here."""
+    nothing here. It declares once, with :meth:`_listen`, the signals of
+    objects that outlive it it hears: connected as it enters a workspace and
+    dropped as it leaves one, so a window that left its workspace hears
+    nothing."""
 
     TITLE: str
 
@@ -49,6 +54,14 @@ class ProjectWindow(QDialog):
         #: Follows the workspace shown, and reads it again once a burst of
         #: staging settles.
         self._following = WorkspaceFollower(self, self.refresh)
+        #: The signals heard while a workspace is shown, with their slots,
+        #: and their connections while it is.
+        self._listened: list[tuple[SignalInstance, Callable[..., object]]] = []
+        self._connections: list[QMetaObject.Connection] = []
+
+    def _listen(self, signal: SignalInstance, slot: Callable[..., object]) -> None:
+        """Hear ``signal`` in ``slot`` while a workspace is shown."""
+        self._listened.append((signal, slot))
 
     def _reader_for(self) -> Reader:
         """A reader of the window's own, kept with the others."""
@@ -64,6 +77,9 @@ class ProjectWindow(QDialog):
             self._workspace = workspace
             self._entered(workspace)
             self._subscribe(workspace)
+            self._connections = [
+                signal.connect(slot) for signal, slot in self._listened
+            ]
         self._shown()
         self.refresh()
 
@@ -80,14 +96,19 @@ class ProjectWindow(QDialog):
         self._reread()
 
     def built(self) -> None:
-        """A build landed: a window following a workspace reads again what
-        waited on one (:meth:`_built`)."""
-        if self._workspace is not None:
-            self._built()
+        """A build landed: the window reads again what waited on one
+        (:meth:`_built`). Asked only of a window that shows a workspace
+        (:meth:`ProjectWindows.shown`)."""
+        self._built()
 
-    def done(self, result: int) -> None:  # noqa: D102 - Qt override
-        # Closed with the project, or by the person: it follows nothing, its
-        # threads end, and it is given the workspace again as it next shows.
+    def done(self, result: int) -> None:
+        """Close, with the project or by the person, once what is pending
+        is settled (a window's ``reject`` asks first): hidden, its own hide
+        handlers and a field's last commit running with the workspace still
+        shown; then it follows and hears nothing, forgets the workspace and
+        ends its threads; then Qt's ``finished``, ``accepted`` or
+        ``rejected``. It is given the workspace again as it next shows."""
+        self.hide()
         self._leave()
         for reader in self._readers:
             reader.close()
@@ -97,6 +118,9 @@ class ProjectWindow(QDialog):
         """Stop following the workspace shown, and forget any reading of it."""
         self._leaving()
         self._following.stop()
+        for connection in self._connections:
+            QObject.disconnect(connection)
+        self._connections = []
         self._workspace = None
         for reader in self._readers:
             reader.forget()
@@ -153,11 +177,18 @@ class ProjectWindows:
         kept.show_workspace(self._workspace())
         return kept
 
+    def shown(self, kind: type[W]) -> W | None:
+        """The kept window of ``kind`` while it is shown, or ``None``: a
+        closed window has left its workspace, and is told nothing until it
+        is shown again and reads it."""
+        kept = self._kept.get(kind)
+        return kept if kept is not None and kept.isVisible() else None
+
     def built(self) -> None:
-        """A build landed: told to every kept window
+        """A build landed: told to every shown window
         (:meth:`ProjectWindow.built`)."""
         for kept in self._kept.values():
-            if isinstance(kept, ProjectWindow):
+            if isinstance(kept, ProjectWindow) and kept.isVisible():
                 kept.built()
 
     def close(self) -> None:

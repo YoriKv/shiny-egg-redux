@@ -17,7 +17,7 @@ Qt-free.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,7 +25,9 @@ from shiny_egg import strings
 from shiny_egg.sprite_variants import variant
 from shiny_egg.sprites import LevelSprite
 from shiny_egg.stages import FONT_TABLE, StageMap
+from shiny_egg.strings_font import Codec
 from shiny_egg.strings_slots import FIXED_SLOTS, HINTS_PER_SLOT
+from shiny_egg.strings_table import read_codec
 from yi_tools import asm_text
 
 MESSAGE_BOX = 0x0AD
@@ -64,17 +66,17 @@ def hints(sprite: LevelSprite, level: int, stages: StageMap) -> tuple[Hint, ...]
 
 @dataclass(frozen=True)
 class Messages:
-    """Bank ``$51``'s messages as the workspace has them, and the font's
-    characters they are spelled in."""
+    """Bank ``$51``'s messages as the workspace has them, and the
+    character table in use they are spelled with."""
 
     text: strings.Text
-    names: Mapping[int, str]
+    codec: Codec
 
     @classmethod
     def read(cls, read: Callable[[Path], bytes]) -> Messages:
         table = asm_text.font(read(FONT_TABLE).decode("utf-8"))
         text = strings.read_text(read(strings.DOCUMENT).decode("utf-8"), table)
-        return cls(text, asm_text.characters(table))
+        return cls(text, read_codec(read))
 
     def shown(self, slot: int) -> str:
         """Slot ``slot``'s message as a sentence: its number, its title and
@@ -82,7 +84,7 @@ class Messages:
         message = self.text.shows(slot)
         if message is None:
             return f"${slot:03X}: no message"
-        lines = strings.plain_lines(message.items, self.names)
+        lines = strings.plain_lines(message.items, self.codec)
         lines = [line for line in lines if line]
         return f"${slot:03X} {message.title}\n" + "\n".join(lines)
 

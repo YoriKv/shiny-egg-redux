@@ -559,7 +559,7 @@ class PlayWindow(QMainWindow):
         if on == (self._pads is not None):
             return
         if on:
-            self._pads = open_pads(stored_deadzone())
+            self._pads = open_pads(int(self.winId()), stored_deadzone())
             self._pad_timer.start(PAD_POLL_MS)
             return
         self._pad_timer.stop()

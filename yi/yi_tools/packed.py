@@ -48,17 +48,32 @@ no bytes and points each removed row at its stand-in (:func:`write_removal`).
 the LZ16 and LZ2 files the source's records file declares are compiled too,
 each from its raw file as an edited file of its format is, and laid out after
 the cartridge's last stream, their rows after the LZ16 table's (:func:`added`).
+With MSU-1 data on too they are in its data file instead, stored decoded: none
+is compiled or in the run, and their rows are file rows
+(:func:`yi_tools.added_graphics.in_file`).
+
+**The stream store** (:data:`STORE_VARIABLE`): a folder that environment
+variable names holds compiled streams by content key, shared by every compile
+step that is told of it. A step whose own cache cannot serve a file takes the
+stream from the store before encoding it, and puts each stream it encodes
+there; steps that miss one key together wait for the one that encodes it.
+Unset, nothing is written outside the output directory. The test
+suites set it, so a run's builds encode each stream once.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import tempfile
 import threading
-from collections.abc import Callable, Mapping, Sequence
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -76,6 +91,7 @@ from yi_tools.assets import (
     read_state,
 )
 from yi_tools.features import EXPANDABLE_GRAPHICS, REMOVE_UNUSED_ASSETS
+from yi_tools.file_lock import try_lock, unlock
 from yi_tools.paths import GAME_FOLDER
 from yi_tools.unused_assets import (
     LZ2_TABLE,
@@ -90,6 +106,13 @@ from yi_tools.unused_assets import (
 COMPILED_DIR = ".compiled"
 EXPANDED_DIR = ".compiled-expandable"
 _MANIFEST = "manifest.json"
+
+#: The environment variable that names the stream store, the folder of
+#: compiled streams by content key that compile steps share.
+STORE_VARIABLE = "YI_STREAM_STORE"
+#: How often a step waiting for another to encode a stream looks again, in
+#: seconds.
+CLAIM_POLL = 0.05
 
 #: Files the compile step works on at once. A warm step is bound by each
 #: file's round trip to the disk, most so across the WSL boundary; encoding
@@ -227,7 +250,7 @@ def registry(
             relative = PurePosixPath(path)
             if relative.suffix.lower() in _PACKED_SUFFIXES:
                 found[relative] = Packed.of(relative)
-    for one in added(src_dir, features):
+    for one in streamed(src_dir, features):
         found[one.relative] = Packed(one.relative, Format(one.kind.suffix))
     return found
 
@@ -240,6 +263,15 @@ def added(src_dir: Path, features: Sequence[str]) -> tuple[AddedFile, ...]:
     if not expandable(features):
         return ()
     return added_graphics.read(src_dir)
+
+
+def streamed(src_dir: Path, features: Sequence[str]) -> tuple[AddedFile, ...]:
+    """The added files a build of ``src_dir`` with ``features`` compiles and
+    places in the run (:func:`added`): none where the MSU-1 data file holds
+    them (:func:`yi_tools.added_graphics.in_file`)."""
+    if added_graphics.in_file(features):
+        return ()
+    return added(src_dir, features)
 
 
 def _codec_digest() -> str:
@@ -262,7 +294,8 @@ class Room:
     """What the compiled streams need, and what the run they are placed in
     holds."""
 
-    #: The compiled streams' total, the added files' included.
+    #: The compiled streams' total, the added files' included where the run
+    #: holds them.
     used: int
     #: The shipped streams' total: the run as the cartridge fills it. An
     #: added file ships none.
@@ -360,7 +393,11 @@ class RunLayout:
     table's entries as the labels they name (:func:`run_layout`)."""
 
     streams: tuple[tuple[PurePosixPath, tuple[str, ...]], ...]
-    tables: dict[str, tuple[str, ...]]
+    #: A row is the label of the stream it names, or an added file's file
+    #: row, the number the build writes
+    #: (:data:`yi_tools.added_graphics.FILE_ROW` over its offset in the
+    #: MSU-1 data file).
+    tables: dict[str, tuple[str | int, ...]]
 
     def lay_out(
         self, streams: Mapping[PurePosixPath, bytes], start: int, end: int
@@ -369,8 +406,8 @@ class RunLayout:
         ``end`` (:data:`FILL_END`) as the assembler places ``streams``: back
         to back in the source's order, then :data:`FILL_BYTE` up to ``end``;
         and each pointer table as its ``dl`` entries, each the address of the
-        stream its label is at. :class:`ValueError` for streams that pass
-        ``end``."""
+        stream its label is at, or a file row as it is. :class:`ValueError`
+        for streams that pass ``end``."""
         run = bytearray()
         at: dict[str, int] = {}
         for relative, labels in self.streams:
@@ -384,7 +421,10 @@ class RunLayout:
             )
         run += bytes([FILL_BYTE]) * (end - start - len(run))
         tables = {
-            table: b"".join(at[label].to_bytes(3, "little") for label in entries)
+            table: b"".join(
+                (row if isinstance(row, int) else at[row]).to_bytes(3, "little")
+                for row in entries
+            )
             for table, entries in self.tables.items()
         }
         return bytes(run), tables
@@ -402,7 +442,7 @@ class RunLayout:
         for table, entries in self.tables.items():
             for number, label in enumerate(entries):
                 kept = (table, number) not in slots
-                if kept and by_label[label] in streams:
+                if kept and isinstance(label, str) and by_label[label] in streams:
                     raise ValueError(
                         f"{streams[by_label[label]].name} is removed, and "
                         f"{table}'s row ${number:02X} still names its stream"
@@ -470,11 +510,14 @@ def run_layout(src_dir: Path, features: Sequence[str] = ()) -> RunLayout:
 def _with_added(src_dir: Path, features: Sequence[str]) -> RunLayout:
     """:func:`run_layout` before anything is left out."""
     game = src_dir / GAME_FOLDER
+    files = added(src_dir, features)
+    in_file = added_graphics.in_file(features)
     return layout_of(
         (game / RUN_FILE).read_text(encoding="utf-8", errors="replace"),
         (game / POINTER_FILE).read_text(encoding="utf-8", errors="replace"),
         game / RUN_FILE,
-        added(src_dir, features),
+        files,
+        added_graphics.offsets(files) if in_file else None,
     )
 
 
@@ -544,6 +587,7 @@ def layout_of(
     pointer_text: str,
     where: Path | str = RUN_FILE,
     added: Sequence[AddedFile] = (),
+    offsets: Mapping[str, int] | None = None,
 ) -> RunLayout:
     """How the source lays the run out: the ``incbin``\\ s from
     :data:`RUN_START` to :data:`RUN_END` in ``run_text``, :data:`RUN_FILE`'s
@@ -554,7 +598,8 @@ def layout_of(
     gap's, are each kind's :attr:`~yi_tools.added_graphics.AddedKind.rows_table`'s
     (:func:`yi_tools.added_graphics.rows`): the LZ16 table's continued, and the
     added LZ2 files' own table, a key of :attr:`RunLayout.tables` when one is
-    declared. A
+    declared. With ``offsets``, their parts' offsets in the MSU-1 data file,
+    the run places no added stream and each file's row is its file row. A
     line inside the run that is not a label, an ``incbin``, a comment or one
     that places nothing raises :class:`ValueError` naming it, as does a table
     entry that names no stream, and added files a text places no site
@@ -582,7 +627,7 @@ def layout_of(
             labels = []
         elif code == added_graphics.STREAMS_MACRO:
             placed = True
-            for one in added:
+            for one in added if offsets is None else ():
                 streams.append((one.relative, (*labels, one.label)))
                 labels = []
         elif not (_BANKCROSS.fullmatch(code) or asm_lex.assignment(code)):
@@ -594,13 +639,15 @@ def layout_of(
     if added and added_graphics.ROWS_MACRO not in pointer_text:
         raise ValueError(f"{POINTER_FILE} writes no added graphics files' rows")
     named = {label for _, at in streams for label in at}
-    tables = {table: dl_entries(pointer_text, table) for table in POINTER_TABLES}
+    tables: dict[str, tuple[str | int, ...]] = {
+        table: dl_entries(pointer_text, table) for table in POINTER_TABLES
+    }
     for kind in added_graphics.KINDS:
-        found = added_graphics.rows(added, kind)
+        found = added_graphics.rows(added, kind, offsets)
         if found:
             tables[kind.rows_table] = tables.get(kind.rows_table, ()) + found
     for table, entries in tables.items():
-        stray = sorted(set(entries) - named)
+        stray = sorted({row for row in entries if isinstance(row, str)} - named)
         if stray:
             raise ValueError(
                 f"{POINTER_FILE}'s {table} names {', '.join(stray)}, no stream "
@@ -664,15 +711,18 @@ def price(
     assets, the files it leaves out are not compiled, and their bytes count
     as free (:func:`run_free_bytes`).
 
-    A stream is cached under a key of its inputs' bytes, the rule and the
-    codec's code, so an unchanged file is not encoded again and a changed
-    file or encoder is never served stale. The manifest also records the
-    stamps of each stream and its inputs: while they hold, the file is
-    reused without being read. :data:`WORKERS` files are worked on at once;
-    the results, and the error raised, are those of working in order.
-    Nothing is written to ``assets_dir``. One compile step runs at a time in
-    a process: two at once on one cache would each rewrite the streams the
-    other has not recorded, under a reader of the other's.
+    A stream is cached under a key of its inputs' bytes, its format, its
+    file's extraction SHA-1, the rule and the codec's code, so an unchanged
+    file is not encoded again and a changed file or encoder is never served
+    stale. The manifest also records the stamps of each stream and its
+    inputs: while they hold, the file is reused without being read.
+    :data:`WORKERS` files are worked on at once; the results, and the error
+    raised, are those of working in order. A file the cache cannot serve is
+    taken from the stream store when it holds the key, and a file encoded is
+    put there (:data:`STORE_VARIABLE`); either is reported as compiled
+    afresh. Nothing is written to ``assets_dir``. One compile step runs at a
+    time in a process: two at once on one cache would each rewrite the
+    streams the other has not recorded, under a reader of the other's.
 
     ``on_progress`` is told of each file compiled afresh as a count of the
     files finished, reused ones included, against the whole; it is called
@@ -732,7 +782,7 @@ def _price(
         for item in registry(src_dir, features).items()
         if item[0] not in removed.streams
     )
-    declared = {one.relative: one for one in added(src_dir, features)}
+    declared = {one.relative: one for one in streamed(src_dir, features)}
     expected_of = {
         **state.compressed,
         **{relative: one.sizes for relative, one in declared.items()},
@@ -743,6 +793,7 @@ def _price(
     manifest_path = root / _MANIFEST
     codec = _codec_digest()
     basis = _basis(codec, smallest)
+    store = _store()
     loaded = _manifest(manifest_path)
     # Records made under another codec or rule hold nothing this step can use.
     records: dict[str, dict] = (
@@ -770,6 +821,7 @@ def _price(
             codec,
             smallest,
             declared.get(relative),
+            store,
         )
         if on_progress:
             with counting:
@@ -813,6 +865,60 @@ def _price(
     return Compiled(root, room, compiled, reused, sizes, declared)
 
 
+def _store() -> Path | None:
+    """The stream store :data:`STORE_VARIABLE` names, created if missing;
+    ``None`` when it is unset."""
+    named = os.environ.get(STORE_VARIABLE)
+    if not named:
+        return None
+    store = Path(named)
+    store.mkdir(parents=True, exist_ok=True)
+    return store
+
+
+@contextmanager
+def _claimed(store: Path, key: str) -> Iterator[None]:
+    """Hold ``key`` of ``store`` for the block, after any other step that
+    holds it: of the steps that miss a key together, one encodes the stream
+    and the rest take it from the store. An OS lock on ``<key>.lock``, which
+    goes with its process."""
+    fd = os.open(store / f"{key}.lock", os.O_RDWR | os.O_CREAT)
+    try:
+        while not try_lock(fd):
+            time.sleep(CLAIM_POLL)
+        try:
+            yield
+        finally:
+            unlock(fd)
+    finally:
+        os.close(fd)
+
+
+def _from_store(store: Path, key: str) -> bytes | None:
+    """The stream ``store`` holds under ``key``; ``None`` if none."""
+    try:
+        return (store / key).read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _to_store(store: Path, key: str, stream: bytes) -> None:
+    """Put ``stream`` in ``store`` under ``key``, whole or not at all: written
+    under a name of its own and moved into place, so a reader never sees part
+    of it and two steps publishing one key are harmless."""
+    handle, temporary = tempfile.mkstemp(dir=store, prefix=f"{key}.", suffix=".part")
+    with os.fdopen(handle, "wb") as written:
+        written.write(stream)
+    try:
+        os.replace(temporary, store / key)
+    except PermissionError:
+        # Windows refuses to replace a file another process has open: one
+        # that is reading the same key, which is then already in place.
+        os.unlink(temporary)
+        if not (store / key).exists():
+            raise
+
+
 def _compile_one(
     packed: Packed,
     expected: Sizes,
@@ -822,28 +928,27 @@ def _compile_one(
     codec: str,
     smallest: bool,
     added: AddedFile | None,
+    store: Path | None,
 ) -> _Outcome:
     """``packed``'s stream in ``root``: reused untouched while its stamps and
     its inputs' match ``record``, reused after reading while its content key
-    does, otherwise compiled afresh. An ``added`` file has no shipped
+    does, otherwise compiled afresh: taken from ``store`` when it holds the
+    key, else encoded and put there. An ``added`` file has no shipped
     stream, and its raw file is held to the length its record declares."""
+    raw_path = assets_dir / packed.raw_relative
     if added is None:
         inputs = [_input_stamp(assets_dir, packed.raw_relative)]
-        reads = "the game reads"
-    else:
-        found = _stamp(assets_dir / packed.raw_relative)
-        if found is None:
+        if inputs[0][0] != expected.raw:
             raise AssetError(
-                f"{assets_dir / packed.raw_relative} is missing: "
-                f"{added_graphics.INCLUDED} declares {added.name}"
+                f"{raw_path} is {inputs[0][0]:,} bytes; the game reads {expected.raw:,}"
             )
+    else:
+        found = _stamp(raw_path)
+        if found is None:
+            raise AssetError(added_graphics.missing_text(added, raw_path))
+        if found[0] != expected.raw:
+            raise AssetError(added_graphics.length_text(added, raw_path, found[0]))
         inputs = [found]
-        reads = f"{added_graphics.INCLUDED} declares {added.name} as"
-    if inputs[0][0] != expected.raw:
-        raise AssetError(
-            f"{assets_dir / packed.raw_relative} is {inputs[0][0]:,} bytes; "
-            f"{reads} {expected.raw:,}"
-        )
     shipped_kept = packed.format.keeps_shipped and added is None
     if shipped_kept:
         inputs.append(_input_stamp(assets_dir, packed.shipped_relative))
@@ -853,15 +958,26 @@ def _compile_one(
         return _Outcome(stream[0], False, record)
     raw = _read(assets_dir, packed.raw_relative)
     shipped = _read(assets_dir, packed.shipped_relative) if shipped_kept else None
+    # Everything :meth:`Packed.stream` reads, so the key alone determines
+    # the stream, in any output directory and from any assets root.
     key = hashlib.sha1(codec.encode())
     key.update(b"smallest" if smallest else b"shipped")
-    key.update(raw)
-    key.update(shipped or b"")
+    key.update(f" {packed.format.value} {expected.sha1} ".encode())
+    key.update(hashlib.sha1(raw).digest())
+    key.update(hashlib.sha1(shipped or b"").digest())
     key_text = key.hexdigest()
     fresh = not (record and stream and record["key"] == key_text)
     if fresh:
+        if store is None:
+            made = packed.stream(raw, shipped, expected.sha1, smallest)
+        elif (made := _from_store(store, key_text)) is None:
+            with _claimed(store, key_text):
+                made = _from_store(store, key_text)
+                if made is None:
+                    made = packed.stream(raw, shipped, expected.sha1, smallest)
+                    _to_store(store, key_text, made)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(packed.stream(raw, shipped, expected.sha1, smallest))
+        target.write_bytes(made)
         stream = _stamp(target)
         assert stream is not None
     return _Outcome(

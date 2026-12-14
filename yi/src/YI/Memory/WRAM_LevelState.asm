@@ -98,6 +98,8 @@
 !RAM_YI_Level_BossHasBeenVisitedBeforeFlagHi = !RAM_YI_Level_BossHasBeenVisitedBeforeFlagLo+$01
 !RAM_YI_Level_BabyBowerHasBeenVisitedBeforeFlagLo = $0003B0
 !RAM_YI_Level_BabyBowerHasBeenVisitedBeforeFlagHi = !RAM_YI_Level_BabyBowerHasBeenVisitedBeforeFlagLo+$01
+!RAM_YI_Level_MiddleRingCheckpointLo = $0003B2				; no stock code reads or writes it; the first word of the level state a middle ring's touch keeps (CODE_029507) and its restart puts back, cleared on entering a stage. Advanced level settings' checkpoints: the ring's record's offset in YI_AdvancedLevelSettings_Records, 0 for the stock midway record
+!RAM_YI_Level_MiddleRingCheckpointHi = !RAM_YI_Level_MiddleRingCheckpointLo+$01
 
 !RAM_YI_Level_RedCoinsCollectedLo = $0003B4
 !RAM_YI_Level_RedCoinsCollectedHi = !RAM_YI_Level_RedCoinsCollectedLo+$01

@@ -18,6 +18,7 @@ from shiny_egg.level_snapshot import (
     SCREENS_TALL,
     SCREENS_WIDE,
 )
+from yi_tools import level_data
 from yi_tools.custom_tiles import CustomTilesError, pack_pattern, unpack_pattern
 from yi_tools.level_data import HEADER_LENGTH as HEADER_LENGTH
 from yi_tools.level_data import pattern_carried, record_length, word_carried
@@ -33,12 +34,17 @@ EXIT_LENGTH = 5
 SCREENS = SCREENS_WIDE * SCREENS_TALL
 #: The screen bit that, on the first exit record, says there are none.
 NO_EXITS = 0x80
-#: The mini-battles, by their destination byte: ``CODE_apply_screen_exit_destination``
-#: sends ``$DE`` and up to game mode ``$2E`` with ``(byte - $DE) * 2``, an
-#: index of ``DATA_bandit_minigame_init_ptrs``'s twelve rows.
-MINI_BATTLES = range(0xDE, 0xEA)
-#: The levels a warp leads to: the rows of the level pointer table.
-WARP_LEVELS = range(MINI_BATTLES.start)
+#: The mini-battles, by their destination byte
+#: (:data:`yi_tools.level_data.MINI_BATTLES`):
+#: ``CODE_apply_screen_exit_destination`` sends each to game mode ``$2E``
+#: with ``(byte - $DE) * 2``, an index of ``DATA_bandit_minigame_init_ptrs``'s
+#: twelve rows. In the cartridge every byte from ``$DE`` up is sent so, past
+#: the rows too; with Expandable levels on, those past them are levels.
+MINI_BATTLES = level_data.MINI_BATTLES
+#: The levels a warp may lead to: every level-data ID a build may have
+#: (:data:`yi_tools.level_data.ANY_LEVEL`). Which of them a project's build
+#: has is :func:`yi_tools.level_data.built_levels`.
+WARP_LEVELS = level_data.ANY_LEVEL
 
 #: The bits of a ``DATA_object_property_table`` byte that say which size bytes
 #: a standard object's record carries.
@@ -277,9 +283,7 @@ class ScreenExit:
     ) -> ScreenExit:
         """A warp on ``screen`` to ``level``, landing at cell ``x``, ``y``."""
         if level not in WARP_LEVELS:
-            raise ExitError(
-                f"a warp leads to levels $00-${WARP_LEVELS[-1]:02X}, not ${level:02X}"
-            )
+            raise ExitError(f"a warp leads to a level, not ${level:02X}")
         return cls(screen, level, x, y, arrival)
 
     @classmethod
@@ -298,9 +302,8 @@ class ScreenExit:
 
     @property
     def is_battle(self) -> bool:
-        """Whether its destination byte is a mini-battle's: the loader's test
-        is ``$DE`` and up."""
-        return self.b1 >= MINI_BATTLES.start
+        """Whether its destination byte is a mini-battle's."""
+        return self.b1 in MINI_BATTLES
 
     # -- a warp ---------------------------------------------------------------
 
@@ -347,10 +350,7 @@ class ScreenExit:
         the exit one."""
         self._warp_only("destination")
         if level not in WARP_LEVELS:
-            raise ExitError(
-                f"{self}: a warp leads to levels $00-${WARP_LEVELS[-1]:02X},"
-                f" not ${level:02X}"
-            )
+            raise ExitError(f"{self}: a warp leads to a level, not ${level:02X}")
         return replace(self, b1=level)
 
     def with_battle(self, battle: int) -> ScreenExit:

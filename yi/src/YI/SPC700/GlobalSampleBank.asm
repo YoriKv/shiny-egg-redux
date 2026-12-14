@@ -1,5 +1,5 @@
 
-%SPCDataBlockStart(3C00)
+%SPCDataBlockStart(!ARAM_SPC_TblSampleDir)
 	dw DATA_4000	:	dw DATA_4000+$0012
 	dw DATA_43DE	:	dw DATA_43DE+$1569
 	dw DATA_5947	:	dw DATA_5947+$0B91
@@ -24,9 +24,11 @@
 	dw DATA_A9E4	:	dw DATA_A9E4+$03D5
 	dw DATA_ADB9	:	dw DATA_ADB9+$07BC
 	dw DATA_B575	:	dw DATA_B575+$0012
-%SPCDataBlockEnd(3C00)
+DATA_global_pack_directory_end:
+	assert DATA_global_pack_directory_end == !ARAM_SPC_TblSampleDir+4*!ARAM_SPC_LevelDirEntry, "The global pack's directory must end at a level pack's first entry."
+%SPCDataBlockEnd()
 
-%SPCDataBlockStart(4000)
+%SPCDataBlockStart(!ARAM_SPC_GlobalSamples)
 DATA_4000:
 	incbin "Samples/Global/00.brr"
 
@@ -98,6 +100,11 @@ DATA_ADB9:
 
 DATA_B575:
 	incbin "Samples/Global/17.brr"
-%SPCDataBlockEnd(4000)
+DATA_global_pack_end:
+if !Define_YI_Feature_CustomAudio == !FALSE			; custom-audio's layout puts both packs elsewhere
+	assert DATA_global_pack_end == !ARAM_SPC_LevelSamples, "The global pack must end where a level pack starts."
+	assert DATA_A483 == !ARAM_SPC_BowserSamples+3, "The Bowser pack starts 3 bytes before DATA_A483, the first global sample it overwrites."
+endif
+%SPCDataBlockEnd()
 
-%EndSPCUploadAndJumpToEngine($0400)
+%EndSPCUploadAndJumpToEngine(!ARAM_SPC_EngineCode)

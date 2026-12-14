@@ -1,7 +1,10 @@
 """The sprites a level can be given, to take one in hand.
 
 A filter box and three switches over the catalog's sprites by ID and name,
-under a heading per kind; a heading hides with its last row. As the object
+under a heading per kind, the open project's custom sprites under their own
+first (:func:`shiny_egg.sprite_catalog.customs`); a heading hides with its
+last row. The window calls :meth:`SpritePanel.refill` when the catalog's
+custom sprites change. As the object
 list's (:mod:`shiny_egg.ui.object_panel`), a row shows while its text holds
 every word typed and it passes each switch that is on: **In this spriteset**
 keeps the sprites whose graphics the level's spriteset loads, under its
@@ -41,7 +44,9 @@ from shiny_egg.ui.catalog_panel import (
 from shiny_egg.ui.editing_kinds import Editors
 from shiny_egg.uses import Target
 
-#: Each kind's heading, in the order the list shows them.
+#: The heading of the open project's custom sprites, listed first.
+CUSTOM = "Custom"
+#: Each kind's heading, in the order the list shows them after it.
 HEADINGS = {
     SpriteKind.SPRITE: "Sprites",
     SpriteKind.GENERATOR: "Generators",
@@ -77,24 +82,41 @@ class SpritePanel(CatalogPanel):
         self._fill()
         self._listen()
 
+    def refill(self) -> None:
+        """List the catalog's sprites again: its custom sprites changed."""
+        self._clear()
+        self._fill()
+        self._narrow()
+
     def _fill(self) -> None:
-        by_kind: dict[SpriteKind, list[int]] = {kind: [] for kind in HEADINGS}
+        customs = sprite_catalog.customs()
+        groups: dict[str, list[int]] = {CUSTOM: sorted(customs)}
+        groups |= {heading: [] for heading in HEADINGS.values()}
         for id in sprite_catalog.offered():
-            by_kind[sprite_catalog.info(id).kind].append(id)
+            if id not in customs:
+                groups[HEADINGS[sprite_catalog.info(id).kind]].append(id)
         bold = QFont(self.list.font())
         bold.setBold(True)
-        for kind, heading in HEADINGS.items():
+        for heading, ids in groups.items():
+            if not ids:
+                continue
             title = QListWidgetItem(heading)
             title.setFlags(Qt.ItemFlag.NoItemFlags)
             title.setFont(bold)
             self.list.addItem(title)
-            for id in by_kind[kind]:
+            for id in ids:
                 item = QListWidgetItem(sprite_catalog.named(id))
                 needs = sprite_neighbors.summary(id)
                 lines = [item.text(), needs] if needs else [item.text()]
                 item.setToolTip("\n".join([*lines, SEEK_TIP]))
                 item.setData(Qt.ItemDataRole.UserRole, id)
-                item.setData(SOUGHT, item.text())
+                # A nicknamed sprite is still found by its stock name.
+                stock = (
+                    f" {sprite_catalog.bundled(id).name}"
+                    if sprite_catalog.nickname(id)
+                    else ""
+                )
+                item.setData(SOUGHT, f"{item.text()}{stock}")
                 self._add_row(item)
 
     def _follow(self) -> None:
@@ -157,7 +179,7 @@ class SpritePanel(CatalogPanel):
                 not self._holds_words(item, wanted)
                 or (has is not None and not has(id))
                 or (used is not None and id not in used)
-                or (self.exits.isChecked() and id not in exit_triggers.SPRITES)
+                or (self.exits.isChecked() and not exit_triggers.sprite_triggers(id))
             )
             item.setHidden(hidden)
             shown = shown or not hidden

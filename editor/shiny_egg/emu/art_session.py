@@ -11,18 +11,21 @@ the patch set or a level's warm state changed.
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 
 from shiny_egg.emu import warm_cache
 from shiny_egg.emu.art_cache import ArtCache, art_key
 from shiny_egg.emu.warm_cache import Warm
 from shiny_egg.level import CELL_SIDE, page_offset
 from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE
+from shiny_egg.project import BUILD_STATE
 from shiny_egg.run_layout import (
     DEFAULT_ENTRY,
     PAD,
@@ -179,8 +182,12 @@ class ArtCapture:
         prepare: Callable[[int, int, bytes, int], tuple[Warm, list[int], int]],
         stamp: Callable[[int, bytes, list[int], int, int], object],
         play_file: Callable[[int], tuple[Path, bytes, bool] | None],
+        bases: Mapping[int, int | None] = MappingProxyType({}),
     ) -> None:
         self._core = core
+        #: The custom sprites of the ROM, each ID's base or ``None``
+        #: (:func:`built_bases`): a record of one is captured as its base's.
+        self._bases = bases
         self._symbols = symbols
         self._image = image
         self._arts = arts
@@ -196,6 +203,11 @@ class ArtCapture:
         self._play: dict[int, tuple[Warm, bytes]] = {}
         #: The ready machines, by what was asked, the latest used last.
         self._ready: OrderedDict[tuple, _Ready] = OrderedDict()
+
+    def _stock(self, id: int) -> int | None:
+        """The stock sprite whose tables sprite ``id`` is captured under: a
+        custom sprite's base, ``None`` for one with none, else itself."""
+        return self._bases.get(id, id)
 
     def close(self) -> None:
         """Write the arts not yet written."""
@@ -393,7 +405,7 @@ class ArtCapture:
         """
         how: dict = {}
         state = ready.state
-        if records[index].sprite in HIDDEN_CLOUDS:
+        if self._stock(records[index].sprite) in HIDDEN_CLOUDS:
             return self._revealed_cloud(records, index, ready)
         first = art = self._capture(records, index, state, sprite_capture.SCREEN_CELL)
         if art in (sprite_capture.Ended.RUNNING, sprite_capture.Ended.HUNG):
@@ -465,7 +477,7 @@ class ArtCapture:
         terrain holds that cloud back."""
         record = records[index]
         clouds = rom_map.table(
-            self._image, self._symbols.names, *HIDDEN_CLOUDS[record.sprite]
+            self._image, self._symbols.names, *HIDDEN_CLOUDS[self._stock(record.sprite)]
         )
         at = 2 * ((record.x & 1) + 2 * (record.y & 1))
         cloud = replace(record, sprite=int.from_bytes(clouds[at : at + 2], "little"))
@@ -505,6 +517,7 @@ class ArtCapture:
             records,
             index,
             screen=screen,
+            stock=self._bases,
             **(how or {}),
         )
         if isinstance(drawn, sprite_capture.Ended):
@@ -552,6 +565,18 @@ class ArtCapture:
             shown.y - record.y * CELL_SIDE,
             layer_raster(shown.width, shown.height, shown.pixels, shown.differs),
         )
+
+
+def built_bases(rom: Path) -> dict[int, int | None]:
+    """The custom sprites ``rom`` was built with, each ID's base or ``None``
+    for none: the build state beside it (:mod:`shiny_egg.build`), whose
+    ``bases`` key holds them by the ID's three hex digits. None for a ROM
+    with no build state or one that records none."""
+    path = rom.parent / BUILD_STATE
+    if not path.is_file():
+        return {}
+    held = json.loads(path.read_text(encoding="utf-8")).get("bases", {})
+    return {int(stem, 16): base for stem, base in held.items()}
 
 
 def _say(text: str) -> None:

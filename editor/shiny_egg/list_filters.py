@@ -4,13 +4,14 @@ graphics for, and what it already uses.
 **An object is in the tileset** when the catalog lists the level's BG1
 tileset for it (:meth:`shiny_egg.catalog.ObjectInfo.in_tileset`).
 
-**A sprite is in the spriteset** when ``DATA_sprite_gfx_file_table`` names
-no file for it, so it draws from the common page, or names one of the six
+**A sprite is in the spriteset** when its graphics row (:func:`sprite_file`)
+names no file, so it draws from the common page, or names one of the six
 files of the level's ``DATA_spriteset_files`` row, with its graphics
 setting's sprite slots over it
 (:func:`shiny_egg.asset_loading.level_sprite_files`). A sprite past the
 table, a generator or a command, draws nothing of a spriteset's and always
-is.
+is. A custom sprite's row is the one its build writes, read before that
+build too.
 
 Both read the document's header as it stands, so they follow a header edit.
 ``docs/editor/objects.md`` and ``docs/editor/sprites.md`` have the rules.
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from shiny_egg import sprite_catalog
 from shiny_egg.asset_loading import level_sprite_files
 from shiny_egg.edit import Level
 from shiny_egg.header import BG1_TILESET, MODE_FIELD, SPRITE_TILESET
@@ -67,14 +69,31 @@ def spriteset_row(
     )
 
 
+def sprite_file(sprite_files: bytes, id: int) -> int | None:
+    """The graphics file sprite ``id`` draws from, as the build of the
+    project's custom sprites writes its row of ``sprite_files``,
+    ``DATA_sprite_gfx_file_table`` as a built ROM holds it, whose high bytes
+    the game does not read: a custom sprite's ``graphics``, else a clone's
+    base's row, else its own. ``None`` for a sprite drawn from the common
+    page whatever its row says, and for one past the table."""
+    if id * 2 >= len(sprite_files):
+        return None
+    if sprite_catalog.stock(id) in COMMON_ANYWAY:
+        return None
+    custom = sprite_catalog.custom(id)
+    if custom is not None and custom.graphics is not None:
+        return custom.graphics
+    if custom is not None and custom.clones is not None:
+        return sprite_files[custom.clones * 2]
+    return sprite_files[id * 2]
+
+
 def in_spriteset(sprite_files: bytes, files: bytes, id: int) -> bool:
     """Whether sprite ``id``'s graphics are on the common page or among
     ``files``, a :func:`spriteset`; ``sprite_files`` is
-    ``DATA_sprite_gfx_file_table``, whose high bytes the game does not read."""
-    if id * 2 >= len(sprite_files) or id in COMMON_ANYWAY:
-        return True
-    file = sprite_files[id * 2]
-    return file == COMMON_PAGE or file in files
+    ``DATA_sprite_gfx_file_table`` (:func:`sprite_file`)."""
+    file = sprite_file(sprite_files, id)
+    return file is None or file == COMMON_PAGE or file in files
 
 
 def used_objects(document: Level) -> frozenset[tuple[bool, int]]:

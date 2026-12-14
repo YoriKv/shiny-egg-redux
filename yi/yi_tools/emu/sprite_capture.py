@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 
@@ -792,6 +793,7 @@ def draw(
     dance: bool = False,
     ambient: bool = True,
     open_air: bool = False,
+    stock: Mapping[int, int | None] | None = None,
 ) -> Drawn | Ended:
     """What the game draws for record ``index`` of ``stream``, the sprite
     stream the running level spawns from (:func:`set_stream`), alone; or why
@@ -811,7 +813,11 @@ def draw(
     started (:data:`SPEAR_DANCE`). Not ``ambient`` leaves the ambient sprites
     out of the picture: the dust, splashes and puffs of what a second capture
     changed. ``open_air`` runs it with the terrain around it open air
-    (:func:`stream_terrain`), for a sprite its terrain holds back. A game
+    (:func:`stream_terrain`), for a sprite its terrain holds back.
+    ``stock`` is the custom sprites the ROM has, each ID with its base or
+    ``None`` for none: a record of one is captured under its base's
+    :data:`FRAME_EXCEPTIONS` and :data:`FIRST_FRAMES`, and one with no base
+    under none of them. A game
     that hangs is :data:`Ended.HUNG`. The machine is left wherever the
     capture ended: restore a snapshot before the next."""
     record = stream[index]
@@ -841,6 +847,7 @@ def draw(
             whole,
             ambient,
             open_air,
+            record.sprite if stock is None else stock.get(record.sprite, record.sprite),
         )
     except TimeoutError:
         return Ended.HUNG
@@ -856,11 +863,13 @@ def _harvest(
     whole: bool,
     ambient: bool,
     open_air: bool,
+    stock: int | None,
 ) -> Drawn | Ended:
-    """:func:`draw`'s frames, from the spawn: the harvest or an early stop."""
+    """:func:`draw`'s frames, from the spawn: the harvest or an early stop,
+    under ``stock``'s frame tables."""
     pinned = camera(core)
-    counter = FRAME_EXCEPTIONS.get(record.sprite)
-    first = FIRST_FRAMES.get(record.sprite, 1)
+    counter = FRAME_EXCEPTIONS.get(stock)
+    first = FIRST_FRAMES.get(stock, 1)
     before = None
     unchanged = 0
     shown = 0

@@ -199,11 +199,13 @@ class TextTab(QSplitter):
     # -- filling ------------------------------------------------------------------
 
     def set_font(self, font: Font) -> None:
-        """Draw the token menus' glyphs with ``font``."""
+        """Offer the tokens of ``font``'s character table and the kind's, and
+        draw their glyphs with ``font``."""
         self._font = font
         groups = []
+        offered = self.kind.tokens(font.codec)
         for group in GROUPS:
-            tokens = [token for token in self.kind.tokens if token.group == group]
+            tokens = [token for token in offered if token.group == group]
             if tokens:
                 groups.append((group, [self._token(token) for token in tokens]))
         self.tokens.fill(groups)
@@ -325,8 +327,10 @@ class TextTab(QSplitter):
         self.typed.emit(self.edit())
 
     def keep(self) -> None:
-        """Have the field's body kept, one step, unless it has a problem."""
-        if self._filling:
+        """Have the field's body kept, one step, unless it has a problem or
+        is as it was shown, which a character table need not read back to
+        the body's bytes."""
+        if self._filling or self.as_read:
             return
         found = self.edit()
         title = self._entry(self.key).title.split("  [")[0]

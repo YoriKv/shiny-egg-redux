@@ -6,7 +6,10 @@ route of uploads, and the songs and sound effects in it.
 offset of its row there. A stream is chunks, ``dw size, dw aram_dest`` then
 ``size`` bytes, ended by a zero size and the address the engine starts at
 (``CODE_SPC700Upload``). The 65816 reads it through a long pointer and a
-16-bit index, so a stream may run on into the next 64 KB of the image.
+16-bit index, so a stream may run on into the next 64 KB of the image. A
+build with custom-audio and MSU-1 data keeps its songs' streams in the data
+file: their entries are file rows (:data:`yi_tools.msu.FILE_ROW`), and
+:func:`read_tables` reads them from the file's bytes.
 
 **Block sets.** ``CODE_upload_music_data`` takes a music setting (``$00-$13``),
 reads ``DATA_spc_block_set_indexes[setting + 1]`` for a row of
@@ -23,8 +26,10 @@ label missing there raises by name. A song (:func:`walk_song`) is a phrase list 
 pattern pointers and loops; a pattern is eight track pointers; a track is
 durations, notes and the voice commands ``$E0-$FA``, whose operand counts are
 the engine's own table (:data:`HANDLERS` is what each handler was read to
-fetch). A sound effect (:func:`walk_sfx`) is a script of durations, volumes,
-notes and three commands. A byte the code would run into that this reader was
+fetch); an engine built with custom-audio adds ``$FB-$FE``
+(:data:`CUSTOM_HANDLERS`) and a second level of subroutine call. A sound
+effect (:func:`walk_sfx`) is a script of durations, volumes, notes and three
+commands. A byte the code would run into that this reader was
 not confirmed against raises :class:`AudioError` where it is met.
 
 Reads only; stdlib-only and Qt-free.
@@ -32,9 +37,10 @@ Reads only; stdlib-only and Qt-free.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from yi_tools.msu import FILE_ROW
 from yi_tools.rom_map import rom_offset, table
 
 #: The labels this module reads the 65816 side's tables by, each table running
@@ -46,6 +52,33 @@ TABLE_LABELS = (
     "DATA_spc_block_set_indexes",
     "CODE_set_level_music",
 )
+#: Where a build with custom songs puts its copies of the same tables, which
+#: the code reads instead (:mod:`yi_tools.audio_songs`), the last the copy of
+#: ``DATA_01B24B`` that follows them.
+CUSTOM_TABLE_LABELS = (
+    "CustomAudio_StreamPointers",
+    "CustomAudio_BlockSets",
+    "CustomAudio_ItemDenial",
+    "CustomAudio_BlockSetIndexes",
+    "CustomAudio_EntrySongs",
+)
+
+
+def table_addresses(address_of: Callable[[str], int | None]) -> dict[str, int]:
+    """The addresses :func:`read_tables` reads, by :data:`TABLE_LABELS`:
+    ``address_of`` a label's, ``None`` for none; the copies of a build with
+    custom songs where it has them."""
+    moved = address_of(CUSTOM_TABLE_LABELS[0]) is not None
+    found = {}
+    for name, label in zip(
+        TABLE_LABELS, CUSTOM_TABLE_LABELS if moved else TABLE_LABELS, strict=True
+    ):
+        address = address_of(label)
+        if address is None:
+            raise AudioError(f"the build has no label {label}")
+        found[name] = address
+    return found
+
 
 ARAM_SIZE = 0x10000
 
@@ -91,36 +124,101 @@ FIRST_COMMAND = 0xE0
 #: handler fetches the rest itself.
 HANDLERS = {
     0xE0: ("CODE_voice_set_instrument", 1),
-    0xE1: ("CODE_voice_envelope_phase_init", 1),
-    0xE2: ("CODE_voice_pitch_envelope_set", 2),
-    0xE3: ("CODE_voice_tremolo_set", 3),
-    0xE4: ("CODE_voice_tremolo_off", 0),
-    0xE5: ("CODE_music_master_volume_zero", 1),
-    0xE6: ("CODE_music_master_vol_slide_set", 2),
-    0xE7: ("CODE_music_master_vol_snapshot", 1),
-    0xE8: ("CODE_music_transpose_slide_set", 2),
+    0xE1: ("CODE_voice_pan_set", 1),
+    0xE2: ("CODE_voice_pan_fade_set", 2),
+    0xE3: ("CODE_voice_vibrato_set", 3),
+    0xE4: ("CODE_voice_vibrato_off", 0),
+    0xE5: ("CODE_music_master_volume_set", 1),
+    0xE6: ("CODE_music_master_volume_fade_set", 2),
+    0xE7: ("CODE_music_tempo_set", 1),
+    0xE8: ("CODE_music_tempo_fade_set", 2),
     0xE9: ("CODE_music_transpose_set", 1),
-    0xEA: ("CODE_voice_detune_set", 1),
-    0xEB: ("CODE_voice_vibrato_set", 3),
-    0xEC: ("CODE_voice_vibrato_off", 0),
-    0xED: ("CODE_voice_volume_envelope_set", 1),
-    0xEE: ("CODE_voice_volume_envelope_slide_set", 2),
+    0xEA: ("CODE_voice_transpose_set", 1),
+    0xEB: ("CODE_voice_tremolo_set", 3),
+    0xEC: ("CODE_voice_tremolo_off", 0),
+    0xED: ("CODE_voice_volume_set", 1),
+    0xEE: ("CODE_voice_volume_fade_set", 2),
     0xEF: ("CODE_seq_voice_call_subroutine", 3),
-    0xF0: ("CODE_voice_tremolo_compute_step", 1),
-    0xF1: ("CODE_voice_tie_set", 3),
-    0xF2: ("CODE_voice_portamento_set", 3),
-    0xF3: ("CODE_voice_tie_clear", 0),
-    0xF4: ("CODE_voice_sustain_target_set", 1),
-    0xF5: ("CODE_music_echo_setup", 3),
-    0xF6: ("CODE_music_echo_vol_snap", 0),
-    0xF7: ("CODE_music_set_fir_filter", 3),
+    0xF0: ("CODE_voice_vibrato_fade_set", 1),
+    0xF1: ("CODE_voice_pitch_envelope_to_set", 3),
+    0xF2: ("CODE_voice_pitch_envelope_from_set", 3),
+    0xF3: ("CODE_voice_pitch_envelope_off", 0),
+    0xF4: ("CODE_voice_fine_tune_set", 1),
+    0xF5: ("CODE_music_echo_on", 3),
+    0xF6: ("CODE_music_echo_off", 0),
+    0xF7: ("CODE_music_echo_params_set", 3),
     0xF8: ("CODE_music_echo_vol_slide_set", 3),
-    0xF9: ("CODE_voice_tie_continuation", 3),
+    0xF9: ("CODE_voice_pitch_slide_set", 3),
     0xFA: ("CODE_voice_set_drum_bank", 1),
 }
+#: Each command by what its handler in :data:`HANDLERS` does.
 SET_INSTRUMENT = 0xE0
+PAN = 0xE1
+PAN_FADE = 0xE2
+VIBRATO = 0xE3
+VIBRATO_OFF = 0xE4
+MASTER_VOLUME = 0xE5
+MASTER_VOLUME_FADE = 0xE6
+TEMPO = 0xE7
+TEMPO_FADE = 0xE8
+TRANSPOSE = 0xE9
+VOICE_TRANSPOSE = 0xEA
+TREMOLO = 0xEB
+TREMOLO_OFF = 0xEC
+VOLUME = 0xED
+VOLUME_FADE = 0xEE
 CALL_SUBROUTINE = 0xEF
+VIBRATO_FADE = 0xF0
+PITCH_ENVELOPE_TO = 0xF1
+PITCH_ENVELOPE_FROM = 0xF2
+PITCH_ENVELOPE_OFF = 0xF3
+FINE_TUNE = 0xF4
+ECHO_ON = 0xF5
+ECHO_OFF = 0xF6
+ECHO_VOLUME_FADE = 0xF8
+PITCH_SLIDE = 0xF9
 SET_DRUM_BASE = 0xFA
+#: The custom-audio feature's commands (``SPC700_Engine_YI.asm`` under
+#: ``!Define_YI_Feature_CustomAudio``): an option and its value; amplify; the
+#: eight FIR coefficients; ADSR1, ADSR2 and GAIN.
+OPTION = 0xFB
+AMPLIFY = 0xFC
+FIR = 0xFD
+ENVELOPE = 0xFE
+#: :data:`OPTION`'s kinds: the echo buffer's end page, for the ``$F7`` after
+#: it; then three toggles, their value 0.
+OPTION_ECHO_END = 0x00
+OPTION_LEGATO = 0x01
+OPTION_LIGHT_STACCATO = 0x02
+OPTION_ECHO_TOGGLE = 0x03
+#: The custom-audio engine's commands: :data:`HANDLERS` with the instrument
+#: and call commands entering ahead of the stock handlers, then its own; its
+#: tables run on to ``$FF``, which is free, a ``RET``.
+CUSTOM_HANDLERS = HANDLERS | {
+    SET_INSTRUMENT: ("CODE_custom_set_instrument", 1),
+    CALL_SUBROUTINE: ("CODE_custom_call_subroutine", 3),
+    OPTION: ("CODE_custom_option", 2),
+    AMPLIFY: ("CODE_custom_amplify", 1),
+    FIR: ("CODE_custom_fir", 8),
+    ENVELOPE: ("CODE_custom_envelope", 3),
+}
+#: The label that marks an engine as the custom-audio one.
+CUSTOM_LABEL = "CODE_custom_option"
+#: The custom-audio engine's ``MOV dp,#imm`` that sets the stock songs' echo
+#: end page at a song's start: the page is its second byte.
+CUSTOM_ECHO_END_LABEL = "CODE_custom_song_start_echo_end"
+#: How deep subroutine calls nest: one in the stock engine, two in the
+#: custom-audio one (``CODE_custom_call_subroutine``).
+STOCK_CALL_DEPTH = 1
+CUSTOM_CALL_DEPTH = 2
+#: The notes, ``$80`` being octave 1's C; then a tie, which keeps the note
+#: sounding, and a rest. Neither keys on (``CODE_spc_channel_note_decode``).
+NOTES = range(0x80, 0xC8)
+TIE = 0xC8
+REST = 0xC9
+#: ``$F7`` sets the echo delay (EDL), its first operand, then the feedback and
+#: the FIR set (``CODE_music_echo_params_set``).
+ECHO_PARAMS = 0xF7
 #: Notes from here on pick an instrument, ``note - DRUMS + drum base``, as an
 #: instrument of ``$80`` and up does (``CODE_voice_set_instrument``).
 DRUMS = 0xCA
@@ -151,6 +249,7 @@ ENGINE_LABELS = {
     "counts": "DATA_seq_voice_opcode_arg_counts",
     "directory": "DATA_title_screen_sample_directory",
     "instruments": "DATA_title_screen_instrument_table",
+    "instruments_end": "DATA_instrument_table_end",
     "note_table": "DATA_note_gate_and_velocity_table",
     "sfx_code": "DATA_sfx_priority_group_table",
     "sfx_pointers_low": "DATA_sfx_script_ptrs_00_7F",
@@ -191,6 +290,8 @@ class EngineAddresses:
     counts: int
     directory: int
     instruments: int
+    #: Where the rows a song may index end.
+    instruments_end: int
     note_table: int
     sfx_code: int
     #: Sound ID ``$00``'s script pointer, and ``$80``'s.
@@ -202,11 +303,18 @@ class EngineAddresses:
     sfx_command: int
     #: Sound ID ``$01``'s chain byte.
     sfx_chain: int
-    #: Each command's handler address, by :data:`HANDLERS`' labels.
+    #: The engine's commands, :data:`HANDLERS` or :data:`CUSTOM_HANDLERS`,
+    #: and how deep its subroutine calls nest.
+    commands: Mapping[int, tuple[str, int]]
+    call_depth: int
+    #: Each command's handler address, by :attr:`commands`' labels.
     handler_at: Mapping[int, int]
     #: ``(start, end, name)``, ``end`` exclusive. Any other chunk is samples
     #: when its stream's directory points into it, else song data.
     regions: tuple[tuple[int, int, str], ...]
+    #: The page a stock song's echo buffer ends at: the directory's, or
+    #: custom-audio's own (``!ARAM_SPC_StockEchoEnd``).
+    stock_echo_end: int
 
     def song_pointer_at(self, song: int) -> int:
         return self.song_pointers + 2 * (song - SONG_IDS.start)
@@ -218,6 +326,11 @@ class EngineAddresses:
 
     def chain_at(self, sfx: int) -> int:
         return self.sfx_chain + sfx - SFX_IDS.start
+
+    @property
+    def echo_end_page(self) -> int:
+        """The page a stock song's echo buffer ends at."""
+        return self.stock_echo_end
 
     def entry_at(self, entry: int) -> int:
         return self.directory + 4 * entry
@@ -252,15 +365,18 @@ class EngineAddresses:
 def read_engine(labels: Mapping[str, int], engine: Stream) -> EngineAddresses:
     """The addresses of the engine's labels in ``labels`` (the sound engine
     pass's symbol file), its regions from the chunks of ``engine``, the
-    engine stream, that start at them."""
+    engine stream, that hold them. An engine built with custom-audio
+    (:data:`CUSTOM_LABEL`) has its commands."""
     at = {field: _label(labels, name) for field, name in ENGINE_LABELS.items()}
+    custom = CUSTOM_LABEL in labels
+    commands = CUSTOM_HANDLERS if custom else HANDLERS
 
     def chunk_at(field: str) -> tuple[int, int]:
         for chunk in engine.chunks:
-            if chunk.dest == at[field]:
+            if chunk.dest <= at[field] < chunk.end:
                 return chunk.dest, chunk.end
         raise AudioError(
-            f"the engine stream has no chunk at {ENGINE_LABELS[field]} "
+            f"the engine stream has no chunk holding {ENGINE_LABELS[field]} "
             f"(${at[field]:04X})"
         )
 
@@ -277,12 +393,24 @@ def read_engine(labels: Mapping[str, int], engine: Stream) -> EngineAddresses:
             "song pointers",
         ),
     ]
-    above = [start for start, _, _ in named if start > at["instruments"]]
-    named.append((at["instruments"], min(above), "instrument table"))
+    named.append((at["instruments"], at["instruments_end"], "instrument table"))
     handler_at = {
-        command: _label(labels, name) for command, (name, _) in HANDLERS.items()
+        command: _label(labels, name) for command, (name, _) in commands.items()
     }
-    return EngineAddresses(**at, handler_at=handler_at, regions=tuple(sorted(named)))
+    echo_end = at["directory"] >> 8
+    if custom:
+        operand = _label(labels, CUSTOM_ECHO_END_LABEL) + 1
+        echo_end = next(
+            c.data[operand - c.dest] for c in engine.chunks if c.dest <= operand < c.end
+        )
+    return EngineAddresses(
+        **at,
+        commands=commands,
+        call_depth=CUSTOM_CALL_DEPTH if custom else STOCK_CALL_DEPTH,
+        handler_at=handler_at,
+        regions=tuple(sorted(named)),
+        stock_echo_end=echo_end,
+    )
 
 
 # --- Streams ------------------------------------------------------------------
@@ -305,25 +433,43 @@ class Stream:
     """One upload stream, by the block ID that names it."""
 
     block: int
-    #: Its bus address, from ``DATA_SPC_ptr``.
+    #: Its entry in ``DATA_SPC_ptr``: a bus address, or a file row.
     address: int
     chunks: tuple[Chunk, ...]
     #: Where the engine starts once it is uploaded.
     jump: int
-    #: Its bytes in the image, headers and terminator included.
+    #: Its bytes in the image, or the data file, headers and terminator
+    #: included.
     size: int
 
+    @property
+    def in_file(self) -> bool:
+        """Whether it is in the MSU-1 data file rather than the image."""
+        return bool(self.address & FILE_ROW)
 
-def read_stream(image: bytes, address: int, block: int) -> Stream:
-    """The stream at bus ``address`` of ``image``."""
-    start = rom_offset(address)
-    if start is None:
-        raise AudioError(f"block ${block:02X} points at ${address:06X}, not ROM")
+
+def read_stream(
+    image: bytes, address: int, block: int, data: bytes | None = None
+) -> Stream:
+    """The stream at bus ``address`` of ``image``, or at a file row's offset
+    in the MSU-1 data file's bytes ``data``; :class:`AudioError` for a file
+    row without them."""
+    if address & FILE_ROW:
+        if data is None:
+            raise AudioError(
+                f"block ${block:02X} is in the MSU-1 data file (${address:06X}), "
+                "which was not read"
+            )
+        image, start = data, address & (FILE_ROW - 1)
+    else:
+        start = rom_offset(address)
+        if start is None:
+            raise AudioError(f"block ${block:02X} points at ${address:06X}, not ROM")
     at = start
     chunks = []
     while True:
         if at + 4 > len(image):
-            raise AudioError(f"block ${block:02X} runs past the image's end")
+            raise AudioError(f"block ${block:02X} runs past its file's end")
         size, dest = _word(image, at), _word(image, at + 2)
         at += 4
         if size == 0:
@@ -363,6 +509,14 @@ class Tables:
     def kind(self, stream: Stream, chunk: Chunk) -> str:
         return self.addresses.kind(stream, chunk)
 
+    def song_blocks(self) -> list[int]:
+        """The blocks whose stream writes song pointers, in block order."""
+        return [
+            block
+            for block, stream in self.streams.items()
+            if any(self.kind(stream, c) == "song pointers" for c in stream.chunks)
+        ]
+
     def aram(self) -> Aram:
         """Empty ARAM read by this engine's addresses."""
         return Aram(self.addresses)
@@ -373,17 +527,21 @@ def _engine_stream(streams, rows, row_of) -> Stream:
 
 
 def read_tables(
-    image: bytes, names: Mapping[str, int], engine_labels: Mapping[str, int]
+    image: bytes,
+    names: Mapping[str, int],
+    engine_labels: Mapping[str, int],
+    data: bytes | None = None,
 ) -> Tables:
     """The tables of ``image``, by the addresses of :data:`TABLE_LABELS` in
     ``names``, and the engine's addresses by its labels in ``engine_labels``
-    (:func:`read_engine`)."""
+    (:func:`read_engine`); a file row's stream from ``data``, the MSU-1 data
+    file beside the image (:func:`read_stream`)."""
     pointers = table(image, names, "DATA_SPC_ptr", "DATA_spc_data_blocks")
     streams = {}
     for at in range(0, len(pointers), 3):
         block = at + 1
         address = int.from_bytes(pointers[at : at + 3], "little")
-        streams[block] = read_stream(image, address, block)
+        streams[block] = read_stream(image, address, block, data)
     data = table(image, names, "DATA_spc_data_blocks", "DATA_item_denial_table")
     rows = tuple(tuple(data[at : at + 4]) for at in range(0, len(data), 4))
     for row in rows:
@@ -482,6 +640,29 @@ def residency(tables: Tables, route: Sequence[int]) -> tuple[Aram, list[Upload]]
     return aram, uploads
 
 
+def echo_buffer(delay: int, end_page: int) -> tuple[int, int]:
+    """``(start, end)`` of the echo buffer at echo delay ``delay``, ``end``
+    exclusive: ``CODE_music_dsp_echo_commit`` sets ESA to ``end_page`` less 8
+    per EDL step, and the DSP writes 2 KB per step, 4 bytes at EDL 0. A
+    stock song's end page is :attr:`EngineAddresses.echo_end_page`; under
+    custom-audio a song may name any (:data:`OPTION_ECHO_END`)."""
+    start = ((end_page - 8 * delay) & 0xFF) << 8
+    return start, start + (0x800 * delay or 4)
+
+
+def resident_echo(aram: Aram) -> dict[int, list[int]]:
+    """The echo delays the songs resident in ``aram`` set, each with its
+    songs; stale songs are left out."""
+    found: dict[int, list[int]] = {}
+    for song in SONG_IDS:
+        walked, stale = resident_song(aram, song)
+        if walked is None or stale:
+            continue
+        for delay in sorted(walked.echo_delays):
+            found.setdefault(delay, []).append(song)
+    return dict(sorted(found.items()))
+
+
 def alone(tables: Tables, block: int) -> Aram:
     """ARAM with the engine stream, then ``block``'s, over it: where a music
     block's songs are read on their own."""
@@ -549,12 +730,15 @@ class Song:
     subroutines: dict[int, list[Event]] = field(default_factory=dict)
     #: Every ARAM byte it reaches.
     reached: set[int] = field(default_factory=set)
-    #: Instruments ``$E0`` selects below ``$80``; ``$E0`` operands from
-    #: ``$80`` and drum notes, which add the drum base; the drum bases
-    #: ``$FA`` sets, with the 0 a song starts at.
+    #: Instruments ``$E0`` selects below ``$80``, and row 0 when a voice keys
+    #: a note before its first ``$E0`` (:func:`plays_row_zero`); ``$E0``
+    #: operands from ``$80`` and drum notes, which add the drum base; the drum
+    #: bases ``$FA`` sets, with the 0 a song starts at.
     instruments: set[int] = field(default_factory=set)
     drums: set[int] = field(default_factory=set)
     drum_bases: set[int] = field(default_factory=lambda: {0})
+    #: The echo delays ``$F7`` sets.
+    echo_delays: set[int] = field(default_factory=set)
 
     def instruments_used(self) -> set[int]:
         found = set(self.instruments)
@@ -604,7 +788,91 @@ def walk_song(aram: Aram, song: int) -> Song | None:
                     found.reached |= {at, at + 1}
                 break
     found.phrases.sort()
+    if plays_row_zero(found, *play_order(aram, found)):
+        found.instruments.add(0)
     return found
+
+
+#: The most patterns :func:`play_order` writes out before it calls a phrase
+#: list unreadable.
+PLAY_ORDER_LIMIT = 0x10000
+
+
+def play_order(aram: Aram, song: Song) -> tuple[list[int], int | None]:
+    """The patterns ``song`` plays, by address, in order, and the entry of
+    that list it loops back to, ``None`` when it ends.
+
+    As ``CODE_music_voice_block_load`` reads the phrase list: one loop counter
+    for the song, 0 at its start. A loop reloads it from its count once it has
+    run out and jumps while it lasts, so a count ``n`` up to ``$80`` plays the
+    body ``n + 1`` times and a count past ``$80`` never runs out. Loops are
+    written out, and the repeat is the shortest that plays the same."""
+    order: list[int] = []
+    seen: dict[tuple[int, int], int] = {}
+    at, counter = song.address, 0
+    while (at, counter) not in seen:
+        if len(order) > PLAY_ORDER_LIMIT:
+            raise AudioError(
+                f"song ${song.id:02X}: its phrase list at ${song.address:04X} plays "
+                f"more than {PLAY_ORDER_LIMIT:,} patterns without repeating"
+            )
+        seen[at, counter] = len(order)
+        word = aram.word(at)
+        at += 2
+        if word >> 8:
+            order.append(word)
+            continue
+        if word == 0:
+            return order, None
+        counter = (counter - 1) & 0xFF
+        if counter & 0x80:
+            counter = word
+        target = aram.word(at)
+        at += 2
+        if counter:
+            at = target
+    loop = seen[at, counter]
+    while loop and order[loop - 1] == order[-1]:
+        order.pop()
+        loop -= 1
+    tail = order[loop:]
+    for period in range(1, len(tail)):
+        if len(tail) % period == 0 and tail == tail[:period] * (len(tail) // period):
+            del order[loop + period :]
+            break
+    return order, loop
+
+
+def plays_row_zero(song: Song, order: Sequence[int], loop: int | None) -> bool:
+    """Whether a voice keys a note under instrument row 0: a song starts every
+    voice on it, and ``CODE_music_voice_header_apply`` sets it again at each
+    pattern for a voice still on it. Each track is read to its end."""
+    current = [0] * 8
+
+    def play(events: list[Event], voice: int) -> bool:
+        for event in events:
+            byte = event.data[0]
+            if event.kind == "command" and byte == SET_INSTRUMENT:
+                current[voice] = event.data[1]
+            elif event.kind == "command" and byte == CALL_SUBROUTINE:
+                target = event.data[1] | event.data[2] << 8
+                if play(song.subroutines[target], voice):
+                    return True
+            elif event.kind == "note" and byte >= DRUMS:
+                current[voice] = byte
+            elif event.kind == "note" and byte in NOTES and not current[voice]:
+                return True
+        return False
+
+    # A second pass from the loop entry starts every voice on the instrument
+    # each later pass starts it on.
+    rounds = [*order, *order[loop:]] if loop is not None else order
+    return any(
+        play(song.tracks[track], voice)
+        for pattern in rounds
+        for voice, track in enumerate(song.patterns[pattern])
+        if track >> 8
+    )
 
 
 def _pattern(aram: Aram, song: Song, address: int) -> None:
@@ -615,10 +883,12 @@ def _pattern(aram: Aram, song: Song, address: int) -> None:
     song.reached |= set(range(address, address + 16))
     for track in voices:
         if track >> 8 and track not in song.tracks:
-            song.tracks[track] = _track(aram, song, track, subroutine=False)
+            song.tracks[track] = _track(aram, song, track, depth=0)
 
 
-def _track(aram: Aram, song: Song, address: int, subroutine: bool) -> list[Event]:
+def _track(aram: Aram, song: Song, address: int, depth: int) -> list[Event]:
+    """The events from ``address`` to its end, ``depth`` subroutine calls
+    deep."""
     events = []
     at = address
     while True:
@@ -654,25 +924,30 @@ def _track(aram: Aram, song: Song, address: int, subroutine: bool) -> list[Event
         if byte == SET_INSTRUMENT:
             target = song.instruments if data[1] < 0x80 else song.drums
             target.add(data[1])
+        elif byte == ECHO_PARAMS:
+            song.echo_delays.add(data[1])
         elif byte == SET_DRUM_BASE:
             song.drum_bases.add(data[1])
         elif byte == CALL_SUBROUTINE:
-            if subroutine:
+            if depth == aram.addresses.call_depth:
                 raise AudioError(
                     f"song ${song.id:02X}: a subroutine call at ${at:04X} inside a "
-                    f"subroutine, which overwrites the return the engine keeps"
+                    f"subroutine {depth} call(s) deep, which overwrites the return "
+                    "the engine keeps"
                 )
             target = data[1] | data[2] << 8
             if target not in song.subroutines:
                 song.subroutines[target] = []
-                song.subroutines[target] = _track(aram, song, target, subroutine=True)
+                song.subroutines[target] = _track(aram, song, target, depth + 1)
         at += size
 
 
 def _operands(aram: Aram, command: int, at: int, song: int) -> int:
     """``command``'s operand count, read from the engine's table once its
-    handler is the one :data:`HANDLERS` confirms."""
-    if command not in HANDLERS:
+    handler is the one the engine's commands (:data:`HANDLERS`,
+    :data:`CUSTOM_HANDLERS`) confirm."""
+    commands = aram.addresses.commands
+    if command not in commands:
         raise AudioError(
             f"song ${song:02X}: command ${command:02X} at ${at:04X} is past the "
             f"engine's handler table"
@@ -680,9 +955,9 @@ def _operands(aram: Aram, command: int, at: int, song: int) -> int:
     index = command - FIRST_COMMAND
     handler = aram.word(aram.addresses.handlers + 2 * index)
     count = aram.byte(aram.addresses.counts + index)
-    expected = aram.addresses.handler_at[command], HANDLERS[command][1]
+    expected = aram.addresses.handler_at[command], commands[command][1]
     if (handler, count) != expected:
-        name, operands = HANDLERS[command]
+        name, operands = commands[command]
         raise AudioError(
             f"command ${command:02X}'s handler is ${handler:04X} with {count} "
             f"operands in the engine's tables, not {name} with {operands}, which "
@@ -946,10 +1221,10 @@ def never_written(tables: Tables) -> list[tuple[int, int]]:
     return runs_of(at for at in range(start, ARAM_SIZE) if not written[at])
 
 
-def stream_samples(tables: Tables) -> dict[tuple[int, int], bytes]:
+def own_samples(tables: Tables) -> Iterator[tuple[int, int, bytes, int]]:
     """Every sample a stream's own directory points into its own sample
-    chunks, by ``(block, entry)``."""
-    found = {}
+    chunks: ``(block, entry, bytes, loop offset)``, the offset from the
+    sample's start to where its entry loops."""
     for block, stream in tables.streams.items():
         aram = tables.aram()
         aram.upload(stream)
@@ -957,8 +1232,14 @@ def stream_samples(tables: Tables) -> dict[tuple[int, int], bytes]:
         for entry, start in directory_entries(aram).items():
             if any(c.dest <= start < c.end for c in samples):
                 size = sample_size(aram, start)
-                found[block, entry] = bytes(aram.memory[start : start + size])
-    return found
+                data = bytes(aram.memory[start : start + size])
+                loop = aram.word(aram.addresses.entry_at(entry) + 2) - start
+                yield block, entry, data, loop
+
+
+def stream_samples(tables: Tables) -> dict[tuple[int, int], bytes]:
+    """:func:`own_samples`' bytes, by ``(block, entry)``."""
+    return {(block, entry): data for block, entry, data, _ in own_samples(tables)}
 
 
 def unreached_sample_bytes(tables: Tables, block: int) -> list[tuple[int, int]]:
@@ -1024,6 +1305,19 @@ def duplicate_samples(tables: Tables) -> list[tuple[tuple[int, int], ...]]:
         if not any(other == block for other, _ in keys):
             keys.append((block, entry))
     return sorted(tuple(keys) for keys in by_bytes.values() if len(keys) > 1)
+
+
+# --- Text ---------------------------------------------------------------------
+
+
+def hex_span(start: int, end: int) -> str:
+    """``$start-$last`` of a run whose ``end`` is exclusive."""
+    return f"${start:04X}-${end - 1:04X}"
+
+
+def hex_ids(ids: Iterable[int]) -> str:
+    """``ids`` ascending, as ``$XX`` each."""
+    return " ".join(f"${i:02X}" for i in sorted(ids))
 
 
 def _word(data: bytes | bytearray, at: int) -> int:

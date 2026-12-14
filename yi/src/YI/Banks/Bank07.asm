@@ -10568,7 +10568,7 @@ CODE_07D446:
 	LDA.w $7182,x
 	STA.w $7182,y
 	TYX
-	JSL.l YI_NorSpr0FE_ZeusGuyBlast_Init
+	%CUSTOM_SPRITE_INIT(0FE, YI_NorSpr0FE_ZeusGuyBlast_Init)
 CODE_07D487:
 	LDX.b $12
 	RTS
@@ -14161,7 +14161,7 @@ init_bvz_large_spring_ball:                ; Raidenthequick: init_bvz_large_spri
 	LDA.w #$0010
 	STA.w !REGISTER_SuperFX_R8_MERGEYPosLo
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -14270,7 +14270,7 @@ init_bvz_crate_6_stars:                    ; Raidenthequick: init_bvz_crate_6_st
 	LDA.w #$0010
 	STA.w !REGISTER_SuperFX_R8_MERGEYPosLo
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo

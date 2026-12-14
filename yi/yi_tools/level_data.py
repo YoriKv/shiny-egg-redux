@@ -11,9 +11,15 @@ from __future__ import annotations
 
 import functools
 import re
+from collections.abc import Iterable
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
-from yi_tools.sites import Site
+from yi_tools.features import EXPANDABLE_LEVELS
+from yi_tools.sites import JSL, CannotLocate, Holding, Hook, Identified, Site, hooked
+
+if TYPE_CHECKING:
+    from yi_tools.foreign import Rom
 
 #: Where the level files are, within the assets root.
 LEVEL_FOLDER = "LevelData"
@@ -57,6 +63,27 @@ PROPERTIES_LENGTH = 0x100
 LEVEL_POINTERS = "YI_LevelDataPtrsAndEntranceData_Ptrs"
 #: The bytes of one row.
 POINTER_ROW = 6
+#: The cartridge's level-data IDs: the table's rows.
+LEVELS = range(0x00, 0xDE)
+#: The bandit mini-battles' IDs, which a screen exit names in place of a
+#: level: ``CODE_apply_screen_exit_destination`` sends each to its minigame.
+MINI_BATTLES = range(LEVELS.stop, 0xEA)
+#: The level-data IDs Expandable levels adds past the mini-battles' (the
+#: source's ``!ExpandableLevels_FirstAdded`` up), each a row of its pointer
+#: table and a level of its own.
+ADDED_LEVELS = range(MINI_BATTLES.stop, 0x100)
+#: Every level-data ID a build may have.
+ANY_LEVEL = (*LEVELS, *ADDED_LEVELS)
+
+
+def built_levels(features: Iterable[str]) -> tuple[int, ...]:
+    """The level-data IDs a build with ``features`` on has: the cartridge's,
+    and with Expandable levels :data:`ADDED_LEVELS`."""
+    if EXPANDABLE_LEVELS.on(features):
+        return ANY_LEVEL
+    return tuple(LEVELS)
+
+
 #: Where in a row the object stream's pointer is, and the sprite stream's.
 OBJECT_POINTER = 0
 SPRITE_POINTER = 3
@@ -204,3 +231,77 @@ def record_offsets(stream: bytes, properties: bytes) -> tuple[list[int], int]:
             f"the object stream has no $FF after its {len(records)} records"
         )
     return records, at
+
+
+# -- identifying Expandable levels in an image -----------------------------------
+
+#: Expandable levels' hook (``docs/yi/building.md``): in
+#: ``CODE_apply_screen_exit_destination``, a ``JSL`` to
+#: :data:`EXIT_DESTINATION` then :data:`EXIT_HOOK_TAIL` in place of the
+#: cartridge's ``CMP.w #$00DE : BCC : SBC.w #$00DE``.
+EXIT_HOOK = Hook(Site("CODE_apply_screen_exit_destination", 0x0A), 8)
+#: What follows the hook's ``JSL``: the ``BCC`` to
+#: ``CODE_set_player_entrance_from_exit``, a byte later than the cartridge's,
+#: and two ``NOP``.
+EXIT_HOOK_TAIL = bytes((0x90, 0x21, 0xEA, 0xEA))
+#: The hook's routine, and where in it the ``CMP.w`` operand that names the
+#: first added level is.
+EXIT_DESTINATION = "CODE_ExpandableLevels_ExitDestination"
+EXIT_DESTINATION_FIRST = 6
+
+
+def exit_destination_code(first: int) -> bytes:
+    """:data:`EXIT_DESTINATION`'s bytes as a build assembles them, its first
+    added level ``first``."""
+    return (
+        bytes((0xC9, 0xDE, 0x00, 0x90, 0x0B, 0xC9))
+        + first.to_bytes(2, "little")
+        + bytes((0xB0, 0x05, 0xE9, 0xDD, 0x00, 0x38, 0x6B, 0x18, 0x6B))
+    )
+
+
+EXIT_DESTINATION_LENGTH = len(exit_destination_code(0))
+
+
+def identify(rom: Rom) -> Identified:
+    """Whether ``rom`` holds Expandable levels' added levels: the hook, and
+    at its ``JSL``'s target :data:`EXIT_DESTINATION`'s bytes naming
+    :data:`ADDED_LEVELS`' first. Its own: the hook and the routine. A build
+    made before the feature added levels has no hook and reads as not
+    holding it; it has no added level either."""
+    found = hooked(rom, (EXIT_HOOK,), EXPANDABLE_LEVELS.name)
+    if found is not None:
+        return found
+    at = rom.site_offset(EXIT_HOOK.site)
+    sites = ((at, at + EXIT_HOOK.displaced),)
+    try:
+        tail = rom.image[at + 4 : at + EXIT_HOOK.displaced]
+        if tail != EXIT_HOOK_TAIL:
+            raise CannotLocate(
+                f"the code after the JSL at {EXIT_HOOK.site} is {tail.hex(' ')} "
+                f"where the build has {EXIT_HOOK_TAIL.hex(' ')}"
+            )
+        routine = rom.hook(EXIT_HOOK.site, JSL)
+        code = rom.read(routine, EXIT_DESTINATION_LENGTH)
+    except CannotLocate as error:
+        return Identified(Holding.PARTLY, str(error), sites, sites)
+    first = int.from_bytes(
+        code[EXIT_DESTINATION_FIRST : EXIT_DESTINATION_FIRST + 2], "little"
+    )
+    if code != exit_destination_code(first):
+        why = (
+            f"the code at ${routine:06X}, which the JSL at {EXIT_HOOK.site} "
+            f"calls, is not {EXIT_DESTINATION}"
+        )
+    elif first != ADDED_LEVELS.start:
+        why = (
+            f"its {EXIT_DESTINATION} at ${routine:06X} adds levels from "
+            f"${first:04X}, where this editor's adds them from "
+            f"${ADDED_LEVELS.start:02X}"
+        )
+    else:
+        start = rom.offset(routine)
+        return Identified(
+            Holding.HELD, "", sites, (*sites, (start, start + EXIT_DESTINATION_LENGTH))
+        )
+    return Identified(Holding.PARTLY, why, sites, sites)

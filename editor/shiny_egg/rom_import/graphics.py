@@ -28,7 +28,9 @@ has them, the fixed addresses the build also places them at (:data:`AT_HOME`).
 **Added files** (``docs/yi/added-graphics.md``) are the Graphics kind's, read
 only from an image that holds Expandable graphics, as the feature tells
 (:func:`yi_tools.added_graphics.identify`), at the rows table it names
-(:func:`read_added`). The plan makes the project's set the image's
+(:func:`read_added`); with MSU-1 data their rows may name parts of the
+image's data file instead (:attr:`yi_tools.foreign.Rom.data`). The plan
+makes the project's set the image's
 (:func:`shiny_egg.graphics_added.replacing`), keeping a file of the
 project's the image does not hold only while a level's setting names it. An
 image holding part of the feature (a hack's own hook at its site) skips the
@@ -61,7 +63,13 @@ from pathlib import Path, PurePosixPath
 
 from shiny_egg import graphics
 from shiny_egg.asset_preview import incbin_labels
-from shiny_egg.graphics_added import declared_in, naming, replacing
+from shiny_egg.graphics_added import (
+    declared_in,
+    naming,
+    replacing,
+    said_sprites,
+    sprites_naming,
+)
 from shiny_egg.graphics_catalog import (
     MODE7_CHARACTERS,
     GraphicsFile,
@@ -81,9 +89,19 @@ from shiny_egg.tilemap_catalog import RAW
 from shiny_egg.wording import plural, quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools import lz2, lz16
-from yi_tools.added_graphics import KINDS, LZ2, LZ16, ROWS_ROOM, AddedFile, AddedKind
+from yi_tools.added_graphics import (
+    FILE_ROW,
+    KINDS,
+    LZ2,
+    LZ16,
+    ROWS_ROOM,
+    AddedFile,
+    AddedKind,
+    in_file,
+    in_part,
+)
 from yi_tools.assets import read_state
-from yi_tools.features import EXPANDABLE_GRAPHICS, REMOVE_UNUSED_ASSETS, checked
+from yi_tools.features import EXPANDABLE_GRAPHICS, MSU1, REMOVE_UNUSED_ASSETS, checked
 from yi_tools.foreign import CannotLocate, Holding, Range, Rom, Site
 from yi_tools.level_layout import AfterGraphics
 from yi_tools.packed import (
@@ -369,6 +387,28 @@ def added_lz2(rom: Rom, address: int) -> tuple[bytes, Range] | None:
     return raw, (at, at + end)
 
 
+def added_part(rom: Rom, kind: AddedKind, row: int) -> bytes:
+    """The added file of ``kind`` that the file row ``row`` names: its part
+    of ``rom``'s MSU-1 data file (:func:`yi_tools.added_graphics.in_part`).
+    :class:`ValueError` saying why where the part does not lie inside the
+    file or is of a length no file of ``kind`` has."""
+    assert rom.data is not None
+    raw = in_part(rom.data, row)
+    if not kind.legal_length(len(raw)):
+        raise ValueError(
+            f"its part of the MSU-1 data file at ${row & (FILE_ROW - 1):06X} "
+            f"is {len(raw):,} bytes, where an added {kind.format} file is "
+            f"{kind.lengths_text}"
+        )
+    return raw
+
+
+def _file_row(rom: Rom, address: int) -> bool:
+    """Whether the row ``address`` of ``rom`` is a file row: the image holds
+    MSU-1 data and the row has :data:`~yi_tools.added_graphics.FILE_ROW`."""
+    return rom.data is not None and bool(address & FILE_ROW)
+
+
 def read_added(
     rom: Rom, at: Mapping[str, int]
 ) -> tuple[dict[AddedKey, bytes | str], tuple[Range, ...]]:
@@ -376,6 +416,12 @@ def read_added(
     raw bytes or why it cannot be read, and the ranges read; the pointer
     tables are at ``at``; :class:`CannotLocate` for an image that holds part
     of the feature.
+
+    A row of an image that holds MSU-1 data may be a file row, naming its
+    file's part of :attr:`Rom.data` (:func:`added_part`): an LZ16 file row
+    whose part cannot be read is refused by name, and an LZ2 one ends the
+    LZ2 rows as a stream that does not decode does. A file row claims its
+    row alone: the file is not in the image.
 
     ``DATA_added_lz2_gfx_ptrs`` is where the feature's code names it
     (:meth:`~shiny_egg.rom_import.identify.Identity.address`). The LZ16 rows
@@ -408,6 +454,12 @@ def read_added(
         if address == gap:
             continue
         key = (LZ16, LZ16.first + index)
+        if _file_row(rom, address):
+            try:
+                files[key] = added_part(rom, LZ16, address)
+            except ValueError as error:
+                files[key] = str(error)
+            continue
         try:
             files[key], reached = added_lz16(rom, address)
         except CannotLocate as error:
@@ -423,11 +475,17 @@ def read_added(
         if row + POINTER > rom.size:
             break
         address = _pointer(rom.image, row)
-        if address != gap:
+        key = (LZ2, LZ2.first + index)
+        if _file_row(rom, address):
+            try:
+                files[key] = added_part(rom, LZ2, address)
+            except ValueError:
+                break
+        elif address != gap:
             found = added_lz2(rom, address)
             if found is None:
                 break
-            files[(LZ2, LZ2.first + index)], reached = found
+            files[key], reached = found
             claims.append(reached)
         claims.append((row, row + POINTER))
     return files, tuple(claims)
@@ -502,7 +560,10 @@ _KEPT = 4
 def found(rom: Rom) -> _Found:
     """Both kinds' files out of ``rom``, read once for the two kinds;
     :class:`CannotLocate` when the pointer tables cannot be found."""
-    key = hashlib.sha1(rom.image).digest() + hashlib.sha1(rom.stock_image).digest()
+    key = b"".join(
+        hashlib.sha1(data).digest()
+        for data in (rom.image, rom.stock_image, rom.data or b"")
+    )
     with _LOCK:
         if key in _FOUND:
             _FOUND.move_to_end(key)
@@ -885,9 +946,9 @@ class Graphics(_Kind):
         :func:`shiny_egg.graphics_added.replacing`: each of the image's that
         the project does not hold as it is lands, keeping the description
         the project gives its number; each of the project's the image does
-        not hold is deleted, unless a level's graphics setting names it,
-        and then kept. Added files that cannot be located are skipped as
-        one, and the project's are left as they are."""
+        not hold is deleted, unless a level's graphics setting or a custom
+        sprite names it, and then kept. Added files that cannot be located
+        are skipped as one, and the project's are left as they are."""
         if theirs.added_failure:
             item = Item("Added files", f"cannot be located: {theirs.added_failure}")
             return _AddedPlan((), (item,), (), {}, None, None)
@@ -926,7 +987,8 @@ class Graphics(_Kind):
             except LevelSettingsError as error:
                 problems.append(str(error))
                 continue
-            if not levels:
+            sprites = sprites_naming(view.project, added_file(mine))
+            if not levels and not sprites:
                 lands.append(Item(mine.name, "deleted: the cartridge has none"))
                 replaces += _added_held(view, mine)
                 continue
@@ -936,13 +998,19 @@ class Graphics(_Kind):
                 problems.append(str(error))
                 continue
             files.append(mine)
-            named = ", ".join(f"${level:02X}" for level in levels)
-            verb = "names" if len(levels) == 1 else "name"
+            holders = []
+            if levels:
+                named = ", ".join(f"${level:02X}" for level in levels)
+                holders.append(f"{plural(len(levels), 'level')} {named}")
+            if sprites:
+                holders.append(
+                    f"{plural(len(sprites), 'custom sprite')} {said_sprites(sprites)}"
+                )
+            verb = "names" if len(levels) + len(sprites) == 1 else "name"
             skipped.append(
                 Item(
                     mine.name,
-                    f"the project's, kept: {plural(len(levels), 'level')} "
-                    f"{named} {verb} it",
+                    f"the project's, kept: {' and '.join(holders)} {verb} it",
                 )
             )
         staged: dict[Path, bytes | None] = {}
@@ -1095,13 +1163,14 @@ def room(project: Project, raws: Mapping[Packed, bytes], expandable: bool) -> Ro
     fit, as each costs an encoding. A file the project added (among ``raws``
     with no extraction record) counts only with ``expandable``, at its
     smallest: a build without Expandable graphics refuses it rather than
-    pricing it."""
+    pricing it, and one with MSU-1 data too keeps it in its data file
+    (:func:`yi_tools.added_graphics.in_file`)."""
     state = read_state(project.assets).compressed
     added = {one: data for one, data in raws.items() if one.relative not in state}
     raws = {one: data for one, data in raws.items() if one not in added}
     grown = (
         sum(_measure(one, data, None, True) for one, data in added.items())
-        if expandable
+        if expandable and not MSU1.on(project.feature_state)
         else 0
     )
     features = project.feature_state
@@ -1152,10 +1221,12 @@ def after_graphics(view: WorkspaceView) -> AfterGraphics:
     own compile step over the project as saved, with Expandable graphics on
     whether or not it is yet (:func:`shiny_egg.graphics.compiled_with`),
     each file ``view`` holds measured again as ``view`` reads it and the
-    added files those ``view`` declares."""
+    added files those ``view`` declares, which with MSU-1 data on are in its
+    data file and take none of the room."""
     project = view.project
-    features = (*project.feature_state, EXPANDABLE_GRAPHICS.id)
-    compiled, end = graphics.compiled_with(project, checked(features), fill_cold=True)
+    features = checked((*project.feature_state, EXPANDABLE_GRAPHICS.id))
+    compiled, end = graphics.compiled_with(project, features, fill_cold=True)
+    streamed = not in_file(features)
     state = read_state(project.assets).compressed
     sizes = {}
     # The added files as ``view`` declares them, in place of those the
@@ -1163,7 +1234,8 @@ def after_graphics(view: WorkspaceView) -> AfterGraphics:
     grown = 0
     for one, raw in _after(view, lambda _: False, {}, {}).items():
         if one.relative not in state:
-            grown += _measure(one, raw, None, True)
+            if streamed:
+                grown += _measure(one, raw, None, True)
             continue
         if one.relative not in compiled.sizes:
             continue

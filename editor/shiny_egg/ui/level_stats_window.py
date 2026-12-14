@@ -232,13 +232,13 @@ class LevelStatsWindow(ProjectWindow):
         #: The place each finding's link goes to, by the link's number.
         self._places: list[Place] = []
 
-        pane.level_changed.connect(self.stale)
-        pane.stages_changed.connect(self.stale)
-        pane.nicknames_changed.connect(self._render)
+        self._listen(pane.level_changed, self.stale)
+        self._listen(pane.stages_changed, self.stale)
+        self._listen(pane.nicknames_changed, self._render)
         loader = pane.loader
-        loader.counted.connect(self._counted)
-        loader.count_failed.connect(self._count_failed)
-        loader.count_dropped.connect(self._count_dropped)
+        self._listen(loader.counted, self._counted)
+        self._listen(loader.count_failed, self._count_failed)
+        self._listen(loader.count_dropped, self._count_dropped)
         # The marks' inks are picked for the theme's ground.
         follow_theme(self, self._render)
         self.resize(640, 720)
@@ -250,7 +250,9 @@ class LevelStatsWindow(ProjectWindow):
         self._counts.clear()
 
     def _leaving(self) -> None:
-        # Cleared first, so the counts the loader drops ask nothing again.
+        # Cleared first, so the counts the loader drops as it forgets them,
+        # still heard here, ask nothing again; and the next workspace is
+        # asked afresh.
         self._asked.clear()
         self._pane.loader.forget_counts()
 
@@ -415,7 +417,7 @@ class LevelStatsWindow(ProjectWindow):
         self.status.setText(long_name(stage_map, nicknames, level))
         rows = grid_rows(room_rows(room, failures.get(room.level)))
         em = self.fontMetrics().horizontalAdvance("M")
-        self.room_header = self._label(header_lines(room))
+        self.room_header = self._label(header_lines(room, reading.music))
         self.room_counts = self._label(counts_text(rows, em))
         # Nothing wraps: each column is as wide as its longest entry.
         for shown in (self.room_header, self.room_counts):

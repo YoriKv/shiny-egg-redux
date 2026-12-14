@@ -359,7 +359,9 @@ def _anonymous(found: Program) -> dict[int, str]:
 
 def _flow(found: Program, start: int) -> None:
     """The fall-through predecessors of the statements from ``start``, one
-    file's, both arms of each conditional reaching what follows it."""
+    file's, both arms of each conditional reaching what follows it. An ``if``
+    keeps what falls into it, so a label written just above one continues
+    the code before it."""
     live: set[int] = set()
     frames: list[tuple[set[int], set[int], bool]] = []
     for at in range(start, len(found.statements)):
@@ -367,7 +369,9 @@ def _flow(found: Program, start: int) -> None:
         if statement.op in CONDITIONALS:
             if statement.op == "if":
                 frames.append((set(live), set(), False))
-            elif not frames:
+                found.falls_from.append(tuple(sorted(live)))
+                continue
+            if not frames:
                 raise LoadersError(f"{statement.where}: {statement.op} outside an if")
             else:
                 entry, ends, closed = frames.pop()
@@ -732,19 +736,30 @@ def _sites(found: Program) -> list[tuple[int, str, _State]]:
 
 def _inside(found: Program, entries: Iterable[str]) -> set[int]:
     """The routines that are the decompressors: those their entries are in,
-    and those only they call."""
+    and those only they call, jump or branch to or point at -- a hook's code
+    that a decompressor jumps to, and the rest of the decompressor that the
+    hook jumps back to, among them. What falls into a routine is not
+    counted."""
     inside = {found.routine_of[found.labels[alias][0]] for alias in entries}
+    entered_by = {}
     for at, routine in enumerate(found.routine_of):
-        if routine != at:
+        if routine != at or at in inside:
             continue
-        callers = [
+        entered_by[at] = {
             found.routine_of[by]
             for label in found.statements[at].labels
-            for by in found.reached_by.get(label, ())
-            if found.statements[by].op in CALLS
-        ]
-        if callers and all(one in inside for one in callers):
-            inside.add(at)
+            for by in (
+                *found.reached_by.get(label, ()),
+                *found.pointed_by.get(label, ()),
+            )
+        } - {at}
+    grown = True
+    while grown:
+        more = {at for at, by in entered_by.items() if by and by <= inside}
+        grown = bool(more)
+        inside |= more
+        for at in more:
+            del entered_by[at]
     return inside
 
 

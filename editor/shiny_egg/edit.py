@@ -38,9 +38,17 @@ from shiny_egg.objects import (
     size_range,
     sizes_carried,
 )
+from shiny_egg.ring_checkpoints import (
+    MIDDLE_RING,
+    Cell,
+    Target,
+    placed_checkpoints,
+    targets,
+)
 from shiny_egg.sprites import LevelSprite, SpriteStream
 from shiny_egg.sprites import parse as parse_sprites
 from shiny_egg.sprites import serialize as serialize_sprites
+from yi_tools.advanced_level_settings import Checkpoint
 from yi_tools.custom_tiles import DIRECT_TILE, TILE_PATTERN
 from yi_tools.level_data import pattern_carried, word_carried
 
@@ -110,6 +118,12 @@ class Level:
     sprites: tuple[PlacedSprite, ...]
     #: What follows the sprite records' terminator.
     sprite_tail: bytes
+    #: With Advanced level settings on, each middle ring's stored checkpoint
+    #: by its uid, a ring without one having the default
+    #: (``docs/editor/world-map.md`` "Ring checkpoints"); ``None`` while the
+    #: document carries none, the feature off. Not part of either file: its
+    #: tab writes it to the level settings' records file.
+    ring_targets: tuple[tuple[int, Target], ...] | None = None
 
     @classmethod
     def read(
@@ -122,17 +136,20 @@ class Level:
         *,
         sprite_files: bytes,
         spriteset_files: bytes,
+        checkpoints: Iterable[Checkpoint] | None = None,
     ) -> Level:
         """The document of ``stream``, a level's object file, and of
-        ``sprites``, its sprite file. The other bytes are the cartridge's
-        tables, as :class:`~shiny_egg.level_snapshot.LevelSnapshot` holds them."""
+        ``sprites``, its sprite file, carrying ``checkpoints``, the level's
+        stored ring checkpoints, unless ``None``. The other bytes are the
+        cartridge's tables, as
+        :class:`~shiny_egg.level_snapshot.LevelSnapshot` holds them."""
         parsed = parse(
             stream, properties, unsigned_widths(stream[:HEADER_LENGTH], header_bits)
         )
         count = len(parsed.objects)
         listed = parse_sprites(sprites)
         sprite_count = count + len(listed.sprites)
-        return cls(
+        document = cls(
             level,
             parsed.header,
             tuple(Placed(uid, item) for uid, item in enumerate(parsed.objects)),
@@ -152,6 +169,11 @@ class Level:
                 for uid, sprite in enumerate(listed.sprites, count)
             ),
             listed.tail,
+        )
+        if checkpoints is None:
+            return document
+        return replace(
+            document, ring_targets=targets(document.rings_placed(), checkpoints)
         )
 
     def stream(self) -> bytes:
@@ -222,6 +244,41 @@ class Level:
             if placed.uid == uid:
                 return placed.object
         return self.sprite(uid)
+
+    # -- the middle rings' checkpoints ------------------------------------------
+
+    def rings_placed(self) -> tuple[tuple[int, Cell], ...]:
+        """Each middle ring: its uid and its cell, in stream order."""
+        return tuple(
+            (placed.uid, (placed.sprite.x, placed.sprite.y))
+            for placed in self.sprites
+            if placed.sprite.id == MIDDLE_RING
+        )
+
+    def ring_checkpoints(self) -> tuple[tuple[int, Checkpoint], ...]:
+        """Each middle ring's checkpoint with its uid, its stored one or the
+        default (:func:`~shiny_egg.ring_checkpoints.placed_checkpoints`);
+        none while the document carries none."""
+        if self.ring_targets is None:
+            return ()
+        return placed_checkpoints(
+            self.level, self.rings_placed(), dict(self.ring_targets)
+        )
+
+    def stored_checkpoints(self) -> tuple[Checkpoint, ...]:
+        """The checkpoints of :meth:`ring_checkpoints` the records file is
+        to hold: each ring's that is not the default by its absence, in
+        stream order. A ring without one is built with the default."""
+        held = dict(self.ring_targets or ())
+        return tuple(one for uid, one in self.ring_checkpoints() if uid in held)
+
+    def with_ring_target(self, uid: int, target: Target) -> Level:
+        """The middle ring ``uid``'s checkpoint made ``target``."""
+        held = dict(self.ring_targets or ())
+        if held.get(uid) == target:
+            return self
+        held[uid] = target
+        return replace(self, ring_targets=tuple(sorted(held.items())))
 
     # -- moving ----------------------------------------------------------------
 
@@ -384,7 +441,11 @@ class Level:
             len(self.exits),
         ):
             return self
-        return replace(self, placed=kept, sprites=spared, exits=left)
+        held = self.ring_targets
+        if held is not None:
+            # A ring's checkpoint goes with it, and an undo brings it back.
+            held = tuple((uid, one) for uid, one in held if uid not in uids)
+        return replace(self, placed=kept, sprites=spared, exits=left, ring_targets=held)
 
     def added(self, items: Iterable[Item]) -> Level:
         """The level with ``items`` at the end of their streams, so on top of

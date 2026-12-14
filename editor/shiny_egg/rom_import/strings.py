@@ -56,8 +56,9 @@ from shiny_egg.rom_import import strings_read
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.rom_import.strings_read import Strings
 from shiny_egg.stages import slot_label
-from shiny_egg.strings_font import Font, MarkupError, read_font
+from shiny_egg.strings_font import Font, MarkupError
 from shiny_egg.strings_kinds import CREDITS, ENDING, INTRO, FixedKind
+from shiny_egg.strings_table import read_font
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools import asm_text, scene_text, strings_layout
 from yi_tools.asm_text import TextError
@@ -134,8 +135,8 @@ def _messages(theirs: Strings, text: str, font: Font) -> _Part:
         return _refused(
             message,
             asm_text.message,
-            lambda items: model.markup(items, font.names),
-            lambda markup: model.parse_markup(markup, font.table),
+            lambda items: model.markup(items, font.codec),
+            lambda markup: model.parse_markup(markup, font.codec),
         )
 
     shows: dict[bytes, list[int]] = {}
@@ -363,7 +364,7 @@ def _ending(theirs: Strings, text: str, font: Font) -> _Part:
         _fixed(ENDING, font, scene_text.ending),
         refuse=_refuse(
             scene_text.ending,
-            lambda items: strings_scenes.ending_markup(items, font.names),
+            lambda items: strings_scenes.ending_markup(items, font.codec),
             lambda markup: strings_scenes.parse_ending(markup, font),
         ),
     )
@@ -404,7 +405,7 @@ def _intro(theirs: Strings, text: str, font: Font, bank: str) -> _Part:
         _fixed(INTRO, font, scene_text.intro),
         refuse=_refuse(
             scene_text.intro,
-            lambda items: strings_scenes.intro_markup(items, font.names),
+            lambda items: strings_scenes.intro_markup(items, font.codec),
             lambda markup: strings_scenes.parse_intro(markup, font),
         ),
     )

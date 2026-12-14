@@ -67,7 +67,7 @@ DATA_028000:
 ;-------------------------------------------------------------------------
 ; CODE_028048: Sets up SuperFX registers and kicks off a dynamic-tile decompression run.
 ; Called by sprites needing animation tiles uploaded by the SuperFX chip.
-; Inputs: X = current normal-sprite slot index; sprite's $7722 word holds a dyntile index.
+; Inputs: X = current normal-sprite slot index; !EXRAM_YI_Level_NorSpr_DynTileIdxLo holds its dynamic slot.
 ; Loads source/destination addresses into R2/R3/R12/R13, then calls
 ; !RAM_YI_Global_BeginSuperFXProcessingRt which trampolines into FXCODE_088295.
 ; Side effect: $0CF9 (dyntile-job counter) is incremented.
@@ -77,7 +77,7 @@ CODE_028048:
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
 	LDA.b $16,x
 	STA.w !REGISTER_SuperFX_R11_LINKDestinationLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9EE,x
 	STA.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
@@ -1958,7 +1958,11 @@ CODE_02949D:
 	STZ.w !EXRAM_YI_Level_FreezeYoshiFlagLo|!EXRAMBankMirror
 	STZ.w !EXRAM_YI_Level_FreezeSpritesFlagLo|!EXRAMBankMirror
 	JSL.l CODE_03D3EB
+if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
+	JSL.l CODE_AdvancedLevelSettings_MiddleRing	; in place of JSL.l CODE_029507, which it calls with the ring's checkpoint kept
+else
 	JSL.l CODE_029507
+endif
 	LDX.b $12
 	JSL.l CODE_despawn_sprite_free_slot
 CODE_0294B4:
@@ -2011,6 +2015,14 @@ CODE_029506:
 
 ;---------------------------------------------------------------------------
 
+;---------------------------------------------------------------------------
+; CODE_029507 -- a middle ring's touch, and the Bowser room Kamek's
+; (YI_NorSpr08E_BowserRoomKamek_Init): counts it in
+; !RAM_YI_Level_MiddleRingsTouchedLo and keeps the level state, $20E bytes
+; from !RAM_YI_Level_MiddleRingCheckpointLo ($03B2) up, at $7E:79A6, and the
+; egg inventory at $7E:7BB0, which a restart puts back
+; (CODE_restore_midring_inventory).
+;---------------------------------------------------------------------------
 CODE_029507:
 	INC.w !RAM_YI_Level_MiddleRingsTouchedLo
 	REP.b #$10
@@ -2464,7 +2476,7 @@ CODE_02989E:
 	JSL.l CODE_03AE60
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -2901,7 +2913,7 @@ init_chomp_signboard:                           ; Raidenthequick: init_chomp_sig
 	JSL.l CODE_03AE60
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -3554,7 +3566,7 @@ YI_NorSpr012_BossDoor_Init:
 YI_NorSpr093_Door_Init:
 CODE_init_door:                                      ; Raidenthequick: CODE_init_door
 CODE_02A125:
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BPL.b CODE_02A13E
 	LDA.w $7182,x
 	SEC
@@ -3614,7 +3626,7 @@ CODE_02A199:
 	STA.w !REGISTER_SuperFX_R11_LINKDestinationLo
 	LDA.b $76,x
 	STA.w !REGISTER_SuperFX_R10_GeneralPurpose4Lo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w $6000
@@ -3634,7 +3646,7 @@ CODE_02A1C2:
 	STA.w !REGISTER_SuperFX_R11_LINKDestinationLo
 	LDA.b $76,x
 	STA.w !REGISTER_SuperFX_R10_GeneralPurpose4Lo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w $6000
@@ -3659,7 +3671,7 @@ CODE_02A1FD:
 	CMP.w #!Define_YI_NorSpr0CA_BigBossDoor
 	BEQ.b CODE_02A247
 CODE_02A20A:
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.w $6004,y
 	AND.w #$FE00
@@ -3684,7 +3696,7 @@ CODE_02A20A:
 ;---------------------------------------------------------------------------
 
 CODE_02A247:
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.w $6004,y
 	AND.w #$FE00
@@ -4066,7 +4078,7 @@ init_goal:                                      ; Raidenthequick: init_goal
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_540000+$4010)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -4085,7 +4097,7 @@ init_goal:                                      ; Raidenthequick: init_goal
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_550000+$60E0)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	CLC
@@ -4106,7 +4118,7 @@ init_goal:                                      ; Raidenthequick: init_goal
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_540000+$3040)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -4203,7 +4215,7 @@ CODE_02A663:
 	TAY
 	LDA.w DATA_02A601,y
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.l DATA_03AA0E,x
 	STA.w !REGISTER_SuperFX_R4_LMULTResultLo
@@ -4222,7 +4234,7 @@ CODE_02A6BE:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #FXDATA_540000>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	CLC
@@ -4257,7 +4269,7 @@ CODE_02A71C:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #FXDATA_540000>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	CLC
@@ -4825,7 +4837,7 @@ CODE_02ABF8:
 	BNE.b CODE_02AC4E
 	BCC.b CODE_02AC07
 	LDA.w #$0006
-	STA.l $00004D
+	STA.l !RAM_YI_Global_PlayMusicLo
 CODE_02AC07:
 	STZ.w $60C4
 	LDA.w #$0100
@@ -4930,7 +4942,7 @@ CODE_02ACBD:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_550000+$6080)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -8752,7 +8764,7 @@ CODE_02CF33:
 	STA.w $7400,x
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -9321,7 +9333,7 @@ DATA_sluggy_pre_enlarge_anim_timers:
 ;-------------------------------------------------------------------------
 ; CODE_sluggy_state_arrival (state 0): pre-fight idle.
 ; Waits until Yoshi walks close enough ($7C16 horiz distance < $0070), then:
-;   1. Fades current music.                $RAM_PlayMusicLo = $FF
+;   1. Fades the music out: !RAM_YI_Global_PlayMusicLo = $F1.
 ;   2. Spawns Kamek (sprite $48) above Sluggy at his X/Y.
 ;   3. Sets a $80-frame countdown ($7A96,x) -- the "Kamek floating in" phase.
 ; Once $6FA2,x bit-0 is set (signal from the Kamek-finished-shrink/enlarge
@@ -9864,7 +9876,7 @@ CODE_02D698:
 CODE_02D69A:
 CODE_sluggy_draw_body_at_scale:
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo     ; R6 = body-scale
-	LDY.w $7722,x                               ; dyntile slot index
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x                               ; dyntile slot index
 	TYX
 	LDA.w #$0040
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -10491,7 +10503,7 @@ CODE_02DB37:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.b $76,x
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -11013,7 +11025,7 @@ CODE_02E04E:
 	CMP.w #$0140
 	BNE.b CODE_02E06C
 	LDA.w #$0005
-	STA.l $00004D
+	STA.l !RAM_YI_Global_PlayMusicLo
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
 	BEQ.b CODE_02E08D
 	JSL.l CODE_02E195
@@ -11043,7 +11055,7 @@ CODE_02E09A:
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
 	BNE.b CODE_02E0C4
 	LDA.w #$0006
-	STA.l $00004D
+	STA.l !RAM_YI_Global_PlayMusicLo
 	LDA.w #!Define_YI_GameMode31
 	STA.w !RAM_YI_Global_CurrentGameMode
 	STZ.w !RAM_YI_Global_MainScreenWindowMask
@@ -11489,7 +11501,7 @@ CODE_02E43A:
 	AND.w #$01FE
 	STA.b $78,x
 CODE_02E440:
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LSR
 	LSR
 	LSR
@@ -11503,7 +11515,7 @@ CODE_02E452:
 	LDA.w $7A36,x
 	LSR
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -12391,7 +12403,7 @@ CODE_02EA2B:
 ;   - Otherwise, when player has scrolled within $02B0 of Boss room edge,
 ;     starts the boss-room music transition (writes $0C23).
 ; When $105A >= 2 (player committed to fight): JSL CODE_03D5E4 (Naval
-; Piranha HUD/HDMA setup), zero $7722, JSR CODE_naval_pir_spawn_buds_and_vines (spawn buds + vines),
+; Piranha HUD/HDMA setup, which reserves every dynamic slot), take dynamic slot 0, JSR CODE_naval_pir_spawn_buds_and_vines (spawn buds + vines),
 ; arm $76,x = $02 (rise), seed RNG with $62D9, set $74A2,x for body-render.
 ;-------------------------------------------------------------------------
 CODE_02EA2C:
@@ -12448,7 +12460,7 @@ CODE_02EA94:
 CODE_02EA95:
 CODE_naval_pir_intro_commit:
 	JSL.l CODE_03D5E4                           ; Naval Piranha HUD / HDMA setup
-	STZ.w $7722,x
+	STZ.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	JSR.w CODE_naval_pir_spawn_buds_and_vines                           ; spawn 2 buds + 2 vines
 	STZ.w $7400,x                               ; face left
 	LDA.w #$00C0

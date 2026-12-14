@@ -3,7 +3,9 @@
 A :class:`~shiny_egg.ui.job_dialog.JobDialog`: the build cannot be dismissed
 while it runs. A failure stays on screen with the reason and, when the
 assembler left one, its log; a success closes the dialog and hands back the
-:class:`~shiny_egg.build.Build`.
+:class:`~shiny_egg.build.Build`. Every build the window runs comes here,
+and decodes the project's tracks whose file is not current first, with Qt's
+decoder (:mod:`shiny_egg.ui.track_decoder`), on the build's thread.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from shiny_egg.project import Project
 from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.job_dialog import JobDialog
 from shiny_egg.ui.messages import close_box
+from shiny_egg.ui.track_decoder import decode
 
 
 class BuildDialog(JobDialog):
@@ -55,7 +58,12 @@ class BuildDialog(JobDialog):
         )
 
     def work(self, on_progress: Callable[[str], None]) -> Build:
-        return build(self._project, on_progress=on_progress, workers=self._workers)
+        return build(
+            self._project,
+            on_progress=on_progress,
+            workers=self._workers,
+            decode=decode,
+        )
 
     def show_failure(self, message: str, error: Exception) -> None:
         self.log_path = error.log_path if isinstance(error, BuildError) else None

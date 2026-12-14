@@ -46,9 +46,18 @@ PROJECT_FILE = "project.json"
 OVERLAY_DIR = "overlay"
 #: The project's own asar patches, beside the overlay (:mod:`shiny_egg.patches`).
 PATCHES_DIR = "patches"
+#: The project's custom sprites, one ``<id>.json`` each, beside the overlay
+#: (:mod:`shiny_egg.custom_sprites`).
+SPRITES_DIR = "sprites"
+#: The project's own songs, ``<id>.json`` and the package ``<id>/`` each,
+#: beside the overlay (:mod:`shiny_egg.project_audio`).
+MUSIC_DIR = "music"
 
 #: The Custom Tiles sheet's arrangement (:mod:`shiny_egg.custom_tiles`).
 CUSTOM_TILES_SHEET = Path("custom-tiles-sheet.json")
+#: The character table Project > Strings spells text with in place of the
+#: stock one (:mod:`shiny_egg.strings_table`).
+STRINGS_TABLE = Path("strings-table.tbl")
 
 #: The editor's own files, kept beside the overlay by their path in the
 #: project folder: the workspace stages, saves and undoes a change to one as
@@ -56,7 +65,7 @@ CUSTOM_TILES_SHEET = Path("custom-tiles-sheet.json")
 #: overlay's, none is merged, fingerprinted or listed by Project > Files. None
 #: has a stock file: one the project has not got reads as empty
 #: (:meth:`Project.stock`).
-EDITOR_FILES = frozenset({CUSTOM_TILES_SHEET})
+EDITOR_FILES = frozenset({CUSTOM_TILES_SHEET, STRINGS_TABLE})
 
 #: Where a project's cartridge is built, and the record of what it was built
 #: from (:mod:`shiny_egg.build`).
@@ -99,9 +108,19 @@ PATCHES_KEY = "patches"
 #: (``{"3A": "Ice cave"}``). They name the level's tab and reach nothing the
 #: build reads. A file without it has none.
 NICKNAMES_KEY = "nicknames"
+#: The ``project.json`` key holding the sprites' nicknames: a sprite's ID in
+#: three upper-case hex digits to its nickname (``{"01E": "Red guy"}``). They
+#: name the sprite in the editor's lists and reach nothing the build reads.
+#: A file without it has none.
+SPRITE_NICKNAMES_KEY = "sprite_nicknames"
+#: The ``project.json`` key that is ``true`` once the middle rings were given
+#: the stock game's checkpoints (:mod:`shiny_egg.ring_population`), which is
+#: done once. A file without it has not had them given.
+RINGS_POPULATED_KEY = "rings_populated"
 #: The longest nickname, in characters: a longer one is cut there.
 NICKNAME_LENGTH = 32
 _NICKNAME_ID = re.compile(r"^[0-9A-F]{2}$")
+_SPRITE_NICKNAME_ID = re.compile(r"^[0-9A-F]{3}$")
 
 #: The features :meth:`Project.create` switches on in a new project. Only
 #: creation sets them: an existing file without :data:`FEATURES_KEY` still
@@ -284,23 +303,29 @@ def _read_metadata(folder: Path) -> dict:
             f'{where} does not hold its patches as {{"order": [...], '
             f'"enabled": [...]}}, lists of patch ids'
         )
+    if type(found.get(RINGS_POPULATED_KEY, False)) is not bool:
+        raise ProjectError(f"{where} does not hold {RINGS_POPULATED_KEY} as a boolean")
     if not _nicknames(found.get(NICKNAMES_KEY, {})):
         raise ProjectError(
             f'{where} does not hold its nicknames as {{"3A": "name", ...}}: a '
             f"level's ID in two hex digits to a name of 1 to {NICKNAME_LENGTH} "
             f"characters, trimmed"
         )
+    if not _nicknames(found.get(SPRITE_NICKNAMES_KEY, {}), _SPRITE_NICKNAME_ID):
+        raise ProjectError(
+            f"{where} does not hold its sprite nicknames as "
+            f'{{"01E": "name", ...}}: a sprite\'s ID in three hex digits to a '
+            f"name of 1 to {NICKNAME_LENGTH} characters, trimmed"
+        )
     return found
 
 
-def _nicknames(held: object) -> bool:
-    """Whether ``held`` is a :data:`NICKNAMES_KEY` value: each key a level's
-    ID, each value a nickname as :func:`nickname` leaves one."""
+def _nicknames(held: object, key: re.Pattern = _NICKNAME_ID) -> bool:
+    """Whether ``held`` is a :data:`NICKNAMES_KEY` value, or with ``key``
+    a :data:`SPRITE_NICKNAMES_KEY` one: each key an ID, each value a
+    nickname as :func:`nickname` leaves one."""
     return isinstance(held, dict) and all(
-        _NICKNAME_ID.match(level)
-        and type(name) is str
-        and name
-        and nickname(name) == name
+        key.match(level) and type(name) is str and name and nickname(name) == name
         for level, name in held.items()
     )
 
@@ -348,6 +373,14 @@ class Project:
     @property
     def patches_dir(self) -> Path:
         return self.root / PATCHES_DIR
+
+    @property
+    def sprites_dir(self) -> Path:
+        return self.root / SPRITES_DIR
+
+    @property
+    def music_dir(self) -> Path:
+        return self.root / MUSIC_DIR
 
     @property
     def roots(self) -> dict[str, Path]:
@@ -416,6 +449,20 @@ class Project:
         write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
 
     @property
+    def rings_populated(self) -> bool:
+        """Whether the middle rings were given the stock game's checkpoints
+        (:mod:`shiny_egg.ring_population`)."""
+        return self.metadata.get(RINGS_POPULATED_KEY, False)
+
+    def set_rings_populated(self, done: bool) -> None:
+        """Record whether the rings were given them, and stamp ``modified``."""
+        metadata = {**self.metadata, "modified": _now()}
+        metadata.pop(RINGS_POPULATED_KEY, None)
+        if done:
+            metadata[RINGS_POPULATED_KEY] = True
+        write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
+
+    @property
     def nicknames(self) -> dict[int, str]:
         """Each nicknamed level's nickname, by level."""
         return {
@@ -427,14 +474,30 @@ class Project:
         """Record ``text`` as ``level``'s nickname, as :func:`nickname`
         leaves it, a blank one removing it, and stamp ``modified``; the
         nickname kept."""
+        return self._set_nickname(NICKNAMES_KEY, f"{level:02X}", text)
+
+    @property
+    def sprite_nicknames(self) -> dict[int, str]:
+        """Each nicknamed sprite's nickname, by ID."""
+        return {
+            int(id, 16): name
+            for id, name in self.metadata.get(SPRITE_NICKNAMES_KEY, {}).items()
+        }
+
+    def set_sprite_nickname(self, id: int, text: str) -> str:
+        """Record ``text`` as sprite ``id``'s nickname, as :meth:`set_nickname`
+        records a level's."""
+        return self._set_nickname(SPRITE_NICKNAMES_KEY, f"{id:03X}", text)
+
+    def _set_nickname(self, key: str, id: str, text: str) -> str:
         name = nickname(text)
-        names = {f"{held:02X}": held_name for held, held_name in self.nicknames.items()}
-        names.pop(f"{level:02X}", None)
+        names = dict(self.metadata.get(key, {}))
+        names.pop(id, None)
         if name:
-            names[f"{level:02X}"] = name
+            names[id] = name
         metadata = {
             **self.metadata,
-            NICKNAMES_KEY: dict(sorted(names.items())),
+            key: dict(sorted(names.items())),
             "modified": _now(),
         }
         write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))

@@ -32,7 +32,7 @@
 ;#                            +3 progression target (next tile-slot; see DATATABLE header for the full layout)
 ;#   $17F551  DATA_level_midway_entrance_indexes  -- DATA_level_midway_entrance_indexes (138-byte word index)
 ;#   $17F5DB  DATA_map_level_midway_entrances  -- DATA_map_level_midway_entrances (4-byte records, midway warp data)
-;#   $17F7C3  Ptrs:        -- level_object_pointers / level_sprite_pointers (222 entries x 6B)
+;#   $17F7C3  Ptrs:        -- level_object_pointers / level_sprite_pointers (222 entries x 6B; 256 with Expandable levels)
 ;#                            ONLY present in V1.0 (else V1.1 hoists it to $0F:E822, garbage
 ;#                            data is emitted here instead -- see version gate at end-of-bank).
 ;#
@@ -13485,7 +13485,9 @@ CODE_arm_bonus_game_loader:					; descriptive alias
 ; In V1.0 (`!ROM_YI_U2 == 0` branch below), this bank is where the
 ; %DATATABLE_YI_LevelDataPtrsAndEntranceData macro emits the 5-block
 ; level-pointer / entrance-data table starting at $17:F3E7. The 222-entry
-; `Ptrs:` table itself starts at $17:F7C3 inside that emission. See
+; `Ptrs:` table itself starts at $17:F7C3 inside that emission. With Expandable
+; levels on it has 256 rows, whose 204 more bytes take the head of the patch
+; freespace after it, which then starts after them. See
 ; docs/yi/level-loader.md S3 for the table semantics.
 ;
 ; In V1.1 (this `if` branch is taken when !ROM_YI_U2 is set), the table is

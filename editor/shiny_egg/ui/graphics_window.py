@@ -131,10 +131,9 @@ from shiny_egg.ui.graphics_asks import (
     AddGraphicsFileDialog,
     DescribeDialog,
     DuplicateDialog,
-    answered,
 )
 from shiny_egg.ui.level_pane import LevelPane
-from shiny_egg.ui.messages import button_row, failure_text, push_button
+from shiny_egg.ui.messages import answered, button_row, failure_text, push_button
 from shiny_egg.ui.render import raster_to_image
 from shiny_egg.ui.searchable_combo import SearchableComboBox
 from shiny_egg.ui.settings import load_folder_setting, save_folder_setting
@@ -395,8 +394,8 @@ class GraphicsWindow(FilesWindow):
         QWidget.setTabOrder(self.filter, self.source_button)
         QWidget.setTabOrder(self.source_button, self.area_button)
         QWidget.setTabOrder(self.area_button, self.held_only)
-        pane.changed.connect(self._sync_source)
-        pane.level_changed.connect(self._sync_source)
+        self._listen(pane.changed, self._sync_source)
+        self._listen(pane.level_changed, self._sync_source)
         self._counter = self._reader_for()
         self._counting = UsageCounter(
             self,
@@ -407,8 +406,8 @@ class GraphicsWindow(FilesWindow):
                 UNCOUNTED.format(reason=failure_text(error, REFUSALS))
             ),
         )
-        pane.level_changed.connect(self._counting.later)
-        pane.art_arrived.connect(self._counting.later)
+        self._listen(pane.level_changed, self._counting.later)
+        self._listen(pane.art_arrived, self._counting.later)
 
         self.picker = SearchableComboBox(ROW_SAMPLE)
         self.picker.activated.connect(self._picked)
@@ -719,7 +718,8 @@ class GraphicsWindow(FilesWindow):
 
     def _picture(self) -> bool:
         """Whether the pane's current tab has a picture, of the current level,
-        and the catalogue is read."""
+        and the catalogue is read. Not once closed: an area pick the window
+        armed can land after it closes (:meth:`read_area`)."""
         tab = self._pane.tab
         current = self._level_current
         return not (
@@ -1089,7 +1089,8 @@ class GraphicsWindow(FilesWindow):
         Expandable graphics on (:meth:`_expandable`): a file
         the cartridge ships made blank, in one save, and one the project
         added taken away. A file the Pixel Editor is open on, and an added
-        file a level's setting names, is refused by name without stopping
+        file a level's setting or a custom sprite names, is refused by name
+        without stopping
         the others, every refusal said in one message after the one
         refresh. With added files gone the catalogue is read again, landing
         on the row after the last of them, else the one before."""

@@ -123,6 +123,12 @@ def set_stream_pointer(
     core.write("rom", at, pointer.to_bytes(3, "little"))
 
 
+def sprite_pointer(core: MesenCore, symbols: SymbolTable, level: int) -> int:
+    """The address of level-data ID ``level``'s sprite stream."""
+    at = _pointer_at(symbols, level, "spr")
+    return int.from_bytes(core.read("rom", at, 3), "little")
+
+
 def set_sprite_pointer(
     core: MesenCore, symbols: SymbolTable, level: int, pointer: int
 ) -> None:

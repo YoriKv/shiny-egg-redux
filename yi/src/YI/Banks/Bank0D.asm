@@ -70,12 +70,12 @@ YI_NorSpr102_DoubleRotatingMace_Init:
 init_spiky_mace:
 ;$0D8002
 	JSL.l CODE_03AE60
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
 	JSL.l CODE_03AD74
 	BCS.b CODE_0D801C
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	JML.l CODE_03A31E
 
 CODE_0D801C:
@@ -106,7 +106,7 @@ main_spiky_mace:
 	JSL.l CODE_despawn_sprite
 	BCC.b CODE_0D804C
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	JSL.l CODE_03AEFD
 	RTL
 
@@ -124,10 +124,10 @@ CODE_0D8064:
 
 CODE_0D8065:
 	JSL.l CODE_03AA52
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	PHA
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	REP.b #$10
 	LDA.w $7362,x
 	CLC
@@ -135,7 +135,7 @@ CODE_0D8065:
 	TAY
 	JSL.l CODE_03AA60
 	PLA
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	REP.b #$10
 	LDY.w $7362,x
 	LDA.w $6024,y
@@ -412,7 +412,7 @@ CODE_0D82A9:
 	RTS
 
 CODE_0D82B1:
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LSR
 	LSR
 	LSR
@@ -435,7 +435,7 @@ CODE_0D82C0:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -1346,13 +1346,13 @@ init_chained_spike_ball:
 	STX.w $0FB7
 CODE_0D8A0C:
 	LDA.w $0FB9
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BRA.b CODE_0D8A21
 
 CODE_0D8A14:
 	JSL.l CODE_03AE60
 	STX.w $0FB7
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	STA.w $0FB9
 CODE_0D8A21:
 	INC.w $0FBB
@@ -1422,7 +1422,7 @@ CODE_0D8A90:
 	LDA.w #$0010
 	STA.w !REGISTER_SuperFX_R8_MERGEYPosLo
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -1476,7 +1476,7 @@ CODE_0D8B0A:
 	JSL.l CODE_03AEFD
 CODE_0D8B25:
 	LDA.w #$FFFF
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	JSL.l CODE_03A31E
 CODE_0D8B2F:
 	JSR.w CODE_0D8C4B
@@ -2293,7 +2293,7 @@ CODE_0D9144:
 	STA.w !REGISTER_SuperFX_R8_MERGEYPosLo
 	ASL
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -2395,7 +2395,7 @@ DATA_0D922A:
 
 CODE_0D9236:
 	PHX
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.l DATA_03AA0E,x
 	PLX
@@ -2604,7 +2604,7 @@ CODE_0D93C9:
 	LDA.w #$0050
 	STA.w $7782,y
 	PHX
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.l DATA_03AA0E,x
 	PLX
@@ -3144,7 +3144,7 @@ CODE_0D9803:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -3298,7 +3298,7 @@ CODE_0D9920:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -3795,7 +3795,7 @@ CODE_0D9CE6:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -4888,7 +4888,7 @@ init_spiked_platform:
 	BNE.b CODE_0DA5A1
 	JSL.l CODE_03AE60
 	LDY.b $78,x
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	INC
 	STA.w $0FC1,y
 	JSL.l CODE_03AD74
@@ -4900,11 +4900,11 @@ init_spiked_platform:
 
 CODE_0DA58F:
 	LDY.b $78,x
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	INC
 	STA.w $0FC5,y
 	LDA.w #$FFFF
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	JSR.w CODE_0DA712
 CODE_0DA5A1:
 	LDY.b $78,x
@@ -4948,12 +4948,12 @@ CODE_0DA5DD:
 	LDY.b $78,x
 	LDA.w $0FC1,y
 	DEC
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	JSL.l CODE_03AA52
 	LDY.b $78,x
 	LDA.w $0FC5,y
 	DEC
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	REP.b #$10
 	LDA.w $7362,x
 	CLC
@@ -4961,7 +4961,7 @@ CODE_0DA5DD:
 	TAY
 	JSL.l CODE_03AA60
 	LDA.w #$FFFF
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LDA.w !EXRAM_YI_Level_FreezeSpritesFlagLo|!EXRAMBankMirror
 	ORA.w !RAM_YI_Level_TouchedFuzzyMosaicTimerLo
 	ORA.w !RAM_YI_Level_ItemBeingUsed
@@ -5038,20 +5038,20 @@ CODE_0DA69C:
 	BNE.b CODE_0DA6D1
 	LDA.w $0FC1,y
 	DEC
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LDA.w #$0000
 	STA.w $0FC1,y
 	JSL.l CODE_03AEFD
 	LDY.b $78,x
 	LDA.w $0FC5,y
 	DEC
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LDA.w #$0000
 	STA.w $0FC5,y
 	JSL.l CODE_03AEFD
 CODE_0DA6D1:
 	LDA.w #$FFFF
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	PLA
 	JML.l CODE_03A31E
 
@@ -5278,12 +5278,12 @@ YI_NorSpr162_DoubleSpikePlatformWithSwitch_Init:
 init_two_spiked_platforms_with_switch:
 ;$0DA8C7
 	JSL.l CODE_03AE60
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
 	JSL.l CODE_03AD74
 	BCS.b CODE_0DA8E1
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	JML.l CODE_03A31E
 
 CODE_0DA8E1:
@@ -5333,10 +5333,10 @@ CODE_0DA922:
 	ADC.w #$0040
 	TAY
 	JSL.l CODE_03AA60
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	PHA
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	REP.b #$10
 	LDA.w $7362,x
 	CLC
@@ -5350,7 +5350,7 @@ CODE_0DA922:
 	TAY
 	JSL.l CODE_03AA60
 	PLA
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LDA.b $18,x
 	STA.b $00
 	LDA.b $76,x
@@ -5598,7 +5598,7 @@ CODE_0DAB6A:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -5665,7 +5665,7 @@ CODE_0DAC2D:
 	BCC.b CODE_0DAC2C
 	JSL.l CODE_03AEFD
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	JSL.l CODE_03AEFD
 	PLA
 	RTL
@@ -6413,7 +6413,7 @@ CODE_0DB1ED:
 	RTS
 
 CODE_0DB1F6:
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_0DB200
 	LDY.b #$03
 	STY.b $76,x
@@ -6477,7 +6477,7 @@ CODE_0DB24B:
 	STA.w !REGISTER_SuperFX_R8_MERGEYPosLo
 	LDA.w $7400,x
 	STA.w !REGISTER_SuperFX_R7_MERGEXPosLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -6487,7 +6487,7 @@ CODE_0DB24B:
 	LDA.w #FXCODE_08D69F
 	JSL.l !RAM_YI_Global_BeginSuperFXProcessingRt
 	LDX.b $12
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LSR
 	LSR
 	LSR
@@ -6764,7 +6764,7 @@ CODE_0DB47F:
 	TYA
 	ASL
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -6927,7 +6927,7 @@ CODE_0DB5E1:
 	LDA.w #$FF00
 	STA.w $74A2,y
 CODE_0DB5EF:
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LSR
 	LSR
 	LSR
@@ -7482,7 +7482,7 @@ CODE_0DBA3D:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -8594,7 +8594,7 @@ CODE_0DC2C8:
 	LDA.w #$0002
 	STA.w $7782,y
 	STA.b $76,x
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BPL.b CODE_0DC315
 	JSL.l CODE_03AD24
 	BCC.b CODE_0DC315
@@ -8625,7 +8625,7 @@ CODE_0DC330:
 	LDY.w $7402,x
 	CPY.b #$0E
 	BEQ.b CODE_0DC341
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_0DC37A
 	JSL.l CODE_03AEFD
 	RTS
@@ -8640,7 +8640,7 @@ CODE_0DC341:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -12141,7 +12141,7 @@ CODE_0DEFA2:
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
 	LDA.w #FXDATA_550000+$60C1
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -13006,7 +13006,7 @@ CODE_0DF7F1:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.b $76,x
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -13361,7 +13361,7 @@ CODE_0DFAD2:
 	LDA.w #$0003
 	STA.w $7040,x
 CODE_0DFAEE:
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo

@@ -6,8 +6,10 @@
 ;# platforms that bend/tilt under Yoshi's weight using SuperFX-assisted physics.
 ;#
 ;# Emit sites (only ONE of these compiles per build, version-gated by !ROM_YI_U2):
-;#   DATA_ambient_sprite_routines    %ROUTINE_YI_NorSpr03E_ThinPlatform($00878A)  -- V1.0  (Init at $00:878A, Main at $00:878E)
-;#   init_giant_milde    %ROUTINE_YI_NorSpr03E_ThinPlatform($0F94D6)  -- V1.1
+;#   Banks/Bank00.asm    %ROUTINE_YI_NorSpr03E_ThinPlatform($00878A)  -- V1.0
+;#   Banks/Bank0F.asm    %ROUTINE_YI_NorSpr03E_ThinPlatform($0F94D6)  -- V1.1
+;# Init and Main are entered from sprite $03E's rows of DATA_sprite_inits and
+;# DATA_sprite_mains (Bank03).
 ;#
 ;# Cross-references:
 ;#   docs/yi/sprite-state-engine.md                            -- sprite engine architecture
@@ -22,8 +24,10 @@
 ;#   - Eight bytes of per-sprite shape state (s_spr_gsu_morph_1/2_lo/hi + wildcard_1/2_lo/hi) hold
 ;#     the displacement of 8 sample points along the platform's length. Each frame those values
 ;#     are mirrored into both OAM Y-offsets and SuperFX scratchpad RAM ($6000+).
-;#   - When Yoshi stands on the platform, the SuperFX routine at FXCODE_0B860A is invoked to
-;#     compute new platform deflection from the player's X/Y position and momentum (REGISTER_SuperFX_R1..R10).
+;#   - Contact with Yoshi is its own test: his center X ($611C) within 32 px either side of
+;#     the platform's X, then the SuperFX routine FXCODE_0B860A says whether he stands on it
+;#     (R1 nonzero) and computes the platform's deflection from his X/Y position and momentum
+;#     (REGISTER_SuperFX_R1..R10). The hitbox the spawn seeds (DATA_0A9220) is never read.
 ;#   - Without Yoshi, the sample points relax toward zero with a simple decay (CODE_thin_platform_relax_to_zero/CODE_00891C).
 ;#
 ;# Memory map (s_spr_* are sprite-table per-x offsets; see yi/src/YI/Memory/):

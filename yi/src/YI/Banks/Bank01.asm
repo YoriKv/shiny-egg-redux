@@ -5345,7 +5345,7 @@ CODE_01AB13:
 	STA.w !REGISTER_SuperFX_R8_MERGEYPosLo
 	ASL
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -6142,19 +6142,30 @@ CODE_level_reentry_dispatch:
 	JMP.w CODE_01B0AD
 
 ;-------------------------------------------------------------------------
-; Read the fired exit's destination. Destination IDs $DE+ are not levels --
-; they are bandit-minigame triggers, routed to gm$2E with the minigame index
-; (dest - $DE)*2. Normal level destinations (< $DE) fall through to set the
-; player entrance from the exit record.
+; Read the fired exit's destination. In the cartridge, destination IDs $DE+
+; are not levels -- they are bandit-minigame triggers, routed to gm$2E with
+; the minigame index (dest - $DE)*2; only $DE-$E9 have a minigame. Normal
+; level destinations (< $DE) fall through to set the player entrance from
+; the exit record. With Expandable levels on,
+; CODE_ExpandableLevels_ExitDestination makes the test, and the IDs from
+; !ExpandableLevels_FirstAdded up are levels too.
 ;-------------------------------------------------------------------------
 CODE_01B029:
 CODE_apply_screen_exit_destination:
 	LDX.w $038E					; current screen-exit index ($038E)
 	LDA.l $7F7E00,x					; exit byte +0 = destination level-data ID
 	AND.w #$00FF
+%HOOK_START(8)
+if !Define_YI_Feature_ExpandableLevels == !TRUE
+	JSL.l CODE_ExpandableLevels_ExitDestination	; in place of the three instructions below, the same bytes
+	BCC.b CODE_set_player_entrance_from_exit	; carry clear: a level
+	%HOOK_PAD()					; carry set: A = dest - $DE
+else
 	CMP.w #$00DE					; >= $DE -> bandit-minigame trigger, not a level
 	BCC.b CODE_set_player_entrance_from_exit
 	SBC.w #$00DE
+endif
+%HOOK_END()
 	ASL
 	STA.w !RAM_YI_Level_BanditMinigameLo					; minigame index = (dest - $DE) * 2
 	LDA.l $7F7E03,x					; exit byte +3 = entrance state
@@ -6195,12 +6206,14 @@ CODE_load_level_data_pointers:
 ; Shared tail: A = level-data ID (entrance-record byte +0 from CODE_01AFA4, or the
 ; screen-exit destination byte $7F7E00). X = level-data ID x6; Ptrs:[X] holds this
 ; level's `dl object_ptr, sprite_ptr`.
-if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
-	JSL.l CODE_AdvancedLevelSettings_KeepLevel	; in place of AND.w #$00FF : ASL, which it runs after keeping the ID
+%HOOK_START(4)
+if !Define_YI_Feature_AdvancedLevelSettings == !TRUE || !PatchHooks_Level == !TRUE
+	JSL.l CODE_KeepLevelID				; in place of AND.w #$00FF : ASL, which it runs after keeping the ID
 else
 	AND.w #$00FF
 	ASL
 endif
+%HOOK_END()
 	STA.b $00
 	ASL
 	ADC.b $00					; X = level-data ID x6
@@ -6302,10 +6315,12 @@ CODE_01B149:
 	STA.w $609C
 	INC.w $60C0
 if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
-	JSL.l CODE_AdvancedLevelSettings_MapArrivalHold	; in place of JSL.l CODE_04DC28, which it calls without a map arrival; with one it goes on at CODE_map_entrance_after_player
+	JML.l CODE_AdvancedLevelSettings_MapArrivalHold	; in place of JSL.l CODE_04DC28, which it calls without a map arrival before it jumps back below; with one it goes on at CODE_map_entrance_after_player
 else
 	JSL.l CODE_04DC28
 endif
+; The level intro's speeds and state, which a map arrival skips.
+CODE_map_entrance_intro_state:
 	REP.b #$20
 	LDA.w #$0006
 	STA.w $60C0
@@ -6351,13 +6366,15 @@ CODE_01B1C8:
 ; The title card is done and the object stream loaded.
 CODE_01B1D7:
 CODE_map_entrance_title_card_done:
+%HOOK_START(5)
 if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
 	JSL.l CODE_AdvancedLevelSettings_MapArrival	; in place of SEP.b #$20 : STZ.w $0121, which it ends with: a map arrival arrives here
-	NOP
+	%HOOK_PAD()
 else
 	SEP.b #$20
 	STZ.w $0121
 endif
+%HOOK_END()
 	REP.b #$20
 	LDA.b !RAM_YI_Global_Layer1YPosLo
 	STA.w $60A6
@@ -6403,7 +6420,11 @@ CODE_01B22F:
 	BNE.b CODE_01B243
 	INC.w $61CA
 CODE_01B243:
+if !PatchHooks_LevelInit == !TRUE
+	JSL.l CODE_PatchHooks_LevelInit			; calls CODE_01B25E, then the level patches' init:
+else
 	JSL.l CODE_01B25E
+endif
 	JML.l CODE_increment_gamemode
 
 ;---------------------------------------------------------------------------
@@ -6422,7 +6443,7 @@ CODE_01B25E:
 	LDA.w $0205
 	BNE.b CODE_01B273
 	LDX.w $0203
-	LDA.l DATA_01B24B-$01,x
+	LDA.l !AudioTable_EntrySongs-$01,x
 	STA.w !RAM_YI_Global_PlayMusicLo
 	STA.w $0205
 CODE_01B273:
@@ -6449,7 +6470,7 @@ CODE_clear_lz2_staging_buffer:                 ; zero the 2KB LZ2 staging buffer
 ;---------------------------------------------------------------------------
 
 CODE_01B292:
-CODE_restore_midring_inventory:                ; restore midring-checkpoint snapshot: copy $7E:79A6 -> $03B2 (sprite-state block) and $7E:7BB0 -> $7E:5D98 (egg-inventory snapshot)
+CODE_restore_midring_inventory:                ; restore midring-checkpoint snapshot: copy $7E:79A6 -> $03B2 (the level state CODE_029507 kept) and $7E:7BB0 -> $7E:5D98 (egg-inventory snapshot)
 	REP.b #$30
 	LDX.w #$020C
 CODE_01B297:
@@ -8253,7 +8274,11 @@ CODE_main_gamemode_0F_l:
 ;-------------------------------------------------------------------------
 CODE_01C18B:
 CODE_main_gamemode_0F:
+if !PatchHooks_LevelMain == !TRUE
+	JSL.l CODE_PatchHooks_LevelMain			; calls CODE_init_oam_buffer, then the level patches' main:
+else
 	JSL.l CODE_init_oam_buffer
+endif
 	JSL.l CODE_04FD28
 	JSL.l CODE_check_new_row_column
 	JSL.l CODE_108C9A
@@ -13273,7 +13298,9 @@ CODE_01E5B1:
 ; ($0037 & $80 -- A button), advances gamemode, sets !RAM_YI_Level_EntranceTypeLo = 1,
 ; restores the middle-ring inventory and writes the level's middle-ring entrance into
 ; record 0 of !RAM_YI_Level_ScreenExitTable, so gm0C enters there as it does through a
-; screen exit. On No it clears !RAM_YI_Level_EntranceTypeLo.
+; screen exit: the midway record of the map slot and the kept page (CODE_01E652), or with
+; Advanced level settings the touched ring's checkpoint (CODE_AdvancedLevelSettings_Checkpoint).
+; On No it clears !RAM_YI_Level_EntranceTypeLo.
 ;-------------------------------------------------------------------------
 CODE_01E5E9:
 CODE_gm35_load_restart_from_midring:
@@ -13347,7 +13374,13 @@ CODE_01E652:
 	LDA.w YI_LevelDataPtrsAndEntranceData_DATA_17F5DB,y	; byte +0 = level-data ID (Ptrs key)
 	STA.l $7F7E00
 	LDA.w YI_LevelDataPtrsAndEntranceData_DATA_17F5DB+$03,y	; byte +3 = player entrance-state
+%HOOK_START(4)
+if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
+	JSL.l CODE_AdvancedLevelSettings_Checkpoint		; in place of the STA below, which it runs; then the ring's checkpoint over the record
+else
 	STA.l $7F7E03
+endif
+%HOOK_END()
 	SEP.b #$10
 	PLB
 CODE_01E687:
@@ -13532,14 +13565,15 @@ CODE_load_bg2_tilemap_wavy:                    ; entry-type $04 sub-handler: arm
 	LDA.w DATA_bg2_tilemap_gfx_entries+$04,y
 	STA.w $0D2F
 CODE_01E84F:
+%HOOK_START(6)
 if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
 	JSL.l CODE_AdvancedLevelSettings_BG2Tilemap	; in place of the two below, which it runs without the level's own file
-	NOP
-	NOP
+	%HOOK_PAD()
 else
 	LDA.w DATA_bg2_tilemap_gfx_entries+$01,y	; the tileset's file
 	AND.w #$00FF
 endif
+%HOOK_END()
 	LDX.w #$5800
 	JSL.l CODE_00B756
 	STA.w DMA[$00].SizeLo
@@ -13668,13 +13702,15 @@ CODE_load_bg3_tilemap:
 	ASL
 	ADC.w !RAM_YI_Level_LevelHeaderBG3TilesetLo
 	TAY
+%HOOK_START(5)
 if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
 	JSL.l CODE_AdvancedLevelSettings_BG3Tilemap	; in place of the two below, which it runs without the level's own file
-	NOP
+	%HOOK_PAD()
 else
 	REP.b #$20
 	LDA.w DATA_bg3_tilemap_table-$03,y		; the tileset's file; 0 loads nothing
 endif
+%HOOK_END()
 	BEQ.b CODE_01EA40
 	REP.b #$10
 	LDX.w #$5800

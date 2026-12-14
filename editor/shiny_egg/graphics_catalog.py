@@ -159,8 +159,8 @@ LOADERS: dict[str, str | dict[int, str] | None] = {
     "CODE_0DF383": "the ending scene's tiles (unverified)",
     "CODE_0FC3C5": "a story cutscene's scenery",
     "CODE_0FC430": "a story cutscene's scenery",
-    "CODE_0FC9A3": "a story cutscene's frames (unverified)",
-    "CODE_0FCAF8": {
+    "CODE_intro_kamek_racing_main": "a story cutscene's frames (unverified)",
+    "CODE_intro_falling_baby_main": {
         0x09: "a story cutscene's frames (unverified)",
         0x4B: "Kamek's frames in a story cutscene",
     },

@@ -27,9 +27,9 @@
 ;#   $0F:BC63-$0F:BC9D  Gamemode $15 -- retry-screen cutscene tick / branch to GM $3F/$3A/$32
 ;#   $0F:BDBE-$0F:BEB1  Gamemode $05 -- load cutscene (VRAM/HDMA/scene-register setup)
 ;#   $0F:BEBA-$0F:BF13  Gamemode $07 -- cutscene tick (waits down $1405, advances mode on timeout/button)
-;#   $0F:BFD9+          shared spawn helper (used by retry-screen letter sprites)
-;#   $0F:C000-$0F:CFFF  cutscene playback engine + tilemap-init queue data tables
-;#   $0F:CF2D-$0F:E055  per-frame cutscene script tables (sprite spawn timeline)
+;#   $0F:BFD9+          the cutscene sprites' spawn (CODE_0FBFD9; IDs $22F-$244, Constants/CutsceneSpriteIDs.asm)
+;#   $0F:C089-$0F:E055  the cutscene sprites' Init and Main handlers (DATA_0FBACA / DATA_0FBAF6), the intro's
+;#                      text and scene data among them
 ;#   $0F:E822+          (V1.0 / V1.1 differ here -- level pointer table moved off-bank in V1.1)
 ;#
 ;# Cross-references:
@@ -989,8 +989,8 @@ CODE_0F873C:
 	LDA.w #$001F
 	JSL.l CODE_spawn_sprite_active
 	BCC.b CODE_0F877D
-	LDA.w $7722,x
-	STA.w $7722,y
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,y
 	LDA.w $70E2,x
 	STA.w $7A36,y
 	LDA.w $7182,x
@@ -1025,7 +1025,7 @@ CODE_0F877D:
 CODE_0F8788:
 	LDA.w !RAM_YI_Level_MessageBoxState 
 	BNE.b CODE_0F8796
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_0F8796
 	JSL.l CODE_02A185
 CODE_0F8796:
@@ -1166,7 +1166,7 @@ CODE_0F8856:
 	BEQ.b CODE_0F886F
 CODE_0F8865:
 	LDA.w #$FFFF
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	JSL.l CODE_03A31E
 CODE_0F886F:
 	RTL
@@ -1658,7 +1658,7 @@ main_nipper_spore:
 	LDA.w #!Define_YI_NorSpr164_NipperPlant
 	TXY
 	JSL.l CODE_spawn_sprite
-	JSL.l YI_NorSpr164_NipperPlant_Init
+	%CUSTOM_SPRITE_INIT_THEN_MAIN(164, YI_NorSpr164_NipperPlant_Init)
 ;---------------------------------------------------------------------------
 ; Sprite $164 main -- Nipper Plant per-frame. Raiden: CODE_main_nipper_plant.
 ;---------------------------------------------------------------------------
@@ -1984,7 +1984,7 @@ CODE_0F8E49:
 	BEQ.b CODE_0F8EA5
 	LDA.w !RAM_YI_Level_MessageBoxState 
 	BNE.b CODE_0F8EA5
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_0F8EA5
 	LDY.b $16,x
 	LDA.w DATA_0F8E39,y
@@ -1996,7 +1996,7 @@ CODE_0F8E49:
 	LDA.w #$0019
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
 	REP.b #$10
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -3297,7 +3297,7 @@ CODE_0F9838:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_560000+$60A0)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9EE,x
 	STA.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
@@ -3318,7 +3318,7 @@ CODE_0F9838:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_560000+$60C0)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9EE,x
 	STA.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
@@ -3704,7 +3704,7 @@ CODE_0F9BC9:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_560000+$60E0)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9EE,x
 	STA.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
@@ -5771,7 +5771,7 @@ CODE_0FAD5F:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_550000+$0081)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -5819,7 +5819,7 @@ CODE_0FADC4:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_550000+$4080)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9EE,x
 	STA.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
@@ -7502,53 +7502,57 @@ DATA_0FBA89:
 	db $62,$5C,$56,$50,$4A,$44,$3E,$38,$32,$2C,$26,$1F,$19,$13,$0D,$06
 	db $00
 
+;-------------------------------------------------------------------------
+; The cutscene sprites' ($22F-$244, Constants/CutsceneSpriteIDs.asm) Init and Main
+; tables, read by (ID - $22F) * 2: CODE_0FBFA5 and CODE_0FBFBC dispatch them.
+;-------------------------------------------------------------------------
 DATA_0FBACA:
-	dw CODE_0FC089
-	dw CODE_0FC089
-	dw CODE_0FC089
-	dw CODE_0FC1C7
-	dw CODE_0FC8EB
-	dw CODE_0FC8E1
-	dw CODE_0FC8E6
-	dw CODE_0FC99E
-	dw CODE_0FCA26
-	dw CODE_0FCA9A
-	dw CODE_0FCAF3
-	dw CODE_0FCA8A
-	dw CODE_0FD56E
-	dw CODE_0FD8D5
-	dw CODE_0FD966
-	dw CODE_0FDB30
-	dw CODE_0FDBD5
-	dw CODE_0FDBEE
-	dw CODE_0FDD42
-	dw CODE_0FDF52
-	dw CODE_0FDF8E
-	dw CODE_0FE01D
+	dw CODE_0FC089	; $22F RetryLeadToady
+	dw CODE_0FC089	; $230 RetryToady
+	dw CODE_0FC089	; $231 RetryBabyMario
+	dw CODE_0FC1C7	; $232 IntroStork
+	dw CODE_0FC8EB	; $233 IntroCloudLarge
+	dw CODE_0FC8E1	; $234 IntroCloudMedium
+	dw CODE_0FC8E6	; $235 IntroCloudSmall
+	dw CODE_0FC99E	; $236 IntroKamekRacing
+	dw CODE_0FCA26	; $237 IntroKamekSnatch
+	dw CODE_0FCA9A	; $238 IntroFallingBundle
+	dw CODE_0FCAF3	; $239 IntroFallingBaby
+	dw CODE_0FCA8A	; $23A IntroMapSpinning
+	dw CODE_0FD56E	; $23B IntroYoshiWalking
+	dw CODE_0FD8D5	; $23C IntroMapFalling
+	dw CODE_0FD966	; $23D IntroBundleLanding
+	dw CODE_0FDB30	; $23E IntroBabyMarioOnBack
+	dw CODE_0FDBD5	; $23F IntroYoshiHead
+	dw CODE_0FDBEE	; $240 IntroKamekAlarmed
+	dw CODE_0FDD42	; $241 IntroToady
+	dw CODE_0FDF52	; $242 IntroKamekBundle
+	dw CODE_0FDF8E	; $243 IntroYoshiHeadingBack
+	dw CODE_0FE01D	; $244 IntroFlyingToady
 
 DATA_0FBAF6:
-	dw CODE_0FC094
-	dw CODE_0FC162
-	dw CODE_0FC1AF
-	dw CODE_0FC21A
-	dw CODE_0FC8F4
-	dw CODE_0FC8F4
-	dw CODE_0FC8F4
-	dw CODE_0FC9A3
-	dw CODE_0FCA2C
-	dw CODE_0FCAB2
-	dw CODE_0FCAF8
-	dw CODE_0FCAD3
-	dw CODE_0FD57D
-	dw CODE_0FD8F4
-	dw CODE_0FD973
-	dw CODE_0FDB43
-	dw CODE_0FDBD5
-	dw CODE_0FDC6A
-	dw CODE_0FDD61
-	dw CODE_0FDF65
-	dw CODE_0FDFDF
-	dw CODE_0FE01E
+	dw CODE_0FC094	; $22F RetryLeadToady
+	dw CODE_0FC162	; $230 RetryToady
+	dw CODE_0FC1AF	; $231 RetryBabyMario
+	dw CODE_0FC21A	; $232 IntroStork
+	dw CODE_0FC8F4	; $233 IntroCloudLarge
+	dw CODE_0FC8F4	; $234 IntroCloudMedium
+	dw CODE_0FC8F4	; $235 IntroCloudSmall
+	dw CODE_0FC9A3	; $236 IntroKamekRacing
+	dw CODE_0FCA2C	; $237 IntroKamekSnatch
+	dw CODE_0FCAB2	; $238 IntroFallingBundle
+	dw CODE_0FCAF8	; $239 IntroFallingBaby
+	dw CODE_0FCAD3	; $23A IntroMapSpinning
+	dw CODE_0FD57D	; $23B IntroYoshiWalking
+	dw CODE_0FD8F4	; $23C IntroMapFalling
+	dw CODE_0FD973	; $23D IntroBundleLanding
+	dw CODE_0FDB43	; $23E IntroBabyMarioOnBack
+	dw CODE_0FDBD5	; $23F IntroYoshiHead
+	dw CODE_0FDC6A	; $240 IntroKamekAlarmed
+	dw CODE_0FDD61	; $241 IntroToady
+	dw CODE_0FDF65	; $242 IntroKamekBundle
+	dw CODE_0FDFDF	; $243 IntroYoshiHeadingBack
+	dw CODE_0FE01E	; $244 IntroFlyingToady
 
 DATA_0FBB22:
 	db $01,$58,$01,$58,$01,$48,$01,$60,$01,$30,$01,$10,$00,$08,$01,$80
@@ -7576,7 +7580,8 @@ DATA_0FBB4E:
 ; OUTPUTS:
 ;   VRAM tile data for retry screen loaded. Palette mirror reset, palette $4A
 ;     uploaded. BG1-only screen mask installed.
-;   4 letter-balloon sprites populated at hardcoded offscreen positions.
+;   Five cutscene sprites spawned at fixed positions: the lead Toady ($22F),
+;     three more ($230) and Baby Mario ($231).
 ;   $7E:0118 advances by 1 (-> $14 / fade-in) via JML CODE_enable_nmi_and_advance.
 ;   Music stops (StopMusicCommand queued).
 ; MODIFIES: A, X, Y; OAM regions and HDMA channels through the GFX load chain.
@@ -7592,8 +7597,8 @@ DATA_0FBB4E:
 ;   5. Zero palette mirror, then JSL CODE_00BB05 with palette index $4A.
 ;   6. JSL CODE_init_scene_regs to install scene-register set #$02.
 ;   7. Enable BG1 only on TM ($10).
-;   8. Spawn the four "Yoshi heart-balloon" letter sprites at hardcoded
-;      positions via CODE_0FBFD9 (shared spawn helper at $0FBFD9).
+;   8. Spawn the Toadies carrying Baby Mario off ($22F, three $230, $231)
+;      at fixed positions via CODE_0FBFD9.
 ;   9. JSL CODE_0FBC63 -- jump into the gm15 tick body to render the
 ;      initial frame so the screen isn't blank on first display.
 ;  10. Stop music (!Define_YI_MusicID_StopMusicCommand) and JML CODE_enable_nmi_and_advance
@@ -7619,7 +7624,7 @@ CODE_gm13_prepare_retry_screen:                      ; Raiden alias
 	STA.w !REGISTER_MainScreenLayers
 	JSL.l CODE_clear_lz2_staging_buffer
 	REP.b #$20
-	LDA.w #$022F
+	LDA.w #!Define_YI_CutSpr22F_RetryLeadToady
 	JSR.w CODE_0FBFD9
 	LDA.w #$0070
 	STA.w $70E2,y
@@ -7629,7 +7634,7 @@ CODE_gm13_prepare_retry_screen:                      ; Raiden alias
 	STA.w $7A96,y
 	LDA.w #$0008
 	STA.w $7A98,y
-	LDA.w #$0230
+	LDA.w #!Define_YI_CutSpr230_RetryToady
 	JSR.w CODE_0FBFD9
 	LDA.w #$001C
 	STA.w !EXRAM_YI_Level_NorSpr_CurrentStatus|!EXRAMBankMirror,y
@@ -7639,7 +7644,7 @@ CODE_gm13_prepare_retry_screen:                      ; Raiden alias
 	STA.w $7182,y
 	LDA.w #$0002
 	STA.w $7A98,y
-	LDA.w #$0230
+	LDA.w #!Define_YI_CutSpr230_RetryToady
 	JSR.w CODE_0FBFD9
 	LDA.w #$001C
 	STA.w !EXRAM_YI_Level_NorSpr_CurrentStatus|!EXRAMBankMirror,y
@@ -7651,7 +7656,7 @@ CODE_gm13_prepare_retry_screen:                      ; Raiden alias
 	STA.w $7400,y
 	LDA.w #$0004
 	STA.w $7A98,y
-	LDA.w #$0230
+	LDA.w #!Define_YI_CutSpr230_RetryToady
 	JSR.w CODE_0FBFD9
 	LDA.w #$001C
 	STA.w !EXRAM_YI_Level_NorSpr_CurrentStatus|!EXRAMBankMirror,y
@@ -7663,7 +7668,7 @@ CODE_gm13_prepare_retry_screen:                      ; Raiden alias
 	STA.w $7400,y
 	LDA.w #$0006
 	STA.w $7A98,y
-	LDA.w #$0231
+	LDA.w #!Define_YI_CutSpr231_RetryBabyMario
 	JSR.w CODE_0FBFD9
 	LDA.w #$001C
 	STA.w !EXRAM_YI_Level_NorSpr_CurrentStatus|!EXRAMBankMirror,y
@@ -7695,10 +7700,10 @@ CODE_0FBC63:
 ; Raiden: CODE_gm15_retry_screen_cutscene. See also: ys_game.asm.
 ; A timed cutscene: it reads no controller. Each frame:
 ;   - Tick OAM buffer + sprite-edge despawn/draw.
-;   - Run GSU job FXCODE_08B1EF (renders the heart-balloon letters).
-;   - While !RAM_YI_Level_TransitionProgressLo is 0, return. The letter
-;     sprite's Main (CODE_0FC094) makes it non-zero once the balloons it
-;     launched have flown above the screen (CODE_0FC0FE).
+;   - Run GSU job FXCODE_08B1EF.
+;   - While !RAM_YI_Level_TransitionProgressLo is 0, return. The lead Toady's
+;     Main (CODE_retry_lead_toady_main) makes it non-zero once the Toadies
+;     carrying Baby Mario have flown above the screen (CODE_0FC0FE).
 ;   - Then, with !RAM_YI_Level_CurrentLifeCountLo == 0 (out of lives):
 ;       - Clear !RAM_YI_Level_TransitionProgressLo and go to GameMode $3F
 ;         (Game Over).
@@ -7709,11 +7714,11 @@ CODE_0FBC63:
 ;
 ; INPUTS:
 ;   M=8 X=8.
-;   !RAM_YI_Level_TransitionProgressLo -- non-zero once the balloons are gone.
+;   !RAM_YI_Level_TransitionProgressLo -- non-zero once the Toadies are gone.
 ;   $7E:0379 (!RAM_YI_Level_CurrentLifeCountLo) -- 0 means game-over instead of retry.
 ;   $7E:03AC (!RAM_YI_Level_MiddleRingsTouchedLo) -- non-zero means restart from midring.
 ; OUTPUTS:
-;   Once the balloons are gone: !RAM_YI_Global_CurrentGameMode := $3A / $32 / $3F.
+;   Once the Toadies are gone: !RAM_YI_Global_CurrentGameMode := $3A / $32 / $3F.
 ;   OAM updated each frame; SuperFX render queued.
 ; MODIFIES: A, X, Y; DBR (PHB/PHK/PLB pair at CODE_0FBC63 entry); DP $00..$0F.
 ; CALLERS:
@@ -7787,35 +7792,56 @@ DATA_0FBD00:
 	db $29,$40,$50,$40,$42,$50,$01,$3D,$00,$00
 
 DATA_0FBD0A:
-	dw $0232,$0088,$0058,$0000
+	dw !Define_YI_CutSpr232_IntroStork,$0088,$0058
+	dw $0000
 
 DATA_0FBD12:
-	dw $0233,$0010,$0050,$0233,$00B0,$0078,$0233,$0050
-	dw $0068,$0233,$00E0,$0080,$0234,$0010,$0058,$0234
-	dw $0010,$00A8,$0234,$0050,$0078,$0234,$0060,$0048
-	dw $0234,$0088,$0068,$0234,$00A8,$0050,$0234,$00D8
-	dw $0030,$0234,$00E0,$006C,$0235,$0010,$0068,$0235
-	dw $0018,$0040,$0235,$0040,$0068,$0235,$0050,$007C
-	dw $0235,$0058,$0038,$0235,$0080,$0076,$0235,$00A8
-	dw $0078,$0235,$00D0,$0070,$0000
+	dw !Define_YI_CutSpr233_IntroCloudLarge,$0010,$0050
+	dw !Define_YI_CutSpr233_IntroCloudLarge,$00B0,$0078
+	dw !Define_YI_CutSpr233_IntroCloudLarge,$0050,$0068
+	dw !Define_YI_CutSpr233_IntroCloudLarge,$00E0,$0080
+	dw !Define_YI_CutSpr234_IntroCloudMedium,$0010,$0058
+	dw !Define_YI_CutSpr234_IntroCloudMedium,$0010,$00A8
+	dw !Define_YI_CutSpr234_IntroCloudMedium,$0050,$0078
+	dw !Define_YI_CutSpr234_IntroCloudMedium,$0060,$0048
+	dw !Define_YI_CutSpr234_IntroCloudMedium,$0088,$0068
+	dw !Define_YI_CutSpr234_IntroCloudMedium,$00A8,$0050
+	dw !Define_YI_CutSpr234_IntroCloudMedium,$00D8,$0030
+	dw !Define_YI_CutSpr234_IntroCloudMedium,$00E0,$006C
+	dw !Define_YI_CutSpr235_IntroCloudSmall,$0010,$0068
+	dw !Define_YI_CutSpr235_IntroCloudSmall,$0018,$0040
+	dw !Define_YI_CutSpr235_IntroCloudSmall,$0040,$0068
+	dw !Define_YI_CutSpr235_IntroCloudSmall,$0050,$007C
+	dw !Define_YI_CutSpr235_IntroCloudSmall,$0058,$0038
+	dw !Define_YI_CutSpr235_IntroCloudSmall,$0080,$0076
+	dw !Define_YI_CutSpr235_IntroCloudSmall,$00A8,$0078
+	dw !Define_YI_CutSpr235_IntroCloudSmall,$00D0,$0070
+	dw $0000
 
 DATA_0FBD8C:
-	dw $0236,$00B8,$0040,$0000
+	dw !Define_YI_CutSpr236_IntroKamekRacing,$00B8,$0040
+	dw $0000
 
 DATA_0FBD94:
-	dw $0237,$0600,$0038,$0000
+	dw !Define_YI_CutSpr237_IntroKamekSnatch,$0600,$0038
+	dw $0000
 
 DATA_0FBD9C:
-	dw $0239,$0078,$0050,$0000
+	dw !Define_YI_CutSpr239_IntroFallingBaby,$0078,$0050
+	dw $0000
 
 DATA_0FBDA4:
-	dw $023B,$0140,$0070,$0000,$0000
+	dw !Define_YI_CutSpr23B_IntroYoshiWalking,$0140,$0070
+	dw $0000
+	dw $0000
 
 DATA_0FBDAE:
-	dw $0240,$0050,$0082,$0000
+	dw !Define_YI_CutSpr240_IntroKamekAlarmed,$0050,$0082
+	dw $0000
 
 DATA_0FBDB6:
-	dw $0243,$0080,$0070,$0000
+	dw !Define_YI_CutSpr243_IntroYoshiHeadingBack,$0080,$0070
+	dw $0000
 
 ;-------------------------------------------------------------------------
 ; Gamemode $05 -- load cutscene scene.
@@ -8122,7 +8148,7 @@ CODE_0FBFA5:
 	ASL
 	REP.b #$10
 	TAY
-	LDA.w DATA_0FBACA-(!Define_YI_AmbSpr22F_Invalid*$02),y
+	LDA.w DATA_0FBACA-(!Define_YI_CutSpr22F_RetryLeadToady*$02),y
 	STA.b $00
 	SEP.b #$10
 	JMP.w ($0000+$7960)
@@ -8132,7 +8158,7 @@ CODE_0FBFBC:
 	ASL
 	REP.b #$10
 	TAY
-	LDA.w DATA_0FBAF6-(!Define_YI_AmbSpr22F_Invalid*$02),y
+	LDA.w DATA_0FBAF6-(!Define_YI_CutSpr22F_RetryLeadToady*$02),y
 	STA.b $00
 	SEP.b #$10
 	JMP.w ($0000+$7960)
@@ -8146,21 +8172,21 @@ CODE_0FBFD8:
 	RTS
 
 ;-------------------------------------------------------------------------
-; CODE_0FBFD9 -- shared sprite-spawn helper used by gm13 retry-screen
-; (heart-balloon letters) and CODE_0FBFCD (general spawn-with-flag wrapper).
+; CODE_0FBFD9 -- the cutscene sprites' spawn (Constants/CutsceneSpriteIDs.asm),
+; for the gm13 retry screen and, through CODE_0FBFCD, the intro cutscene. Its
+; IDs are $22F-$244: DATA_0FBACA and the tables after it index by ID - $22F.
 ;
-; Walks the retry-screen sprite slot range top-down ($5C, $58, ..., $00 -- 24
-; 4-byte slots) looking for an empty slot (`CurrentStatus == 0`). On hit,
-; stamps the sprite ID (from caller's A) and zero-initializes ~30 per-slot
-; fields (position, speed, animation timers, GenericTable scratch words),
-; returns CS set with Y = slot index. On miss (all slots occupied) returns
-; CC and A restored.
+; Walks the sprite slots top-down ($5C, $58, ..., $00 -- 24 4-byte slots)
+; looking for an empty slot (`CurrentStatus == 0`). On hit, zero-initializes
+; ~30 per-slot fields (position, speed, animation timers, GenericTable
+; scratch words), stores the sprite ID (from caller's A), returns CS set with
+; Y = slot index. On miss (all slots occupied) returns CC and A restored.
 ;
 ; INPUTS:
-;   M=16 X=16. A = sprite ID to spawn (low word). Y clobbered.
+;   M 16-bit, X 8-bit. A = sprite ID to spawn. Y clobbered.
 ; OUTPUTS:
-;   CS + Y = slot offset on success (sprite ID stored at $7E:7400,y); CC on miss.
-;   ~30 per-slot words zeroed; CurrentStatus[y] := $001A (active flag); $74A0,y := $00FF.
+;   CS + Y = slot offset on success (the ID in !EXRAM_YI_Level_NorSpr_SpriteID,y); CC on miss.
+;   ~30 per-slot words zeroed; CurrentStatus[y] := $001A; $74A0,y := $00FF.
 ; MODIFIES: A, Y; many !EXRAM_YI_Level_NorSpr_* slot fields.
 ;-------------------------------------------------------------------------
 CODE_0FBFD9:
@@ -8217,7 +8243,7 @@ CODE_0FBFEA:
 	STA.w $6FA0,y
 	STA.w $6FA2,y
 	DEC
-	STA.w $7722,y
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,y
 	LDA.w #$1FFF
 	STA.w !EXRAM_YI_Level_NorSpr_LiquidState|!EXRAMBankMirror,y ; the word: LiquidMotionScale too
 	PLA
@@ -8226,13 +8252,13 @@ CODE_0FBFEA:
 	ASL
 	REP.b #$10
 	TAX
-	LDA.w DATA_0FBB4E-((!Define_YI_AmbSpr22F_Invalid*$02)-$01),x
+	LDA.w DATA_0FBB4E-((!Define_YI_CutSpr22F_RetryLeadToady*$02)-$01),x
 	AND.w #$00FF
 	STA.w $7042,y
-	LDA.w DATA_0FBB4E-(!Define_YI_AmbSpr22F_Invalid*$02),x
+	LDA.w DATA_0FBB4E-(!Define_YI_CutSpr22F_RetryLeadToady*$02),x
 	AND.w #$00FF
 	STA.w $74A2,y
-	LDA.w DATA_0FBB22-(!Define_YI_AmbSpr22F_Invalid*$02),x
+	LDA.w DATA_0FBB22-(!Define_YI_CutSpr22F_RetryLeadToady*$02),x
 	STA.w $7040,y
 	SEP.b #$10
 	PLX
@@ -8240,6 +8266,7 @@ CODE_0FBFEA:
 	RTS
 
 CODE_0FC089:
+CODE_retry_sprite_init:
 	LDA.w #$0009
 	STA.w $7AF6,y
 	RTS
@@ -8248,6 +8275,7 @@ DATA_0FC090:
 	dw $0030,$0000
 
 CODE_0FC094:
+CODE_retry_lead_toady_main:
 	LDA.b $76,x
 	DEC
 	BEQ.b CODE_0FC0C8
@@ -8334,6 +8362,7 @@ DATA_0FC15A:
 	dw $0CC4,$0CC6,$0CC8,$4CC6
 
 CODE_0FC162:
+CODE_retry_toady_main:
 	LDA.w $7A98,x
 	BNE.b CODE_0FC17C
 	LDA.w $7402,x
@@ -8373,6 +8402,7 @@ CODE_0FC1AE:
 	RTS
 
 CODE_0FC1AF:
+CODE_retry_baby_mario_main:
 	LDA.w $7A98,x
 	BNE.b CODE_0FC1C4
 	LDA.w $7402,x
@@ -8385,6 +8415,7 @@ CODE_0FC1C4:
 	JMP.w CODE_0FC18F
 
 CODE_0FC1C7:
+CODE_intro_stork_init:
 	REP.b #$10
 	LDX.w #$01FE
 CODE_0FC1CC:
@@ -8416,6 +8447,7 @@ CODE_0FC1CC:
 	STA.w $7AF8,x
 	STZ.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
 CODE_0FC21A:
+CODE_intro_stork_main:
 	LDY.b $18,x
 	TYX
 	JMP.w (DATA_0FC220,x)
@@ -8934,7 +8966,7 @@ CODE_0FC648:
 	CMP.w #$001E
 	BNE.b CODE_0FC6AA
 	PHY
-	LDA.w #$0238
+	LDA.w #!Define_YI_CutSpr238_IntroFallingBundle
 	JSR.w CODE_0FBFCD
 	LDA.w $70E2,x
 	CLC
@@ -8944,7 +8976,7 @@ CODE_0FC648:
 	CLC
 	ADC.w #$FFE8
 	STA.w $7182,y
-	LDA.w #$023A
+	LDA.w #!Define_YI_CutSpr23A_IntroMapSpinning
 	JSR.w CODE_0FBFCD
 	LDA.w $70E2,x
 	CLC
@@ -8989,9 +9021,9 @@ CODE_0FC6D8:
 	LDA.w !EXRAM_YI_Level_NorSpr_CurrentStatus|!EXRAMBankMirror,y
 	BEQ.b CODE_0FC711
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,y
-	CMP.w #!Define_YI_AmbSpr233_Invalid
+	CMP.w #!Define_YI_CutSpr233_IntroCloudLarge
 	BCC.b CODE_0FC711
-	CMP.w #!Define_YI_AmbSpr236_Invalid
+	CMP.w #!Define_YI_CutSpr236_IntroKamekRacing
 	BCS.b CODE_0FC711
 	LDA.w $75E0,y
 	EOR.w #$FFFF
@@ -9210,19 +9242,23 @@ CODE_0FC8C4:
 	RTS
 
 CODE_0FC8E1:
+CODE_intro_cloud_medium_init:
 	LDA.w #$FEC0
 	BRA.b CODE_0FC8EE
 
 CODE_0FC8E6:
+CODE_intro_cloud_small_init:
 	LDA.w #$FFC0
 	BRA.b CODE_0FC8EE
 
 CODE_0FC8EB:
+CODE_intro_cloud_large_init:
 	LDA.w #$FC00
 CODE_0FC8EE:
 	STA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	STA.w $75E0,x
 CODE_0FC8F4:
+CODE_intro_cloud_main:
 	LDY.w $74A1,x
 	LDA.w $6094,y
 	BNE.b CODE_0FC8FF
@@ -9309,9 +9345,11 @@ CODE_0FC99D:
 	RTS
 
 CODE_0FC99E:
+CODE_intro_kamek_racing_init:
 	LDA.w #$1800
 	STA.b $16,x
 CODE_0FC9A3:
+CODE_intro_kamek_racing_main:
 	LDA.w !RAM_YI_Global_Layer1XPosLo
 	CMP.w #$0100
 	BCC.b CODE_0FCA25
@@ -9368,9 +9406,11 @@ CODE_0FCA25:
 	RTS
 
 CODE_0FCA26:
+CODE_intro_kamek_snatch_init:
 	LDA.w #$F7A0
 	STA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 CODE_0FCA2C:
+CODE_intro_kamek_snatch_main:
 	LDA.w $70E2,x
 	BPL.b CODE_0FCA36
 	JSL.l CODE_03A31E
@@ -9415,6 +9455,7 @@ CODE_0FCA89:
 	RTS
 
 CODE_0FCA8A:
+CODE_intro_map_spinning_init:
 	LDA.w #$0080
 	STA.b $76,x
 	LDA.w #$0080
@@ -9423,6 +9464,7 @@ CODE_0FCA8A:
 	BRA.b CODE_0FCAA3
 
 CODE_0FCA9A:
+CODE_intro_falling_bundle_init:
 	LDA.w #$FF80
 	STA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	LDA.w #$FD00
@@ -9433,6 +9475,7 @@ CODE_0FCAA3:
 	LDA.w #$0300
 	STA.w $75E2,x
 CODE_0FCAB2:
+CODE_intro_falling_bundle_main:
 	RTS
 
 DATA_0FCAB3:
@@ -9442,6 +9485,7 @@ DATA_0FCAC3:
 	dw $0000,$0000,$0040,$0040,$00C0,$00C0,$0080,$0080
 
 CODE_0FCAD3:
+CODE_intro_map_spinning_main:
 	LDA.b $78,x
 	CLC
 	ADC.b $76,x
@@ -9459,9 +9503,11 @@ CODE_0FCAD3:
 	RTS
 
 CODE_0FCAF3:
+CODE_intro_falling_baby_init:
 	LDA.w #$0080
 	STA.b $16,x
 CODE_0FCAF8:
+CODE_intro_falling_baby_main:
 	LDA.w !RAM_YI_Global_Layer1XPosLo
 	CMP.w #$0100
 	BCC.b CODE_0FCB3C
@@ -9973,6 +10019,7 @@ endif
 cleartable
 
 CODE_0FD56E:
+CODE_intro_yoshi_walking_init:
 	LDA.w #$FFC0
 	STA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	RTS
@@ -9984,6 +10031,7 @@ DATA_0FD575:
 	dw CODE_0FD6FD
 
 CODE_0FD57D:
+CODE_intro_yoshi_walking_main:
 	TXY
 	LDA.b $76,x
 	ASL
@@ -10032,7 +10080,7 @@ CODE_0FD5D2:
 	BNE.b CODE_0FD605
 	DEC
 	STA.w $7AF6,x
-	LDA.w #$023D
+	LDA.w #!Define_YI_CutSpr23D_IntroBundleLanding
 	JSR.w CODE_0FBFCD
 	LDA.w $70E2,x
 	SEC
@@ -10108,7 +10156,7 @@ CODE_0FD691:
 	TAY
 	CPY.b #$1C
 	BNE.b CODE_0FD6BC
-	LDA.w #$023F
+	LDA.w #!Define_YI_CutSpr23F_IntroYoshiHead
 	JSR.w CODE_0FBFCD
 	LDA.w $70E2,x
 	STA.w $70E2,y
@@ -10127,7 +10175,7 @@ CODE_0FD6CA:
 	BNE.b CODE_0FD6FC
 	DEC
 	STA.w $7A96,x
-	LDA.w #$023C
+	LDA.w #!Define_YI_CutSpr23C_IntroMapFalling
 	JSR.w CODE_0FBFCD
 	LDA.w $70E2,x
 	SEC
@@ -10218,6 +10266,7 @@ DATA_0FD765:
 	dw FXDATA_53C000+$0000,FXDATA_53C000+$0040,FXDATA_53C000+$0200,FXDATA_53C000+$0240,FXDATA_53C000+$0D00,FXDATA_53C000+$0D40,FXDATA_53C000+$2140,FXDATA_53C000+$2140
 
 CODE_0FD8D5:
+CODE_intro_map_falling_init:
 	RTS
 
 DATA_0FD8D6:
@@ -10233,6 +10282,7 @@ DATA_0FD8EC:
 	dw $0600,$FC00,$FE00,$0000
 
 CODE_0FD8F4:
+CODE_intro_map_falling_main:
 	LDY.b $78,x
 	CPY.b #$06
 	BNE.b CODE_0FD916
@@ -10288,6 +10338,7 @@ CODE_0FD965:
 	RTS
 
 CODE_0FD966:
+CODE_intro_bundle_landing_init:
 	RTS
 
 DATA_0FD967:
@@ -10299,6 +10350,7 @@ DATA_0FD967:
 	dw CODE_0FD6FD
 
 CODE_0FD973:
+CODE_intro_bundle_landing_main:
 	TXY
 	LDA.b $76,x
 	ASL
@@ -10474,7 +10526,7 @@ CODE_0FDACD:
 	BNE.b CODE_0FDAF0
 	DEC
 	STA.w $7AF6,x
-	LDA.w #$023E
+	LDA.w #!Define_YI_CutSpr23E_IntroBabyMarioOnBack
 	JSR.w CODE_0FBFCD
 	LDA.w $70E2,x
 	STA.w $70E2,y
@@ -10514,6 +10566,7 @@ CODE_0FDB2F:
 	RTS
 
 CODE_0FDB30:
+CODE_intro_baby_mario_on_back_init:
 	RTS
 
 DATA_0FDB31:
@@ -10525,6 +10578,7 @@ DATA_0FDB37:
 	dw FXDATA_548000+$20A1,FXDATA_548000+$2081,FXDATA_548000+$20E1,FXDATA_548000+$20C1,FXDATA_548000+$0081,FXDATA_548000+$00A1
 
 CODE_0FDB43:
+CODE_intro_baby_mario_on_back_main:
 	TXY
 	LDA.b $76,x
 	ASL
@@ -10592,6 +10646,7 @@ CODE_0FDBD4:
 	RTS
 
 CODE_0FDBD5:
+CODE_intro_yoshi_head_init_and_main:
 	RTS
 
 DATA_0FDBD6:
@@ -10604,6 +10659,7 @@ DATA_0FDBE6:
 	dw $0218,$01B0,$0190,$0180
 
 CODE_0FDBEE:
+CODE_intro_kamek_alarmed_init:
 	LDY.b #$07
 	STY.b $16,x
 	LDA.w #$0400
@@ -10618,7 +10674,7 @@ CODE_0FDBFD:
 	STA.b $04
 	LDA.w DATA_0FDBE6-$02,y
 	STA.b $06
-	LDA.w #$0241
+	LDA.w #!Define_YI_CutSpr241_IntroToady
 	JSR.w CODE_0FBFCD
 	LDA.b $02
 	STA.w $70E2,y
@@ -10627,7 +10683,7 @@ CODE_0FDBFD:
 	LDA.b $06
 	STA.w $7A96,y
 	LDA.b $00
-	STA.w $7722,y
+	STA.w !EXRAM_YI_NorSprXXX_IntroCutscene_ActorIndex|!EXRAMBankMirror,y
 	LSR
 	DEC
 	STA.w $7402,y
@@ -10642,7 +10698,7 @@ CODE_0FDBFD:
 	DEC.b $00
 	DEC.b $00
 	BNE.b CODE_0FDBFD
-	LDA.w #$0242
+	LDA.w #!Define_YI_CutSpr242_IntroKamekBundle
 	JSR.w CODE_0FBFCD
 	LDA.w #$0060
 	STA.w $70E2,y
@@ -10658,6 +10714,7 @@ DATA_0FDC64:
 	dw CODE_0FDCEC
 
 CODE_0FDC6A:
+CODE_intro_kamek_alarmed_main:
 	TXY
 	LDA.b $76,x
 	ASL
@@ -10774,6 +10831,7 @@ CODE_0FDD41:
 	RTS
 
 CODE_0FDD42:
+CODE_intro_toady_init:
 	RTS
 
 DATA_0FDD43:
@@ -10791,6 +10849,7 @@ DATA_0FDD55:
 	dw CODE_0FDF25
 
 CODE_0FDD61:
+CODE_intro_toady_main:
 	TXY
 	LDA.b $76,x
 	ASL
@@ -10810,7 +10869,7 @@ CODE_0FDD69:
 	SEC
 	SBC.w !REGISTER_SuperFX_R6_MultiplierLo
 	STA.w !REGISTER_SuperFX_R11_LINKDestinationLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_NorSprXXX_IntroCutscene_ActorIndex|!EXRAMBankMirror,x
 	LDA.w DATA_0FDD4D-$02,y
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
 	STZ.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
@@ -10837,7 +10896,7 @@ CODE_0FDDB3:
 	RTS
 
 CODE_0FDDC5:
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_NorSprXXX_IntroCutscene_ActorIndex|!EXRAMBankMirror,x
 	LDA.w DATA_0FDDAB-$02,y
 	STA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	LDA.w #$000E
@@ -10873,7 +10932,7 @@ CODE_0FDE06:
 	TYX
 	LDA.w $7A96,x
 	BNE.b CODE_0FDE05
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_NorSprXXX_IntroCutscene_ActorIndex|!EXRAMBankMirror,x
 	CPY.b #$02
 	BNE.b CODE_0FDE24
 	LDA.w #$0010
@@ -10932,7 +10991,7 @@ CODE_0FDE65:
 	LDA.w #$0010
 	STA.w $7A96,x
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	CMP.w #!Define_YI_AmbSpr244_Invalid
+	CMP.w #!Define_YI_CutSpr244_IntroFlyingToady
 	BNE.b CODE_0FDE7F
 	LDA.w #$0040
 	STA.w $7A96,x
@@ -11042,6 +11101,7 @@ CODE_0FDF51:
 	RTS
 
 CODE_0FDF52:
+CODE_intro_kamek_bundle_init:
 	RTS
 
 DATA_0FDF53:
@@ -11051,6 +11111,7 @@ DATA_0FDF5C:
 	db $01,$00,$02,$00,$01,$00,$02,$01,$00
 
 CODE_0FDF65:
+CODE_intro_kamek_bundle_main:
 	LDA.w $7A98,x
 	BNE.b CODE_0FDF85
 	DEC.b $16,x
@@ -11074,6 +11135,7 @@ DATA_0FDF86:
 CODE_0FDF8C:
 	LDY.b #$02
 CODE_0FDF8E:
+CODE_intro_yoshi_heading_back_init:
 	LDA.w #$0100
 	STA.w $7A96,x
 	LDA.w #$FF40
@@ -11086,7 +11148,7 @@ CODE_0FDFA4:
 	LDY.b $00
 	LDA.w DATA_0FDF86-$02,y
 	STA.b $02
-	LDA.w #$0244
+	LDA.w #!Define_YI_CutSpr244_IntroFlyingToady
 	JSR.w CODE_0FBFCD
 	LDA.w #$04E0
 	STA.w $70E2,y
@@ -11095,7 +11157,7 @@ CODE_0FDFA4:
 	LDA.b $02
 	STA.w $7AF8,y
 	LDA.b $00
-	STA.w $7722,y
+	STA.w !EXRAM_YI_NorSprXXX_IntroCutscene_ActorIndex|!EXRAMBankMirror,y
 	LSR
 	DEC
 	STA.w $7402,y
@@ -11109,6 +11171,7 @@ CODE_0FDFA4:
 	RTS
 
 CODE_0FDFDF:
+CODE_intro_yoshi_heading_back_main:
 	LDA.w $7A96,x
 	BNE.b CODE_0FDFEE
 	INC
@@ -11139,10 +11202,15 @@ CODE_0FE017:
 	JSR.w CODE_0FD725
 	RTS
 
+; $244, a red Toady flying left behind Yoshi in the intro: Init does nothing; Main waits
+; out its $7AF8 delay, then flies left (actor index 8 faster) and bobs and draws as $241
+; does (CODE_0FDE65, CODE_0FDD69).
 CODE_0FE01D:
+CODE_intro_flying_toady_init:
 	RTS
 
 CODE_0FE01E:
+CODE_intro_flying_toady_main:
 	LDA.w $7AF8,x
 	BNE.b CODE_0FE055
 	LDA.w $7A98,x
@@ -11150,7 +11218,7 @@ CODE_0FE01E:
 	DEC
 	STA.w $7A98,x
 	LDA.w #$FE80
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_NorSprXXX_IntroCutscene_ActorIndex|!EXRAMBankMirror,x
 	CPY.b #$08
 	BNE.b CODE_0FE039
 	LDA.w #$FD00

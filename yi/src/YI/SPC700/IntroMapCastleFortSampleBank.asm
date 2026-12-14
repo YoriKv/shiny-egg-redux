@@ -1,12 +1,12 @@
 
-%SPCDataBlockStart(3C60)
+%SPCDataBlockStart(!ARAM_SPC_TblSampleDir+4*!ARAM_SPC_LevelDirEntry)
 	dw DATA_B960	:	dw DATA_B960+$0288
 	dw DATA_BC03	:	dw DATA_BC03+$03F0
 	dw DATA_BC03	:	dw DATA_BC03+$03F0
 	dw DATA_C029	:	dw DATA_C029+$06ED
-%SPCDataBlockEnd(3C60)
+%SPCDataBlockEnd()
 
-%SPCDataBlockStart(B960)
+%SPCDataBlockStart(!ARAM_SPC_LevelSamples)
 DATA_B960:
 	incbin "Samples/IntroMapCastleFort/00.brr"
 
@@ -15,6 +15,6 @@ DATA_BC03:
 
 DATA_C029:
 	incbin "Samples/IntroMapCastleFort/02.brr"
-%SPCDataBlockEnd(B960)
+%SPCDataBlockEnd()
 
-%EndSPCUploadAndJumpToEngine($0400)
+%EndSPCUploadAndJumpToEngine(!ARAM_SPC_EngineCode)

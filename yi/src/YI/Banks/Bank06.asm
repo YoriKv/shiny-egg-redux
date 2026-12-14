@@ -14092,9 +14092,7 @@ incsrc "Features/AddedGraphics.asm"
 ; Remove unused assets: the row of each compressed file it leaves out names that file's stand-in, as
 ; yi_tools/unused_assets.py declares and the build writes into RemoveUnusedAssets/StandIns.asm.
 if !Define_YI_Feature_RemoveUnusedAssets == !TRUE
-	if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
-		error "Remove unused assets builds USA V1.0 only."
-	endif
+	%FEATURE_USA_V10_ONLY("Remove unused assets")
 	incsrc "RemoveUnusedAssets/StandIns.asm"
 endif
 

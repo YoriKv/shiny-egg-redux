@@ -11371,8 +11371,9 @@ CODE_0BD794:
 	JMP R11 : NOP
 
 ; --- Tag 7, the sprite block, hit from below while moving up: spawns the
-; normal sprite $067 + the tile's low byte (NorSpr067-06C: winged-cloud
-; rock, egg blocks, large spring ball) and stops with $0A to change the tile.
+; normal sprite $067 + the tile's low byte (page $5F's tiles $00-$04:
+; NorSpr067-06B, the winged-cloud rock and the egg blocks), sets its status
+; to $02 so its Init runs, and stops with $0A to change the tile.
 CODE_0BD79A:
 	LMS R0, ($AA)
 	ADD R0
@@ -14701,7 +14702,11 @@ CODE_0BEF0D:
 	SUB R0
 	STOP : NOP
 
+; The SuperFX's spawn of normal sprite R5: the first free slot of the 18
+; from the top, its offset in R1, given status $10 and R5 as its ID
+; (CODE_0BEF24). yi_tools.sprite_spawn_sites reads R5 at each call.
 CODE_0BEF10:
+CODE_gsu_spawn_sprite:
 	IWT R1, #$0F5C
 	IBT R12, #$12
 	MOVE R13, R15

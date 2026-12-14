@@ -5,7 +5,9 @@ it is asked for in parts of :data:`ART_PART` records, those nearest where the
 person is looking first. :class:`ArtPlan` keeps, per uid, what the game last
 drew and for which record over which objects; a record needs asking when it
 has none, when it has changed since, or when the objects or the seed under it
-have. ``docs/editor/sprites.md`` is the design.
+have. A sprite whose custom sprite file or sprite patches changed since the
+build (:attr:`ArtPlan.withheld`) is drawn by its glyph, never by what the
+ROM draws in its ID. ``docs/editor/sprites.md`` is the design.
 
 Qt-free.
 """
@@ -41,7 +43,12 @@ class Known:
 class ArtPlan:
     """One level's sprite art, by uid, and what is still to ask."""
 
-    def __init__(self) -> None:
+    def __init__(self, withheld: frozenset[int] = frozenset()) -> None:
+        #: The sprite IDs the ROM does not draw as the project has them:
+        #: those whose custom sprite file or sprite patches changed since the
+        #: build (:func:`shiny_egg.custom_sprites.unbuilt`). Their records
+        #: have no art.
+        self.withheld = withheld
         self._known: dict[int, Known] = {}
         #: The basis of the last plan and the records it was made for: one
         #: not among them as it is now is what an edit since changed.
@@ -51,9 +58,14 @@ class ArtPlan:
         """What ``placed`` is drawn by: the last art the game drew for its
         uid while that held the same sprite ID, even on another cell;
         ``None`` draws its glyph. An undo hands a uid out again, and Change
-        Sprite keeps it, so art of another ID is never this record's."""
+        Sprite keeps it, so art of another ID is never this record's. A
+        record of a :attr:`withheld` ID has none."""
         known = self._known.get(placed.uid)
-        if known is None or known.sprite.id != placed.sprite.id:
+        if (
+            known is None
+            or known.sprite.id != placed.sprite.id
+            or placed.sprite.id in self.withheld
+        ):
             return None
         return known.art
 

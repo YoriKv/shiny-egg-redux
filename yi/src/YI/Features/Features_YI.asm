@@ -3,67 +3,156 @@
 ;#
 ;# A feature is asm this disassembly carries and assembles only when a build asks for it
 ;# (yi_tools/features.py declares each one). Its switch is a define, !Define_YI_Feature_<Name>, whose
-;# default is declared here, guarded so that a --define on asar's command line wins:
-;#
-;#	if defined("Define_YI_Feature_<Name>") == !FALSE
-;#		!Define_YI_Feature_<Name> = !FALSE
-;#	endif
+;# default is declared here by %FEATURE_SWITCH(<Name>), which sets it !FALSE only where it is not defined
+;# yet, so that a --define on asar's command line wins.
 ;#
 ;# The feature's own code sits behind "if !Define_YI_Feature_<Name> == !TRUE", at the place it changes when
 ;# it is a few lines and in a file of this folder when it is more. With every switch off the build is the
-;# shipped cartridge.
+;# shipped cartridge. Where a feature replaces stock instructions in place with a JSL or JMP to its code, the
+;# site is %HOOK_START(<stock bytes>) before the if, %HOOK_PAD() last in the feature's arm and %HOOK_END()
+;# after the endif (SNES_Macros_YI.asm), which pad the arm to the stock arm's bytes and check both.
 ;#############################################################################################################
+
+macro FEATURE_SWITCH(Name)
+	if defined("Define_YI_Feature_<Name>") == !FALSE
+		!Define_YI_Feature_<Name> = !FALSE
+	endif
+endmacro
 
 ; Expandable graphics: the compressed streams of Banks/Bank57.asm may end anywhere in the free bytes after
 ; them instead of exactly where those begin (DATA_compressed_streams_end), and a build may add graphics files
 ; (Features/AddedGraphics.asm).
-if defined("Define_YI_Feature_ExpandableGraphics") == !FALSE
-	!Define_YI_Feature_ExpandableGraphics = !FALSE
-endif
+%FEATURE_SWITCH(ExpandableGraphics)
 
 ; Expandable levels: the level data of a bank that outgrows its room moves into the free bytes of banks
 ; $51 and $50, as yi_tools/level_layout.py places it, and every level has its own object and sprite
-; file (LevelPools/ and the pointer table say how).
-if defined("Define_YI_Feature_ExpandableLevels") == !FALSE
-	!Define_YI_Feature_ExpandableLevels = !FALSE
-endif
+; file (LevelPools/ and the pointer table say how). The level-data IDs from !ExpandableLevels_FirstAdded
+; to $FF, past the mini-battles' $DE up, are levels too (Features/AddedLevels.asm); yi_tools.level_data's
+; ADDED_LEVELS starts at the same ID.
+%FEATURE_SWITCH(ExpandableLevels)
+!ExpandableLevels_FirstAdded = $EA
 
 ; Expandable strings: the intro story and the ending move to the free bytes of bank $51, and the credits
 ; pages that outgrow their home move to the end of bank $00's level data, as yi_tools/strings_layout.py
 ; places them (%MOVED_TEXT); each home keeps its bytes as a fill (%TEXT_FILL).
-if defined("Define_YI_Feature_ExpandableStrings") == !FALSE
-	!Define_YI_Feature_ExpandableStrings = !FALSE
-endif
+%FEATURE_SWITCH(ExpandableStrings)
 
 ; Remove unused assets: the files yi_tools/unused_assets.py declares are not assembled. The build shadows
 ; each with a file of no bytes on the include path, so its incbin places nothing, and writes
 ; RemoveUnusedAssets/StandIns.asm, which points each removed compressed file's row at its stand-in
 ; (Banks/Bank06.asm includes it).
-if defined("Define_YI_Feature_RemoveUnusedAssets") == !FALSE
-	!Define_YI_Feature_RemoveUnusedAssets = !FALSE
-endif
+%FEATURE_SWITCH(RemoveUnusedAssets)
 
 ; Advanced level settings: a level may name settings beyond its header, kept in a list last in the default
 ; patch freespace (Features/AdvancedLevelSettings_Records.asm), read by the code of
 ; Features/AdvancedLevelSettings.asm from its hooks (docs/yi/advanced-level-settings.md): the graphics file
 ; each of the level's thirteen slots loads, and how the player arrives from the world map.
-if defined("Define_YI_Feature_AdvancedLevelSettings") == !FALSE
-	!Define_YI_Feature_AdvancedLevelSettings = !FALSE
-endif
+%FEATURE_SWITCH(AdvancedLevelSettings)
 
 ; Custom tiles: Map16 pages $A8-$FF past the cartridge's, each with a collision entry and its tiles, declared by
-; CustomTiles/Tiles.asm (Features/CustomTiles.asm), and standard object $F7, which places one cell word over a
-; rectangle. The tiles and the 256-entry page offset table take DATA_per_tileset_template_table's bytes in bank
-; $4C, and that table moves to bank $01's patch freespace (docs/yi/custom-tiles.md).
-if defined("Define_YI_Feature_CustomTiles") == !FALSE
-	!Define_YI_Feature_CustomTiles = !FALSE
-endif
+; CustomTiles/Tiles.asm (Features/CustomTiles.asm), and standard objects $F7, which places one cell word over a
+; rectangle, and $F8, which tiles it with a pattern of cell words (Features/CustomTiles_Objects.asm, which
+; Banks/Bank12.asm includes at UNK_standard_object_padding). The tiles and the 256-entry page offset table take
+; DATA_per_tileset_template_table's bytes in bank $4C, and that table moves to bank $01's patch freespace
+; (docs/yi/custom-tiles.md).
+%FEATURE_SWITCH(CustomTiles)
 
-; What the features place first in patch freespace: Custom tiles' moved table, Advanced level settings' code,
-; Expandable graphics' hook for added LZ2 files.
+; Custom audio (docs/yi/audio-custom-driver.md): the sound engine adds the commands $FB-$FE and a second
+; subroutine level in SPC700/SPC700_Engine_YI.asm itself, and the build lays audio RAM out again from the
+; stand-in Defaults/AudioLayout/Layout.asm (docs/yi/audio-layout.md). The engine stream grows by the longer
+; code, which bank $50's free tail absorbs.
+%FEATURE_SWITCH(CustomAudio)
+
+; MSU-1 data (docs/yi/msu1.md#the-builds-file): the ROM reads a data file beside it, whose stamp
+; yi_tools/msu.py writes as MSU1/Stamp.asm on the include path, ahead of the source's in Features/Defaults/.
+; Features/MSU1.asm checks the file at boot, from a hook in CODE_yi_reset, and holds the readers the loaders use.
+; With Expandable graphics on too, the added graphics files are in the file, and %ADDED_GRAPHICS_FILE_CODE()
+; (Features/AddedGraphics.asm) loads them from it; with Custom audio on too, the streams of a build's songs are,
+; and Features/CustomAudioMSU1.asm uploads them from it.
+%FEATURE_SWITCH(MSU1)
+
+; MSU-1 music (docs/yi/msu1.md#tracks), on MSU-1 data: a setting's entry song may be an audio track the device
+; plays in the sound chip's song's place. Features/MSU1Music.asm is the code and its track table, which take
+; the last !MSU1Music_ReservedBytes of bank $00's free bytes (Banks/Bank00.asm), inside the block copied to
+; work RAM, where the NMI's tail reaches them; yi_tools/msu_music.py takes the same bytes off bank $00's level
+; data pool.
+%FEATURE_SWITCH(MSU1Music)
+!MSU1Music_ReservedBytes = 621
+
+; A custom-audio build's songs (docs/yi/audio-songs.md): their upload streams after the sound engine's in bank
+; $50 (%CustomAudioSongs), and the defines CODE_upload_music_data and CODE_01B25E read the audio tables by, from
+; the include path: the build's own CustomAudio/Songs.asm (yi_tools/audio_songs.py), or the source's, in
+; Features/Defaults/, with none and the cartridge's tables. Not a feature: a build's songs switch it.
+incsrc "CustomAudio/Songs.asm"
+
+; The hooks of level and game-mode patches (Features/PatchHooks.asm): a switch a kind's entry point, on where
+; one of a build's patches declares it, from the include path: the build's own PatchHooks/Hooks.asm, or the
+; source's, in Features/Defaults/, with every switch off. Not features: a build's patches switch them.
+incsrc "PatchHooks/Hooks.asm"
+!PatchHooks_Level #= !PatchHooks_LevelInit|!PatchHooks_LevelMain
+!PatchHooks_GameMode #= !PatchHooks_GameModeInit|!PatchHooks_GameModeMain|!PatchHooks_GameModeEnd
+
+; Custom sprites (docs/yi/custom-sprites.md): a build's sprites take their IDs' rows in the thirteen tables a
+; normal sprite's ID indexes. Each table is followed, in its bank and so in its pass, by
+; %CUSTOM_SPRITE_ROWS(<table>), which runs the macro of that table's rows from the include path: the
+; build's own CustomSprites/Rows.asm (yi_tools/custom_sprites.py), or the source's, in Features/Defaults/,
+; with none. Not a feature: a build's sprites switch it.
+incsrc "CustomSprites/Rows.asm"
+
+macro CUSTOM_SPRITE_ROWS(Table)
+	%CustomSpriteRows_<Table>()
+endmacro
+
+; One row: <Directive> <Value> over row <ID> of <Table>, whose <Rows> rows are <Width> bytes, written from
+; the table's end by stepping back to the row and forward again. A skip moves the address and the image
+; position together, so this holds under the SuperFX pass's base as under the main pass's map; the steps are
+; numbers, as the SuperFX pass's labels move between passes and a define may not take them.
+macro CUSTOM_SPRITE_ROW(Table, Width, Rows, ID, Directive, Value)
+	assert pc() == <Table>+((<Rows>)*(<Width>)), "<Table> is not <Rows> rows."
+	skip -(((<Rows>)-(<ID>))*(<Width>))
+	<Directive> <Value>
+	skip ((((<Rows>)-(<ID>))*(<Width>))-(<Width>))
+endmacro
+
+; A site that spawns sprite <ID> (three hex digits, no $) and then calls its stock Init by name. With no
+; custom sprite in the ID it is that JSL <Init>; a build's CustomSprites/Rows.asm defines
+; !CustomSprite_<ID> for each sprite it writes pointer rows of, and the site is then a JSL of the same size
+; to Features/CustomSpriteInit.asm, which runs the ID's Init row. The _THEN_MAIN form is for a site whose
+; code after the call is the stock sprite's Main: its wrapper also runs the ID's Main row and returns
+; from the site's routine.
+macro CUSTOM_SPRITE_INIT(ID, Init)
+	if defined("CustomSprite_<ID>")
+		!CustomSprites_InitRowUsed = 1
+		JSL.l CustomSprites_InitRow
+	else
+		JSL.l <Init>
+	endif
+endmacro
+
+macro CUSTOM_SPRITE_INIT_THEN_MAIN(ID, Init)
+	if defined("CustomSprite_<ID>")
+		!CustomSprites_InitRowUsed = 1
+		JSL.l CustomSprites_InitRowThenMain
+	else
+		JSL.l <Init>
+	endif
+endmacro
+
+; What the features place first in patch freespace: the level-data ID's keeper, Expandable levels' test of
+; a screen exit's destination, Custom tiles' moved table, Advanced level settings' code, the patch hooks'
+; dispatch, the special sprite patches' bridge, the custom sprites' Init wrapper, Expandable graphics' hook
+; for added LZ2 files, MSU-1 data's
+; boot check, its screen and its readers, and the hooks that read added graphics files and songs' streams from
+; its file.
 ; EndofROM runs it at the end of the main pass, after every %PATCH_FREESPACE region is declared and before a
 ; build's patches, which get what is left and may name its labels. With every switch off it places nothing.
 macro YI_InsertFeatureCode()
+	if !Define_YI_Feature_AdvancedLevelSettings == !TRUE || !PatchHooks_Level == !TRUE
+		incsrc "Features/KeepLevelID.asm"
+	endif
+	if !Define_YI_Feature_ExpandableLevels == !TRUE
+		incsrc "Features/AddedLevels.asm"
+	endif
 	if !Define_YI_Feature_CustomTiles == !TRUE
 		%patchcode_in($01)
 		!CustomTiles_TemplateTableStart #= pc()
@@ -71,11 +160,27 @@ macro YI_InsertFeatureCode()
 		assert pc()-!CustomTiles_TemplateTableStart == !CustomTiles_RegionBytes, "DATA_per_tileset_template_table is not the custom region's bytes, so the level data after the region would move."
 		%endpatchcode()
 	endif
+	if !PatchHooks_Level == !TRUE || !PatchHooks_GameMode == !TRUE
+		incsrc "Features/PatchHooks.asm"
+	endif
+	%CustomSpriteSpecial()
+	if defined("CustomSprites_InitRowUsed")
+		incsrc "Features/CustomSpriteInit.asm"
+	endif
 	if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
 		incsrc "Features/AdvancedLevelSettings.asm"
 	endif
 	if !Define_YI_Feature_ExpandableGraphics == !TRUE
 		%ADDED_GRAPHICS_CODE()
+	endif
+	if !Define_YI_Feature_MSU1 == !TRUE
+		incsrc "Features/MSU1.asm"
+	endif
+	if !Define_YI_Feature_ExpandableGraphics == !TRUE && !Define_YI_Feature_MSU1 == !TRUE
+		%ADDED_GRAPHICS_FILE_CODE()
+	endif
+	if !Define_YI_Feature_CustomAudio == !TRUE && !Define_YI_Feature_MSU1 == !TRUE
+		incsrc "Features/CustomAudioMSU1.asm"
 	endif
 endmacro
 

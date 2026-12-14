@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QMetaObject, QObject
 from PySide6.QtWidgets import QLabel
 
 from shiny_egg import nicknames, palettes, raster
@@ -79,11 +79,13 @@ class ColorFollower(QObject):
 
     A workspace change calls ``heard`` (given to :meth:`follow`) at once and
     starts a single-shot 0 ms timer, so a burst of staging is read once; the
-    pane's level switch and a nickname set or removed read at once. Any of
-    them reads nothing while there is no workspace or ``active()`` is false,
-    and otherwise calls ``changed(moved)`` after the read, ``moved`` saying
-    whether the blob, the problem or the current level differ from before it.
-    Each read sets ``note``'s text and shows it only with a problem.
+    pane's level switch and a nickname set or removed read at once. The
+    pane is heard only while a workspace is followed. Any of them reads
+    nothing while ``active()`` is false (the window hidden, or nothing open
+    in it), and otherwise calls ``changed(moved)`` after the read, ``moved``
+    saying whether the blob, the problem or the current level differ from
+    before it. Each read sets ``note``'s text and shows it only with a
+    problem.
     """
 
     def __init__(
@@ -104,8 +106,8 @@ class ColorFollower(QObject):
         self.workspace: Workspace | None = None
         self.colors = WorkspaceColors()
         self.level_current: LevelCurrent | None = None
-        pane.level_changed.connect(self._settled)
-        pane.nicknames_changed.connect(self._settled)
+        #: The pane's connections while a workspace is followed.
+        self._connections: list[QMetaObject.Connection] = []
 
     def follow(self, workspace: Workspace, heard: Callable[[], None]) -> None:
         """Leave the workspace followed and follow ``workspace``, its colors
@@ -115,9 +117,17 @@ class ColorFollower(QObject):
         self.colors.forget()
         self._heard = heard
         self._following.follow(workspace, changed=self.workspace_changed)
+        pane = self._pane
+        self._connections = [
+            signal.connect(self._settled)
+            for signal in (pane.level_changed, pane.nicknames_changed)
+        ]
 
     def leave(self) -> None:
-        """Follow no workspace."""
+        """Follow no workspace, and hear nothing of the pane."""
+        for connection in self._connections:
+            QObject.disconnect(connection)
+        self._connections = []
         self._following.stop()
         self.workspace = None
         self._heard = None
@@ -140,7 +150,7 @@ class ColorFollower(QObject):
         return (colors.blob, colors.problem, self.level_current) != before
 
     def _settled(self) -> None:
-        if self.workspace is None or not self._active():
+        if not self._active():
             return
         self._following.cancel()
         self._changed(self.read())

@@ -270,6 +270,7 @@ def build(window: MainWindow) -> Actions:
     )
     export_patch = _action(file_menu, "Export &BPS Patch...", None, window.export_patch)
     import_rom = _action(file_menu, "&Import ROM...", None, window.import_rom)
+    import_music = _action(file_menu, "Import &Music...", None, window.import_music)
     file_menu.addSeparator()
     _action(file_menu, "Open Projects &Folder", None, window.reveal_projects)
     _action(file_menu, "Bac&kup Settings...", None, window.backup_settings)
@@ -377,9 +378,8 @@ def build(window: MainWindow) -> Actions:
     palettes = _action(project_menu, "&Palettes...", None, window.view_palettes)
     strings = _action(project_menu, "&Strings...", None, window.view_strings)
     world_map = _action(project_menu, "&World Map...", None, window.view_world_map)
-    sprite_properties = _action(
-        project_menu, "Sp&rite Properties...", None, window.view_sprite_properties
-    )
+    sprites = _action(project_menu, "Sp&rites...", None, window.view_sprites)
+    audio = _action(project_menu, "&Audio...", None, window.view_audio)
     levels = _action(project_menu, "&Levels...", None, window.view_levels)
     level_menu = window.menuBar().addMenu("&Level")
     open_level = _action(level_menu, "&Open Level...", "Ctrl+L", window.find_level)
@@ -442,6 +442,8 @@ def build(window: MainWindow) -> Actions:
     camera_preview = view_menu.addAction(f"Camera &Preview\t{CAMERA_PREVIEW_KEY}")
     camera_preview.setCheckable(True)
     camera_preview.toggled.connect(pane.set_camera_preview)
+    # Play Autoscroll turns it on and off.
+    pane.camera_preview_set.connect(camera_preview.setChecked)
     pane.bind_key(CAMERA_PREVIEW_KEY, camera_preview.trigger)
     camera_zoom = _radio(
         view_menu.addMenu("Camera &Zoom"),
@@ -647,6 +649,7 @@ def build(window: MainWindow) -> Actions:
             export_headered,
             export_patch,
             import_rom,
+            import_music,
             features,
             patches,
             memory_map,
@@ -656,7 +659,8 @@ def build(window: MainWindow) -> Actions:
             graphics,
             tilemaps,
             world_map,
-            sprite_properties,
+            sprites,
+            audio,
             strings,
             open_level,
             find,

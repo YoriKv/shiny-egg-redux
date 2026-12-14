@@ -24,7 +24,9 @@ hides rows already selected.
 overlay holds a file of either kind (:func:`shiny_egg.graphics.room_stamps`):
 again when those stamps move, at a catalogue read, after anything tells the
 workspace its inputs changed (a write here, a save) and at a sweep. Its
-line is the bytes used against the room (:func:`shiny_egg.graphics_rows.room_text`);
+line is the bytes used against the room (:func:`shiny_egg.graphics_rows.room_text`),
+and with MSU-1 data on the added files' bytes in its data file, which the run
+does not hold (:func:`shiny_egg.graphics.in_data_file`);
 over the room it says the build is refused, in the error's ink, and its
 tooltip what to do about it. Before the build owed has filled the compile
 cache it says the room is known after that build
@@ -84,6 +86,7 @@ from shiny_egg.ui.theme import follow_theme, paint_error
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.features import EXPANDABLE_GRAPHICS
+from yi_tools.packed import Room
 
 HELD_ONLY = "Only the files the project holds"
 #: The overlay's buttons, which both windows name alike.
@@ -339,7 +342,13 @@ class FilesWindow(ProjectWindow):
         """Coming back to the window sweeps the overlay for edits made
         outside."""
         super().changeEvent(event)
-        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+        # Not once hidden: the activation its showing queued can arrive
+        # after a close.
+        if (
+            event.type() == QEvent.Type.ActivationChange
+            and self.isVisible()
+            and self.isActiveWindow()
+        ):
             self.sweep()
 
     # -- the list --------------------------------------------------------------
@@ -475,7 +484,7 @@ class FilesWindow(ProjectWindow):
         """Compare the overlay's stamps with the last sweep's: read again the
         files that moved, and say which; the footer measures again where
         what it measures moved."""
-        if self._workspace is None or not self.files or self.reading:
+        if not self.files or self.reading:
             return
         self._reprice()
         files = self._moved()
@@ -499,7 +508,7 @@ class FilesWindow(ProjectWindow):
     def _reprice(self) -> None:
         """Measure the room again where the overlay's files it prices moved
         since the last measure."""
-        if self._workspace is None or self._room_stamps is None:
+        if self._room_stamps is None:
             return
         if graphics.room_stamps(self.project) != self._room_stamps:
             self._measure()
@@ -517,13 +526,16 @@ class FilesWindow(ProjectWindow):
         self._show_footer(PRICING)
         project = self.project
         self._pricer.ask(
-            lambda: graphics.room(project),
-            lambda room: self._show_footer(
-                room_text(room),
-                f"{room_tip(room)} {NOT_SHOWN}" if room.over > 0 else "",
-                error=room.over > 0,
-            ),
+            lambda: (graphics.room(project), graphics.in_data_file(project)),
+            lambda measured: self._show_room(*measured),
             self._unpriced,
+        )
+
+    def _show_room(self, room: Room, in_file: int | None) -> None:
+        self._show_footer(
+            room_text(room, in_file),
+            f"{room_tip(room)} {NOT_SHOWN}" if room.over > 0 else "",
+            error=room.over > 0,
         )
 
     def _unpriced(self, error: Exception) -> None:

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.2.0 - 2026-12-14
+
+- Project > Sprites, edit existing sprite properties or create custom sprites in unused slots
+- Custom sprites: clone an existing sprite and change its properties or write a fully custom patch for it
+- Project > Audio: custom music import
+- MSU-1 data and MSU-1 music in Project > Features: greatly expanded space availability through MSU-1 as well as custom music
+- Autoscroll track editor
+- Level, game-mode and sprite patch types with labels for key functions of each
+- Additional level slots
+- With Advanced Level Settings on, each middle ring carries its own editable checkpoint data
+- Project > Strings can load a character table (.tbl) for a translation
+- Test Level reads DirectInput controllers on Windows
+- Right click to copy an object now picks the selected object instead of the one on top
+
 ## v0.1.4 - 2026-12-11
 
 - UX improvements to level header and level graphics with a help box for level modes

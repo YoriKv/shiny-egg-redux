@@ -5,8 +5,9 @@ window), so a gamepad is read here, the way Mesen's key manager for this
 platform reads one: an imported binding is a position in that manager's list,
 and a reader numbering its buttons otherwise would press a different button.
 
-* **Windows**: XInput, as ``WindowsKeyManager`` reads it. A DirectInput-only
-  stick is not read; a binding to one is imported and inert.
+* **Windows**: XInput and DirectInput together, as ``WindowsKeyManager``
+  reads them: XInput's four slots as ``Pad`` codes, every other game
+  controller DirectInput lists as ``Joy`` codes (:mod:`shiny_egg.dinput`).
 * **Linux**: the evdev devices ``LinuxKeyManager`` opens, asked for their
   state each poll (``EVIOCGKEY``, ``EVIOCGABS``) rather than listened to, so
   there is no queue to fall behind.
@@ -17,7 +18,8 @@ A reader is polled by the test window's timer while a run is played and
 closed when it stops, so nothing here holds a device open while somebody
 edits.
 
-Qt-free, and the one module of the editor's that names :mod:`ctypes`.
+Qt-free. This module and :mod:`shiny_egg.dinput` are the editor's only
+users of :mod:`ctypes`.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
-import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
@@ -34,6 +36,7 @@ try:
 except ImportError:  # pragma: no cover -- Windows, where the backend is XInput
     fcntl = None  # type: ignore[assignment]
 
+from shiny_egg import dinput
 from shiny_egg.mesen_keys import pad_code
 
 #: How many pads are read: XInput's four slots, and the first four evdev
@@ -77,10 +80,6 @@ class NoPads:
 #: Vista.
 XINPUT_LIBRARIES = ("xinput1_4", "xinput1_3", "xinput9_1_0")
 
-#: How long a slot that answers anything but success stays written off as
-#: empty: an empty slot is slow to ask.
-RESCAN_SECONDS = 2.0
-
 #: ``XINPUT_GAMEPAD_TRIGGER_THRESHOLD`` and the two thumbstick deadzones, from
 #: ``XInput.h``. Mesen scales all three by twice the configured deadzone ratio.
 _TRIGGER_THRESHOLD = 30
@@ -109,32 +108,42 @@ class _XInputState(ctypes.Structure):
 class XInputPads:
     """The four XInput slots, read as ``XInputManager::IsPressed`` reads them:
     button *n* is bit *n - 1* of ``XINPUT_GAMEPAD``'s word, then the two
-    triggers and the eight stick directions, at Mesen's thresholds."""
+    triggers and the eight stick directions, at Mesen's thresholds.
 
-    def __init__(self, library: ctypes.WinDLL, deadzone: float) -> None:
-        self._get_state = library.XInputGetState
-        self._get_state.argtypes = [ctypes.c_ulong, ctypes.POINTER(_XInputState)]
-        self._get_state.restype = ctypes.c_ulong
+    Every slot is asked once, when the reader opens, and only the slots that
+    answered then are asked again: an empty slot is slow to ask. A pad
+    plugged in later is read once the reader is opened again. A slot that
+    stops answering holds nothing until it answers again."""
+
+    def __init__(
+        self, get_state: Callable[[int, object], int], deadzone: float
+    ) -> None:
+        """``get_state`` is ``XInputGetState``, its types set."""
+        self._get_state = get_state
         self._deadzone = deadzone
         self._state = _XInputState()
-        #: When each empty slot may be asked again. Zero means "now".
-        self._retry_at = [0.0] * MAX_PADS
-        self._connected = 0
+        self._slots = [
+            port
+            for port in range(MAX_PADS)
+            if get_state(port, ctypes.byref(self._state)) == 0
+        ]
+        self._connected = len(self._slots)
 
     def poll(self) -> frozenset[int]:
-        now = time.monotonic()
         held: set[int] = set()
         connected = 0
-        for port in range(MAX_PADS):
-            if self._retry_at[port] > now:
-                continue
+        for port in self._slots:
             if self._get_state(port, ctypes.byref(self._state)) != 0:
-                self._retry_at[port] = now + RESCAN_SECONDS
                 continue
             connected += 1
             held.update(self._buttons(port, self._state.Gamepad))
         self._connected = connected
         return frozenset(held)
+
+    @property
+    def connected(self) -> int:
+        """How many slots answered the last time they were asked."""
+        return self._connected
 
     def _buttons(self, port: int, pad: PadGamepad) -> list[int]:
         ratio = self._deadzone * 2
@@ -160,13 +169,58 @@ class XInputPads:
                 pressed.append(pad_code(port, index))
         return pressed
 
-    def describe(self) -> str:
-        if not self._connected:
-            return "No controller found. XInput reports every slot empty."
-        return f"{self._connected} controller(s) on XInput."
-
     def close(self) -> None:
         return
+
+
+class WindowsPads:
+    """XInput's slots and DirectInput's sticks, read together as
+    ``WindowsKeyManager`` reads them. Either is ``None`` on a machine
+    without its library, and the other still reads."""
+
+    def __init__(
+        self, xinput: XInputPads | None, sticks: dinput.DirectInputPads | None
+    ) -> None:
+        self._xinput = xinput
+        self._sticks = sticks
+
+    def poll(self) -> frozenset[int]:
+        held: frozenset[int] = frozenset()
+        if self._xinput is not None:
+            held |= self._xinput.poll()
+        if self._sticks is not None:
+            held |= self._sticks.poll()
+        return held
+
+    def describe(self) -> str:
+        xinput = self._xinput.connected if self._xinput is not None else 0
+        sticks = self._sticks.count if self._sticks is not None else 0
+        if xinput or sticks:
+            said = f"Controllers found: {xinput} on XInput, {sticks} on DirectInput."
+        else:
+            said = (
+                "No controller found. "
+                + (
+                    "XInput reports every slot empty"
+                    if self._xinput is not None
+                    else "XInput is not available on this machine"
+                )
+                + (
+                    "; DirectInput lists none."
+                    if self._sticks is not None
+                    else "; DirectInput is not available on this machine."
+                )
+            )
+        if self._sticks is not None and self._sticks.refused:
+            said += (
+                f" {self._sticks.refused} DirectInput controller(s) could not "
+                "be opened."
+            )
+        return said
+
+    def close(self) -> None:
+        if self._sticks is not None:
+            self._sticks.close()
 
 
 # -- Linux -------------------------------------------------------------------
@@ -431,11 +485,13 @@ def _pad_axes(fd: int) -> dict[int, tuple[int, int, int]] | None:
 # -- the choice --------------------------------------------------------------
 
 
-def open_pads(deadzone: float = 1.0) -> PadReader:
-    """A reader for this machine's gamepads. ``deadzone`` is Mesen's ratio
+def open_pads(window: int, deadzone: float = 1.0) -> PadReader:
+    """A reader for this machine's gamepads. ``window`` is the handle of the
+    top-level window reading them, which DirectInput ties its sticks to;
+    ``deadzone`` is Mesen's ratio
     (:attr:`shiny_egg.mesen_config.MesenInput.deadzone`)."""
     if sys.platform == "win32":
-        return _open_xinput(deadzone)
+        return WindowsPads(_open_xinput(deadzone), dinput.open_sticks(window, deadzone))
     if sys.platform == "darwin":
         return NoPads(
             "Controllers are not read on macOS. Imported controller "
@@ -444,12 +500,15 @@ def open_pads(deadzone: float = 1.0) -> PadReader:
     return _open_evdev(deadzone)
 
 
-def _open_xinput(deadzone: float) -> PadReader:
+def _open_xinput(deadzone: float) -> XInputPads | None:
     for name in XINPUT_LIBRARIES:
         try:
             library = ctypes.WinDLL(name)  # type: ignore[attr-defined]
         except OSError:
             continue
         if hasattr(library, "XInputGetState"):
-            return XInputPads(library, deadzone)
-    return NoPads("XInput is not available on this machine.")
+            get_state = library.XInputGetState
+            get_state.argtypes = [ctypes.c_ulong, ctypes.POINTER(_XInputState)]
+            get_state.restype = ctypes.c_ulong
+            return XInputPads(get_state, deadzone)
+    return None

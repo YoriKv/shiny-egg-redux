@@ -50,9 +50,12 @@ from shiny_egg.level_stats import (
 )
 from shiny_egg.levels import blank_level, level_ids, read_objects, read_sprites
 from shiny_egg.preview import MIDWAY_INDEXES, MIDWAYS, patched
+from shiny_egg.project_audio import music_names
 from shiny_egg.stages import (
     DOOR_WARPS,
     DOOR_WARPS_END,
+    HEADER_BITS,
+    HEADER_BITS_END,
     PROPERTIES,
     PROPERTIES_END,
     Stage,
@@ -65,8 +68,6 @@ from shiny_egg.stages import (
 from shiny_egg.workspace import WorkspaceView
 from yi_tools.rom_map import labels_beside, table
 
-HEADER_BITS = "DATA_header_bit_length"
-HEADER_BITS_END = "CODE_unpack_level_header"
 #: What a reading needs from the built ROM.
 LABELS = (
     PROPERTIES,
@@ -345,6 +346,9 @@ class Reading:
     #: ``None`` too while it waits on a build
     #: (:class:`~shiny_egg.build.UnpricedUntilBuilt`).
     budget: Budget | None = None
+    #: Each music setting's name, as the header's combo reads it
+    #: (:func:`shiny_egg.project_audio.music_names`).
+    music: Mapping[int, str] = field(default_factory=dict)
 
     @property
     def room(self) -> RoomStats:
@@ -367,6 +371,7 @@ class Reading:
             self.stages,
             self.streams,
             self.budget,
+            self.music,
         )
 
 
@@ -458,4 +463,5 @@ def read(
         tuple(played),
         {room: files_of(room)[0] for room in counted},
         found,
+        music_names(project),
     )

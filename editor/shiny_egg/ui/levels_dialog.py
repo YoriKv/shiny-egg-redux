@@ -48,6 +48,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
     Signal,
+    SignalInstance,
 )
 from PySide6.QtGui import QKeySequence, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
@@ -352,14 +353,18 @@ class LevelsDialog(ProjectWindow):
         rename: Callable[[int, str], str],
         current: Callable[[], int | None],
         parent: QWidget | None = None,
+        stages_changed: SignalInstance | None = None,
     ) -> None:
         """``stages`` is the project's stage map as it stands, ``open_level``
         opens a level in the editor, ``follow`` has the open tabs of levels
         follow their files, ``nicknames`` is the project's nicknames as they
         stand, ``rename`` records a level's nickname, answering it as
-        kept, and ``current`` is the level of the editor's current tab,
-        ``None`` with none open."""
+        kept, ``current`` is the level of the editor's current tab,
+        ``None`` with none open, and ``stages_changed`` says the stage map
+        changed."""
         super().__init__(parent)
+        if stages_changed is not None:
+            self._listen(stages_changed, self.stale)
         self._stages = stages
         self._open_level = open_level
         self._follow = follow

@@ -68,8 +68,10 @@ class Step:
         return f"{self.routine}+${self.offset:X}" if self.offset else self.routine
 
 
-#: The ``JSL`` opcode a hook is assembled to.
+#: The ``JSL`` opcode a hook is assembled to, and the ``JML`` of a hook
+#: whose routine jumps back.
 JSL = 0x22
+JML = 0x5C
 #: ``LDA.l`` with X, and ``LDA.l``.
 LDA_LONG_X = 0xBF
 LDA_LONG = 0xAF
@@ -111,17 +113,19 @@ class Identified:
 @dataclass(frozen=True)
 class Hook:
     """Where a build of this editor puts a ``JSL`` to a feature's routine
-    in stock code: at ``site``, in place of ``displaced`` bytes of stock's."""
+    in stock code, or the ``opcode`` given: at ``site``, in place of
+    ``displaced`` bytes of stock's."""
 
     site: Site
     displaced: int
+    opcode: int = JSL
 
 
 def hooked(rom: Rom, hooks: Iterable[Hook], name: str) -> Identified | None:
-    """``None`` where every one of ``hooks`` holds a ``JSL`` in ``rom``;
+    """``None`` where every one of ``hooks`` holds its opcode in ``rom``;
     otherwise the feature ``name`` identified from them alone: not held
     where every site holds stock's bytes, partly held, said why, where some
-    do and others hold a ``JSL`` or a site holds neither."""
+    do and others hold their opcode or a site holds neither."""
     hooks = tuple(hooks)
     sites = tuple(
         (at, at + hook.displaced)
@@ -133,7 +137,7 @@ def hooked(rom: Rom, hooks: Iterable[Hook], name: str) -> Identified | None:
     for hook, (start, end) in zip(hooks, sites, strict=True):
         if rom.image[start:end] == rom.stock_image[start:end]:
             stock.append(str(hook.site))
-        elif rom.image[start] == JSL:
+        elif rom.image[start] == hook.opcode:
             jsl.append(str(hook.site))
         else:
             return Identified(

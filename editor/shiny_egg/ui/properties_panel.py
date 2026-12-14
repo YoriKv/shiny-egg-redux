@@ -9,14 +9,17 @@ of a family (:mod:`shiny_egg.sprite_families`) as a choice of the members,
 or the screen exit's fields, or an arrival marker's: the warp's level and
 screen and its landing and arrival, which edit that exit, or a landmark's:
 the world map's slot and record, its cell and a checkpoint's arrival, which
-edit that record, and an entrance's map arrival, a level setting. A field
+edit that record, and an entrance's map arrival, a level setting; or an
+autoscroll checkpoint's, and an autoscroller's track under its sprite's
+(:mod:`shiny_egg.ui.autoscroll_page`). A field
 edit is the gesture's own operation on the tab's
 :class:`~shiny_egg.ui.level_editing.LevelEditor`, so it is bounded as the
 gesture is and is one undo step: a cell is a move, a size a pull of its far
 end, a tile a change of the word, the place a reorder, a sprite's ID or a
 setting a change of the ID, an exit's field a change of its record.
 ``docs/editor/editing.md`` and ``docs/editor/exits.md`` are the design, and
-``docs/editor/world-map.md`` for a landmark.
+``docs/editor/world-map.md`` for a landmark, ``docs/editor/autoscroll.md``
+for a track.
 """
 
 from __future__ import annotations
@@ -26,18 +29,14 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QFontDatabase, QResizeEvent, QValidator
+from PySide6.QtGui import QFontDatabase, QValidator
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QFrame,
-    QHBoxLayout,
-    QLabel,
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QStyle,
-    QStyleOptionComboBox,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -59,10 +58,10 @@ from shiny_egg.level_settings import INTRO, MAP_ARRIVALS
 from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE
 from shiny_egg.objects import (
     MINI_BATTLES,
-    WARP_LEVELS,
     ScreenExit,
     size_range,
 )
+from shiny_egg.project import STRINGS_TABLE
 from shiny_egg.sprite_facts import (
     CHOMP_ROCK,
     MESSAGE_BOX,
@@ -75,10 +74,22 @@ from shiny_egg.sprite_variants import variant
 from shiny_egg.sprites import LevelSprite
 from shiny_egg.stages import FONT_TABLE
 from shiny_egg.strings import DOCUMENT as TEXT_DOCUMENT
+from shiny_egg.ui.autoscroll_page import CheckpointPage, TrackRows
 from shiny_egg.ui.editing_kinds import Editors
+from shiny_egg.ui.level_autoscroll import is_autoscroller
+from shiny_egg.ui.panel_rows import (
+    NarrowCombo,
+    WrappedLabel,
+    column,
+    form_layout,
+    pair,
+    show_value,
+    spin_box,
+)
 from shiny_egg.warps import Warp
 from shiny_egg.wording import HIDDEN, counted
 from yi_tools.features import ADVANCED_LEVEL_SETTINGS
+from yi_tools.level_data import built_levels
 
 NOTHING = "Nothing selected."
 #: Under the kinds of several records.
@@ -113,6 +124,26 @@ class HexBox(QSpinBox):
 #: A sprite ID as the catalog writes it, and a level-data ID as a tab names it.
 SPRITE_ID_DIGITS = 3
 LEVEL_DIGITS = 2
+
+
+class LevelBox(HexBox):
+    """A level-data ID. A step passes over the mini-battles' IDs, which are
+    no level, between the cartridge's levels and those Expandable levels
+    adds; a typed one is refused where it is committed."""
+
+    def __init__(self) -> None:
+        super().__init__(LEVEL_DIGITS)
+
+    def stepBy(self, steps: int) -> None:  # noqa: N802 - Qt override
+        way = 1 if steps > 0 else -1
+        value = self.value()
+        for _ in range(abs(steps)):
+            value += way
+            while value in MINI_BATTLES:
+                value += way
+        self.setValue(max(self.minimum(), min(value, self.maximum())))
+
+
 #: A cell word, as the direct tile's Tile row writes it.
 TILE_DIGITS = 4
 
@@ -122,6 +153,9 @@ WARP = "Warp"
 BATTLE = "Mini-battle"
 #: An exit's cell: a byte each way.
 EXIT_CELL = 0xFF
+#: A landmark's button: a slot's, or a ring's checkpoint's.
+SHOW_IN_WORLD_MAP = "Show in World Map"
+SELECT_RING = "Select Ring"
 
 
 class SizeBox(QSpinBox):
@@ -152,65 +186,6 @@ NOTES = "Disassembly notes"
 #: The panel's width as it asks the dock for it, in average characters: the
 #: dock keeps one width whatever is selected, and the text wraps to it.
 WIDE_CHARACTERS = 34
-#: The least of a combo's current item it shows, in average characters.
-NARROW_CHARACTERS = 4
-
-
-class WrappedLabel(QLabel):
-    """Text wrapped to the panel's width, to be selected and copied. A word
-    wider than the panel does not widen it: it is cut at the edge, and the
-    whole text heads the tooltip while it is."""
-
-    def __init__(self, text: str = "") -> None:
-        super().__init__(text)
-        self._tip = ""
-        self.setWordWrap(True)
-        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-
-    def setText(self, text: str) -> None:  # noqa: N802 - Qt override
-        super().setText(text)
-        self._fit()
-        self._show_tip()
-
-    def setToolTip(self, tip: str) -> None:  # noqa: N802 - Qt override
-        self._tip = tip
-        self._show_tip()
-
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(0, super().minimumSizeHint().height())
-
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
-        super().resizeEvent(event)
-        self._fit()
-        self._show_tip()
-
-    def _fit(self) -> None:
-        """Hold the text's height at this width as the least height. A form
-        sizes a row from what it measured before the text changed, and the
-        scroll area sizes the column from that: the text would be cut."""
-        # QLabel's height for a width is never under its minimum.
-        self.setMinimumHeight(0)
-        self.setMinimumHeight(self.heightForWidth(self.width()))
-
-    def _show_tip(self) -> None:
-        cut = super().minimumSizeHint().width() > self.width()
-        whole = "\n\n".join(filter(None, (self.text(), self._tip)))
-        super().setToolTip(whole if cut else self._tip)
-
-
-class NarrowCombo(QComboBox):
-    """A combo that asks for its longest item's width and takes down to a
-    few characters', its current item elided."""
-
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        option = QStyleOptionComboBox()
-        self.initStyleOption(option)
-        metrics = self.fontMetrics()
-        text = QSize(metrics.averageCharWidth() * NARROW_CHARACTERS, metrics.height())
-        size = self.style().sizeFromContents(
-            QStyle.ContentsType.CT_ComboBox, option, text, self
-        )
-        return QSize(size.width(), super().minimumSizeHint().height())
 
 
 def _raw_bytes(tip: str) -> WrappedLabel:
@@ -219,17 +194,6 @@ def _raw_bytes(tip: str) -> WrappedLabel:
     label.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
     label.setToolTip(tip)
     return label
-
-
-def _pair(across: QSpinBox, down: QSpinBox) -> QWidget:
-    """A cell's two boxes on one row, the second named Y."""
-    row = QWidget()
-    layout = QHBoxLayout(row)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.addWidget(across, 1)
-    layout.addWidget(QLabel("Y"))
-    layout.addWidget(down, 1)
-    return row
 
 
 def _family_combo(tip: str) -> NarrowCombo:
@@ -260,32 +224,14 @@ def _show_family(
     box.blockSignals(False)
 
 
-def _form() -> QFormLayout:
-    """Rows of a name and a field, a field too wide beside its name put
-    under it: a cell's two boxes keep the panel as narrow as one box did."""
-    form = QFormLayout()
-    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-    return form
-
-
-def _column(form: QFormLayout, *under: QWidget) -> QVBoxLayout:
-    """``form`` with ``under`` below it, the panel's width each."""
-    column = QVBoxLayout()
-    column.setContentsMargins(0, 0, 0, 0)
-    column.addLayout(form)
-    for widget in under:
-        column.addWidget(widget)
-    return column
-
-
 class PropertiesPanel(QScrollArea):
     """The fields in a column that scrolls down and never across: the dock's
     width does not follow what is selected, and the text wraps to it."""
 
     #: Show in Strings was pressed: the message slot to show.
     strings_asked = Signal(int)
-    #: Sprite Properties was pressed: the normal sprite to show.
-    sprite_properties_asked = Signal(int)
+    #: Edit Sprite was pressed: the sprite to show.
+    sprite_asked = Signal(int)
 
     def __init__(self, editors: Editors, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -309,11 +255,11 @@ class PropertiesPanel(QScrollArea):
         self.type = WrappedLabel()
         self.id = WrappedLabel()
         moved = lambda: self._moved(self.x_box, self.y_box)  # noqa: E731
-        self.x_box = self._box("Across, in cells from the level's left edge.", moved)
-        self.y_box = self._box("Down, in cells from the level's top edge.", moved)
-        self.width_box = self._box("", self._resized, SizeBox)
-        self.height_box = self._box("", self._resized, SizeBox)
-        self.index_box = self._box(
+        self.x_box = spin_box("Across, in cells from the level's left edge.", moved)
+        self.y_box = spin_box("Down, in cells from the level's top edge.", moved)
+        self.width_box = spin_box("", self._resized, SizeBox)
+        self.height_box = spin_box("", self._resized, SizeBox)
+        self.index_box = spin_box(
             "The record's place in the stream: a later one is drawn over an"
             " earlier one.",
             self._reindexed,
@@ -352,14 +298,15 @@ class PropertiesPanel(QScrollArea):
         self._build_exit()
         self._build_arrival()
         self._build_landmark()
-        form = _form()
+        self.checkpoint_page = CheckpointPage(editors)
+        form = form_layout()
         for text, field in (
             ("Name", self.name),
             ("Category", self.category),
             ("Type", self.type),
             ("ID", self.id),
             (SETTING, self.object_family),
-            ("X", _pair(self.x_box, self.y_box)),
+            ("X", pair(self.x_box, self.y_box)),
             ("Width", self.width_box),
             ("Height", self.height_box),
             ("Tile", self.tile_box),
@@ -375,7 +322,7 @@ class PropertiesPanel(QScrollArea):
             "What the object's cells are to the player, as View > Collision"
             " draws them: the cells it stamped that no later object stamps over."
         )
-        self.one.setLayout(_column(form, self.object_collision, self.description))
+        self.one.setLayout(column(form, self.object_collision, self.description))
 
         body = QWidget()
         layout = QVBoxLayout(body)
@@ -388,6 +335,7 @@ class PropertiesPanel(QScrollArea):
             self.exit,
             self.arrival_page,
             self.landmark_page,
+            self.checkpoint_page,
         ):
             layout.addWidget(part)
         layout.addStretch()
@@ -414,7 +362,7 @@ class PropertiesPanel(QScrollArea):
         self.sprite_notes.toggled.connect(self._notes_toggled)
         self.sprite_description = WrappedLabel()
         self.sprite_description.hide()
-        self.sprite_id_box = self._box(
+        self.sprite_id_box = spin_box(
             "The sprite's ID: another one is the same record as another sprite.",
             self._sprite_changed,
             lambda: HexBox(SPRITE_ID_DIGITS),
@@ -425,12 +373,10 @@ class PropertiesPanel(QScrollArea):
         )
         self.sprite_family.activated.connect(lambda _row: self._sprite_family_changed())
         moved = lambda: self._moved(self.sprite_x_box, self.sprite_y_box)  # noqa: E731
-        self.sprite_x_box = self._box(
+        self.sprite_x_box = spin_box(
             "Across, in cells from the level's left edge.", moved
         )
-        self.sprite_y_box = self._box(
-            "Down, in cells from the level's top edge.", moved
-        )
+        self.sprite_y_box = spin_box("Down, in cells from the level's top edge.", moved)
         self.sprite_index = WrappedLabel()
         self.sprite_index.setToolTip(
             "The record's place in the sprite stream: the game remembers a"
@@ -455,13 +401,13 @@ class PropertiesPanel(QScrollArea):
             " placement cap the extras placed do not work; past an alive"
             " limit a spawn waits until one is gone."
         )
-        form = _form()
+        form = form_layout()
         for text, field in (
             ("Name", self.sprite_name),
             ("Kind", self.sprite_kind),
             ("ID", self.sprite_id_box),
             (SETTING, self.sprite_family),
-            ("X", _pair(self.sprite_x_box, self.sprite_y_box)),
+            ("X", pair(self.sprite_x_box, self.sprite_y_box)),
             ("Variant", self.sprite_variant),
             ("Does", self.sprite_does),
             ("Cap", self.sprite_cap),
@@ -492,23 +438,26 @@ class PropertiesPanel(QScrollArea):
         )
         self.show_in_strings.clicked.connect(self._show_in_strings)
         #: The messages as last read, and the bytes they were read from.
-        self._messages: tuple[tuple[bytes, bytes], Messages] | None = None
+        self._messages: tuple[tuple[bytes, ...], Messages] | None = None
         #: The message slot Show in Strings shows.
         self._strings_slot: int | None = None
-        self.sprite_properties = QPushButton("Sprite Properties...")
-        self.sprite_properties.setToolTip(
-            "Open Project > Sprite Properties on this sprite's ID: what every"
-            " sprite of it does as it appears, in every level."
+        self.show_in_sprites = QPushButton("Edit Sprite...")
+        self.show_in_sprites.setToolTip(
+            "Open Project > Sprites on this sprite's ID: what every sprite of"
+            " it is and does, in every level."
         )
-        self.sprite_properties.clicked.connect(self._show_sprite_properties)
-        #: The sprite ID Sprite Properties shows.
+        self.show_in_sprites.clicked.connect(self._show_in_sprites)
+        #: The sprite ID Edit Sprite shows.
         self._sprite_id = 0
+        #: An autoscroller's track.
+        self.track_rows = TrackRows(self._editors)
         self.sprite.setLayout(
-            _column(
+            column(
                 form,
+                self.track_rows,
                 self.sprite_facts,
                 self.show_in_strings,
-                self.sprite_properties,
+                self.show_in_sprites,
                 self.sprite_behaviour,
                 self.sprite_needs,
                 self.sprite_notes,
@@ -530,21 +479,19 @@ class PropertiesPanel(QScrollArea):
             "A warp leads to a level; a mini-battle plays one and returns."
         )
         self.exit_kind.activated.connect(lambda _row: self._exit_converted())
-        top = _form()
+        top = form_layout()
         top.addRow("Screen", self.exit_screen)
         top.addRow("Kind", self.exit_kind)
 
         self.warp = QWidget()
-        self.destination_box = self._box(
-            "The level the warp leads to.",
-            self._destination_changed,
-            lambda: HexBox(LEVEL_DIGITS),
+        self.destination_box = spin_box(
+            "The level the warp leads to.", self._destination_changed, LevelBox
         )
         self.destination_name = WrappedLabel()
-        self.landing_x = self._box(
+        self.landing_x = spin_box(
             "Across, in cells, where the player lands.", self._landing_changed
         )
-        self.landing_y = self._box(
+        self.landing_y = spin_box(
             "Down, in cells, the top of the two the player lands in.",
             self._landing_changed,
         )
@@ -557,15 +504,15 @@ class PropertiesPanel(QScrollArea):
             " a double-click on its label does the same."
         )
         self.go_to_destination.clicked.connect(self._go_to_destination)
-        form = _form()
+        form = form_layout()
         for text, field in (
             ("Destination", self.destination_box),
             ("", self.destination_name),
-            ("X", _pair(self.landing_x, self.landing_y)),
+            ("X", pair(self.landing_x, self.landing_y)),
             ("Arrival", self.arrival),
         ):
             form.addRow(text, field)
-        self.warp.setLayout(_column(form, self.go_to_destination))
+        self.warp.setLayout(column(form, self.go_to_destination))
 
         self.battle = QWidget()
         self.battle_box = NarrowCombo()
@@ -573,29 +520,27 @@ class PropertiesPanel(QScrollArea):
             self.battle_box.addItem(battle_name(battle), battle)
         self.battle_box.setToolTip("Which mini-battle the exit plays.")
         self.battle_box.activated.connect(lambda _row: self._battle_changed())
-        self.return_level = self._box(
-            "The level the player returns to.",
-            self._return_changed,
-            lambda: HexBox(LEVEL_DIGITS),
+        self.return_level = spin_box(
+            "The level the player returns to.", self._return_changed, LevelBox
         )
         self.return_name = WrappedLabel()
-        self.return_x = self._box(
+        self.return_x = spin_box(
             "Across, in cells, where the player returns.", self._return_changed
         )
-        self.return_y = self._box(
+        self.return_y = spin_box(
             "Down, in cells, the top of the two the player returns in.",
             self._return_changed,
         )
-        form = _form()
+        form = form_layout()
         for text, field in (
             ("Mini-battle", self.battle_box),
             ("Return Level", self.return_level),
             ("", self.return_name),
-            ("Return X", _pair(self.return_x, self.return_y)),
+            ("Return X", pair(self.return_x, self.return_y)),
         ):
             form.addRow(text, field)
         self.battle.setLayout(form)
-        self.exit.setLayout(_column(top, self.warp, self.battle))
+        self.exit.setLayout(column(top, self.warp, self.battle))
 
     def _build_arrival(self) -> None:
         """The fields of one arrival marker: where its warp is, read-only,
@@ -605,12 +550,12 @@ class PropertiesPanel(QScrollArea):
         self.source_name.setToolTip("The level the warp is in.")
         self.source_screen = WrappedLabel()
         self.source_screen.setToolTip("The screen of that level the warp's exit is on.")
-        self.arrival_x = self._box(
+        self.arrival_x = spin_box(
             "Across, in cells, where the player lands: an edit of the warp, in"
             " its own level.",
             self._arrival_moved,
         )
-        self.arrival_y = self._box(
+        self.arrival_y = spin_box(
             "Down, in cells, the top of the two the player lands in: an edit of"
             " the warp, in its own level.",
             self._arrival_moved,
@@ -626,15 +571,15 @@ class PropertiesPanel(QScrollArea):
             " double-click on the marker does the same."
         )
         self.go_to_source.clicked.connect(self._go_to_source)
-        form = _form()
+        form = form_layout()
         for text, field in (
             ("From Level", self.source_name),
             ("From Screen", self.source_screen),
-            ("X", _pair(self.arrival_x, self.arrival_y)),
+            ("X", pair(self.arrival_x, self.arrival_y)),
             ("Arrival", self.arrival_state),
         ):
             form.addRow(text, field)
-        self.arrival_page.setLayout(_column(form, self.go_to_source))
+        self.arrival_page.setLayout(column(form, self.go_to_source))
 
     def _build_landmark(self) -> None:
         """The fields of one landmark: its slot, kind and level, read-only,
@@ -648,12 +593,12 @@ class PropertiesPanel(QScrollArea):
         )
         self.landmark_level = WrappedLabel()
         self.landmark_level.setToolTip("The level it puts the player into.")
-        self.landmark_x = self._box(
+        self.landmark_x = spin_box(
             "Across, in cells, where the player enters: an edit of the world"
             " map's record.",
             self._landmark_moved,
         )
-        self.landmark_y = self._box(
+        self.landmark_y = spin_box(
             "Down, in cells, the top of the two the player enters in: an edit"
             " of the world map's record.",
             self._landmark_moved,
@@ -663,22 +608,21 @@ class PropertiesPanel(QScrollArea):
         self.landmark_state.activated.connect(
             lambda _row: self._landmark_state_changed()
         )
-        self.show_in_world_map = QPushButton("Show in World Map")
-        self.show_in_world_map.setToolTip(
-            "Open Project > World Map on the slot; a double-click on the"
-            " marker does the same."
-        )
+        # Its text and tooltip are the landmark's kind's (_show_landmark).
+        self.show_in_world_map = QPushButton(SHOW_IN_WORLD_MAP)
         self.show_in_world_map.clicked.connect(self._show_in_world_map)
-        form = _form()
+        # "Ring" for a ring's checkpoint (_show_landmark).
+        self.landmark_stage_label = WrappedLabel("Stage")
+        form = form_layout()
         for text, field in (
-            ("Stage", self.landmark_stage),
+            (self.landmark_stage_label, self.landmark_stage),
             ("Kind", self.landmark_kind),
             ("Level", self.landmark_level),
-            ("X", _pair(self.landmark_x, self.landmark_y)),
+            ("X", pair(self.landmark_x, self.landmark_y)),
             ("Arrival", self.landmark_state),
         ):
             form.addRow(text, field)
-        self.landmark_page.setLayout(_column(form, self.show_in_world_map))
+        self.landmark_page.setLayout(column(form, self.show_in_world_map))
 
     def _notes_toggled(self, shown: bool) -> None:
         self.sprite_notes.setArrowType(
@@ -703,6 +647,8 @@ class PropertiesPanel(QScrollArea):
             self.battle,
             self.arrival_page,
             self.landmark_page,
+            self.checkpoint_page,
+            self.track_rows,
         )
         widest = max(page.layout().minimumSize().width() for page in pages)
         margins = self.widget().layout().contentsMargins()
@@ -714,20 +660,6 @@ class PropertiesPanel(QScrollArea):
             super().minimumSizeHint().height(),
         )
 
-    def _box(
-        self,
-        tip: str,
-        commit: Callable[[], None],
-        kind: Callable[[], QSpinBox] = QSpinBox,
-    ) -> QSpinBox:
-        box = kind()
-        # A value is committed on Enter, on leaving the box and on a step,
-        # not per key typed.
-        box.setKeyboardTracking(False)
-        box.setToolTip(tip)
-        box.valueChanged.connect(lambda _value: commit())
-        return box
-
     # -- showing -------------------------------------------------------------
 
     def _follow(self) -> None:
@@ -738,13 +670,22 @@ class PropertiesPanel(QScrollArea):
         exit_uid = None if document is None else editor.selected_exit
         warp = None if document is None else editor.selected_arrival
         mark = None if document is None else editor.selected_landmark
+        checkpoint = None if document is None else editor.selected_checkpoint
         self.exit.setVisible(exit_uid is not None)
         self.arrival_page.setVisible(warp is not None)
         self.landmark_page.setVisible(mark is not None)
-        if exit_uid is not None or warp is not None or mark is not None:
+        self.checkpoint_page.setVisible(checkpoint is not None)
+        if (
+            exit_uid is not None
+            or warp is not None
+            or mark is not None
+            or checkpoint is not None
+        ):
             for part in (self.nothing, self.several, self.one, self.sprite):
                 part.hide()
-            if mark is not None:
+            if checkpoint is not None:
+                self.checkpoint_page.show_checkpoint(checkpoint)
+            elif mark is not None:
                 self._show_landmark(mark)
             elif warp is None:
                 self._show_exit(document.exit(exit_uid))
@@ -789,13 +730,15 @@ class PropertiesPanel(QScrollArea):
         self.sprite_kind.setText(f"{kind}, {HIDDEN}" if editor.hidden(uid) else kind)
         self.sprite_description.setText(info.description)
         self._sprite_id = sprite.id
-        self.sprite_properties.setVisible(sprite.id < sprite_catalog.SPECIAL)
-        self._set(self.sprite_id_box, sprite.id, 0, sprite_catalog.offered()[-1])
+        # A record of an ID no longer offered, a new command sprite whose
+        # patch is gone, keeps its ID shown.
+        highest = max(sprite_catalog.offered()[-1], sprite.id)
+        show_value(self.sprite_id_box, sprite.id, 0, highest)
         _show_family(
             self.sprite_form, self.sprite_family, sprite_families.family(sprite)
         )
-        self._set(self.sprite_x_box, sprite.x, 0, CELLS_WIDE - 1)
-        self._set(self.sprite_y_box, sprite.y, 0, CELLS_TALL - 1)
+        show_value(self.sprite_x_box, sprite.x, 0, CELLS_WIDE - 1)
+        show_value(self.sprite_y_box, sprite.y, 0, CELLS_TALL - 1)
         self.sprite_index.setText(str(document.index(uid)))
         self.sprite_raw.setText(sprite.record().hex(" ").upper())
         found = variant(sprite)
@@ -814,6 +757,10 @@ class PropertiesPanel(QScrollArea):
         needs = "\n".join(need.line for need in editor.needs(uid))
         self.sprite_needs.setText(needs)
         self.sprite_needs.setVisible(bool(needs))
+        track = is_autoscroller(sprite.id) and editor.autoscroll is not None
+        self.track_rows.setVisible(track)
+        if track:
+            self.track_rows.show_track(sprite.id, document.level)
 
     def _show_facts(self, document: Level, sprite: LevelSprite) -> None:
         """A Message Box's messages, with Show in Strings on the first, or
@@ -839,7 +786,7 @@ class PropertiesPanel(QScrollArea):
         """The messages as the workspace has them, read again only when the
         files they are read from changed."""
         read = self._editors.workspace.read_file
-        sources = read(FONT_TABLE), read(TEXT_DOCUMENT)
+        sources = read(FONT_TABLE), read(STRINGS_TABLE), read(TEXT_DOCUMENT)
         if self._messages is None or self._messages[0] != sources:
             self._messages = sources, Messages.read(read)
         return self._messages[1]
@@ -847,8 +794,13 @@ class PropertiesPanel(QScrollArea):
     def _show_in_strings(self) -> None:
         self.strings_asked.emit(self._strings_slot)
 
-    def _show_sprite_properties(self) -> None:
-        self.sprite_properties_asked.emit(self._sprite_id)
+    def names_changed(self) -> None:
+        """The catalog names sprites otherwise: the selection is shown
+        again."""
+        self._follow()
+
+    def _show_in_sprites(self) -> None:
+        self.sprite_asked.emit(self._sprite_id)
 
     def _show_exit(self, item: ScreenExit) -> None:
         names = self._editors.editor.names
@@ -857,19 +809,23 @@ class PropertiesPanel(QScrollArea):
         self.warp.setVisible(not item.is_battle)
         self.battle.setVisible(item.is_battle)
         x, y = item.landing
+        # The project's last level, or one past it an exit holds, shown as
+        # it is.
+        last = built_levels(self._editors.workspace.project.feature_state)[-1]
         if item.is_battle:
             self.battle_box.setCurrentIndex(self.battle_box.findData(item.battle_id))
             level = item.return_level
-            # A return level past the levels is shown as it is.
-            self._set(self.return_level, level, 0, max(WARP_LEVELS[-1], level))
+            show_value(self.return_level, level, 0, max(last, level))
             self.return_name.setText(names.short(level))
-            self._set(self.return_x, x, 0, EXIT_CELL)
-            self._set(self.return_y, y, 0, EXIT_CELL)
+            show_value(self.return_x, x, 0, EXIT_CELL)
+            show_value(self.return_y, y, 0, EXIT_CELL)
             return
-        self._set(self.destination_box, item.destination, 0, WARP_LEVELS[-1])
+        show_value(
+            self.destination_box, item.destination, 0, max(last, item.destination)
+        )
         self.destination_name.setText(names.short(item.destination))
-        self._set(self.landing_x, x, 0, EXIT_CELL)
-        self._set(self.landing_y, y, 0, EXIT_CELL)
+        show_value(self.landing_x, x, 0, EXIT_CELL)
+        show_value(self.landing_y, y, 0, EXIT_CELL)
         _fill_arrivals(self.arrival, item.arrival)
 
     def _show_arrival(self, warp: Warp) -> None:
@@ -877,16 +833,31 @@ class PropertiesPanel(QScrollArea):
         self.source_name.setText(self._editors.editor.names.short(warp.source))
         self.source_screen.setText(f"${item.screen:02X}")
         x, y = item.landing
-        self._set(self.arrival_x, x, 0, EXIT_CELL)
-        self._set(self.arrival_y, y, 0, EXIT_CELL)
+        show_value(self.arrival_x, x, 0, EXIT_CELL)
+        show_value(self.arrival_y, y, 0, EXIT_CELL)
         _fill_arrivals(self.arrival_state, item.arrival)
 
     def _show_landmark(self, mark: Landmark) -> None:
+        ring = mark.is_ring
+        self.landmark_stage_label.setText("Ring" if ring else "Stage")
         self.landmark_stage.setText(mark.stage)
+        self.landmark_stage.setToolTip(
+            "The middle ring whose checkpoint it is."
+            if ring
+            else "The world map's slot."
+        )
         self.landmark_kind.setText(mark.kind)
         self.landmark_level.setText(self._editors.editor.names.short(mark.level))
-        self._set(self.landmark_x, mark.x, 0, CELL_MAX)
-        self._set(self.landmark_y, mark.y, 0, CELL_MAX)
+        show_value(self.landmark_x, mark.x, 0, CELL_MAX)
+        show_value(self.landmark_y, mark.y, 0, mark.row_max)
+        self.show_in_world_map.setText(SELECT_RING if ring else SHOW_IN_WORLD_MAP)
+        self.show_in_world_map.setToolTip(
+            "Select the ring, when it is in this level; a double-click on the"
+            " marker does the same."
+            if ring
+            else "Open Project > World Map on the slot; a double-click on the"
+            " marker does the same."
+        )
         self.landmark_state.setEnabled(not mark.is_entrance or mark.arrival_set)
         if mark.is_entrance:
             _fill_map_arrivals(self.landmark_state, mark.map_arrival)
@@ -901,7 +872,10 @@ class PropertiesPanel(QScrollArea):
         else:
             _fill_arrivals(self.landmark_state, mark.state)
             self.landmark_state.setToolTip(
-                "How the player arrives at the checkpoint: an edit of the"
+                "How the player arrives at the ring's checkpoint: an Advanced"
+                " level setting."
+                if ring
+                else "How the player arrives at the checkpoint: an edit of the"
                 " world map's record."
             )
 
@@ -914,18 +888,18 @@ class PropertiesPanel(QScrollArea):
         self.type.setText("Extended" if item.extended else "Standard")
         self.id.setText(f"${item.id:02X}")
         _show_family(self.object_form, self.object_family, object_families.family(item))
-        self._set(self.x_box, item.x, 0, CELLS_WIDE - 1)
+        show_value(self.x_box, item.x, 0, CELLS_WIDE - 1)
         # A record off the grid shows the row it names.
-        self._set(self.y_box, item.y, 0, max(CELLS_TALL - 1, item.y))
+        show_value(self.y_box, item.y, 0, max(CELLS_TALL - 1, item.y))
         unsigned = document.unsigned_widths
         self._set_size(self.width_box, "width", "right", "left", item.width, unsigned)
         self._set_size(self.height_box, "height", "down", "up", item.height, False)
         self.object_form.setRowVisible(self.tile_box, item.word is not None)
         if item.word is not None:
-            self._set(self.tile_box, item.word, 0, 0xFFFF)
+            show_value(self.tile_box, item.word, 0, 0xFFFF)
         self.object_form.setRowVisible(self.pattern, item.pattern is not None)
         self.pattern.setText("" if item.pattern is None else str(item.pattern))
-        self._set(self.index_box, document.index(uid), 0, len(document.placed) - 1)
+        show_value(self.index_box, document.index(uid), 0, len(document.placed) - 1)
         self.raw.setText(item.record(unsigned).hex(" ").upper())
         summary = self._editors.editor.collision(uid)
         self.object_collision.setText("" if summary is None else summary.words())
@@ -945,31 +919,20 @@ class PropertiesPanel(QScrollArea):
         if box.specialValueText() != special:
             box.setSpecialValueText(special)
         if size is None:
-            self._set(box, 0, 0, 0)
+            show_value(box, 0, 0, 0)
             box.setToolTip(f"This object's record carries no {name}.")
         elif unsigned:
-            self._set(box, size, *size_range(unsigned=True))
+            show_value(box, size, *size_range(unsigned=True))
             box.setToolTip(
                 f"The {name} in cells, {onward} from the object's cell. Under BG1"
                 " tileset 2 a width does not turn."
             )
         else:
-            self._set(box, size, *size_range())
+            show_value(box, size, *size_range())
             box.setToolTip(
                 f"The {name} in cells: 1 and up reach {onward} from the object's"
                 f" cell, -2 and down reach {back}."
             )
-
-    @staticmethod
-    def _set(box: QSpinBox, value: int, lowest: int, highest: int) -> None:
-        """Show ``value`` without committing it, and leave a box being typed
-        in alone while its value stands."""
-        box.blockSignals(True)
-        if (box.minimum(), box.maximum()) != (lowest, highest):
-            box.setRange(lowest, highest)
-        if box.value() != value:
-            box.setValue(value)
-        box.blockSignals(False)
 
     # -- editing -------------------------------------------------------------
 
@@ -1036,6 +999,10 @@ class PropertiesPanel(QScrollArea):
 
     def _destination_changed(self) -> None:
         level = self.destination_box.value()
+        if level in MINI_BATTLES:
+            # Typed: a mini-battle's ID is no warp's destination.
+            self._follow()
+            return
         self._changed_exit(
             lambda item: item.with_destination(level), "Change Exit Destination"
         )
@@ -1056,6 +1023,10 @@ class PropertiesPanel(QScrollArea):
 
     def _return_changed(self) -> None:
         level = self.return_level.value()
+        if level in MINI_BATTLES:
+            # Typed: a mini-battle returns to a level.
+            self._follow()
+            return
         x, y = self.return_x.value(), self.return_y.value()
         self._changed_exit(
             lambda item: item.with_return_level(level).with_cell(x, y),

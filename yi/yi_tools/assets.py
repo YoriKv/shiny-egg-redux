@@ -31,7 +31,7 @@ SHIPPED = "Shipped"
 
 #: Bumped when the layout changes, so a root extracted by an older layout is
 #: refused rather than half-read.
-LAYOUT = 3
+LAYOUT = 4
 
 
 def extract_hint(frozen: bool) -> str:

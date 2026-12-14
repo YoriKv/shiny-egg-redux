@@ -401,6 +401,12 @@ def pad_code(port: int, index: int) -> int:
     return GAMEPAD_BASE + port * DEVICE_STRIDE + index
 
 
+def stick_code(port: int, index: int) -> int:
+    """The code for button ``index`` of DirectInput stick ``port``, both
+    zero-based, as :data:`DIRECTINPUT_BUTTONS` names them."""
+    return DIRECTINPUT_BASE + port * DEVICE_STRIDE + index
+
+
 def is_pad(code: int) -> bool:
     """Whether ``code`` is a pad or stick rather than a key or a mouse button."""
     return code >= GAMEPAD_BASE

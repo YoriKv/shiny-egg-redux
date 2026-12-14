@@ -1,5 +1,5 @@
 
-%SPCDataBlockStart(3C00)
+%SPCDataBlockStart(!ARAM_SPC_TblSampleDir)
 	dw DATA_4000	:	dw DATA_4000+$0171
 	dw DATA_419E	:	dw DATA_419E+$06ED
 	dw DATA_4F39	:	dw DATA_4F39+$0E34
@@ -12,9 +12,9 @@
 	dw DATA_8302	:	dw DATA_8302+$00E1
 	dw DATA_83FE	:	dw DATA_83FE+$1923
 	dw DATA_9DA8	:	dw DATA_9DA8+$1EF0
-%SPCDataBlockEnd(3C00)
+%SPCDataBlockEnd()
 
-%SPCDataBlockStart(4000)
+%SPCDataBlockStart(!ARAM_SPC_EndingSamples)
 DATA_4000:
 	incbin "Samples/Ending/00.brr"
 
@@ -50,6 +50,6 @@ DATA_83FE:
 
 DATA_9DA8:
 	incbin "Samples/Ending/0B.brr"
-%SPCDataBlockEnd(4000)
+%SPCDataBlockEnd()
 
-%EndSPCUploadAndJumpToEngine($0400)
+%EndSPCUploadAndJumpToEngine(!ARAM_SPC_EngineCode)

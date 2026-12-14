@@ -5,6 +5,10 @@
 ; $000101-$00010F: NMI/IRQ jump-table (15 bytes, copy of $008140-$00814E); NMI jumps to $7E0108, IRQ to $7E010C.
 ; $000111-$000117: 7 bytes, never initialized/cleared.
 
+; With a game-mode patch's end: entry point (Features/PatchHooks.asm), the game mode CODE_run_current_gamemode
+; dispatched this frame, written before the dispatch and read after it. Nothing of the game reads or writes it.
+!RAM_YI_Global_PatchHooksDispatchedGameMode = $000111
+
 !RAM_YI_Global_CurrentGameMode = $000118
 !RAM_YI_Global_GameModeCompleteFlag = $00011B			; $00 running (set by NMI/IRQ), $FF complete (set by end of game loop)
 !RAM_YI_Global_NMIAndIRQMode = $00011C				; index into NMI/IRQ dispatchers (Logo/Level/OffsetPerTile/Island/Cutscene/Mode7/Map/Bonus)
@@ -13,6 +17,10 @@
 !RAM_YI_Global_BG1VOFSMirrorLo = $00011F			; full 16-bit mirror of $210E (BG1 V scroll)
 !RAM_YI_Global_BG1VOFSMirrorHi = !RAM_YI_Global_BG1VOFSMirrorLo+$01
 !RAM_YI_Level_LoadWithStageIntroFlag = $000121			; $02 if stage-intro text shown
+; With a game-mode patch's init: entry point (Features/PatchHooks.asm), the complement of the game mode init:
+; last ran for, so the zero CODE_yi_reset clears it to with the rest of this header matches no mode. Nothing of
+; the game reads or writes it after that clear.
+!RAM_YI_Global_PatchHooksLastGameMode = $000123
 !RAM_YI_Global_IRQCounter = $000125				; expected 0..2
 !RAM_YI_Global_MainIRQMode = $000126				; $00 default, $02 cutscene, $04 credits, $06 bonus/bandit
 !RAM_YI_Global_SuperFX_SCBRMirror = $00012D			; $3038 mirror; GSU init
@@ -54,8 +62,7 @@
 !RAM_YI_Level_LevelHeaderItemMemorySettingHi = !RAM_YI_Level_LevelHeaderItemMemorySettingLo+$01
 !RAM_YI_Level_UnusedLevelHeaderSettingLo = $000152
 !RAM_YI_Level_UnusedLevelHeaderSettingHi = !RAM_YI_Level_UnusedLevelHeaderSettingLo+$01
-; With Advanced level settings on, the level-data ID of the level being loaded, which nothing else keeps:
-; captured where CODE_load_level_data_pointers is entered with it, the high byte zero, and read by the
-; feature's lookup. The high byte's bit 7 is set once the load from the map gave the player a map arrival.
-!RAM_YI_Level_AdvancedSettingsLevelIDLo = !RAM_YI_Level_UnusedLevelHeaderSettingLo
-!RAM_YI_Level_AdvancedSettingsLevelIDHi = !RAM_YI_Level_AdvancedSettingsLevelIDLo+$01
+; With Advanced level settings on or a level patch applied, the level-data ID of the level being loaded,
+; which nothing else keeps: captured by CODE_KeepLevelID where CODE_load_level_data_pointers is entered with
+; it, the high byte zero, and read by the feature's lookup and the level patches' dispatch.
+!RAM_YI_Level_KeptLevelID = !RAM_YI_Level_UnusedLevelHeaderSettingLo

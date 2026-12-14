@@ -148,6 +148,8 @@ def keep_save_data(core: MesenCore, data: bytes) -> None:
 # -- a middle-ring restart -------------------------------------------------------
 
 LIVES = ram.wram("RAM_YI_Level_CurrentLifeCountLo")
+#: Counted by each middle ring's touch, the restart's condition.
+RINGS_TOUCHED = ram.wram("RAM_YI_Level_MiddleRingsTouchedLo")
 #: The room's header field the middle-ring restart picks its record by.
 CHECKPOINT_PAGE = ram.wram("RAM_YI_Level_CheckpointReentryPageLo")
 #: The middle ring's touch: counts the ring, and keeps the level state from
@@ -159,6 +161,65 @@ DEATH = "CODE_04F6CA"
 #: leaves none, and a death without one plays the game over.
 FILE_LIVES = 3
 MIDRING_FRAMES = 600
+#: Cells beside a middle ring's record where the walk into it starts, and the
+#: frames the walk and the ring's sparkle may take.
+RING_RUN_UP = 4
+RING_FRAMES = 900
+
+
+def touch_middle_ring(
+    core: MesenCore, room: int, x: int, y: int, from_right: bool = False
+) -> int:
+    """From a running level, enter level-data ID ``room`` :data:`RING_RUN_UP`
+    cells left of the middle ring whose sprite record is at cell ``(x, y)``,
+    or right of it, a row above it, and walk into it
+    (:func:`walk_into_middle_ring`). Returns the frame.
+
+    A row above: a ring is placed a row above the ground, and a player
+    placed on the ring's row of 1-1's ring room stands in it and cannot
+    walk."""
+    side = RING_RUN_UP if from_right else -RING_RUN_UP
+    game.enter_through_exit(core, room, x + side, y - 1)
+    return walk_into_middle_ring(core, "left" if from_right else "right")
+
+
+def walk_into_middle_ring(core: MesenCore, direction: str = "right") -> int:
+    """From a running level, walk ``direction``, Yoshi held unhurt, until a
+    middle ring's touch has counted (:data:`RINGS_TOUCHED` goes up, the
+    ring's sparkle over and its touch run, the game's own). Returns the
+    frame. A walk that leaves the level or touches none within
+    :data:`RING_FRAMES` raises.
+
+    The walk does not jump: a ring counts Yoshi passing its middle inside
+    its box (``main_middle_ring``), and a jump can carry him over it."""
+    touched = core.read_word("wram", RINGS_TOUCHED)
+    first = core.frame
+    while core.read_word("wram", RINGS_TOUCHED) == touched:
+        if game.game_mode(core) != game.MODE_RUN_LEVEL:
+            raise RuntimeError(
+                f"the walk {direction} to a middle ring ended in game mode "
+                f"${game.game_mode(core):02X}"
+            )
+        if core.frame - first >= RING_FRAMES:
+            raise TimeoutError(
+                f"no middle ring was touched walking {direction} for "
+                f"{RING_FRAMES} frames"
+            )
+        core.set_buttons(direction)
+        core.run_frames(1)
+        game.hold_invincible(core)
+    core.set_buttons()
+    return core.frame
+
+
+def die_to_midring_prompt(core: MesenCore, symbols: SymbolTable) -> int:
+    """From a running level with a middle ring touched, die with the lives a
+    file starts with (:data:`DEATH`) and run until the middle ring's prompt
+    (game mode ``$35``). Returns the frame."""
+    core.write("wram", LIVES, bytes((FILE_LIVES,)))
+    core.call(symbols.names[DEATH], p=0x00, dbr=0)
+    game.wait_for_mode(core, MODE_MIDRING_PROMPT, MIDRING_FRAMES)
+    return core.frame
 
 
 def to_midring_prompt(core: MesenCore, symbols: SymbolTable, page: int) -> int:
@@ -168,16 +229,14 @@ def to_midring_prompt(core: MesenCore, symbols: SymbolTable, page: int) -> int:
 
     The page is written as ``CODE_unpack_level_header`` copies it from the
     room's header, then the ring's touch (:data:`MIDRING_TOUCH`) and the
-    death (:data:`DEATH`) are called. The touch keeps the page with the rest
-    of the level state, and the restart takes the kept one."""
+    death (:func:`die_to_midring_prompt`) are called. The touch keeps the
+    page with the rest of the level state, and the restart takes the kept
+    one. :func:`touch_middle_ring` touches a ring of the level instead."""
     if not 0 <= page <= 3:
         raise ValueError(f"page {page}: a header's field holds 0 to 3")
-    core.write("wram", LIVES, bytes((FILE_LIVES,)))
     core.write_word("wram", CHECKPOINT_PAGE, page)
     core.call(symbols.names[MIDRING_TOUCH], p=0x10, dbr=0)
-    core.call(symbols.names[DEATH], p=0x00, dbr=0)
-    game.wait_for_mode(core, MODE_MIDRING_PROMPT, MIDRING_FRAMES)
-    return core.frame
+    return die_to_midring_prompt(core, symbols)
 
 
 def restart_from_midring(core: MesenCore) -> int:

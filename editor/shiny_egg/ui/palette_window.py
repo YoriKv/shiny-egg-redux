@@ -143,9 +143,9 @@ class PaletteWindow(ProjectWindow):
         for grid in (self.background, self.sprites, self.gradient):
             self._join(grid)
 
-        pane.level_changed.connect(self._level_changed)
-        pane.nicknames_changed.connect(self._level_changed)
-        pane.changed.connect(self._selection_changed)
+        self._listen(pane.level_changed, self._level_changed)
+        self._listen(pane.nicknames_changed, self._level_changed)
+        self._listen(pane.changed, self._selection_changed)
         self.resize(720, 760)
 
     # -- what is shown ---------------------------------------------------------
@@ -155,15 +155,13 @@ class PaletteWindow(ProjectWindow):
         self._stock = palettes.blob(workspace.project.stock(DOCUMENT).decode("utf-8"))
 
     def _level_changed(self) -> None:
-        if self._workspace is not None and self.isVisible():
-            self._fill_level()
-            self._sync()
+        self._fill_level()
+        self._sync()
 
     def _selection_changed(self) -> None:
         """The pane's current tab, its selection or a selected sprite's art
         changed."""
-        if self._workspace is not None and self.isVisible():
-            self._mark()
+        self._mark()
 
     def _reread(self) -> None:
         """Read the files again where they changed, and show them."""

@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from shiny_egg import sprite_catalog
 from shiny_egg.glyphs import framed, sprite_glyph
 from shiny_egg.level import CELL_SIDE
 from shiny_egg.marks import Box
@@ -91,7 +92,7 @@ def stand_in(id: int, pictures: Mapping[int, Raster]) -> tuple[Raster, Raster]:
     spawned = pictured(id)
     art = None if spawned is None else pictures.get(spawned)
     if art is not None:
-        crossed = id in STOPS
+        crossed = sprite_catalog.stock(id) in STOPS
         return framed(art, crossed), framed(None, crossed)
     return sprite_glyph(id), sprite_glyph(id, digits=False)
 

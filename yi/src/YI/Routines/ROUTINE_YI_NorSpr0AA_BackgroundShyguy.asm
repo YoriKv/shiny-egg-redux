@@ -10,8 +10,10 @@
 ;# every 8 frames.
 ;#
 ;# Emit sites (only ONE compiles per build, version-gated by !ROM_YI_U2):
-;#   DATA_ambient_sprite_routines    %ROUTINE_YI_NorSpr0AA_BackgroundShyguy($0086E9) -- V1.0 (Init at $00:86E9, Main at $00:872A)
-;#   init_giant_milde    %ROUTINE_YI_NorSpr0AA_BackgroundShyguy($0F9435) -- V1.1
+;#   Banks/Bank00.asm    %ROUTINE_YI_NorSpr0AA_BackgroundShyguy($0086E9)  -- V1.0
+;#   Banks/Bank0F.asm    %ROUTINE_YI_NorSpr0AA_BackgroundShyguy($0F9435)  -- V1.1
+;# Init and Main are entered from sprite $0AA's rows of DATA_sprite_inits and
+;# DATA_sprite_mains (Bank03).
 ;#
 ;# Cross-references:
 ;#   docs/yi/sprite-state-engine.md                            -- sprite engine architecture

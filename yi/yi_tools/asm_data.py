@@ -51,6 +51,9 @@ class Run:
     #: start label is at 0.
     labels: Mapping[str, int]
     values: tuple[Value, ...]
+    #: Where its lines are in the text: from the line after the start label
+    #: to the end label's line, or to the end of the text.
+    lines: tuple[int, int]
 
 
 def run(
@@ -68,6 +71,7 @@ def run(
     labels = {start: 0}
     values: list[Value] = []
     at, number = _after_label(text, start, name)
+    first = at
     for line in text[at:].splitlines(keepends=True):
         number += 1
         code = asm_lex.code(line)
@@ -76,7 +80,7 @@ def run(
             continue
         if (label := asm_lex.label(code)) is not None:
             if label == end:
-                return Run(bytes(data), labels, tuple(values))
+                return Run(bytes(data), labels, tuple(values), (first, at))
             labels[label] = len(data)
             at += len(line)
             continue
@@ -114,7 +118,7 @@ def run(
             data += value.to_bytes(directive.width, "little")
         at += len(line)
     if end is None:
-        return Run(bytes(data), labels, tuple(values))
+        return Run(bytes(data), labels, tuple(values), (first, at))
     raise AsmDataError(f"{name} has no label {end} after {start}")
 
 

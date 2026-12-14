@@ -23,6 +23,7 @@ provides ``identify(rom)``, a :class:`yi_tools.foreign.Identified`, named in
 
 from __future__ import annotations
 
+import argparse
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -124,8 +125,12 @@ EXPANDABLE_LEVELS = Feature(
         "end of the cartridge, and every level has a file of its own, so "
         "the levels the cartridge stores in a shared or borrowed file, or "
         "in none, may be edited too; a level deleted in Project > Levels "
-        "takes no room. The levels then sit at other addresses than the "
-        "cartridge's; what the game loads from them is the same."
+        "takes no room. It also adds 22 levels, $EA-$FF, blank to start "
+        "with, which a screen exit may lead to. The levels then sit at other "
+        "addresses than the cartridge's; what the game loads from them is "
+        "the same. The "
+        "autoscroll tracks may grow too, into 192 of bank $03's free bytes, "
+        "which leaves patches less room there."
     ),
     defines=(("Define_YI_Feature_ExpandableLevels", "1"),),
 )
@@ -174,7 +179,11 @@ ADVANCED_LEVEL_SETTINGS = Feature(
         "the graphics file each of its thirteen slots loads, in place of the "
         "one its tilesets or sprite set would, and how the player arrives "
         "when it is entered from the world map, in place of the jump in from "
-        "the left. A level without settings loads as the cartridge's does."
+        "the left. A level without settings loads as the cartridge's does. "
+        "Each middle ring also gets a checkpoint of its own, where a restart "
+        "after touching it enters, in place of the world map's checkpoint "
+        "pages; switched on, every ring is given the checkpoint the cartridge "
+        "would use, and switched off, the cartridge's checkpoints return."
     ),
     defines=(("Define_YI_Feature_AdvancedLevelSettings", "1"),),
 )
@@ -196,6 +205,51 @@ CUSTOM_TILES = Feature(
     defines=(("Define_YI_Feature_CustomTiles", "1"),),
 )
 
+CUSTOM_AUDIO = Feature(
+    id="custom-audio",
+    name="Custom audio",
+    summary="sound engine commands that songs from other games use",
+    detail=(
+        "The sound engine plays the cartridge's songs and no more. With this "
+        "on, it also understands what songs written for other engines most "
+        "often ask for: a longer echo, a loop inside a loop, notes that run "
+        "into each other or stop short, louder voices, an echo filter and an "
+        "envelope of a song's own, and echo on one voice at a time. Audio RAM "
+        "is laid out again so that a level's own song has one run of it, as "
+        "large as the cartridge's sets allow, and the engine's copy in the "
+        "cartridge takes some of the free bytes at the end of bank $50. The "
+        "cartridge's songs play as before."
+    ),
+    defines=(("Define_YI_Feature_CustomAudio", "1"),),
+)
+
+MSU1 = Feature(
+    id="msu1",
+    name="MSU-1 data",
+    summary="much more room for graphics, levels and audio",
+    detail=(
+        "Keeps the graphics files and songs a project adds in a data file "
+        "beside the ROM, which leaves the cartridge's own room to the levels. "
+        "The game needs that .msu file beside it to run. Modern emulators and "
+        "the FXPAK Pro support it; much older emulators may not."
+    ),
+    defines=(("Define_YI_Feature_MSU1", "1"),),
+)
+
+MSU1_MUSIC = Feature(
+    id="msu1-music",
+    name="MSU-1 music",
+    summary="full quality custom music that does not use the sound chip",
+    detail=(
+        "A song can be a recording, such as an Ogg, MP3 or WAV file, that "
+        "the MSU-1 plays in place of the sound chip's song for a level's "
+        "music. The recordings are .pcm files beside the ROM, which must stay "
+        "with it. The game's sound effects still come from the sound chip."
+    ),
+    defines=(("Define_YI_Feature_MSU1Music", "1"),),
+    requires=(MSU1.id,),
+)
+
 #: Every feature this build declares, by id, in the order a person reads them.
 FEATURES: dict[str, Feature] = {
     declared.id: declared
@@ -206,6 +260,9 @@ FEATURES: dict[str, Feature] = {
         REMOVE_UNUSED_ASSETS,
         ADVANCED_LEVEL_SETTINGS,
         CUSTOM_TILES,
+        CUSTOM_AUDIO,
+        MSU1,
+        MSU1_MUSIC,
     )
 }
 
@@ -213,22 +270,25 @@ FEATURES: dict[str, Feature] = {
 #: The module of each feature that identifies it in an image, by id: the one
 #: its definitions live in, whose ``identify(rom)`` answers.
 IDENTIFIED_BY: dict[str, str] = {
+    EXPANDABLE_LEVELS.id: "yi_tools.level_data",
     EXPANDABLE_GRAPHICS.id: "yi_tools.added_graphics",
     ADVANCED_LEVEL_SETTINGS.id: "yi_tools.advanced_level_settings",
     CUSTOM_TILES.id: "yi_tools.custom_tiles",
+    MSU1.id: "yi_tools.msu",
+    MSU1_MUSIC.id: "yi_tools.msu_music",
 }
 #: The features no image tells surely, by id, and why.
 IDENTIFIES_NONE: dict[str, str] = {
-    EXPANDABLE_LEVELS.id: (
-        "it moves level data and re-points the level pointer table's rows, "
-        "which any level hack does; it adds no code"
-    ),
     EXPANDABLE_STRINGS.id: (
         "it re-points the intro text's readers, as a hack that moves that text "
         "does; it adds no code"
     ),
     REMOVE_UNUSED_ASSETS.id: (
         "it writes stand-ins over data no code reads, which leaves no sign in code"
+    ),
+    CUSTOM_AUDIO.id: (
+        "its code is in the sound engine's upload stream, which identification "
+        "reads nothing of"
     ),
 }
 
@@ -292,3 +352,16 @@ def checked(ids: Iterable[str]) -> tuple[str, ...]:
 def build_defines(ids: Iterable[str]) -> tuple[tuple[str, str], ...]:
     """The asar defines that switch ``ids`` on, in the order named."""
     return tuple(pair for feature_id in ids for pair in feature(feature_id).defines)
+
+
+def add_feature_argument(parser: argparse.ArgumentParser, help: str) -> None:
+    """The repeatable ``--feature ID`` on a command's parser, collected as
+    ``args.feature``; :func:`checked` is the command's to call. ``help`` says
+    what a feature named there does to the command."""
+    parser.add_argument(
+        "--feature",
+        action="append",
+        default=[],
+        metavar="ID",
+        help=f"{help} (repeatable; `yi features` lists them)",
+    )

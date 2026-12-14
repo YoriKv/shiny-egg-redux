@@ -41,7 +41,8 @@ encodes only what changed.
 input, so the same measurements, digested, are the fingerprint written beside
 the ROM; :func:`build` returns ``rebuilt=False`` when it matches. The features
 the cartridge was built with are recorded beside it and asked about too: a
-define moves bytes without moving a file.
+define moves bytes without moving a file. With MSU-1 data on, a ROM without
+its data file beside it is a build owed, since it stops at boot.
 
 **A graphics file's picture is converted on the way in.** The overlay holds an
 edited graphics file as an indexed PNG beside where its raw form would be
@@ -54,19 +55,43 @@ not decoded again.
 **A project's enabled patches** (:mod:`shiny_egg.patches`) go to
 :func:`~yi_tools.build.build_rom` in apply order, and are folded into both
 digests by id and stamp: the preview layer shows nothing of a patch. The
-state records each as applied, by id and the SHA-256 of its file, and the
-bytes of the preview's tables the patches wrote are recorded beside the ROM
+state records each as applied, by id and the SHA-256 of its file, the sprite
+patches by the ID they are for as well, and the bytes of the preview's tables
+the patches wrote are recorded beside the ROM
 (:func:`shiny_egg.preview.held_by_build`), which the preview leaves out.
 
-**What the preview layer shows needs no build to be seen.** Beside the
-fingerprint the build records a second digest, of the inputs less what
-:mod:`shiny_egg.preview` and :mod:`shiny_egg.asset_preview` show without a
-build -- the overlay's graphics and tilemap files, the values of the
-preview's tables, and with Advanced level settings on the level settings'
-records file (:mod:`shiny_egg.settings_preview`) -- and the stamps of the
-graphics and tilemap files. :func:`needs_build_to_show`
-compares the second digest: a level shown or run asks it, where File > Build
-asks :func:`needs_build`.
+**A project's custom sprites** (:mod:`shiny_egg.custom_sprites`) go to
+:func:`~yi_tools.build.build_rom` as its sprites folder reads, and are folded
+into both digests by file and SHA-256. Their rows are derived at the build,
+so they are recorded as held too (:func:`held_rows`), and the state records
+each file's SHA-256 and each sprite's base.
+
+**A project's songs** (:mod:`shiny_egg.project_audio`) go to
+:func:`~yi_tools.build.build_rom` as its music folder, and the folder's files
+are folded into both digests by name and stamp; an overlay sample whose size
+is not its stock file's is refused by name before anything runs. What the
+build made of each song is recorded in the state (:func:`_songs_built`), and
+each song's ``.spc`` is written beside the ROM.
+
+**A project's tracks** (:mod:`shiny_egg.project_tracks`) are songs of the
+same folder whose source is a recording. Before the build runs, the
+decoder the caller hands :func:`build` writes each track whose file beside
+the ROM was not made from its recording; called without one, the build
+writes a recording that is a 44.1 kHz 16-bit stereo WAV and refuses any
+other by name. The state records each track's number, setting and file
+size, and with MSU-1 music on a ROM whose recorded track file is missing is
+a build owed: a level of its setting would play the chip's song.
+
+**What the preview layer shows, and a run holds, needs no build to be
+seen.** Beside the fingerprint the build records a second digest, of the
+inputs less what :mod:`shiny_egg.preview` and :mod:`shiny_egg.asset_preview`
+show without a build -- the overlay's graphics and tilemap files, the values
+of the preview's tables, and with Advanced level settings on the level
+settings' records file (:mod:`shiny_egg.settings_preview`) -- and less the
+contents of the overlay's level files, which every load and run is handed
+(:func:`levels_since_build`); and the stamps of the graphics, tilemap and
+level files. :func:`needs_build_to_show` compares the second digest: a level
+shown or run asks it, where File > Build asks :func:`needs_build`.
 """
 
 from __future__ import annotations
@@ -83,6 +108,8 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
+from shiny_egg import audio as built_audio
+from shiny_egg import custom_sprites, project_audio, project_tracks, ring_checkpoints
 from shiny_egg import patches as project_patches
 from shiny_egg.custom_tiles import RECORDS as TILE_RECORDS
 from shiny_egg.graphics_catalog import (
@@ -97,13 +124,15 @@ from shiny_egg.graphics_catalog import (
 )
 from shiny_egg.graphics_pictures import raw_from_picture
 from shiny_egg.graphics_png import GraphicsError
-from shiny_egg.level_settings import RECORDS
+from shiny_egg.level_settings import RECORDS, LevelSettingsError, read_settings
+from shiny_egg.levels import LEVEL_FOLDER, file_level, level_ids
 from shiny_egg.preview import (
-    TABLES,
+    EVERY_TABLE,
     constants,
     held_by_build,
     held_file,
     masked,
+    tables,
     write_held,
 )
 from shiny_egg.project import (
@@ -116,19 +145,32 @@ from shiny_egg.project import (
     file_stamps,
     prune_empty,
 )
-from yi_tools.advanced_level_settings import SettingsError
+from shiny_egg.workspace import saved
+from yi_tools.advanced_level_settings import LevelSettings, SettingsError
 from yi_tools.asar import AsarError
 from yi_tools.assets import AssetError, read_state
+from yi_tools.audio import AudioError
 from yi_tools.build import WORKERS as ASSEMBLERS
-from yi_tools.build import build_rom
+from yi_tools.build import build_rom, symbol_files
+from yi_tools.custom_songs import CustomSongError
+from yi_tools.custom_sprites import (
+    CustomSprite,
+    CustomSpriteError,
+    read_folder,
+    written,
+)
 from yi_tools.features import (
     ADVANCED_LEVEL_SETTINGS,
     CUSTOM_TILES,
+    MSU1,
+    MSU1_MUSIC,
     REMOVE_UNUSED_ASSETS,
 )
+from yi_tools.msu import MsuError, MsuFile, msu_path
 from yi_tools.packed import Compiled, price, warm
 from yi_tools.patches import PatchError
 from yi_tools.paths import is_partial, replace_file
+from yi_tools.rom_map import rom_offset, symbols_beside
 
 #: The merged tree, inside the project folder. Disposable.
 TREE_DIR = "build-tree"
@@ -148,6 +190,12 @@ ASSET_FOLDERS = (GRAPHICS_FOLDER, TILEMAPS_FOLDER)
 def _shown_asset(relative: Path) -> bool:
     """Whether ``relative``, overlay-relative, is in :data:`ASSET_FOLDERS`."""
     return any(relative.is_relative_to(folder) for folder in ASSET_FOLDERS)
+
+
+def _level_file(relative: Path) -> bool:
+    """Whether ``relative``, overlay-relative, is a level's object or sprite
+    file."""
+    return relative.parent == LEVEL_FOLDER and file_level(relative.name) is not None
 
 
 class BuildError(Exception):
@@ -180,8 +228,20 @@ class Merged:
     #: The stamp of each file of the overlay's :data:`ASSET_FOLDERS`, by its
     #: path relative to the overlay as POSIX.
     assets: dict[str, Stamp] = field(default_factory=dict)
+    #: The same of each level file of the overlay.
+    levels: dict[str, Stamp] = field(default_factory=dict)
     #: The project's enabled patches, in apply order.
     patches: tuple[Path, ...] = ()
+    #: The project's custom sprites, by ID, and each file's SHA-256 by its
+    #: stem (:func:`shiny_egg.custom_sprites.digests`).
+    sprites: tuple[CustomSprite, ...] = ()
+    sprite_files: dict[str, str] = field(default_factory=dict)
+    #: Each ID's enabled sprite patches
+    #: (:func:`shiny_egg.custom_sprites.patch_digests`).
+    sprite_patches: dict[str, list[list[str]]] = field(default_factory=dict)
+    #: The music folder's files, by path in it, with their stamps
+    #: (:func:`shiny_egg.project_audio.stamps`); empty without one.
+    music: dict[str, Stamp] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -501,9 +561,12 @@ def _shown(
     ``records_shown`` too (:func:`_records_shown`), and each file of the
     preview's tables among the inputs is digested by its text with the
     tables' values masked (:func:`shiny_egg.preview.masked`) in place of its
-    stamps."""
-    tables = {table.path for table in TABLES}
-    previewed = tables | records_shown
+    stamps. The overlay's level files are left out too, a run holding the
+    levels saved since the build (:func:`levels_since_build`), but for the
+    path of each the extracted levels lack: a level added or taken out
+    needs a build. The extracted level files keep their stamps."""
+    previewed_files = {table.path for table in EVERY_TABLE}
+    previewed = previewed_files | records_shown
     kept = {
         name: {
             relative: stamp
@@ -515,16 +578,25 @@ def _shown(
     shown = {
         relative: stamp
         for relative, stamp in overlaid.items()
-        if relative not in previewed and not _shown_asset(relative)
+        if relative not in previewed
+        and not _shown_asset(relative)
+        and not _level_file(relative)
     }
     # Each input's stamp by its path in the tree, the overlay's winning.
-    measured = {
+    stock = {
         Path(name, relative): stamp
         for name, found in stamps.items()
         for relative, stamp in found.items()
-    } | overlaid
+    }
+    measured = stock | overlaid
     digest = hashlib.sha256(_fingerprint(kept, shown).encode())
-    for path in sorted(tables & measured.keys()):
+    for path in sorted(
+        relative
+        for relative in overlaid
+        if _level_file(relative) and relative not in stock
+    ):
+        digest.update(f"level/{path.as_posix()}\n".encode())
+    for path in sorted(previewed_files & measured.keys()):
         read = [path, *sorted(constants(path))]
         found = _masked_digest(tree, path, tuple(measured[one] for one in read))
         digest.update(f"{path.as_posix()}:{found}\n".encode())
@@ -556,6 +628,27 @@ def _assets(overlaid: dict[Path, Stamp]) -> dict[str, Stamp]:
         relative.as_posix(): stamp
         for relative, stamp in overlaid.items()
         if _shown_asset(relative)
+    }
+
+
+def _levels(overlaid: dict[Path, Stamp]) -> dict[str, Stamp]:
+    """The stamps of the overlay's level files, among ``overlaid``."""
+    return {
+        relative.as_posix(): stamp
+        for relative, stamp in overlaid.items()
+        if _level_file(relative)
+    }
+
+
+def overlay_levels(project: Project) -> dict[str, Stamp]:
+    """The stamp of each level file of ``project``'s overlay, keyed as the
+    build state records them (:func:`built_levels`): a ``stat`` apiece, no
+    merge."""
+    found = file_stamps([project.overlay / LEVEL_FOLDER])
+    return {
+        path.relative_to(project.overlay).as_posix(): stamp
+        for path, stamp in found.items()
+        if _level_file(path.relative_to(project.overlay))
     }
 
 
@@ -639,13 +732,24 @@ def merge(project: Project, on_progress: Callable[[str], None] | None = None) ->
         }
         overlaid = _apply(project, tree, overlay)
         shown = _shown(stamps, overlaid, tree, _records_shown(project))
-        chosen = _enabled_patches(project)
+        chosen = project_patches.enabled(project)
+        sprites = _custom_sprites(project)
+        files = custom_sprites.digests(project)
+        music = project_audio.stamps(project)
     return Merged(
         tree=tree,
-        fingerprint=_with_patches(_fingerprint(stamps, overlaid), chosen),
-        shown=_with_patches(shown, chosen),
+        fingerprint=_with_music(
+            _with_sprites(_with_patches(_fingerprint(stamps, overlaid), chosen), files),
+            music,
+        ),
+        shown=_with_music(_with_sprites(_with_patches(shown, chosen), files), music),
         assets=_assets(overlaid),
+        levels=_levels(overlaid),
         patches=tuple(patch.path for patch in chosen),
+        sprites=sprites,
+        sprite_files=files,
+        sprite_patches=custom_sprites.patch_digests(chosen),
+        music=music,
     )
 
 
@@ -666,13 +770,6 @@ def _records_shown(project: Project) -> frozenset[Path]:
     )
 
 
-def _enabled_patches(project: Project) -> tuple[project_patches.ProjectPatch, ...]:
-    try:
-        return project_patches.enabled(project)
-    except PatchError as error:
-        raise BuildError(f"{project.name}'s patches cannot be read: {error}") from None
-
-
 def _with_patches(digest: str, chosen: tuple[project_patches.ProjectPatch, ...]) -> str:
     """``digest`` with the enabled patches folded in, in order, by id and
     stamp: a patch is assembled into the cartridge, so the preview layer
@@ -682,6 +779,132 @@ def _with_patches(digest: str, chosen: tuple[project_patches.ProjectPatch, ...])
         stat = patch.path.stat()
         folded.update(f"patch/{patch.id}:{stat.st_size}:{stat.st_mtime_ns}\n".encode())
     return folded.hexdigest()
+
+
+def _custom_sprites(project: Project) -> tuple[CustomSprite, ...]:
+    try:
+        return read_folder(project.sprites_dir)
+    except (CustomSpriteError, UnicodeDecodeError) as error:
+        raise BuildError(
+            f"{project.name}'s custom sprites cannot be read: {error}"
+        ) from None
+
+
+def _with_sprites(digest: str, files: dict[str, str]) -> str:
+    """``digest`` with the custom sprites' files folded in by name and
+    SHA-256: a sprite's rows are derived at the build, so the preview layer
+    shows none of them. A project with none keeps its digest."""
+    if not files:
+        return digest
+    folded = hashlib.sha256(digest.encode())
+    for stem, sha in sorted(files.items()):
+        folded.update(f"sprite/{stem}:{sha}\n".encode())
+    return folded.hexdigest()
+
+
+def _with_music(digest: str, music: dict[str, Stamp]) -> str:
+    """``digest`` with the music folder's files folded in by name and
+    stamp: a song is compiled by the build, so the preview layer shows none
+    of it. A project with none keeps its digest."""
+    if not music:
+        return digest
+    return hashlib.sha256((digest + project_audio.digest(music)).encode()).hexdigest()
+
+
+def held_rows(rom: Path, sprites: Sequence[CustomSprite]) -> dict[int, int]:
+    """The bytes of the rows ``sprites`` wrote in the ROM at ``rom``, the
+    stand-ins of stock sprites' patches among them
+    (:attr:`yi_tools.build.BuildResult.rows`), offset to length: the build
+    derives them, so the preview never lays a table file's row over one."""
+    if not sprites:
+        return {}
+    resolve = symbols_beside(rom).resolve
+    return {
+        rom_offset(addr): 1
+        for addrs in written(sprites, resolve).values()
+        for addr in addrs
+    }
+
+
+def _level_settings(project: Project) -> tuple[LevelSettings, ...]:
+    """With Advanced level settings on, the records file's settings with
+    every middle ring's checkpoint, stored or its default
+    (:func:`shiny_egg.ring_checkpoints.built_settings`), from the files the
+    tree was merged from; without it, none, and the source's file is read.
+    A file that cannot be read, or rings the cartridge cannot tell apart,
+    are refused by name."""
+    if ADVANCED_LEVEL_SETTINGS.id not in project.feature_state:
+        return ()
+    try:
+        settings = read_settings(saved(project))
+    except LevelSettingsError as error:
+        raise SettingsError(str(error)) from None
+    return ring_checkpoints.built_settings(project.read, level_ids(project), settings)
+
+
+def _songs_built(rom: Path, placed: Sequence, in_file: bool) -> dict[str, dict]:
+    """Each song a build placed (:class:`yi_tools.audio_songs.Placed`), by
+    id, as the build state records it, its stream's bytes in the MSU-1 data
+    file when ``in_file``, else in the cartridge; and its ``.spc`` written
+    beside ``rom`` (:func:`shiny_egg.audio.song_spc`), its level's audio RAM
+    from a cold start playing it, read with the data file beside ``rom``.
+    The folder holds the songs of the last build alone."""
+    folder = rom.parent / built_audio.SONG_SPC_DIR
+    shutil.rmtree(folder, ignore_errors=True)
+    if not placed:
+        return {}
+    folder.mkdir()
+    try:
+        tables = built_audio.read(rom).tables
+    except (AudioError, OSError) as error:
+        raise BuildError(f"the songs' audio cannot be read back: {error}") from error
+    found = {}
+    for one in placed:
+        song = one.song
+        route = built_audio.level_route(song.setting)
+        built_audio.song_spc(rom, song.id).write_bytes(
+            built_audio.song_image(tables, route, one.song_id, song.name)
+        )
+        layout = one.layout
+        found[song.id] = {
+            "setting": song.setting,
+            "set": song.set,
+            "song_id": one.song_id,
+            "row": one.row,
+            "block": one.block,
+            "report": list(one.report),
+            "used": layout.used,
+            "room": layout.room,
+            "echo": [layout.echo_asked, layout.echo_delay],
+            "sequence": one.sequence,
+            "samples": one.samples,
+            "stream": len(one.stream),
+            "in_file": in_file,
+        }
+    return found
+
+
+def _msu_parts(laid: MsuFile | None) -> list[list] | None:
+    """What the build state records of the MSU-1 data file ``laid``: each
+    part's name and length, in the file's order after the stamp; ``None``
+    for a build without one."""
+    if laid is None:
+        return None
+    starts = sorted(laid.offsets.items(), key=lambda item: item[1])
+    ends = [at for _, at in starts[1:]] + [len(laid.data)]
+    # With no part, ``ends`` is the file's end alone, and nothing is paired.
+    return [[name, end - at] for (name, at), end in zip(starts, ends, strict=False)]
+
+
+def built_data_file(project: Project) -> tuple[tuple[str, int], ...] | None:
+    """The parts of the MSU-1 data file beside ``project``'s ROM on disk, as
+    its build recorded them: each part's name and length, in the file's
+    order after the stamp (:data:`yi_tools.msu.STAMP_BYTES`); ``None`` for a
+    build without one."""
+    found = project.build_state.get("msu")
+    if found is None:
+        return None
+    return tuple((name, length) for name, length in found)
 
 
 def built_features(project: Project) -> tuple[str, ...]:
@@ -699,30 +922,44 @@ def _current(project: Project, key: str, value: str) -> bool:
     )
 
 
+def _on_disk(project: Project) -> bool:
+    """Whether ``project``'s build is on disk: the ROM, and with MSU-1 data
+    asked for, its data file beside it (:func:`yi_tools.msu.msu_path`),
+    without which the ROM stops at boot; with MSU-1 music asked for, every
+    track file its build recorded (:func:`shiny_egg.project_tracks.files_missing`),
+    without which a level plays the chip's song in the track's place."""
+    held = project.feature_state
+    return (
+        project.rom.is_file()
+        and (MSU1.id not in held or msu_path(project.rom).is_file())
+        and (MSU1_MUSIC.id not in held or not project_tracks.files_missing(project))
+    )
+
+
 def _built_from(project: Project, merged: Merged) -> bool:
     """Whether the ROM on disk was built from ``merged``: no build is owed."""
-    return project.rom.is_file() and _current(
-        project, "fingerprint", merged.fingerprint
-    )
+    return _on_disk(project) and _current(project, "fingerprint", merged.fingerprint)
 
 
 def needs_build(project: Project) -> bool:
     """Whether :func:`build` would assemble. It answers by merging, which is
     everything a build does short of running asar, and leaves the tree ready
     for the build that follows."""
-    if not project.rom.is_file():
+    if not _on_disk(project):
         return True
     return not _current(project, "fingerprint", merge(project).fingerprint)
 
 
 def needs_build_to_show(project: Project) -> bool:
     """Whether a level of ``project`` can be shown or run only after a build:
-    something has changed since it that the preview layer does not show --
-    any input but the overlay's graphics and tilemap files, the values of
-    the preview's tables and, while the built ROM holds Advanced level
-    settings, the records file of level settings; or the features. Merges,
-    as :func:`needs_build` does."""
-    if not project.rom.is_file():
+    something has changed since it that neither the preview layer shows nor
+    a run holds -- any input but the overlay's graphics and tilemap files,
+    the values of the preview's tables, the contents of the overlay's level
+    files and, while the built ROM holds Advanced level settings, the records
+    file of level settings; or the features. A build state that does not
+    record its level files (:func:`built_levels`) needs a build. Merges, as
+    :func:`needs_build` does."""
+    if not _on_disk(project) or built_levels(project) is None:
         return True
     return not _current(project, "shown", merge(project).shown)
 
@@ -737,16 +974,56 @@ def built_assets(project: Project) -> dict[str, Stamp] | None:
     return {path: (stamp[0], stamp[1]) for path, stamp in found.items()}
 
 
+def built_levels(project: Project) -> dict[str, Stamp] | None:
+    """The stamps of the overlay's level files the ROM on disk was built
+    from, keyed as :func:`overlay_levels` keys them; ``None`` without a build
+    state, or with one from before the state recorded them."""
+    found = project.build_state.get("levels")
+    if found is None:
+        return None
+    return {path: (stamp[0], stamp[1]) for path, stamp in found.items()}
+
+
+def levels_since_build(project: Project) -> frozenset[int] | None:
+    """The levels whose object or sprite file in the overlay is not the one
+    the ROM on disk was built from: its stamp differs, or it is there on one
+    side only. A ``stat`` of each overlay level file, no merge. ``None``
+    where :func:`built_levels` is: that ROM needs a build to show anything
+    (:func:`needs_build_to_show`)."""
+    built = built_levels(project)
+    if built is None:
+        return None
+    now = overlay_levels(project)
+    return frozenset(
+        file_level(Path(path).name)[0]
+        for path in built.keys() | now.keys()
+        if built.get(path) != now.get(path)
+    )
+
+
+def disown(project: Project) -> None:
+    """Forget the build of ``project``'s ROM, which the editor cannot read
+    (:mod:`shiny_egg.built_symbols`): its symbol files, its state and its
+    record of held bytes go, so :attr:`Project.built` is false and the next
+    build assembles. The ROM image stays."""
+    rom = project.rom
+    for path in (*symbol_files(rom), _state_file(project), held_file(rom)):
+        path.unlink(missing_ok=True)
+
+
 def build(
     project: Project,
     on_progress: Callable[[str], None] | None = None,
     force: bool = False,
     workers: int = ASSEMBLERS,
+    decode: project_tracks.Decode | None = None,
 ) -> Build:
     """Merge ``project`` and assemble it into :attr:`Project.rom`, unless the ROM
     there was built from exactly these inputs. ``force`` assembles anyway;
     ``workers`` assembler passes run at once
-    (:func:`yi_tools.build.build_rom`).
+    (:func:`yi_tools.build.build_rom`). ``decode`` decodes the recordings of
+    the tracks whose file is not current first
+    (:func:`shiny_egg.project_tracks.decode_stale`).
 
     The checkout's assets root is checked first, so an unextracted one is
     refused naming that root rather than the merged tree's copy. The window
@@ -761,7 +1038,7 @@ def build(
     # Held to the end of the assembly: a merge of a change made meanwhile
     # waits, so the tree assembled is the tree fingerprinted.
     with hold_tree(project, on_progress) as merged:
-        return _assemble(project, merged, on_progress, force, workers)
+        return _assemble(project, merged, on_progress, force, workers, decode)
 
 
 def _assemble(
@@ -770,6 +1047,7 @@ def _assemble(
     on_progress: Callable[[str], None] | None,
     force: bool,
     workers: int,
+    decode: project_tracks.Decode | None,
 ) -> Build:
     rom = project.rom
     if not force and _built_from(project, merged):
@@ -784,6 +1062,14 @@ def _assemble(
     # Digested before assembling: an edit made meanwhile is a build owed.
     applied = [list(pair) for pair in project_patches.applied(merged.patches)]
     try:
+        project_audio.check_samples(project)
+        settings = _level_settings(project)
+        if decode is not None and merged.music:
+            project_tracks.decode_stale(
+                project_tracks.project_tracks(project, rom, merged.tree),
+                decode,
+                on_progress,
+            )
         result = build_rom(
             TARGET.id,
             src_dir=merged.tree,
@@ -795,27 +1081,47 @@ def _assemble(
             symbols=True,
             patches=merged.patches,
             workers=workers,
+            sprites=merged.sprites,
+            level_settings=settings,
+            music=project.music_dir if merged.music else None,
         )
     except AsarError as error:
         raise BuildError(str(error), error.log_path) from error
-    except (PatchError, SettingsError) as error:
+    except (PatchError, SettingsError, MsuError) as error:
         raise BuildError(str(error)) from error
-    # With no patch the source is the ROM: the preview layer's premise.
+    except (CustomSpriteError, CustomSongError, project_audio.SampleError) as error:
+        raise BuildError(f"{project.name}: {error}") from error
+    # With no patch and no custom sprite the source is the ROM: the preview
+    # layer's premise.
     built = result.output_path
-    write_held(
-        built,
-        held_by_build(lambda path: (merged.tree / path).read_bytes(), built)
+    held = (
+        held_by_build(
+            lambda path: (merged.tree / path).read_bytes(), built, tables(wanted)
+        )
         if merged.patches
-        else {},
+        else {}
     )
+    write_held(built, held | held_rows(built, result.rows))
+    songs = _songs_built(built, result.songs, result.msu is not None)
     _state_file(project).write_text(
         json.dumps(
             {
                 "fingerprint": merged.fingerprint,
                 "shown": merged.shown,
                 "assets": merged.assets,
+                "levels": merged.levels,
                 "features": list(wanted),
                 "patches": applied,
+                "sprites": merged.sprite_files,
+                "sprite_patches": merged.sprite_patches,
+                # The emulator worker reads which IDs are clones of what.
+                "bases": {f"{sprite.id:03X}": sprite.base for sprite in merged.sprites},
+                # The Audio window reads what the build made of each song.
+                "songs": songs,
+                # The Memory Map reads the data file's parts.
+                "msu": _msu_parts(result.msu),
+                # The Audio window and the export read the tracks.
+                "tracks": project_tracks.built_record(result.tracks),
             },
             indent=2,
         )

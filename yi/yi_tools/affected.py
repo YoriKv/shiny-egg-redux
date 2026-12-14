@@ -24,13 +24,26 @@ file runs everything. A test's closure (:func:`kept`) is its module's, the
 A helper module that reads repository files it does not import names them in a
 module-level :data:`DECLARED`; a test whose closure holds that helper watches
 them (:func:`declaring` finds the helpers).
+
+A file also spells paths (:meth:`Imports.spelled`): every string constant that
+could be one, and each f-string's leading constant cut back to its last ``/``.
+Every path a test watches is written with a literal start, so it is under a
+path its closure spells.
+
+What a file's source says is kept between runs in :func:`cache_file`
+(:class:`Sources`), so an unchanged file is not read again.
 """
 
 from __future__ import annotations
 
 import ast
+import getpass
+import json
 import os
+import re
+import tempfile
 from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -39,13 +52,93 @@ INIT = "__init__.py"
 #: The import roots, repository-relative, in the order a name resolves: each
 #: test folder is one, since its helpers are imported by their bare names.
 IMPORT_ROOTS = ("yi", "editor", "yi/tests", "editor/tests", "editor/tests/ui")
+#: The test folders, repository-relative.
+TEST_ROOTS = ("yi/tests", "editor/tests")
 #: A change to any of these runs everything.
 RUN_ALL = frozenset({"pyproject.toml", "uv.lock", "conftest.py", ".envrc"})
-#: Folders whose files no test reads, and root-level files besides ``*.md``.
+#: Folders whose files no test reads, and the file names, in any folder,
+#: besides ``*.md``.
 IGNORED = ("docs/", "tmp/", ".claude/")
-IGNORED_AT_ROOT = frozenset({"LICENSE"})
+IGNORED_NAMES = frozenset({"LICENSE", "NOTICE"})
 #: The module-level name of the repository paths a helper module reads.
 DECLARED = "WATCHED"
+#: The version of :class:`Sources`' file; another is ignored and rewritten.
+SOURCES_FORMAT = 1
+#: A string that could be a repository path: a name, then anything without
+#: whitespace after a ``/``.
+_PATHLIKE = re.compile(r"[\w.-]+(?:/\S*)?\Z")
+_PATHLIKE_LONGEST = 255
+#: How many threads :meth:`Sources.prefetch` stats with.
+PREFETCH_THREADS = 16
+
+
+def cache_file() -> Path:
+    """:class:`Sources`' file: one per user, under the system temp directory."""
+    user = re.sub(r"[^\w.-]", "_", getpass.getuser())
+    return Path(tempfile.gettempdir()) / f"yi-test-sources-{user}" / "sources.json"
+
+
+class Sources:
+    """What each Python file's source says (:func:`_facts`), read once per
+    file and kept in ``path`` between runs, keyed by the file's size and
+    modification time; ``None`` keeps nothing. A file that is missing,
+    unreadable or of another :data:`SOURCES_FORMAT` counts as empty. Several
+    runs may share it, so :meth:`save` replaces it whole."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path
+        self._kept: dict[str, list] = self._load() if path is not None else {}
+        self._used: dict[str, list] = {}
+        self._fresh = False
+        self._stamps: dict[str, list[int]] = {}
+
+    def prefetch(self) -> None:
+        """Stats every file the kept file names at once, in threads: on a
+        slow drive each stat waits on the drive, not the processor."""
+        with ThreadPoolExecutor(PREFETCH_THREADS) as pool:
+            for key, stamp in zip(
+                self._kept, pool.map(_stamp, self._kept), strict=True
+            ):
+                if stamp is not None:
+                    self._stamps[key] = stamp
+
+    def facts(self, file: Path) -> dict:
+        key = str(file)
+        if key not in self._used:
+            # Stat before reading: a write between the two changes the stamp.
+            stamp = self._stamps.pop(key, None)
+            if stamp is None:
+                stat = file.stat()
+                stamp = [stat.st_size, stat.st_mtime_ns]
+            entry = self._kept.get(key)
+            if entry is None or entry[0] != stamp:
+                entry = [stamp, _facts(file.read_bytes(), file)]
+                self._fresh = True
+            self._used[key] = entry
+        return self._used[key][1]
+
+    def save(self) -> None:
+        """Writes the files read since this was made, when any was new."""
+        if self.path is None or not self._fresh:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps({"format": SOURCES_FORMAT, "files": self._used})
+        fd, part = tempfile.mkstemp(dir=self.path.parent, suffix=".part")
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(text)
+        try:
+            os.replace(part, self.path)
+        except PermissionError:  # Windows: another run is reading it
+            os.unlink(part)
+
+    def _load(self) -> dict[str, list]:
+        try:
+            told = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(told, dict) or told.get("format") != SOURCES_FORMAT:
+            return {}
+        return told["files"]
 
 
 class Imports:
@@ -56,12 +149,18 @@ class Imports:
     imports nothing.
     """
 
-    def __init__(self, roots: Iterable[Path], *, gone: Iterable[Path] = ()) -> None:
+    def __init__(
+        self,
+        roots: Iterable[Path],
+        *,
+        gone: Iterable[Path] = (),
+        sources: Sources | None = None,
+    ) -> None:
         self._roots = tuple(Path(root) for root in roots)
         self._gone = frozenset(Path(path) for path in gone)
+        self._sources = Sources() if sources is None else sources
         self._listings: dict[Path, dict[str, bool]] = {}
         self._direct: dict[Path, frozenset[Path]] = {}
-        self._declares: set[Path] = set()
 
     def is_file(self, path: Path) -> bool:
         if path in self._gone:
@@ -88,8 +187,14 @@ class Imports:
 
     def declares(self, path: Path) -> bool:
         """Whether ``path`` assigns :data:`DECLARED` at module level."""
-        self.direct(path)
-        return path in self._declares
+        return self._facts(path)["declares"]
+
+    def spelled(self, path: Path) -> frozenset[str]:
+        """The strings in ``path``'s source that could be repository paths:
+        each string constant shaped like one, and each f-string's leading
+        constant cut back to its last ``/`` (``f"yi/src/{x}"`` spells
+        ``yi/src``)."""
+        return frozenset(self._facts(path)["spelled"])
 
     def package(self, path: Path) -> Path | None:
         """The ``__init__.py`` of the innermost package holding ``path``, which
@@ -104,45 +209,54 @@ class Imports:
         return None
 
     def _listing(self, folder: Path) -> dict[str, bool]:
-        """``folder``'s entries, each with whether it is a folder."""
+        """``folder``'s entries, each with whether it is a folder. A folder
+        under a root whose parent does not list it as one is not listed:
+        each import tries every root for its first name."""
         if folder not in self._listings:
-            try:
-                with os.scandir(folder) as entries:
-                    listing = {entry.name: entry.is_dir() for entry in entries}
-            except (FileNotFoundError, NotADirectoryError):
+            parent = folder.parent
+            if (
+                folder not in self._roots
+                and any(parent.is_relative_to(root) for root in self._roots)
+                and self._listing(parent).get(folder.name) is not True
+            ):
                 listing = {}
+            else:
+                try:
+                    with os.scandir(folder) as entries:
+                        listing = {entry.name: entry.is_dir() for entry in entries}
+                except (FileNotFoundError, NotADirectoryError):
+                    listing = {}
             self._listings[folder] = listing
         return self._listings[folder]
 
     def _is_package(self, folder: Path) -> bool:
         return self.is_file(folder / INIT)
 
-    def _read(self, path: Path) -> frozenset[Path]:
+    def _facts(self, path: Path) -> dict:
         if (
             path in self._gone
             and self._listing(path.parent).get(path.name) is not False
         ):
-            return frozenset()
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+            return _NO_FACTS
+        return self._sources.facts(path)
+
+    def _read(self, path: Path) -> frozenset[Path]:
+        facts = self._facts(path)
         found: set[Path] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    found.update(self._absolute(alias.name.split("."))[0])
-            elif isinstance(node, ast.ImportFrom):
-                found.update(self._from(path, node))
-        for name in _plugins(tree):
+        for name in facts["imports"]:
             found.update(self._absolute(name.split("."))[0])
-        if DECLARED in _assigned(tree):
-            self._declares.add(path)
+        for level, module, names in facts["froms"]:
+            found.update(self._from(path, level, module, names))
         found.discard(path)
         return frozenset(found)
 
-    def _from(self, path: Path, node: ast.ImportFrom) -> set[Path]:
-        parts = node.module.split(".") if node.module else []
-        if node.level:
+    def _from(
+        self, path: Path, level: int, module: str | None, names: list[str]
+    ) -> set[Path]:
+        parts = module.split(".") if module else []
+        if level:
             base = path.parent
-            for _ in range(node.level - 1):
+            for _ in range(level - 1):
                 base = base.parent
             files, complete = self._walk(base, parts)
             if self._is_package(base):
@@ -153,9 +267,9 @@ class Imports:
         # ``from package import name``: ``name`` may be a module of its own.
         if complete and (not parts or files[-1].name == INIT):
             folder = files[-1].parent if parts else base
-            for alias in node.names:
-                if alias.name != "*":
-                    found.update(self._walk(folder, [alias.name])[0])
+            for name in names:
+                if name != "*":
+                    found.update(self._walk(folder, [name])[0])
         return found
 
     def _absolute(self, parts: list[str]) -> tuple[list[Path], bool]:
@@ -181,6 +295,56 @@ class Imports:
             else:
                 return files, False
         return files, True
+
+
+def _stamp(file: str) -> list[int] | None:
+    """A file's size and modification time, or ``None`` when it is gone, for
+    :meth:`Sources.prefetch`."""
+    try:
+        stat = os.stat(file)
+    except FileNotFoundError:
+        return None
+    return [stat.st_size, stat.st_mtime_ns]
+
+
+#: A file a change deleted says nothing.
+_NO_FACTS = {"imports": [], "froms": [], "declares": False, "spelled": []}
+
+
+def _facts(source: bytes, path: Path) -> dict:
+    """What :class:`Imports` needs of a file's source, as JSON: the dotted
+    names of each ``import`` and module-level ``pytest_plugins``, each ``from``
+    as ``[level, module, names]``, whether it assigns :data:`DECLARED` at module
+    level, and the paths it spells (:meth:`Imports.spelled`)."""
+    tree = ast.parse(source, filename=str(path))
+    imports: list[str] = []
+    froms: list[list] = []
+    spelled: set[str] = set()
+    parts: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            froms.append([node.level, node.module, [a.name for a in node.names]])
+        elif isinstance(node, ast.JoinedStr):
+            parts.update(id(value) for value in node.values)
+            first = node.values[0] if node.values else None
+            if isinstance(first, ast.Constant) and "/" in first.value:
+                spelled.add(first.value[: first.value.rindex("/")])
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in parts
+            and len(node.value) <= _PATHLIKE_LONGEST
+            and _PATHLIKE.match(node.value)
+        ):
+            spelled.add(node.value)
+    return {
+        "imports": imports + _plugins(tree),
+        "froms": froms,
+        "declares": DECLARED in _assigned(tree),
+        "spelled": sorted(spelled),
+    }
 
 
 def _assigned(tree: ast.Module) -> set[str]:
@@ -304,6 +468,5 @@ def in_roots(name: str) -> bool:
 
 def ignored(name: str) -> bool:
     """Whether a change to ``name`` selects nothing of itself."""
-    if "/" not in name:
-        return name.endswith(".md") or name in IGNORED_AT_ROOT
-    return name.startswith(IGNORED)
+    last = name.rsplit("/", 1)[-1]
+    return last.endswith(".md") or last in IGNORED_NAMES or name.startswith(IGNORED)

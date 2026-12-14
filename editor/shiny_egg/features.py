@@ -20,21 +20,31 @@ UI thread.
 **The migration runs before the switch is recorded**, so a project whose
 migration failed part-way still has the state its files describe.
 
-**What is pending counts.** :func:`rows` and :func:`disable` take the
-workspace's pending files, for a lifecycle whose way off depends on what the
-person has typed and not yet saved.
+**What is pending counts.** :func:`rows`, :func:`enable` and :func:`disable`
+take the workspace's pending files, for a lifecycle whose way off depends on
+what the person has typed and not yet saved, or whose migration rewrites a
+file from it: the file is written to disk as Save would leave it, and the
+pending change to it is then the workspace's to drop.
 
 Qt-free.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
-from shiny_egg import custom_tiles
+from shiny_egg import (
+    autoscroll,
+    custom_tiles,
+    project_audio,
+    project_tracks,
+    ring_population,
+    world_map,
+)
+from shiny_egg import patches as project_patches
 from shiny_egg.build import BuildError, built_features, hold_tree
 from shiny_egg.graphics_catalog import (
     ADDED_RECORDS,
@@ -49,28 +59,33 @@ from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.level_budget import read_scene_data
 from shiny_egg.level_settings import LevelSettingsError, read_settings
 from shiny_egg.levels import LEVEL_FOLDER as OVERLAY_LEVEL_FOLDER
-from shiny_egg.levels import file_level
+from shiny_egg.levels import file_level, level_ids, object_file, read_objects
 from shiny_egg.project import ASSETS_NAME, Project
-from shiny_egg.stages import rom_properties
+from shiny_egg.stages import exits_in, read_stage_map, rom_properties
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import WorkspaceView
 from yi_tools import strings_layout
+from yi_tools.added_graphics import AddedFile
 from yi_tools.asm_text import TextError
 from yi_tools.assets import SHIPPED, AssetError
 from yi_tools.custom_tiles import CustomTilesError
 from yi_tools.features import (
     ADVANCED_LEVEL_SETTINGS,
+    CUSTOM_AUDIO,
     CUSTOM_TILES,
     EXPANDABLE_GRAPHICS,
     EXPANDABLE_LEVELS,
     EXPANDABLE_STRINGS,
     FEATURES,
+    MSU1,
+    MSU1_MUSIC,
     REMOVE_UNUSED_ASSETS,
     Feature,
     FeatureError,
     conflicting,
     feature,
 )
+from yi_tools.level_data import ADDED_LEVELS
 from yi_tools.level_layout import (
     AFTER_TAIL,
     DERIVED,
@@ -82,6 +97,7 @@ from yi_tools.level_layout import (
     plan,
 )
 from yi_tools.packed import RAW_SUFFIX, price, registry
+from yi_tools.patches import LEVEL
 from yi_tools.strings_layout import over_homes
 from yi_tools.unused_assets import GROUPS
 
@@ -184,11 +200,13 @@ class FeatureLifecycle:
         merged tree, which takes long enough to be felt."""
         return False
 
-    def on_enable(self, project: Project) -> None:
-        """Bring ``project``'s files to what the feature's build reads."""
+    def on_enable(self, project: Project, pending: Pending) -> None:
+        """Bring ``project``'s files to what the feature's build reads, with
+        ``pending`` the workspace's pending files."""
 
-    def on_disable(self, project: Project) -> None:
-        """Bring ``project``'s files back to what a build without it reads."""
+    def on_disable(self, project: Project, pending: Pending) -> None:
+        """Bring ``project``'s files back to what a build without it reads,
+        with ``pending`` the workspace's pending files."""
 
 
 class _ExpandableGraphics(FeatureLifecycle):
@@ -304,6 +322,87 @@ class _ExpandableGraphics(FeatureLifecycle):
         )
 
 
+class _Msu1(FeatureLifecycle):
+    """With Expandable graphics on, the added graphics files are parts of the
+    data file (:func:`yi_tools.added_graphics.in_file`), and a build without
+    it compiles them into the run of streams. So, while the overlay's records
+    file declares one, it is held on while the run cannot take them: the way
+    off is priced by the build's own compile step without it
+    (:func:`yi_tools.packed.price`), over the merged tree and into the
+    project's build cache, and the limit names the bytes over; and, where
+    Expandable graphics' way off measures the level data
+    (:func:`_levels_measured`), while the level data no longer fits the room
+    the larger run leaves it, measured by the build's own planner."""
+
+    def measures(self, project: Project) -> bool:
+        return EXPANDABLE_GRAPHICS.id in project.feature_state and bool(
+            _declared_added(project)
+        )
+
+    def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
+        limits = super().disable_limits(project, pending)
+        if not self.measures(project):
+            return limits
+        rest = [one for one in project.feature_state if one != self.feature_id]
+        try:
+            with hold_tree(project) as merged:
+                tree = merged.tree
+                room = price(tree, tree / ASSETS_NAME, project.rom.parent, rest).room
+                found = None
+                if room.over <= 0 and _levels_measured(project):
+                    claim = NO_CLAIM
+                    if _strings_on(project):
+                        claim = strings_layout.place(
+                            strings_layout.read(tree), True
+                        ).claim
+                    found = plan(
+                        tree,
+                        tree / ASSETS_NAME,
+                        True,
+                        claim,
+                        after_graphics(tree, room),
+                    )
+        except (BuildError, AssetError, TextError) as error:
+            return (
+                *limits,
+                Limit(f"The added graphics files cannot be measured: {error}"),
+            )
+        if room.over > 0:
+            return (
+                *limits,
+                Limit(
+                    f"The compressed graphics and tilemaps need {room.over:,} "
+                    f"bytes more than the {room.room:,} the cartridge has for "
+                    f"them with the added graphics files in the run, where a "
+                    f"build without {self.feature.name} puts them."
+                ),
+            )
+        if found is None or not found.overflowing:
+            return limits
+        return (
+            *limits,
+            Limit(
+                f"The level data is {found.over:,} bytes over the room the "
+                f"compressed graphics leave it with the added graphics files "
+                f"in the run, where a build without {self.feature.name} puts "
+                f"them ({overflowing_text(found.overflowing)})."
+            ),
+        )
+
+
+def _declared_added(project: Project) -> tuple[AddedFile, ...]:
+    """The added graphics files the overlay's records file declares; none
+    where it holds none, or cannot be read, which Expandable graphics' own
+    limit says."""
+    path = project.overlay / ADDED_RECORDS
+    if not path.is_file():
+        return ()
+    try:
+        return added_records(path.read_text(encoding="utf-8"))
+    except GraphicsError:
+        return ()
+
+
 def _levels_measured(project: Project) -> bool:
     """Whether Expandable graphics' way off measures ``project``'s level
     data: Expandable levels is on, and the overlay holds a level file or
@@ -338,14 +437,17 @@ def _holds_compressed_assets(project: Project) -> bool:
 class _ExpandableLevels(FeatureLifecycle):
     """Held on while the project's level data needs it.
 
-    Three facts hold it: the level files do not fit the cartridge's runs,
+    Four facts hold it: the level files do not fit the cartridge's runs,
     which the build's own planner measures over the merged tree
     (:func:`yi_tools.level_layout.plan`); the overlay holds a derived level
-    file, which a build without the feature does not read; and the overlay
+    file, which a build without the feature does not read; the overlay
     holds a deleted level (a level file of no bytes), which a build without
-    the feature cannot place. With Expandable strings on, the credits pages
-    it moves to the end of a run take that run's room in the plan too. A
-    project whose overlay holds no level file, without Expandable strings,
+    the feature cannot place; and an exit, a level patch or a middle ring's
+    checkpoint leads to a level the feature adds
+    (:data:`yi_tools.level_data.ADDED_LEVELS`), which a build without it does
+    not have (:meth:`_added_limits`). With Expandable strings on, the credits
+    pages it moves to the end of a run take that run's room in the plan too.
+    A project whose overlay holds no level file, without Expandable strings,
     is none of them, and nothing is merged for it.
     """
 
@@ -353,7 +455,11 @@ class _ExpandableLevels(FeatureLifecycle):
         return bool(_level_files(project)) or _strings_on(project)
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
-        limits = super().disable_limits(project, pending)
+        limits = (
+            *super().disable_limits(project, pending),
+            *self._autoscroll_limits(project, pending),
+            *self._added_limits(project, pending),
+        )
         held = _level_files(project)
         if not held and not _strings_on(project):
             return limits
@@ -410,6 +516,116 @@ class _ExpandableLevels(FeatureLifecycle):
             ),
         )
 
+    def _added_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
+        """What leads to a level the feature adds, read from the files as
+        Save would leave them: an exit of a level the overlay holds, a mini-
+        battle's return among them, the enabled level patches, the world
+        map's entrances and midway entrances, and the middle rings'
+        checkpoints. An added level's own files are the derived
+        files' limit."""
+        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        limits = []
+        properties = rom_properties(project)
+        # Never built: no level was loaded, so none was given an exit.
+        if properties is not None:
+            sources: dict[int, set[int]] = {}
+            for level in level_ids(project):
+                if level in ADDED_LEVELS or not reads.holds(object_file(level)):
+                    continue
+                stream = read_objects(reads.read_file, level)
+                for item in exits_in(stream, properties):
+                    leads = item.return_level if item.is_battle else item.destination
+                    if leads in ADDED_LEVELS:
+                        sources.setdefault(level, set()).add(leads)
+            if sources:
+                limits.append(
+                    Limit(
+                        f"Levels {_ids(sources)} have exits to levels "
+                        f"{_ids(set().union(*sources.values()))}, which only a "
+                        f"build with {self.feature.name} has."
+                    )
+                )
+        named = {
+            patch.name: added
+            for patch in project_patches.enabled(project)
+            if patch.header.kind == LEVEL
+            and (added := set(patch.header.targets) & set(ADDED_LEVELS))
+        }
+        if named:
+            limits.append(
+                Limit(
+                    f"Level patches {', '.join(sorted(named))} are for levels "
+                    f"{_ids(set().union(*named.values()))}, which only a build "
+                    f"with {self.feature.name} has."
+                )
+            )
+        # The cartridge's map plays none: an overlay without the tables reads nothing.
+        if any(reads.holds(path) for path in world_map.DOCUMENTS):
+            played = world_map.added_played(world_map.read(reads.read_file))
+            if played:
+                limits.append(
+                    Limit(
+                        f"The world map plays levels {_ids(played)}, which only "
+                        f"a build with {self.feature.name} has."
+                    )
+                )
+        try:
+            settings = read_settings(reads)
+        except LevelSettingsError as error:
+            return (
+                *limits,
+                Limit(f"The level settings cannot be read: {error}"),
+            )
+        rings = {
+            level: added
+            for level, one in settings.items()
+            if (
+                added := ({level} | {ring.level for ring in one.checkpoints or ()})
+                & set(ADDED_LEVELS)
+            )
+        }
+        if rings:
+            limits.append(
+                Limit(
+                    f"The settings of levels {_ids(rings)} name levels "
+                    f"{_ids(set().union(*rings.values()))}, which only a build "
+                    f"with {self.feature.name} has."
+                )
+            )
+        return tuple(limits)
+
+    def _autoscroll_limits(
+        self, project: Project, pending: Pending
+    ) -> tuple[Limit, ...]:
+        """A track in the autoscroll tail, which only a build with the
+        feature has, read from the files as Save would leave them. The
+        cartridge's starts are all in the home, so a project whose overlay
+        holds none reads nothing."""
+        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        if not reads.holds(autoscroll.STARTS.path):
+            return ()
+        try:
+            held = autoscroll.in_tail(reads.read_file)
+            model = autoscroll.read(reads.read_file, True)
+        except autoscroll.AutoscrollError as error:
+            return (Limit(f"The autoscroll tracks cannot be read: {error}"),)
+        if not held:
+            return ()
+        names = ", ".join(f"${sprite:03X}" for sprite in held)
+        tracks = f"tracks {names} are" if len(held) > 1 else f"track {names} is"
+        return (
+            Limit(
+                f"Autoscroll {tracks} in the bytes only a build with "
+                f"{self.feature.name} has: take {model.used - model.home} bytes "
+                f"of checkpoints out of the tracks first."
+            ),
+        )
+
+
+def _ids(levels: Iterable[int]) -> str:
+    """``levels`` ascending, as a limit names them."""
+    return ", ".join(f"${level:02X}" for level in sorted(levels))
+
 
 def _strings_on(project: Project) -> bool:
     return EXPANDABLE_STRINGS.id in project.feature_state
@@ -440,10 +656,20 @@ class _ExpandableStrings(FeatureLifecycle):
 
 
 class _AdvancedLevelSettings(FeatureLifecycle):
-    """Held on while the records file of level settings holds an entry, as
-    Save would leave it (:mod:`shiny_egg.level_settings`): a build without
-    the feature reads none of them. Nothing holds it on the way on, and
-    nothing is migrated: the file is the same either way."""
+    """Held on while the records file of level settings holds a graphics
+    setting, tilemaps or a map arrival, as Save would leave it
+    (:mod:`shiny_egg.level_settings`): a build without the feature reads
+    none of them. Nothing holds it on the way on. The rings' checkpoints do
+    not hold it: the way on gives each ring the stock game's checkpoint, the
+    way off drops them all (:mod:`shiny_egg.ring_population`)."""
+
+    def on_enable(self, project: Project, pending: Pending) -> None:
+        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        ring_population.switched_on(reads, read_stage_map(project, {}))
+
+    def on_disable(self, project: Project, pending: Pending) -> None:
+        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        ring_population.switched_off(reads)
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
         limits = super().disable_limits(project, pending)
@@ -520,6 +746,49 @@ class _CustomTiles(FeatureLifecycle):
         )
 
 
+class _CustomAudio(FeatureLifecycle):
+    """Held on while the project has a song that is not a track
+    (:mod:`shiny_egg.project_audio`): a build without the feature carries
+    none, and refuses the songs by name."""
+
+    def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
+        limits = super().disable_limits(project, pending)
+        songs = [
+            row
+            for row in project_audio.listed(project)
+            if row.song is None or not row.song.track
+        ]
+        if not songs:
+            return limits
+        names = ", ".join(row.path.name for row in songs)
+        return (
+            *limits,
+            Limit(
+                f"The project's songs ({names}) are built only with "
+                f"{self.feature.name}: remove them in Project > Audio first."
+            ),
+        )
+
+
+class _Msu1Music(FeatureLifecycle):
+    """Held on while the project has a track (:mod:`shiny_egg.project_tracks`):
+    a build without the feature carries none, and refuses them by name."""
+
+    def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
+        limits = super().disable_limits(project, pending)
+        held = project_tracks.tracks_listed(project)
+        if not held:
+            return limits
+        names = ", ".join(song.filename for song in held)
+        return (
+            *limits,
+            Limit(
+                f"The project's tracks ({names}) are built only with "
+                f"{self.feature.name}: remove them in Project > Audio first."
+            ),
+        )
+
+
 class _RemoveUnusedAssets(FeatureLifecycle):
     """Held off while the project holds an edit of a file it would leave out
     (:mod:`yi_tools.unused_assets`): the build would not read the edit, and
@@ -574,10 +843,13 @@ def _level_files(project: Project) -> set[PurePosixPath]:
 #: The features that switch by more than their declaration, by id.
 LIFECYCLES: dict[str, FeatureLifecycle] = {
     ADVANCED_LEVEL_SETTINGS.id: _AdvancedLevelSettings(ADVANCED_LEVEL_SETTINGS.id),
+    CUSTOM_AUDIO.id: _CustomAudio(CUSTOM_AUDIO.id),
     CUSTOM_TILES.id: _CustomTiles(CUSTOM_TILES.id),
     EXPANDABLE_GRAPHICS.id: _ExpandableGraphics(EXPANDABLE_GRAPHICS.id),
     EXPANDABLE_LEVELS.id: _ExpandableLevels(EXPANDABLE_LEVELS.id),
     EXPANDABLE_STRINGS.id: _ExpandableStrings(EXPANDABLE_STRINGS.id),
+    MSU1.id: _Msu1(MSU1.id),
+    MSU1_MUSIC.id: _Msu1Music(MSU1_MUSIC.id),
     REMOVE_UNUSED_ASSETS.id: _RemoveUnusedAssets(REMOVE_UNUSED_ASSETS.id),
 }
 
@@ -612,13 +884,16 @@ def rows(
     return tuple(found)
 
 
-def enable(project: Project, feature_id: str) -> None:
-    """Switch ``feature_id`` on in ``project``: migrate, then record."""
+def enable(
+    project: Project, feature_id: str, pending: Pending = MappingProxyType({})
+) -> None:
+    """Switch ``feature_id`` on in ``project``, with ``pending`` the
+    workspace's pending files: migrate, then record."""
     switch = lifecycle(feature_id)
     held = project.feature_state
     if limits := switch.enable_limits(project):
         raise FeatureBlocked(feature_id, limits)
-    switch.on_enable(project)
+    switch.on_enable(project, pending)
     project.set_feature_state([*held, feature_id])
 
 
@@ -629,5 +904,5 @@ def disable(project: Project, feature_id: str, pending: Pending) -> None:
     held = project.feature_state
     if limits := switch.disable_limits(project, pending):
         raise FeatureBlocked(feature_id, limits)
-    switch.on_disable(project)
+    switch.on_disable(project, pending)
     project.set_feature_state([other for other in held if other != feature_id])

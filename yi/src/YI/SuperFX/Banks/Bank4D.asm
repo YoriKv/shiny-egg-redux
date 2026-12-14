@@ -628,6 +628,7 @@ DATA_enemy_object_data_ptrs:             ; per-enemy primary asset pointer table
 	dw $0000
 	dw $0000
 	dw $0000
+	%CUSTOM_SPRITE_ROWS(DATA_enemy_object_data_ptrs)
 
 DATA_4D048A:
 DATA_enemy_special_chr_addrs:            ; per-enemy special-character address table (per header)
@@ -1212,6 +1213,7 @@ DATA_enemy_special_chr_addrs:            ; per-enemy special-character address t
 	dw DATA_4D4119
 	dw DATA_4D4155
 	dw DATA_4D40C9
+	%CUSTOM_SPRITE_ROWS(DATA_enemy_special_chr_addrs)
 
 DATA_4D0914:
 DATA_enemy_sprite_ptrs:                  ; per-enemy sprite-pointer character table (per header)

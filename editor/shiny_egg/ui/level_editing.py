@@ -17,6 +17,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QKeyEvent
 
 from shiny_egg import (
+    autoscroll,
     catalog,
     generator_badges,
     header_catalog,
@@ -28,13 +29,20 @@ from shiny_egg import (
     sprite_spawns,
 )
 from shiny_egg.art_plan import ArtPlan, Basis
+from shiny_egg.autoscroll import Autoscroll, AutoscrollError, Checkpoint, End
 from shiny_egg.badges import Badge
 from shiny_egg.edit import Item, Level, PlacedSprite, grouped, nominal, origin
 from shiny_egg.exit_triggers import hosts, triggers
 from shiny_egg.exits import arrival_text, arrives, described, label_text
 from shiny_egg.history import Clock, History, walked
 from shiny_egg.invisible import glyphs
-from shiny_egg.landmarks import Landmark, LandmarkKey
+from shiny_egg.landmarks import (
+    Landmark,
+    LandmarkKey,
+    ring_links,
+    ring_marks,
+    target_of,
+)
 from shiny_egg.layer_area import Area
 from shiny_egg.level import CELL_SIDE, SCREEN_SIDE, cell_at, screen_box, screen_corner
 from shiny_egg.level_snapshot import (
@@ -70,6 +78,7 @@ from shiny_egg.marks import (
 from shiny_egg.nicknames import LevelNames
 from shiny_egg.objects import SCREENS, LevelObject, ScreenExit
 from shiny_egg.play_start import arrival_point
+from shiny_egg.ring_checkpoints import targets
 from shiny_egg.sprite_art import SpriteArt
 from shiny_egg.sprite_neighbors import Need, Surroundings
 from shiny_egg.sprite_neighbors import needs as judged
@@ -95,10 +104,30 @@ from shiny_egg.ui.canvas import (
 )
 from shiny_egg.ui.editing_kinds import Editing, RecordKind
 from shiny_egg.ui.keys import ARROWS
+from shiny_egg.ui.level_autoscroll import (
+    PICTURE_CELL,
+    CheckpointKey,
+    PlayFrom,
+    add_step,
+    checkpoints_under,
+    copy_step,
+    dragged_to,
+    end_step,
+    is_autoscroller,
+    move_step,
+    moved_track,
+    nudged,
+    remove_step,
+    speed_step,
+    track_marks,
+    track_numbers,
+)
 from shiny_egg.ui.neighbor_marks import need_marks
+from shiny_egg.ui.walk_marks import WALK_COLOR
 from shiny_egg.variant_badges import badges
 from shiny_egg.warps import Warp, WarpKey, moved_landing
 from shiny_egg.wording import HIDDEN, describe, named, noun
+from yi_tools.advanced_level_settings import Checkpoint as RingCheckpoint
 
 Cell = tuple[int, int]
 
@@ -207,6 +236,17 @@ class _MovingMarker:
 
 
 @dataclass(frozen=True)
+class _MovingCheckpoint:
+    """A drag of an autoscroll checkpoint, as grabbed: its key, how far its
+    box's middle is from the pointer, and the checkpoint where it is held
+    (``None`` until the pointer has moved it)."""
+
+    key: CheckpointKey
+    offset: tuple[int, int]
+    to: Checkpoint | None = None
+
+
+@dataclass(frozen=True)
 class _Sweep:
     """A drag picking an area: the cells at its two corners."""
 
@@ -285,6 +325,13 @@ class LevelEditor(QObject):
     landmark_asked = Signal(object)
     #: Project > World Map is to open on the slot given.
     world_map_asked = Signal(int)
+    #: The autoscroll tracks are to be the
+    #: :class:`~shiny_egg.autoscroll.Autoscroll` given, as a step of the
+    #: project's history called the ``str``.
+    autoscroll_asked = Signal(object, str)
+    #: Play Autoscroll, from the :class:`~shiny_egg.ui.level_autoscroll.PlayFrom`
+    #: given.
+    play_asked = Signal(object)
     #: The markers drawn changed: the warps, the landmarks, or whether they
     #: show.
     markers_changed = Signal()
@@ -362,7 +409,14 @@ class LevelEditor(QObject):
         #: key.
         self._warps: tuple[Warp, ...] = ()
         self._landmarks: tuple[Landmark, ...] = ()
-        self._marker: WarpKey | LandmarkKey | None = None
+        #: The document the rings' landmarks were last made from, and them.
+        self._rings_marked: tuple[Level | None, tuple[Landmark, ...]] = (None, ())
+        #: The autoscroll tracks, as the project's files hold them; ``None``
+        #: while they cannot be read. A checkpoint selected is the marker,
+        #: and the sprite record its track was reached from is remembered.
+        self._autoscroll: Autoscroll | None = None
+        self._track_from: int | None = None
+        self._marker: WarpKey | LandmarkKey | CheckpointKey | None = None
         #: The labels last handed the canvas, by key: a link ends on one.
         self._labels: dict[object, Label] = {}
         self._pointer: Cell | None = None
@@ -372,6 +426,7 @@ class LevelEditor(QObject):
             | _Placing
             | _MovingExit
             | _MovingMarker
+            | _MovingCheckpoint
             | _Marquee
             | _Sweep
             | None
@@ -553,7 +608,7 @@ class LevelEditor(QObject):
         """Edit ``document``, with nothing selected and nothing to undo."""
         self._history = History(document, self.clock)
         self._by_edit = False
-        self.art_plan = ArtPlan()
+        self.art_plan = ArtPlan(self.art_plan.withheld)
         self._reset()
         self.sprites_changed.emit()
 
@@ -573,6 +628,13 @@ class LevelEditor(QObject):
         self.changed.emit()
 
     # -- sprites ---------------------------------------------------------------
+
+    def withhold(self, ids: frozenset[int]) -> None:
+        """Draw the records of sprite ``ids`` by their glyphs, whatever art
+        arrived for them (:attr:`shiny_egg.art_plan.ArtPlan.withheld`)."""
+        if ids != self.art_plan.withheld:
+            self.art_plan.withheld = ids
+            self._redraw()
 
     def drawn(self) -> tuple[Drawn, ...]:
         """Each sprite record and its art, in stream order."""
@@ -652,11 +714,16 @@ class LevelEditor(QObject):
         return RecordKind.EXITS if uid in document.exit_uids else RecordKind.OBJECTS
 
     def _prune(self) -> None:
-        """Let go of the selected records that cannot be picked, and of the
-        marker while the exits are hidden."""
+        """Let go of the selected records that cannot be picked, of the
+        marker while the exits are hidden, and of a checkpoint while Sprite
+        Editing is off."""
         if self.document is None:
             return
-        if self._marker is not None and not self.pickable(RecordKind.EXITS):
+        marker = self._marker
+        if isinstance(marker, CheckpointKey):
+            if self._editing[RecordKind.SPRITES] is Editing.OFF:
+                self.select(())
+        elif marker is not None and not self.pickable(RecordKind.EXITS):
             self.select(())
         kept = self._pickable(self._selection)
         if kept != self._selection:
@@ -865,6 +932,10 @@ class LevelEditor(QObject):
         exit_uid = self._exit_under_pointer()
         if exit_uid is not None:
             return described(self.document.exit(exit_uid), self._names)
+        found = self._checkpoints_under(pixel)
+        if found:
+            here = self.checkpoint(found[0])
+            return f"{found[0].name}, cell {here.x}, {here.y}, speed {here.speed}"
         key = self._marker_label_under_pointer()
         if key is None:
             keys = self._markers_under(cell_at(*pixel))
@@ -1001,6 +1072,11 @@ class LevelEditor(QObject):
         self._selection &= frozenset(
             (*document.uids, *document.sprite_uids, *document.exit_uids)
         )
+        if isinstance(self._marker, LandmarkKey) and self._marker not in {
+            mark.key for mark in self.landmarks
+        }:
+            # A ring's checkpoint goes with its ring.
+            self._marker = None
         self._redraw()
         if document.sprites != before.sprites:
             self.sprites_changed.emit()
@@ -1023,14 +1099,13 @@ class LevelEditor(QObject):
 
     def delete(self, verb: str = "Delete") -> None:
         """Take the selection out of the level, as a step called ``verb``.
-        A landmark is the world map's, and is not taken out here."""
+        A landmark is the world map's, and is not taken out here; a
+        checkpoint is taken out of its track."""
         mark = self.selected_landmark
-        if mark is not None:
-            self.warned.emit(
-                f"{mark.stage}'s entrance stays: Project > World Map changes it"
-                if mark.is_entrance
-                else f"Project > World Map clears {mark.stage}'s checkpoint pages"
-            )
+        if isinstance(self._marker, CheckpointKey):
+            self.remove_checkpoint()
+        elif mark is not None:
+            self.warned.emit(_kept(mark))
         elif self.selected_exit is not None:
             self._commit(self.document.without(self._selection), f"{verb} Exit")
         elif self._selection:
@@ -1072,8 +1147,10 @@ class LevelEditor(QObject):
 
     def move(self, dx: int, dy: int) -> None:
         """Move the selection ``dx``, ``dy`` cells; a screen exit, as many
-        screens; a marker, as many cells."""
-        if isinstance(self._marker, LandmarkKey):
+        screens; a marker or a checkpoint, as many cells."""
+        if isinstance(self._marker, CheckpointKey):
+            self._move_checkpoint(dx, dy)
+        elif isinstance(self._marker, LandmarkKey):
             self._move_landmark(dx, dy)
         elif self._marker is not None:
             self._move_landing(dx, dy)
@@ -1376,7 +1453,7 @@ class LevelEditor(QObject):
         markers = [
             (warp.cell, arrival_text(warp.source, self._names), ("arrival", warp))
             for warp in self._warps
-        ] + [(mark.cell, mark.label(), ("landmark", mark)) for mark in self._landmarks]
+        ] + [(mark.cell, mark.label(), ("landmark", mark)) for mark in self.landmarks]
         for cell, (text, short), (kind, marker) in markers:
             x, y = cell
             row = stacked.get(cell, 0)
@@ -1413,7 +1490,7 @@ class LevelEditor(QObject):
         x, y = cell
         stops = [
             other.cell[0]
-            for other in (*self._warps, *self._landmarks)
+            for other in (*self._warps, *self.landmarks)
             if other.cell[0] > x and other.cell[1] == y
         ]
         across = SCREEN_CELLS
@@ -1458,9 +1535,9 @@ class LevelEditor(QObject):
     @property
     def selected_arrival(self) -> Warp | None:
         """The warp whose arrival marker is selected, alone; ``None`` while
-        records, an exit, a landmark or nothing are."""
+        records, an exit, a landmark, a checkpoint or nothing are."""
         key = self._marker
-        return None if key is None or isinstance(key, LandmarkKey) else self._warp(key)
+        return self._warp(key) if isinstance(key, tuple) else None
 
     def _warp(self, key: WarpKey) -> Warp:
         return next(warp for warp in self._warps if warp.key == key)
@@ -1470,7 +1547,7 @@ class LevelEditor(QObject):
         else."""
         self._select_marker(key)
 
-    def _select_marker(self, key: WarpKey | LandmarkKey) -> None:
+    def _select_marker(self, key: WarpKey | LandmarkKey | CheckpointKey) -> None:
         if key != self._marker or self._selection:
             self._selection = frozenset()
             self._marker = key
@@ -1559,6 +1636,24 @@ class LevelEditor(QObject):
         self._by_edit = False
         self._settle(was)
 
+    def carry_checkpoints(self, stored: tuple[RingCheckpoint, ...] | None) -> None:
+        """Make every document of the history carry ``stored``, its level's
+        ring checkpoints, by its rings, or none for ``None``: Advanced level
+        settings was switched. No step of its own; settled as an undo is."""
+
+        def carried(document: Level) -> Level:
+            if stored is None:
+                return replace(document, ring_targets=None)
+            return replace(
+                document, ring_targets=targets(document.rings_placed(), stored)
+            )
+
+        was = self.document
+        self._history.rewrite(carried)
+        self._edited = frozenset()
+        self._by_edit = False
+        self._settle(was)
+
     def follow_source(self, key: WarpKey) -> None:
         """Go to the exit an arrival marker is the landing of."""
         self.source_asked.emit(*key)
@@ -1573,7 +1668,9 @@ class LevelEditor(QObject):
             return
         before = self.selected_landmark
         self._landmarks = marks
-        if before is not None and before.key not in {mark.key for mark in marks}:
+        if before is not None and before.key not in {
+            mark.key for mark in self.landmarks
+        }:
             self._marker = None
         self._markers_set()
         if before is not None and before != self.selected_landmark:
@@ -1581,14 +1678,23 @@ class LevelEditor(QObject):
 
     @property
     def landmarks(self) -> tuple[Landmark, ...]:
-        """The world map's entrances and checkpoints into this level, drawn
-        or not."""
-        return self._landmarks
+        """The world map's entrances and checkpoints into this level, and
+        the checkpoints of its middle rings the document carries, drawn or
+        not."""
+        document = self.document
+        if document is None or document.ring_targets is None:
+            return self._landmarks
+        if self._rings_marked[0] is not document:
+            self._rings_marked = (
+                document,
+                ring_marks(document.level, document.ring_checkpoints()),
+            )
+        return self._landmarks + self._rings_marked[1]
 
     def landmarks_drawn(self) -> tuple[Landmark, ...]:
         """The landmarks drawn: all of them while the exits show, else
         none."""
-        return self._landmarks if self.pickable(RecordKind.EXITS) else ()
+        return self.landmarks if self.pickable(RecordKind.EXITS) else ()
 
     def marker_badges(self) -> tuple[Badge, ...]:
         """The badges of the arrival markers and the landmarks drawn, the
@@ -1606,7 +1712,7 @@ class LevelEditor(QObject):
         return self._landmark(key) if isinstance(key, LandmarkKey) else None
 
     def _landmark(self, key: LandmarkKey) -> Landmark:
-        return next(mark for mark in self._landmarks if mark.key == key)
+        return next(mark for mark in self.landmarks if mark.key == key)
 
     def select_landmark(self, key: LandmarkKey) -> None:
         """Select the landmark ``key`` names, and nothing else."""
@@ -1641,23 +1747,241 @@ class LevelEditor(QObject):
         moved = mark.moved(dx, dy)
         if (moved.x - mark.x, moved.y - mark.y) != (dx, dy):
             what = "entrance" if mark.is_entrance else "checkpoint"
+            whose = "The ring's" if mark.is_ring else f"{mark.stage}'s"
             self.warned.emit(
-                f"{mark.stage}'s {what} is at the edge of what its record's "
-                "X and Y hold"
+                f"{whose} {what} is at the edge of what its record's X and Y hold"
             )
             return
         self._edit_landmark(moved)
 
     def _edit_landmark(self, after: Landmark) -> None:
-        """Make the landmark ``after`` names ``after``, as a step of the
-        project's history, which the pane is asked to make."""
-        if after != self._landmark(after.key):
-            self.landmark_asked.emit(after)
+        """Make the landmark ``after`` names ``after``: a ring's checkpoint
+        as a step of the document, any other as a step of the project's
+        history, which the pane is asked to make."""
+        if after == self._landmark(after.key):
+            return
+        if after.is_ring:
+            self._commit(
+                self.document.with_ring_target(after.ring[0], target_of(after)),
+                after.step,
+            )
+            return
+        self.landmark_asked.emit(after)
 
     def show_in_world_map(self, key: LandmarkKey) -> None:
         """Open Project > World Map on the slot of the landmark ``key``
-        names."""
-        self.world_map_asked.emit(key.slot)
+        names; for a ring's checkpoint, select its ring."""
+        if key.ring is None:
+            self.world_map_asked.emit(key.slot)
+            return
+        self.select([key.ring])
+
+    # -- the autoscroll tracks ---------------------------------------------------
+
+    def set_autoscroll(self, model: Autoscroll | None) -> None:
+        """Draw the tracks of ``model``, ``None`` for none. A checkpoint
+        selected stays so while its track has one of its number, else the
+        last of the track is."""
+        if model == self._autoscroll:
+            return
+        self._autoscroll = model
+        key = self._marker
+        if isinstance(key, CheckpointKey):
+            count = 0 if model is None else len(model.track(key.sprite))
+            self._marker = (
+                CheckpointKey(key.sprite, min(key.number, count - 1)) if count else None
+            )
+        self._redraw()
+        self.changed.emit()
+
+    @property
+    def autoscroll(self) -> Autoscroll | None:
+        """The autoscroll tracks; ``None`` while they cannot be read."""
+        return self._autoscroll
+
+    @property
+    def shown_track(self) -> int | None:
+        """The autoscroller whose track is drawn: while Sprite Editing is on
+        and the tracks are read, that of the one sprite selected, or of the
+        checkpoint selected."""
+        if self._autoscroll is None or self._editing[RecordKind.SPRITES] is Editing.OFF:
+            return None
+        if isinstance(self._marker, CheckpointKey):
+            return self._marker.sprite
+        uid = self._autoscroll_uid()
+        return None if uid is None else self.document.sprite(uid).id
+
+    def _autoscroll_uid(self) -> int | None:
+        """The one sprite selected, while it is an autoscroller."""
+        if len(self._selection) != 1:
+            return None
+        (uid,) = self._selection
+        if uid not in self.document.sprite_uids:
+            return None
+        return uid if is_autoscroller(self.document.sprite(uid).id) else None
+
+    @property
+    def track_sprite(self) -> int | None:
+        """The uid of the sprite record the track shown was reached from:
+        the one selected, or remembered while one of its checkpoints is;
+        ``None`` once the record is gone or is another sprite."""
+        sprite = self.shown_track
+        uid = self._track_from
+        if (
+            sprite is None
+            or uid not in self.document.sprite_uids
+            or self.document.sprite(uid).id != sprite
+        ):
+            return None
+        return uid
+
+    @property
+    def selected_checkpoint(self) -> CheckpointKey | None:
+        """The checkpoint selected, alone; ``None`` while anything else or
+        nothing is."""
+        key = self._marker
+        return key if isinstance(key, CheckpointKey) else None
+
+    def checkpoint(self, key: CheckpointKey) -> Checkpoint:
+        return self._autoscroll.track(key.sprite)[key.number]
+
+    def select_checkpoint(self, key: CheckpointKey) -> None:
+        """Select the checkpoint ``key`` names, and nothing else: its track
+        stays shown."""
+        self._select_marker(key)
+
+    def _checkpoints_under(self, pixel: tuple[int, int]) -> list[CheckpointKey]:
+        """The checkpoints of the track shown under ``pixel``, the last
+        drawn first."""
+        sprite = self.shown_track
+        if sprite is None:
+            return []
+        track = self._autoscroll.track(sprite)
+        scale = self._canvas.magnification.logical
+        return [
+            CheckpointKey(sprite, number)
+            for number in checkpoints_under(track, pixel, scale)
+        ]
+
+    def _edit_autoscroll(
+        self, edit: Callable[[Autoscroll], Autoscroll], label: str
+    ) -> None:
+        """Ask for the tracks as ``edit`` makes them, a step called
+        ``label``; what the model refuses is said and nothing is made."""
+        try:
+            after = edit(self._autoscroll)
+        except AutoscrollError as error:
+            self.warned.emit(f"{label}: {error}")
+            return
+        if after != self._autoscroll:
+            self.autoscroll_asked.emit(after, label)
+
+    def move_checkpoint_to(self, x: int, y: int) -> None:
+        """Put the selected checkpoint on cell ``x``, ``y``."""
+        key = self.selected_checkpoint
+        self._edit_autoscroll(
+            lambda model: autoscroll.move(model, key.sprite, key.number, x, y),
+            move_step(key),
+        )
+
+    def _move_checkpoint(self, dx: int, dy: int) -> None:
+        self.move_checkpoint_to(
+            *nudged(self.checkpoint(self.selected_checkpoint), dx, dy)
+        )
+
+    def set_checkpoint_speed(self, speed: int) -> None:
+        key = self.selected_checkpoint
+        self._edit_autoscroll(
+            lambda model: autoscroll.set_speed(model, key.sprite, key.number, speed),
+            speed_step(key),
+        )
+
+    def add_checkpoint(self) -> None:
+        """A checkpoint after the one selected, or after the last of the
+        track of the autoscroller selected; the one added is selected."""
+        key = self.selected_checkpoint
+        if key is None:
+            sprite = self.shown_track
+            key = CheckpointKey(sprite, len(self._autoscroll.track(sprite)) - 1)
+        added = CheckpointKey(key.sprite, key.number + 1)
+        before = self._autoscroll
+        self._edit_autoscroll(
+            lambda model: autoscroll.insert(
+                model, key.sprite, key.number, PICTURE_CELL
+            ),
+            add_step(added),
+        )
+        if self._autoscroll is not before:
+            self._remember_track()
+            self.select_checkpoint(added)
+
+    def remove_checkpoint(self) -> None:
+        """Take the selected checkpoint out of its track: the one that takes
+        its number is selected, or the last."""
+        key = self.selected_checkpoint
+        self._edit_autoscroll(
+            lambda model: autoscroll.remove(model, key.sprite, key.number),
+            remove_step(key),
+        )
+
+    def set_track_end(self, end: End) -> None:
+        """End the shown track's path with ``end``."""
+        sprite = self.shown_track
+        self._edit_autoscroll(
+            lambda model: autoscroll.set_end(model, sprite, end), end_step(sprite)
+        )
+
+    def own_copy(self) -> None:
+        """Give the shown track its own copy of the records it visits."""
+        sprite = self.shown_track
+        self._edit_autoscroll(
+            lambda model: autoscroll.own_copy(model, sprite), copy_step(sprite)
+        )
+
+    def play_autoscroll(self) -> None:
+        """Play Autoscroll: from the checkpoint selected, at rest on it, or
+        from the autoscroller selected, the camera middled on its cell."""
+        key = self.selected_checkpoint
+        if key is not None:
+            self.play_asked.emit(PlayFrom(key.sprite, key.number))
+            return
+        sprite = self.document.sprite(self._autoscroll_uid())
+        self.play_asked.emit(PlayFrom(sprite.id, cell=(sprite.x, sprite.y)))
+
+    def select_track_sprite(self) -> None:
+        """Select the sprite record the shown track was reached from."""
+        self.select({self.track_sprite})
+
+    def _remember_track(self) -> None:
+        """Remember the autoscroller selected as the record its track's
+        checkpoints are reached from."""
+        uid = self._autoscroll_uid()
+        if uid is not None:
+            self._track_from = uid
+
+    def _track_drawing(self) -> tuple[list[Mark], list[Label]]:
+        """The shown track, numbered, a drag's checkpoint where it is held,
+        the dashed line from the sprite record carried with a drag of it,
+        and that record outlined while a checkpoint is selected."""
+        sprite = self.shown_track
+        if sprite is None:
+            return [], []
+        model, gesture = self._autoscroll, self._gesture
+        key = self.selected_checkpoint
+        track = model.track(sprite)
+        if isinstance(gesture, _MovingCheckpoint) and gesture.to is not None:
+            track = moved_track(model, sprite, gesture.key.number, gesture.to)
+        uid = self.track_sprite
+        start = None
+        marks: list[Mark] = []
+        if uid is not None:
+            step = gesture.step if isinstance(gesture, _Moving) else (0, 0)
+            box = moved(self.cover(uid), (step[0] * CELL_SIDE, step[1] * CELL_SIDE))
+            start = (int(middle(box)[0]), int(middle(box)[1]))
+            if key is not None:
+                marks.append(Mark(boxed(box), WALK_COLOR, cased=True))
+        marks += track_marks(track, start, None if key is None else key.number)
+        return marks, track_numbers(track)
 
     # -- the links ---------------------------------------------------------------
 
@@ -1666,7 +1990,9 @@ class LevelEditor(QObject):
         on its screen that starts it, or from a record selected alone that
         starts one to its screen's exit: while the exits show and no gesture
         is under way. A pipe whose cells hold an entrance sprite is linked
-        as that sprite is."""
+        as that sprite is. A middle ring selected alone is linked to its
+        checkpoint's marker, and a ring's checkpoint selected to its ring
+        (:func:`~shiny_egg.landmarks.ring_links`)."""
         if self._gesture is not None or not self.pickable(RecordKind.EXITS):
             return []
         document = self.document
@@ -1700,6 +2026,10 @@ class LevelEditor(QObject):
             if found is not None:
                 label = self._labels.get(("exit", found))
                 segments.append(Segment(label, middle(self.outline(uid)[0])))
+        for uid, mark in ring_links(
+            self._selection, self.selected_landmark, self.landmarks_drawn()
+        ):
+            segments.append(Segment(middle(mark.box()), middle(self.outline(uid)[0])))
         return list(linked(tuple(segments))) if segments else []
 
     def _hosted(self, uid: int, entrances: list[LevelSprite]) -> list[LevelSprite]:
@@ -1777,8 +2107,13 @@ class LevelEditor(QObject):
             if stack:
                 self.select(self._records_selected() ^ {stack[0]})
             return
-        # The markers are over the records, as their labels are.
-        picks: list[int | WarpKey | LandmarkKey] = [*self._markers_under(cell), *stack]
+        # The checkpoints of the track shown and the markers are over the
+        # records, as the markers' labels are.
+        picks: list[int | WarpKey | LandmarkKey | CheckpointKey] = [
+            *self._checkpoints_under(_point(pixel)),
+            *self._markers_under(cell),
+            *stack,
+        ]
         if not picks:
             self.select(())
             return
@@ -1803,7 +2138,8 @@ class LevelEditor(QObject):
     def _double_clicked(self, pixel: QPoint) -> None:
         """A double-click on a warp's label follows it; on an arrival
         marker, goes to the exit it is the landing of; on a landmark, opens
-        Project > World Map on its slot."""
+        Project > World Map on its slot, or selects a ring's checkpoint's
+        ring."""
         if self._refused():
             return
         if self._placing_exit or self._armed or self._picking_area:
@@ -1823,9 +2159,9 @@ class LevelEditor(QObject):
             self.follow_source(key)
 
     def _right_clicked(self, pixel: QPoint, modifiers: Qt.KeyboardModifier) -> None:
-        """Take a copy of the record under the pointer in hand; over nothing,
-        or with a screen exit or an area pick in hand, put down what is in
-        hand."""
+        """Take a copy of the record under the pointer in hand, the selected
+        one when clicks have gone down the stack to it; over nothing, or with
+        a screen exit or an area pick in hand, put down what is in hand."""
         if self._refused():
             return
         if self._placing_exit or self._picking_area:
@@ -1833,7 +2169,8 @@ class LevelEditor(QObject):
             return
         stack = self.stack_at(_point(pixel))
         if stack:
-            item = self.document.item(stack[0])
+            uid = next((uid for uid in stack if uid in self._selection), stack[0])
+            item = self.document.item(uid)
             self.arm([item])
             self._pointer = _cell(pixel)
             self._redraw()
@@ -1914,6 +2251,12 @@ class LevelEditor(QObject):
         if key is not None:
             self._take_marker(key, cell)
             return
+        found = [] if shift else self._checkpoints_under(_point(pixel))
+        if found:
+            self._take_checkpoint(
+                self._marker if self._marker in found else found[0], pixel
+            )
+            return
         grip = self._grip(pixel)
         if grip is not None:
             uid, edges = grip
@@ -1977,6 +2320,14 @@ class LevelEditor(QObject):
             if screen != gesture.screen:
                 self._gesture = replace(gesture, screen=screen)
                 self._redraw()
+        elif isinstance(gesture, _MovingCheckpoint):
+            to = dragged_to(
+                self.checkpoint(gesture.key),
+                (pixel.x() + gesture.offset[0], pixel.y() + gesture.offset[1]),
+            )
+            if to != gesture.to:
+                self._gesture = replace(gesture, to=to)
+                self._redraw()
         elif isinstance(gesture, _MovingMarker):
             step = (cell[0] - gesture.start[0], cell[1] - gesture.start[1])
             if step != gesture.step:
@@ -2025,9 +2376,19 @@ class LevelEditor(QObject):
             else:
                 warp = self._warp(gesture.key)
                 self._edit_warp(warp, _landed(warp, gesture.step).exit, "Move Landing")
+        elif isinstance(gesture, _MovingCheckpoint) and gesture.to is not None:
+            self.move_checkpoint_to(gesture.to.x, gesture.to.y)
         elif isinstance(gesture, _Sweep):
             self._pick_area(gesture.start, _cell(pixel))
             return
+        self._redraw()
+
+    def _take_checkpoint(self, key: CheckpointKey, pixel: QPoint) -> None:
+        """Select a checkpoint and begin dragging it as grabbed at
+        ``pixel``."""
+        self.select_checkpoint(key)
+        x, y = self.checkpoint(key).middle
+        self._gesture = _MovingCheckpoint(key, (x - pixel.x(), y - pixel.y()))
         self._redraw()
 
     def _take_marker(self, key: WarpKey | LandmarkKey, cell: Cell) -> None:
@@ -2055,6 +2416,7 @@ class LevelEditor(QObject):
         if pixel is not None and (
             self._exit_under_pointer() is not None
             or self._marker_label_under_pointer() is not None
+            or self._checkpoints_under(_point(pixel))
         ):
             self._hover(None)
             self._canvas.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2069,7 +2431,11 @@ class LevelEditor(QObject):
     def _taken_at(self, pixel: tuple[int, int]) -> int | None:
         """The record a plain click at ``pixel`` would select; ``None`` for
         nothing, or a marker."""
-        picks = [*self._markers_under(cell_at(*pixel)), *self.stack_at(pixel)]
+        picks = [
+            *self._checkpoints_under(pixel),
+            *self._markers_under(cell_at(*pixel)),
+            *self.stack_at(pixel),
+        ]
         if not picks:
             return None
         chosen = next_in_stack(picks, {*self._selection, self._marker})
@@ -2150,7 +2516,11 @@ class LevelEditor(QObject):
         elif key == Qt.Key.Key_Backspace and not shift:
             self.delete()
         elif key == Qt.Key.Key_Escape and not shift:
-            if self._armed or self._placing_exit or self._picking_area:
+            if isinstance(self._gesture, _MovingCheckpoint):
+                # The drag is let go of where it began: nothing is made.
+                self._gesture = None
+                self._redraw()
+            elif self._armed or self._placing_exit or self._picking_area:
                 self.disarm()
             else:
                 self.select(())
@@ -2346,6 +2716,7 @@ class LevelEditor(QObject):
             self._canvas.set_tints(())
             return
         self._reach()
+        self._remember_track()
         landed = self.landing
         if landed != self._landed:
             self._landed = landed
@@ -2366,6 +2737,8 @@ class LevelEditor(QObject):
         marks += self._hover_outline()
         marks += self._links()
         marks += self._need_marks()
+        track, numbers = self._track_drawing()
+        marks += track
         for uid in document.uids:
             if uid in self._selection:
                 cells = {(x + step[0], y + step[1]) for x, y in self.cells(uid)}
@@ -2429,7 +2802,9 @@ class LevelEditor(QObject):
                 else _pixels(nominal(ghost))
             )
             marks += ants(boxed(box), PLACING)
-        self._canvas.set_marks([*marks, *behaviour.marks], behaviour.labels)
+        self._canvas.set_marks(
+            [*marks, *behaviour.marks], [*behaviour.labels, *numbers]
+        )
 
 
 def _point(pixel: QPoint) -> tuple[int, int]:
@@ -2449,3 +2824,12 @@ def _landed(warp: Warp, step: Cell) -> Warp:
 def _screen_of_item(item: Item) -> int:
     """The screen a record's own cell is on, held on the level's last row."""
     return screen_of(item.x, drawn_row(item.y))
+
+
+def _kept(mark: Landmark) -> str:
+    """Why Delete takes ``mark`` out of nothing: where it is changed."""
+    if mark.is_ring:
+        return "A middle ring keeps its checkpoint: delete the ring to drop it"
+    if mark.is_entrance:
+        return f"{mark.stage}'s entrance stays: Project > World Map changes it"
+    return f"Project > World Map clears {mark.stage}'s checkpoint pages"

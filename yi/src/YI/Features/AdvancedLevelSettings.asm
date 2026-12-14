@@ -17,6 +17,7 @@
 ;	%LEVEL_GRAPHICS($1F, $FF, ...)		; the graphics setting, the same around its thirteen bytes
 ;	%LEVEL_MAP_ARRIVAL($1F, $02)		; the map arrival, the same around its one byte
 ;	%LEVEL_TILEMAPS($1F, $00E5, $FFFF)	; the tilemaps, the same around their two words
+;	%LEVEL_CHECKPOINTS($1F, $42, $50, $1F, $40, $50, $00)	; the checkpoints, six bytes a middle ring
 ;
 ; <length> is counted by the assembler: written as a placeholder and filled in where the setting closes.
 
@@ -24,16 +25,28 @@
 !AdvancedLevelSettings_Tag_Graphics = $01
 !AdvancedLevelSettings_Tag_MapArrival = $02
 !AdvancedLevelSettings_Tag_Tilemaps = $03
+!AdvancedLevelSettings_Tag_Checkpoints = $04
 
-; The bit of !RAM_YI_Level_AdvancedSettingsLevelIDHi set while the level loaded from the map is given a map
-; arrival; the capture of the next load clears it.
-!AdvancedLevelSettings_MapArrived = $80
+; Sets !AdvancedLevelSettings_IsLevel to 1 when <ID> is a level-data ID of this build: $00-$DD, and with
+; Expandable levels the IDs from !ExpandableLevels_FirstAdded up; to 0 otherwise. Two ifs: an assert's
+; condition takes && or ||, not both.
+macro ADVANCED_LEVEL_SETTINGS_IS_LEVEL(ID)
+	!AdvancedLevelSettings_IsLevel = 0
+	if <ID> >= $00 && <ID> <= $DD
+		!AdvancedLevelSettings_IsLevel = 1
+	endif
+	if !Define_YI_Feature_ExpandableLevels == !TRUE && <ID> >= !ExpandableLevels_FirstAdded && <ID> <= $FF
+		!AdvancedLevelSettings_IsLevel = 1
+	endif
+endmacro
 
-; Opens <Level>'s setting <Tag>: a level-data ID, $00-$DD, and a tag, each pair at most once in the list.
-; The lines up to %LEVEL_SETTING_END() place its payload. A tag no lookup asks for is skipped.
+; Opens <Level>'s setting <Tag>: a level-data ID of the build, $FF aside, which is the list's end, and a
+; tag, each pair at most once in the list. The lines up to %LEVEL_SETTING_END() place its payload. A tag
+; no lookup asks for is skipped.
 macro LEVEL_SETTING(Level, Tag)
 	assert not(defined("AdvancedLevelSettings_SettingStart")), "%LEVEL_SETTING(<Level>, <Tag>): the setting before it has no %LEVEL_SETTING_END()."
-	assert <Level> >= $00 && <Level> <= $DD, "%LEVEL_SETTING(<Level>, <Tag>): a level is a level-data ID, $00-$DD."
+	%ADVANCED_LEVEL_SETTINGS_IS_LEVEL(<Level>)
+	assert !AdvancedLevelSettings_IsLevel == 1 && <Level> != $FF, "%LEVEL_SETTING(<Level>, <Tag>): a level is a level-data ID of the build, and not $FF, the list's end."
 	assert <Tag> >= $00 && <Tag> <= $FF, "%LEVEL_SETTING(<Level>, <Tag>): a tag is a byte."
 	!AdvancedLevelSettings_Level #= <Level>
 	!AdvancedLevelSettings_Tag #= <Tag>
@@ -94,56 +107,61 @@ macro LEVEL_TILEMAPS(Level, BG2, BG3)
 	%LEVEL_SETTING_END()
 endmacro
 
-%patchcode()
+; <Level>'s checkpoints: six bytes a middle ring of the level, at most 42. The ring's X and Y cell, as its
+; sprite record gives them, then where a restart after touching it enters: a level-data ID, the X and Y
+; cell and the arrival state, a midway record's four bytes, which a screen exit's record holds too.
+macro LEVEL_CHECKPOINTS(Level, ...)
+	if sizeof(...) == 0 || sizeof(...)%6 != 0 || sizeof(...) > 42*6
+		error "%LEVEL_CHECKPOINTS(<Level>, ...) takes six bytes a ring, one to 42 rings."
+	else
+		%LEVEL_SETTING(<Level>, !AdvancedLevelSettings_Tag_Checkpoints)
+		!AdvancedLevelSettings_Slot = 0
+		while !AdvancedLevelSettings_Slot < sizeof(...)
+			!AdvancedLevelSettings_Ring #= !AdvancedLevelSettings_Slot/6
+			assert <...[!AdvancedLevelSettings_Slot]> >= $00 && <...[!AdvancedLevelSettings_Slot]> <= $FF, "%LEVEL_CHECKPOINTS(<Level>, ...): ring !AdvancedLevelSettings_Ring's X cell is not a byte."
+			assert <...[!AdvancedLevelSettings_Slot+1]> >= $00 && <...[!AdvancedLevelSettings_Slot+1]> <= $7F, "%LEVEL_CHECKPOINTS(<Level>, ...): ring !AdvancedLevelSettings_Ring's Y cell is not $00-$7F."
+			%ADVANCED_LEVEL_SETTINGS_IS_LEVEL(<...[!AdvancedLevelSettings_Slot+2]>)
+			assert !AdvancedLevelSettings_IsLevel == 1, "%LEVEL_CHECKPOINTS(<Level>, ...): ring !AdvancedLevelSettings_Ring's level is not a level-data ID of the build."
+			assert <...[!AdvancedLevelSettings_Slot+3]> >= $00 && <...[!AdvancedLevelSettings_Slot+3]> <= $FF, "%LEVEL_CHECKPOINTS(<Level>, ...): ring !AdvancedLevelSettings_Ring's restart X cell is not a byte."
+			assert <...[!AdvancedLevelSettings_Slot+4]> >= $00 && <...[!AdvancedLevelSettings_Slot+4]> <= $7F, "%LEVEL_CHECKPOINTS(<Level>, ...): ring !AdvancedLevelSettings_Ring's restart Y cell is not $00-$7F."
+			assert <...[!AdvancedLevelSettings_Slot+5]> >= $00 && <...[!AdvancedLevelSettings_Slot+5]> <= $0A, "%LEVEL_CHECKPOINTS(<Level>, ...): ring !AdvancedLevelSettings_Ring's arrival is not $00-$0A."
+			db <...[!AdvancedLevelSettings_Slot]>, <...[!AdvancedLevelSettings_Slot+1]>, <...[!AdvancedLevelSettings_Slot+2]>, <...[!AdvancedLevelSettings_Slot+3]>, <...[!AdvancedLevelSettings_Slot+4]>, <...[!AdvancedLevelSettings_Slot+5]>
+			!AdvancedLevelSettings_Slot #= !AdvancedLevelSettings_Slot+6
+		endwhile
+		%LEVEL_SETTING_END()
+	endif
+endmacro
 
-;---------------------------------------------------------------------------
-; CODE_AdvancedLevelSettings_KeepLevel -- keeps the level-data ID for the
-; lookup. JSLed from CODE_load_level_data_pointers in place of its first two
-; instructions, AND.w #$00FF : ASL, which it runs.
-;
-; INPUTS:   A (16-bit) = the level-data ID in its low byte.
-; OUTPUTS:  A = the ID times two, the flags as that ASL leaves them;
-;           !RAM_YI_Level_AdvancedSettingsLevelIDLo = the ID, high byte zero.
-;---------------------------------------------------------------------------
-CODE_AdvancedLevelSettings_KeepLevel:
-	AND.w #$00FF
-	STA.l !RAM_YI_Level_AdvancedSettingsLevelIDLo
-	ASL
-	RTL
+%patchcode()
 
 ;---------------------------------------------------------------------------
 ; CODE_AdvancedLevelSettings_Find -- the setting <tag> of the level being
 ; loaded. Walks YI_AdvancedLevelSettings_Records entry by entry, skipping each
 ; by its length, to the one whose level and tag are
-; the low byte of !RAM_YI_Level_AdvancedSettingsLevelIDLo and <tag>, compared
-; as one word.
+; !RAM_YI_Level_KeptLevelID and <tag>, compared as one word.
 ; JSL it.
 ;
-; INPUTS:   A's low byte = the tag. Any M and X widths, any DBR and D.
+; INPUTS:   M 16-bit; A's low byte = the tag. Any X width, any DBR and D.
 ; OUTPUTS:  Carry set when found, X = the offset of its payload in
 ;           YI_AdvancedLevelSettings_Records (LDA.l YI_AdvancedLevelSettings_Records,x
 ;           reads its first byte). Carry clear when the level has no setting
 ;           <tag>; X is then undefined.
-; MODIFIES: X, and the X flag: clear on return, so X and Y are 16-bit whatever
-;           they were. A, Y, the M flag, DBR and D are kept.
+; MODIFIES: A, X, and the X flag: clear on return, so X and Y are 16-bit
+;           whatever they were. Y, the M flag, DBR and D are kept.
 ;---------------------------------------------------------------------------
 CODE_AdvancedLevelSettings_Find:
-	PHP
-	REP.b #$30
-	PHA
-	PHY
+	REP.b #$10
 	XBA
 	AND.w #$FF00
 	PHA
-	LDA.l !RAM_YI_Level_AdvancedSettingsLevelIDLo
-	AND.w #$00FF					; the level, without the flags of its high byte
+	LDA.l !RAM_YI_Level_KeptLevelID		; the level, high byte zero
 	ORA.b $01,s
 	STA.b $01,s					; $01,s = the key: the level, then the tag
 	LDX.w #$0000
 .Entry:
 	LDA.l YI_AdvancedLevelSettings_Records,x	; db <level>, <tag>, <length>
 	CMP.b $01,s
-	BEQ.b .Found
+	BEQ.b .Found					; carry set by the equal compare
 	AND.w #$00FF
 	CMP.w #$00FF
 	BEQ.b .Absent					; the end of the list
@@ -164,23 +182,11 @@ CODE_AdvancedLevelSettings_Find:
 	INX
 	INX						; X = the payload
 	PLA
-	SEP.b #$20
-	LDA.b $05,s
-	ORA.b #$01					; carry set and the X flag clear in the P that PLP restores
-	AND.b #$EF
-	BRA.b .Return
+	RTL
 
 .Absent:
 	PLA
-	SEP.b #$20
-	LDA.b $05,s
-	AND.b #$EE					; carry and the X flag clear in the P that PLP restores
-.Return:
-	STA.b $05,s
-	REP.b #$20
-	PLY
-	PLA
-	PLP
+	CLC
 	RTL
 
 ;---------------------------------------------------------------------------
@@ -289,19 +295,20 @@ CODE_AdvancedLevelSettings_BG3Tilemap:
 ; on. So with a map arrival the player is held off screen through the title
 ; card (CODE_AdvancedLevelSettings_MapArrivalHold) and arrives once the stream
 ; is loaded (CODE_AdvancedLevelSettings_MapArrival), as a screen exit's
-; arrival does after its own load, which sets !AdvancedLevelSettings_MapArrived.
-; The end of game mode $0E clears the player's state, which ends the intro's;
-; on that load it keeps the arrival's (CODE_AdvancedLevelSettings_MapArrivalKeep),
-; so an arrival still running then plays to its end.
+; arrival does after its own load. The end of game mode $0E clears the
+; player's state, which ends the intro's; for a level with a map arrival it
+; keeps the arrival's (CODE_AdvancedLevelSettings_MapArrivalKeep), so an
+; arrival still running then plays to its end.
 ;
-; CODE_AdvancedLevelSettings_MapArrivalHold -- JSLed from the entrance from
-; the map (CODE_01B139) in place of JSL.l CODE_04DC28, once the player is
-; moved $90 pixels left, the camera set for the intro and $60C0 incremented.
+; CODE_AdvancedLevelSettings_MapArrivalHold -- JMLed to from the entrance
+; from the map (CODE_01B139) in place of JSL.l CODE_04DC28, once the player
+; is moved $90 pixels left, the camera set for the intro and $60C0
+; incremented.
 ;
-; Without the setting it tails into CODE_04DC28, which returns to the
-; entrance: the level intro, as stock. With it, it undoes the increment, holds
-; the player where he is in !Define_YI_PlayerState1A_DisableInput, spawns no
-; Baby Mario, and drops its own return to go on at
+; Without the setting it calls CODE_04DC28 and jumps back to the entrance at
+; CODE_map_entrance_intro_state: the level intro, as stock. With it, it
+; undoes the increment, holds the player where he is in
+; !Define_YI_PlayerState1A_DisableInput, spawns no Baby Mario, and jumps to
 ; CODE_map_entrance_after_player, past the intro's speeds and state.
 ;
 ; INPUTS:   M 16-bit, X 8-bit, DBR as the entrance has them.
@@ -314,16 +321,14 @@ CODE_AdvancedLevelSettings_MapArrivalHold:
 	JSL.l CODE_AdvancedLevelSettings_Find
 	BCS.b .Hold
 	SEP.b #$10					; X 8-bit, as CODE_04DC28 is entered
-	JML.l CODE_04DC28				; which returns to the entrance
+	JSL.l CODE_04DC28
+	JML.l CODE_map_entrance_intro_state
 
 .Hold:
 	DEC.w $60C0					; as the entrance's INC found it
 	LDA.w #!Define_YI_PlayerState1A_DisableInput
 	STA.w !EXRAM_YI_Player_CurrentStateLo|!EXRAMBankMirror
 	SEP.b #$30
-	PLA
-	PLA
-	PLA						; the return to the entrance
 	JML.l CODE_map_entrance_after_player
 
 ;---------------------------------------------------------------------------
@@ -335,13 +340,12 @@ CODE_AdvancedLevelSettings_MapArrivalHold:
 ; With the setting it puts the player back on the entrance's cell, gives him
 ; the arrival as a screen exit's last byte does and runs CODE_04DB68 as a
 ; screen exit's arrival does: the player's state, a pipe's or the skis'
-; setup, the camera and the layers from the player, Baby Mario. It sets
-; !AdvancedLevelSettings_MapArrived for CODE_AdvancedLevelSettings_MapArrivalKeep.
+; setup, the camera and the layers from the player, Baby Mario.
 ;
 ; INPUTS:   M 16-bit, DBR as the entrance has them.
 ; OUTPUTS:  M 8-bit, the X flag as given.
-; MODIFIES: A, X; with the setting Y, the player, the camera, what
-;           CODE_04DB68 writes and !RAM_YI_Level_AdvancedSettingsLevelIDHi.
+; MODIFIES: A, X; with the setting Y, the player, the camera and what
+;           CODE_04DB68 writes.
 ;---------------------------------------------------------------------------
 CODE_AdvancedLevelSettings_MapArrival:
 	PHP
@@ -355,9 +359,6 @@ CODE_AdvancedLevelSettings_MapArrival:
 	CLC
 	ADC.w #$0090
 	STA.w !EXRAM_YI_Player_XPosLo|!EXRAMBankMirror	; back on the entrance's cell
-	LDA.l !RAM_YI_Level_AdvancedSettingsLevelIDLo
-	ORA.w #!AdvancedLevelSettings_MapArrived<<8
-	STA.l !RAM_YI_Level_AdvancedSettingsLevelIDLo
 	JSL.l CODE_04DB68				; returns with M and X 8-bit
 .Done:
 	PLP						; the X flag as given
@@ -367,23 +368,116 @@ CODE_AdvancedLevelSettings_MapArrival:
 
 ;---------------------------------------------------------------------------
 ; CODE_AdvancedLevelSettings_MapArrivalKeep -- JSLed from the end of game
-; mode $0E (CODE_108DB5), which every load reaches, in place of
+; mode $0E (CODE_108DB5), which a load from the map reaches and a screen exit
+; or a middle-ring restart does not, in place of
 ; INC.w !RAM_YI_Global_CurrentGameMode : STZ.w !EXRAM_YI_Player_CurrentStateLo:
 ; on a load from the map the STZ ends the level intro's state as the player
-; gets control. It runs the INC, and the STZ unless this load gave the player
-; a map arrival (!AdvancedLevelSettings_MapArrived).
+; gets control. It runs the INC, and the STZ unless the level has a map
+; arrival, which CODE_AdvancedLevelSettings_MapArrival gave the player on
+; this load.
 ;
 ; INPUTS:   M 8-bit, DBR as game mode $0E has them.
 ; OUTPUTS:  M and X as given.
-; MODIFIES: A; !RAM_YI_Global_CurrentGameMode; without the arrival the low
+; MODIFIES: A, X; !RAM_YI_Global_CurrentGameMode; without the arrival the low
 ;           byte of !EXRAM_YI_Player_CurrentStateLo.
 ;---------------------------------------------------------------------------
 CODE_AdvancedLevelSettings_MapArrivalKeep:
 	INC.w !RAM_YI_Global_CurrentGameMode
-	LDA.l !RAM_YI_Level_AdvancedSettingsLevelIDHi
-	BMI.b .Keep					; !AdvancedLevelSettings_MapArrived
+	PHP
+	REP.b #$20
+	LDA.w #!AdvancedLevelSettings_Tag_MapArrival
+	JSL.l CODE_AdvancedLevelSettings_Find
+	SEP.b #$20
+	BCS.b .Keep
 	STZ.w !EXRAM_YI_Player_CurrentStateLo|!EXRAMBankMirror
 .Keep:
+	PLP						; M and X as given
+	RTL
+
+;---------------------------------------------------------------------------
+; The checkpoints: a restart after touching a middle ring enters where the
+; ring's entry says. The ring's touch keeps the offset of its four bytes in
+; !RAM_YI_Level_MiddleRingCheckpointLo for the length of CODE_029507, which
+; keeps it with the level state; the restart puts that back
+; (CODE_restore_midring_inventory) and CODE_AdvancedLevelSettings_Checkpoint
+; reads it. The word is 0 the rest of the time, so the Bowser room's Kamek,
+; which runs CODE_029507 itself, keeps 0: its restart is stock's.
+;
+; CODE_AdvancedLevelSettings_MiddleRing -- JSLed from the middle ring once
+; its sparkle is done (CODE_02949D), in place of JSL.l CODE_029507, which it
+; calls. It looks the ring's cell up in the level's entry, comparing its
+; first two bytes as a word with the cell its position gives: a level-data
+; sprite is placed at its cell's pixel and the ring does not move. Without
+; an entry the offset is 0. An entry must hold every ring of its level: a
+; ring it lacks is looked for past it.
+;
+; INPUTS:   M 16-bit, X 8-bit, X = the ring's slot, DBR as the sprite's.
+; OUTPUTS:  M 16-bit, X 8-bit, X = the slot, as CODE_029507 leaves them.
+; MODIFIES: A, Y; what CODE_029507 writes.
+;---------------------------------------------------------------------------
+CODE_AdvancedLevelSettings_MiddleRing:
+	LDA.w !EXRAM_YI_Level_NorSpr_XPosLo|!EXRAMBankMirror,x
+	LSR
+	LSR
+	LSR
+	LSR
+	STA.w !RAM_YI_Level_MiddleRingCheckpointLo
+	LDA.w !EXRAM_YI_Level_NorSpr_YPosLo|!EXRAMBankMirror,x
+	ASL
+	ASL
+	ASL
+	ASL
+	TSB.w !RAM_YI_Level_MiddleRingCheckpointLo	; the ring's cell: X, then Y
+	LDA.w #!AdvancedLevelSettings_Tag_Checkpoints
+	JSL.l CODE_AdvancedLevelSettings_Find
+	BCC.b .Stock
+.Ring:
+	LDA.l YI_AdvancedLevelSettings_Records,x
+	CMP.w !RAM_YI_Level_MiddleRingCheckpointLo
+	BEQ.b .Found
+	INX
+	INX
+	INX
+	INX
+	INX
+	INX
+	BRA.b .Ring
+
+.Stock:
+	LDX.w #$FFFE					; INX : INX make it 0
+.Found:
+	INX
+	INX
+	STX.w !RAM_YI_Level_MiddleRingCheckpointLo	; the ring's four bytes
+	JSL.l CODE_029507
+	STZ.w !RAM_YI_Level_MiddleRingCheckpointLo
+	RTL
+
+;---------------------------------------------------------------------------
+; CODE_AdvancedLevelSettings_Checkpoint -- JSLed from the restart from a
+; middle ring (CODE_01E652) in place of STA.l !RAM_YI_Level_ScreenExitTable+$03,
+; the last byte of the stock midway record it has written to exit record 0,
+; which it runs. With an offset kept by the touch it writes the ring's four
+; bytes over the record and clears the offset.
+;
+; INPUTS:   M 8-bit, X 16-bit, A = the midway record's arrival, DBR the
+;           midway table's bank, which mirrors low work RAM.
+; OUTPUTS:  M 8-bit, X 16-bit.
+; MODIFIES: A, X; !RAM_YI_Level_ScreenExitTable to +$03,
+;           !RAM_YI_Level_MiddleRingCheckpointLo.
+;---------------------------------------------------------------------------
+CODE_AdvancedLevelSettings_Checkpoint:
+	STA.l !RAM_YI_Level_ScreenExitTable+$03
+	LDX.w !RAM_YI_Level_MiddleRingCheckpointLo
+	BEQ.b .Done					; the stock midway record
+	REP.b #$20
+	STZ.w !RAM_YI_Level_MiddleRingCheckpointLo
+	LDA.l YI_AdvancedLevelSettings_Records,x
+	STA.l !RAM_YI_Level_ScreenExitTable
+	LDA.l YI_AdvancedLevelSettings_Records+$02,x
+	STA.l !RAM_YI_Level_ScreenExitTable+$02
+	SEP.b #$20
+.Done:
 	RTL
 
 %endpatchcode()

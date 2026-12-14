@@ -13,12 +13,18 @@ the mapping holds only where each statement began: to the next statement the
 build emitted, when that is the same patch's, later in the same bank, and
 nothing between them moves the program counter (:func:`_reaches`). Whatever
 is uncertain counts one byte: a missed overlap is better than a false one.
+
+**A custom sprite's rows** (:mod:`yi_tools.custom_sprites`) are written by
+the build and not by a patch's file, so the caller names them: each sprite
+one writer, before every patch, as the rows are written in their tables and
+the patches after the game. A patch that writes one of them is in conflict
+with the sprite; a sprite is never in conflict with itself.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from yi_tools import asm_lex
@@ -47,7 +53,8 @@ class PatchConflict:
     """One run of bytes the same two or more patches wrote."""
 
     #: The patches that wrote it, in apply order: the last one's bytes are
-    #: what the cartridge holds.
+    #: what the cartridge holds. A custom sprite's name is
+    #: :func:`yi_tools.custom_sprites.writer`'s, before them.
     patches: tuple[str, ...]
     #: The bus address of its first byte.
     start: int
@@ -64,17 +71,28 @@ class _Mapped:
 
 
 def find_conflicts(
-    main: SymbolFile, sources: Mapping[str, str]
+    main: SymbolFile,
+    sources: Mapping[str, str],
+    others: Mapping[str, Iterable[int]] | None = None,
 ) -> tuple[PatchConflict, ...]:
     """The conflicts between the patches the build of ``main``, its main
     symbol file, assembled. ``sources`` is each patch's source as assembled,
-    by id; a patch without one has each statement counted as one byte."""
+    by id; a patch without one has each statement counted as one byte.
+    ``others`` are the build's other writers by name, each with the bus
+    addresses it wrote (:func:`yi_tools.custom_sprites.written`), ranked
+    before the patches."""
     mapped = [
         _Mapped(addr, main.files[index], line) for addr, index, line in main.lines
     ]
     applied: list[str] = []
     shapes: dict[str, _Source | None] = {}
     writers: dict[int, list[str]] = {}
+    for name, addrs in (others or {}).items():
+        applied.append(name)
+        for addr in addrs:
+            who = writers.setdefault(addr, [])
+            if name not in who:
+                who.append(name)
     for index, here in enumerate(mapped):
         found = _PATCH_FILE.search(here.file)
         if found is None:

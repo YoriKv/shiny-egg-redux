@@ -1,12 +1,13 @@
 """The Pixel Editor's clipboard: a region put on the system clipboard twice,
 and what the clipboard holds read back as one.
 
-:func:`put` writes the indices under :data:`PIXELS_MIME`, which a paste back
-here reads exactly, and beside them a picture, which any other program
-receives. :func:`taken` reads the indices where they are there, else any
-other program's picture matched by color under the current palette
-(:func:`shiny_egg.pixel_edit.matched`, the redmean matching
-:func:`shiny_egg.graphics.import_png` uses), a transparent pixel color 0.
+:func:`put` writes the indices under :data:`PIXELS_MIME`, which a paste
+back here reads exactly, and beside them the picture as the canvas draws
+it, which any other program receives. :func:`taken` reads the indices
+where they are there, else any other program's picture matched by color
+under the current palette (:func:`shiny_egg.pixel_edit.matched`, the
+redmean matching :func:`shiny_egg.graphics.import_png` uses), a
+transparent pixel color 0.
 """
 
 from __future__ import annotations
@@ -25,18 +26,26 @@ from shiny_egg.ui.render import indexed_to_image
 PIXELS_MIME = "application/x-shiny-egg-pixels"
 
 
-def put(region: Region, colors: Sequence[Color]) -> None:
-    """Copy ``region``: its indices, and its picture under ``colors``."""
+def put(region: Region, picture: bytes, colors: Sequence[Color]) -> None:
+    """Copy ``region``: its indices, and beside them ``picture``, one byte a
+    pixel of ``region``'s size, over ``colors``."""
+    image = indexed_to_image(picture, region.width, region.height, colors)
+    QGuiApplication.clipboard().setMimeData(carrying(region, image))
+
+
+def carrying(region: Region | None, image: QImage) -> QMimeData:
+    """A clipboard's worth: ``region``'s indices, where given, and
+    ``image``, opaque, for any other program."""
     mime = QMimeData()
-    mime.setData(
-        PIXELS_MIME,
-        region.width.to_bytes(2, "little")
-        + region.height.to_bytes(2, "little")
-        + region.pixels,
-    )
-    picture = indexed_to_image(region.pixels, region.width, region.height, colors)
-    mime.setImageData(picture.convertToFormat(QImage.Format.Format_RGB32))
-    QGuiApplication.clipboard().setMimeData(mime)
+    if region is not None:
+        mime.setData(
+            PIXELS_MIME,
+            region.width.to_bytes(2, "little")
+            + region.height.to_bytes(2, "little")
+            + region.pixels,
+        )
+    mime.setImageData(image.convertToFormat(QImage.Format.Format_RGB32))
+    return mime
 
 
 def taken(colors: Sequence[Color]) -> Region | None:

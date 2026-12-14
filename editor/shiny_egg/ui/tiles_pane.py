@@ -10,7 +10,8 @@ the :class:`~shiny_egg.ui.tilemap_picker.CharacterPicker`, and the
 :class:`LayerSurface`. What is on view, and the document a commit lands in,
 are the window's tilemap session's
 (:class:`~shiny_egg.ui.tilemap_session.TilemapSession`): it puts a layer, the
-layers together or a message here.
+layers together or a message here. A copy goes on the system clipboard too
+(:mod:`~shiny_egg.ui.tiles_clipboard`).
 
 ``docs/editor/tilemap-editor.md`` is the design.
 """
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QImage, QKeySequence
+from PySide6.QtGui import QImage, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -33,16 +34,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from shiny_egg.pixel_edit import Region
 from shiny_egg.raster import Raster
 from shiny_egg.tilemap_layers import LayerPicture
 from shiny_egg.tilemap_stamps import Cell
-from shiny_egg.tilemap_tools import TOOL_SPECS, Tools
+from shiny_egg.tilemap_tools import TOOL_SPECS, Box, Tools
 from shiny_egg.tilemaps import describe
 from shiny_egg.ui.keys import Keys
 from shiny_egg.ui.render import backdrop, raster_to_image
 from shiny_egg.ui.sheet_marks import MarkedArea
 from shiny_egg.ui.tilemap_canvas import EditSheet
 from shiny_egg.ui.tilemap_picker import CharacterPicker
+from shiny_egg.ui.tiles_clipboard import TilesClipboard
 from shiny_egg.ui.tool_rail import ToolRail, tilemap_face
 
 if TYPE_CHECKING:
@@ -144,7 +147,12 @@ class TilesPane(QWidget):
         layout.addLayout(rail_column)
         layout.addWidget(split, 1)
 
-        self.tools = Tools(window.say, self.picker.describe, self._marks_moved)
+        self.tools = Tools(
+            window.say,
+            self.picker.describe,
+            self._marks_moved,
+            TilesClipboard(self._copied),
+        )
         self.rail.set_tool(self.tools.tool)
         self.rail.tool_selected.connect(self.tools.set_tool)
         self.sheet.pressed.connect(self.tools.press)
@@ -177,6 +185,7 @@ class TilesPane(QWidget):
             ("Copy", QKeySequence.StandardKey.Copy, tools.copy),
             ("Paste", QKeySequence.StandardKey.Paste, self._paste),
             ("Delete", ["Delete", "Backspace"], tools.delete),
+            ("Select All", QKeySequence.StandardKey.SelectAll, tools.select_all),
         ]
 
     # -- what is on the canvas ---------------------------------------------------
@@ -282,6 +291,22 @@ class TilesPane(QWidget):
             self.tools.press(None)
         else:
             self.tools.right_click(None)
+
+    def _copied(self, box: Box) -> tuple[QImage, Region | None]:
+        """``box`` of the layer edited as the canvas draws it, over its
+        backdrop, and its pixels' indices as Pixels reads them."""
+        picture = self.picture
+        side = picture.side
+        rect = QRect(
+            box.left * side, box.top * side, box.width * side, box.height * side
+        )
+        image = QImage(rect.size(), QImage.Format.Format_RGB32)
+        image.fill(backdrop(picture.cgram))
+        painter = QPainter(image)
+        painter.drawImage(0, 0, self.sheet.image, rect.x(), rect.y())
+        painter.end()
+        region = self._window.session.pixels_of(picture, *rect.getRect())
+        return image, region
 
     def _paste(self) -> None:
         """Paste, centred on the middle of the view where nothing else says

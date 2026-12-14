@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from shiny_egg.rom_import.importer import ImportPlan, KindResult, Unclaimed, Verified
 from shiny_egg.rom_import.kind import Item
 from shiny_egg.wording import plural, quantity
-from yi_tools.features import feature
+from yi_tools.features import MSU1_MUSIC, feature
 from yi_tools.foreign import Holding
 
 
@@ -72,6 +72,20 @@ def built_with(plan: ImportPlan) -> str:
     if partly:
         said += f"{',' if held else ''} part of {_listed(partly)}"
     return f"{said}."
+
+
+def tracks_left(plan: ImportPlan) -> str:
+    """The line saying an image built with MSU-1 music keeps its tracks: no
+    kind imports a recording; ``""`` for an image without it."""
+    if not any(
+        one.feature.id == MSU1_MUSIC.id and one.state is not Holding.NONE
+        for one in plan.identified
+    ):
+        return ""
+    return (
+        f"Not imported: {MSU1_MUSIC.name}'s tracks, the .pcm files beside the "
+        "image; import each recording in Project > Audio"
+    )
 
 
 #: Under a kind that cannot be imported: what that leaves the project.

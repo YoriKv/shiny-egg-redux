@@ -1,5 +1,6 @@
 """Where the checkout keeps things, the names a source root is made of, the
-command-line options that name the trees, and how a file in one is replaced.
+command-line options that name the trees and IDs, how a file in one is
+replaced, and how a build writes a derived fragment.
 
 **A file in a tree is replaced, never rewritten** (:func:`replace_file`): the
 editor's build trees hard-link the checkout's files, so writing into one in
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -80,6 +82,32 @@ def add_tree_arguments(
         )
 
 
+def hex_id(text: str) -> int:
+    """An argparse ``type`` for an ID written in hex, ``$113``, ``0x113`` or
+    ``113``: refused by name when it is not."""
+    try:
+        return int(text.removeprefix("$").removeprefix("0x"), 16)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is no hex ID") from None
+
+
+def write_overlay(
+    output_dir: Path, folder: str, fragment: PurePosixPath, text: str | None
+) -> Path | None:
+    """Clear ``output_dir``/``folder``, a build's include root of one derived
+    fragment, and write ``text`` to ``fragment`` under it; that root, or
+    ``None`` with no ``text``, so the source's own fragment is read."""
+    root = output_dir / folder
+    if root.exists():
+        shutil.rmtree(root)
+    if text is None:
+        return None
+    path = root / fragment
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return root
+
+
 def relative_or_absolute(path: Path, start: Path | None = None) -> str:
     """``path`` spelled from ``start`` (the working directory by default), or
     absolute where Windows has no relative spelling (another drive)."""
@@ -94,11 +122,16 @@ def replace_file(destination: Path, write: Callable[[Path], None]) -> None:
     file beside it, renamed over it, so a reader sees the old file or the new
     one and never a missing or a partial one. A rename replaces the directory
     entry: another hard link to the old file keeps the old bytes, never
-    written through."""
+    written through. A write or rename that fails removes the file beside
+    and raises."""
     beside = destination.with_name(_partial_name(destination.name))
     beside.unlink(missing_ok=True)
-    write(beside)
-    os.replace(beside, destination)
+    try:
+        write(beside)
+        os.replace(beside, destination)
+    except BaseException:
+        beside.unlink(missing_ok=True)
+        raise
 
 
 def is_partial(path: Path | PurePosixPath) -> bool:

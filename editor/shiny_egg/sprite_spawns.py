@@ -94,7 +94,7 @@ def is_generator(record: LevelSprite) -> bool:
     not one, nor a sprite that pours out copies of itself from a pipe
     mouth, which only the terrain says
     (:func:`shiny_egg.sprite_neighbors.generates`)."""
-    if record.id in GENERATORS:
+    if sprite_catalog.stock(record.id) in GENERATORS:
         return True
     found = variant(record)
     return found is not None and found.generator
@@ -102,7 +102,8 @@ def is_generator(record: LevelSprite) -> bool:
 
 def generators(id: int) -> tuple[int, ...]:
     """The generators sprite ``id`` is: itself for a generator, those it
-    stops for a stop, none for any other."""
+    stops for a stop, none for any other; a clone is its base's."""
+    id = sprite_catalog.stock(id)
     if id in GENERATORS:
         return (id,)
     return STOPS.get(id, ())
@@ -119,6 +120,7 @@ def pictured(id: int) -> int | None:
 def said(id: int) -> str:
     """What sprite ``id`` does that its picture stands in for, in a
     sentence for the status line and Properties; ``""`` for none."""
+    id = sprite_catalog.stock(id)
     if id in GENERATORS:
         return f"Generates {GENERATORS[id].plural}"
     if id in STOPS:

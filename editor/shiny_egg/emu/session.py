@@ -26,13 +26,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from shiny_egg.emu import boot_cache, player, tile_animation, warm_cache
+from shiny_egg.emu import boot_cache, player, rom_copy, tile_animation, warm_cache
 from shiny_egg.emu.art_cache import (
     ART_CACHE_SUFFIX,
     ArtCache,
     without_level_data,
 )
-from shiny_egg.emu.art_session import ART_VERSION, PART_BOUND, ArtCapture
+from shiny_egg.emu.art_session import (
+    ART_VERSION,
+    PART_BOUND,
+    ArtCapture,
+    built_bases,
+)
 from shiny_egg.emu.crash_reading import read_report
 from shiny_egg.emu.guards import superfx_guards
 from shiny_egg.emu.warm_cache import WARM_CACHE_SUFFIX, WARM_VERSION, Warm
@@ -52,7 +57,7 @@ from shiny_egg.level_snapshot import (
     screen_cell,
 )
 from shiny_egg.ppu import Registers
-from shiny_egg.preview import patched
+from shiny_egg.preview import in_data_file, in_rom, patched
 from shiny_egg.raster import bgr555
 from shiny_egg.run_layout import (
     DEFAULT_ENTRY,
@@ -171,13 +176,19 @@ class Session:
         #: until Keep levels says, and while it is ``None`` no file is
         #: written or deleted.
         self._tabbed: frozenset[int] | None = None
+        #: The session's own copy of a ROM with an MSU-1 data file, which
+        #: the core loads in its place (:mod:`shiny_egg.emu.rom_copy`).
+        self._copy: rom_copy.Held | None = None
 
     def close(self) -> None:
-        """Write the arts not yet written, then release the core."""
+        """Write the arts not yet written, release the core, then remove the
+        copy it loaded."""
         if self._core is not None:
             if self._art is not None:
                 self._art.close()
             self._core.release()
+        if self._copy is not None:
+            self._copy.release()
 
     # -- open ------------------------------------------------------------------
 
@@ -210,6 +221,7 @@ class Session:
             prepare=self._prepare,
             stamp=self._stamp,
             play_file=self._play_file,
+            bases=built_bases(path),
         )
         drawn = self._player(path)
         #: The player drawn under each patch set, by its :func:`patch_digest`.
@@ -254,12 +266,23 @@ class Session:
     def _show(self) -> None:
         """The mapped ROM as the built ROM plus the set: the bytes the set
         shown before replaced are put back from the image read at open, then
-        the set is written."""
+        the set is written. Its data file's patches go to the copy of the
+        data file the core reads (:meth:`rom_copy.Held.show`), which puts
+        its own bytes back from the build's file; a set with such patches
+        and no data file beside the ROM raises :class:`ValueError`."""
         core = self._core
-        for offset, data in self._shown.items():
+        for offset, data in in_rom(self._shown).items():
             core.write("rom", offset, self._image[offset : offset + len(data)])
-        for offset, data in self._patches.items():
+        for offset, data in in_rom(self._patches).items():
             core.write("rom", offset, data)
+        data_file = in_data_file(self._patches)
+        if self._copy is not None:
+            self._copy.show(data_file)
+        elif data_file:
+            raise ValueError(
+                "the patch set writes the MSU-1 data file, and the ROM has none "
+                "beside it"
+            )
         self._shown = self._patches
 
     def draw_player(self) -> SpriteArt | None:
@@ -294,8 +317,9 @@ class Session:
         # have placed streams in the free room since, and pointed levels at
         # them. Theirs is put back afterwards, as a restore leaves it.
         placed = core.dump("rom")
+        # The data file shows the set already (:meth:`_show`).
         core.write("rom", 0, self._opened)
-        for offset, data in self._patches.items():
+        for offset, data in in_rom(self._patches).items():
             core.write("rom", offset, data)
         self._entering = None
         try:
@@ -339,19 +363,29 @@ class Session:
             player.write_cache(cache, key, art)
         return art
 
-    def _open_rom(self, path: Path, make_core: Callable[[], MesenCore]) -> str:
+    def _open_rom(
+        self,
+        path: Path,
+        make_core: Callable[[], MesenCore],
+        tracks: bool = False,
+    ) -> str:
         """What every session's open does: refuse a ROM without its symbol
-        files or its room, make the core, load the ROM, read its tables,
-        install the seeded decorations and reach the base level. Returns how
-        the base level was reached."""
+        files or its room, make the core, load the ROM (with ``tracks``, its
+        MSU-1 track files beside the copy: :func:`rom_copy.hold`), read its
+        tables, install the seeded decorations and reach the base level.
+        Returns how the base level was reached."""
         for needed in (path, *rom_map.symbol_files(path)):
             if not needed.is_file():
                 raise Refused(f"{needed} does not exist: build the project first")
         self._passes = tuple(map(load_symbol_file, rom_map.symbol_files(path)))
         self._symbols = SymbolTable(*self._passes)
         self._library = hashlib.sha256(library_path().read_bytes()).digest()
+        self._copy = rom_copy.hold(path, tracks)
+        #: What the core loads: the copy, or the ROM in place. Everything
+        #: else is read and kept beside the ROM.
+        self._core_rom = path if self._copy is None else self._copy.rom
         core = self._core = make_core()
-        core.load_rom(path)
+        core.load_rom(self._core_rom)
         # What a stop the core is told to watch for reports
         # (docs/editor/test-debugging.md).
         core.on_break = lambda state, cause: read_report(core, state, cause)
@@ -406,7 +440,7 @@ class Session:
             # The core took none of it, or something that is not the base
             # level: start again from power-on.
             why = "the core did not load the cached state"
-            core.load_rom(rom)
+            core.load_rom(self._core_rom)
             game.seed_random(core, self._symbols, 0)
         game.enter_level(core, game.BASE_SLOT)
         self._base = core.snapshot()

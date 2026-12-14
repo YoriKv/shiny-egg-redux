@@ -32,7 +32,6 @@ from shiny_egg.preview import (
 )
 from shiny_egg.project import Project
 from shiny_egg.stage_names import NAME_LABELS, stage_names
-from yi_tools import asm_text
 from yi_tools.asm_text import FONT_FILE
 from yi_tools.level_data import SLOTS, SLOTS_PER_WORLD
 from yi_tools.paths import GAME_FOLDER
@@ -51,6 +50,9 @@ TABLE_LABELS = (
     DOOR_WARPS,
     DOOR_WARPS_END,
 )
+#: Each header field's bits (:mod:`shiny_egg.header`); the routine follows it.
+HEADER_BITS = "DATA_header_bit_length"
+HEADER_BITS_END = "CODE_unpack_level_header"
 #: The Rotating Doors, the sprite that writes :data:`DOOR_WARPS` into the
 #: screen-exit table.
 ROTATING_DOORS = 0x01F
@@ -346,15 +348,31 @@ def rom_door_warps(project: Project) -> bytes | None:
     return None if built is None else table(*built, DOOR_WARPS, DOOR_WARPS_END)
 
 
-def read_stage_map(project: Project, patches: Mapping[int, bytes]) -> StageMap:
+def rom_header_bits(project: Project) -> bytes | None:
+    """:data:`HEADER_BITS` from ``project``'s built ROM; ``None`` while it is
+    not built."""
+    built = _read_built(project, (HEADER_BITS, HEADER_BITS_END))
+    return None if built is None else table(*built, HEADER_BITS, HEADER_BITS_END)
+
+
+def read_stage_map(
+    project: Project,
+    patches: Mapping[int, bytes],
+    text: Callable[[Path], bytes] | None = None,
+) -> StageMap:
     """The stages of ``project``: the entrance and midway tables, the object
     property table, the Rotating Doors' warps and the stage names from its
     built ROM with the patch set ``patches`` laid over it, as a load that
     carries the set holds them; each level's exits and whether it holds the
-    doors from its own files as saved.
+    doors from its own files as saved; the names spelled with the character
+    table ``text`` reads, the saved one unless given (a workspace's, so a
+    table change shows before a save).
 
     A project not built yet (it is built when a level is first opened) has
     no tables: every level is one of the others."""
+    # Here, not at the top: the text's modules read the stages.
+    from shiny_egg.strings_table import read_codec
+
     levels = level_ids(project)
     built = _read_built(project, TABLE_LABELS)
     if built is None:
@@ -379,9 +397,7 @@ def read_stage_map(project: Project, patches: Mapping[int, bytes]) -> StageMap:
         stage_names(
             image,
             labels_beside(rom, NAME_LABELS, superfx=True),
-            asm_text.characters(
-                asm_text.font(project.read(FONT_TABLE).decode("utf-8"))
-            ),
+            read_codec(text or project.read).plain,
             SLOTS,
         ),
         table(image, names, *MIDWAY_INDEXES.symbols),

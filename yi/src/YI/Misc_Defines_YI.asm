@@ -8,6 +8,7 @@
 	incsrc "Constants/NormalSpriteIDs.asm"
 	incsrc "Constants/AmbientSpriteIDs.asm"
 	incsrc "Constants/SpecialSpriteIDs.asm"
+	incsrc "Constants/CutsceneSpriteIDs.asm"
 	incsrc "Constants/GameModes.asm"
 	incsrc "Constants/LevelIDs.asm"
 	incsrc "Constants/WorldIDs.asm"

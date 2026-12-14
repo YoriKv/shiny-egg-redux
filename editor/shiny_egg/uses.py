@@ -73,10 +73,12 @@ class Target:
 
 def offered() -> tuple[Target, ...]:
     """What the lists offer, in their order: the objects that may be added,
-    standard then extended, then the catalog's sprites."""
+    standard then extended, then the catalog's sprites and every new command
+    sprite, which a level may still place once its patch is gone."""
+    sprites = {*sprite_catalog.offered(), *sprite_catalog.NEW_COMMANDS}
     return (
         *(Target.of_object(extended, id) for extended, id in edit.offered()),
-        *(Target.of_sprite(id) for id in sprite_catalog.offered()),
+        *(Target.of_sprite(id) for id in sorted(sprites)),
     )
 
 
@@ -130,6 +132,16 @@ class UseIndex:
             for level in self._files.levels()
             for use in found(level).get(target, ())
         )
+
+    def sprite_levels(self) -> dict[int, tuple[int, ...]]:
+        """The levels that place each sprite ID, ascending: one pass over
+        every level, where :meth:`uses` makes one per target."""
+        self._files.check_stock()
+        found: dict[int, list[int]] = {}
+        for level in self._files.levels():
+            for target in self._sprite_uses(level):
+                found.setdefault(target.id, []).append(level)
+        return {id: tuple(levels) for id, levels in found.items()}
 
     # -- each level --------------------------------------------------------------
 

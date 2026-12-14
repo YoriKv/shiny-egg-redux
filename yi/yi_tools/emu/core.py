@@ -177,13 +177,19 @@ class Write(NamedTuple):
         return int.from_bytes(self.data, "little")
 
 
+#: Each CPU's own bus, as a breakpoint names it.
+_BUS = {
+    CpuType.SNES: MemoryType.SNES_MEMORY,
+    CpuType.SPC: MemoryType.SPC_MEMORY,
+    CpuType.GSU: MemoryType.GSU_MEMORY,
+}
+
+
 def _execute_breakpoint(address: int, cpu: CpuType) -> Breakpoint:
     """An execute breakpoint at ``address`` on ``cpu``'s own bus."""
     return Breakpoint(
         cpu_type=int(cpu),
-        memory_type=int(
-            MemoryType.GSU_MEMORY if cpu == CpuType.GSU else MemoryType.SNES_MEMORY
-        ),
+        memory_type=int(_BUS[cpu]),
         type=BREAK_ON_EXECUTE,
         start=address,
         end=address,
@@ -575,6 +581,9 @@ class MesenCore:
         bind("GetCallstack", None, c.c_int32, c.c_void_p, c.c_void_p)
         bind("RegisterNotificationCallback", c.c_void_p, NOTIFICATION_CALLBACK)
         bind("UnregisterNotificationCallback", None, c.c_void_p)
+        bind("WaveRecord", None, c.c_char_p)
+        bind("WaveStop", None)
+        bind("WaveIsRecording", c.c_bool)
 
     # -- lifecycle -----------------------------------------------------------------
 
@@ -601,24 +610,17 @@ class MesenCore:
         The SuperFX RAM is the cartridge's battery RAM, which the core keeps
         from the last ROM it unloaded: it is zeroed, as the first load finds
         it, so a load never sees what an earlier run of this core saved.
+
+        The core reads the file itself and reports no short read, which a
+        machine out of memory gives it: a mapped ROM that is not the file's
+        bytes is refused.
         """
-        rom = Path(rom)
-        if not rom.is_file():
-            raise EmulatorUnavailable(f"no ROM at {rom}")
-        self._lib.SetSnesConfig(SnesConfig.investigation())
-        self._lib.SetEmulationFlag(FLAG_CONSOLE_MODE, True)
-        # Not when a loaded machine is already stopped: with the debugger on,
-        # Pause is a one-instruction step, and a load that samples the machine
-        # while that step runs starts the new ROM running.
-        if not self.paused:
-            self._lib.Pause()
-        if not self._lib.LoadRom(str(rom.resolve()).encode(), b""):
-            raise EmulatorUnavailable(f"the core refused to load {rom}")
-        self._mid_instruction = False
-        # After LoadRom, never before: the load clears MaximumSpeed.
-        self._lib.SetEmulationFlag(FLAG_MAXIMUM_SPEED, True)
-        self._wait(lambda: self.paused, 2.0, "stop after its first instruction")
-        verify_memory_sizes(self.memory_size)
+        self._load(Path(rom), "ROM")
+        if self.dump(MemoryType.SNES_PRG_ROM) != Path(rom).read_bytes():
+            raise EmulatorUnavailable(
+                f"the core did not map {rom} as the file holds it: "
+                f"the machine may be out of memory"
+            )
         cartridge = MemoryType.GSU_WORK_RAM
         self.write(cartridge, 0, bytes(self.memory_size(cartridge)))
         if not self._lib.HasControlDevice(CONTROLLER_SNES):
@@ -626,6 +628,32 @@ class MesenCore:
                 "no SNES pad after configuring one: "
                 "SnesConfig's layout is not this core's"
             )
+
+    def load_spc(self, spc: Path) -> None:
+        """Open the ``.spc`` at ``spc`` as a console of its own, stopped as
+        :meth:`load_rom` stops: the SPC700 resumes from the file's registers
+        over its audio RAM and DSP, and the 65816 runs a stub that stops at
+        once, so the frames still count and only the sound processor does
+        anything (``SnesConsole::LoadSpcFile``)."""
+        self._load(Path(spc), ".spc")
+
+    def _load(self, path: Path, what: str) -> None:
+        if not path.is_file():
+            raise EmulatorUnavailable(f"no {what} at {path}")
+        self._lib.SetSnesConfig(SnesConfig.investigation())
+        self._lib.SetEmulationFlag(FLAG_CONSOLE_MODE, True)
+        # Not when a loaded machine is already stopped: with the debugger on,
+        # Pause is a one-instruction step, and a load that samples the machine
+        # while that step runs starts the new ROM running.
+        if not self.paused:
+            self._lib.Pause()
+        if not self._lib.LoadRom(str(path.resolve()).encode(), b""):
+            raise EmulatorUnavailable(f"the core refused to load {path}")
+        self._mid_instruction = False
+        # After LoadRom, never before: the load clears MaximumSpeed.
+        self._lib.SetEmulationFlag(FLAG_MAXIMUM_SPEED, True)
+        self._wait(lambda: self.paused, 2.0, "stop after its first instruction")
+        verify_memory_sizes(self.memory_size)
 
     def release(self) -> None:
         """Stop and free the core, and remove its home folder. Safe twice."""
@@ -1013,6 +1041,21 @@ class MesenCore:
         if self._audio:
             device = ctypes.cast(self._audio_device, ctypes.c_char_p)
             self._lib.SetAudioConfig(AudioConfig.playing(device, on))
+
+    @contextmanager
+    def recording_wave(self, path: Path) -> Iterator[Path]:
+        """Write what the machine plays while the block runs to ``path``, a
+        48 kHz 16-bit stereo WAV. The mixer makes the samples whether or not
+        the core has a sound device, so a headless core records too."""
+        path = Path(path).resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._lib.WaveRecord(str(path).encode())
+        if not self._lib.WaveIsRecording():
+            raise EmulatorUnavailable(f"the core did not start recording {path}")
+        try:
+            yield path
+        finally:
+            self._lib.WaveStop()
 
     def capture_video(
         self,

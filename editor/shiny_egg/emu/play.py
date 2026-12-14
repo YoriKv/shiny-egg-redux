@@ -33,7 +33,13 @@ from shiny_egg.emu.guards import ram_guard, superfx_guards
 from shiny_egg.emu.session import DEFAULT_ENTRY, Refused, Session, patch_digest
 from shiny_egg.header import MODE_CAMERA_BEFORE_OBJECTS, MODE_FIELD, fields
 from shiny_egg.play_request import Buttons, Entry, HeldLevel, Item, Pumped, Read
-from shiny_egg.run_layout import differing_runs, placements, refuse_map, refuse_run
+from shiny_egg.run_layout import (
+    differing_runs,
+    placements,
+    refuse_held,
+    refuse_map,
+    refuse_run,
+)
 from yi_tools.emu import coverage, game, objects, ram
 from yi_tools.emu.core import MesenCore
 from yi_tools.emu.structs import CpuType, GsuState
@@ -127,15 +133,19 @@ class PlaySession(Session):
         self._debugging = False
         self._guards: dict[str, list] = {}
         self._passed_guards: set[str] = set()
+        #: Each held level's object stream a trial passed, by level and
+        #: stream: not tried again until another patch set is shown or the
+        #: ROM is opened again (:meth:`_trial`).
+        self._tried: set[tuple[int, bytes]] = set()
 
     # -- open ------------------------------------------------------------------
 
     def open(self, rom: str) -> dict:
         """Load ``rom`` and reach the base level as :meth:`Session.open`
-        does, from the same boot cache, in a core made silent; then latch
-        pictures."""
+        does, from the same boot cache, in a core made silent, with the
+        ROM's MSU-1 tracks beside the copy it loads; then latch pictures."""
         boot = self._open_rom(
-            Path(rom), lambda: MesenCore(video=True, audio=self._audio)
+            Path(rom), lambda: MesenCore(video=True, audio=self._audio), tracks=True
         )
         core = self._core
         # The seeded decorations' sites, so a run is played on the
@@ -147,6 +157,7 @@ class PlaySession(Session):
             self._image[table : table + len(self._pointers) * POINTER_ROW],
         )
         core.capture_video(self._receive, self._frame_done)
+        self._tried.clear()
         self.opened = True
         return {"boot": boot}
 
@@ -155,9 +166,11 @@ class PlaySession(Session):
         going keeps the ROM it was entered with, and the next lays the set
         out with its levels (:meth:`_lay_out`). A kept state stays, under a
         key that names the set it was made with (:meth:`_key`). Where a level
-        is entered follows the set at once (:meth:`Session._enter_under`)."""
+        is entered follows the set at once (:meth:`Session._enter_under`),
+        and every stream is tried again under it (:meth:`_trial`)."""
         if patches != self._patches:
             self._enter_under(patches)
+            self._tried.clear()
         self._patches = patches
 
     # -- enter -----------------------------------------------------------------
@@ -218,16 +231,22 @@ class PlaySession(Session):
         game.enter_map(self._core, world, worlds, hasty)
         return self._go(began, False)
 
-    def power_on(self) -> Entry:
+    def power_on(self, levels: Sequence[HeldLevel] = ()) -> Entry:
         """Run the built ROM from power-on with the patch set shown and
-        nothing laid out, and leave it running: the cartridge as the build
-        made it. The next run lays its own ROM out again (:meth:`_lay_out`)."""
+        ``levels`` laid out and tried as a world map's run lays them out, and
+        leave it running: the cartridge as the build made it, but for the
+        levels held. The next run lays its own ROM out again
+        (:meth:`_lay_out`)."""
         began = time.perf_counter()
         self._stop()
+        refuse_held(levels, self._pointers, self._properties, self._room)
         core = self._core
         core.write("rom", 0, self._image)
         self._shown = {}
-        self._show()
+        self._hurry()
+        self._lay_out(levels, seeded=False)
+        for held in levels:
+            self._trial(held)
         core.restore(self._power_on)
         return self._go(began, False)
 
@@ -508,7 +527,12 @@ class PlaySession(Session):
     def _trial(self, held: HeldLevel) -> None:
         """Refuse a held object stream the cartridge would hang on, by the
         loader alone from the base level (``objects.load_objects``): one that
-        leaves the grid or uses up the level's screen pages."""
+        leaves the grid or uses up the level's screen pages. A stream that
+        passed is remembered and not tried again (:attr:`_tried`); one
+        refused is tried each time."""
+        tried = (held.level, held.objects)
+        if tried in self._tried:
+            return
         core = self._core
         core.restore(self._base)
         core.silence_interrupts()
@@ -519,6 +543,7 @@ class PlaySession(Session):
             raise self._hangs_at(held.level, stopped) from None
         except TimeoutError:
             raise self._loader_hangs(held.level) from None
+        self._tried.add(tried)
 
     @staticmethod
     def _hangs_at(level: int, stopped: objects.LoaderStopped) -> Refused:

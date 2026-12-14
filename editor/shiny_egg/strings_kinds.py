@@ -27,10 +27,10 @@ from typing import Any
 from shiny_egg import strings, strings_scenes
 from shiny_egg.raster import Raster
 from shiny_egg.strings_font import (
-    GLYPH_TOKENS,
     GLYPHS_GROUP,
     LINES_GROUP,
     OTHERS_GROUP,
+    Codec,
     Font,
     MarkupError,
     Token,
@@ -100,10 +100,15 @@ class Kind:
     name = ""
     noun = ""
     document: Path
-    #: The tokens the field's menus offer, and what each puts in when not
-    #: ``[name]``.
-    tokens: tuple[Token, ...] = GLYPH_TOKENS
+    #: The kind's own tokens, besides the character table's glyph tokens,
+    #: and what a token of the menus puts in when not ``[name]``.
+    controls: tuple[Token, ...] = ()
     templates: dict[str, str] = {}
+
+    def tokens(self, codec: Codec) -> tuple[Token, ...]:
+        """The tokens the field's menus offer: ``codec``'s glyph tokens and
+        the kind's own."""
+        return (*codec.tokens, *self.controls)
 
     @property
     def sources(self) -> tuple[Path, ...]:
@@ -139,7 +144,7 @@ class MessagesKind(Kind):
     name = "Messages"
     noun = "message"
     document = strings.DOCUMENT
-    tokens = strings.TOKENS
+    controls = strings.CONTROLS
     templates = {strings.PICTURE_TOKEN.name: "[picture 00 00 00 80 30 00 10]"}
 
     def read(self, texts: Mapping[Path, str], font: Font) -> Reading:
@@ -155,10 +160,10 @@ class MessagesKind(Kind):
                 Entry(
                     message.label,
                     f"{message.title}  [{slots or 'no slot'}]",
-                    strings.first_line(message.items, font.names),
+                    strings.first_line(message.items, font.codec),
                     f"{message.title}: shown by "
                     + ("; ".join(owners) if owners else "no message slot"),
-                    strings.markup(message.items, font.names),
+                    strings.markup(message.items, font.codec),
                     " ".join(message.labels),
                 )
             )
@@ -170,7 +175,7 @@ class MessagesKind(Kind):
 
     def edit(self, reading: Reading, key: str, markup: str, font: Font) -> Edit:
         try:
-            items = strings.parse_markup(markup, font.table)
+            items = strings.parse_markup(markup, font.codec)
             size = len(asm_text.message_bytes(items))
             problems = strings.message_problems(items, font)
         except (MarkupError, TextError) as error:
@@ -277,8 +282,7 @@ class IntroKind(FixedKind):
     what = "Intro story"
     home = strings_layout.INTRO
     encode = staticmethod(scene_text.intro_bytes)
-    tokens = (
-        *GLYPH_TOKENS,
+    controls = (
         Token("clear", label="Clear line n (0-3)", group=LINES_GROUP),
         Token("row", label="Draw from row n: 8 a line", group=LINES_GROUP),
         Token("column", label="Draw from column n (0-127)", group=LINES_GROUP),
@@ -302,7 +306,7 @@ class IntroKind(FixedKind):
                 f"page {place[0]}, body {place[1]}" if place else "not in the timeline"
             )
             words = " ".join(
-                "".join(font.names.get(code, "") for code in run).strip()
+                font.codec.plain(run).strip()
                 for run in strings_scenes.intro_runs(items)
             )
             found.append(
@@ -311,7 +315,7 @@ class IntroKind(FixedKind):
                     f"{shown[:1].upper()}{shown[1:]}",
                     words,
                     f"{body.labels[0]}: {shown}",
-                    strings_scenes.intro_markup(items, font.names),
+                    strings_scenes.intro_markup(items, font.codec),
                     " ".join(body.labels),
                 )
             )
@@ -338,8 +342,7 @@ class EndingKind(FixedKind):
     what = "Ending text"
     home = strings_layout.ENDING
     encode = staticmethod(scene_text.ending_bytes)
-    tokens = (
-        *GLYPH_TOKENS,
+    controls = (
         Token("line2", label="The page's second line", group=LINES_GROUP),
         Token("page", label="The next page", group=LINES_GROUP),
     )
@@ -349,14 +352,14 @@ class EndingKind(FixedKind):
         (body,) = bodies
         items = scene_text.ending(body.data)
         pages = strings_scenes.ending_pages(items)
-        first = "".join(font.names.get(code, "") for code in pages[0][0]).strip()
+        first = font.codec.plain(pages[0][0]).strip()
         return (
             Entry(
                 body.labels[0],
                 "The ending",
                 first,
                 f"The ending: {len(pages)} pages, drawn after the credits",
-                strings_scenes.ending_markup(items, font.names),
+                strings_scenes.ending_markup(items, font.codec),
             ),
         )
 
@@ -381,8 +384,7 @@ class CreditsKind(FixedKind):
     what = "Credits"
     home = strings_layout.CREDITS
     encode = staticmethod(scene_text.credits_bytes)
-    tokens = (
-        *GLYPH_TOKENS,
+    controls = (
         Token("at", label="Where the line starts: x y", group=LINES_GROUP),
         Token(
             "gap",
@@ -398,10 +400,9 @@ class CreditsKind(FixedKind):
         for body in bodies:
             lines = scene_text.credits_page(body.data)
             shows = [at for at, slot in enumerate(slots) if slot.target in body.labels]
-            first = "".join(font.names.get(one.code, "") for one in lines[0].letters)
+            first = font.codec.plain([one.code for one in lines[0].letters])
             words = " / ".join(
-                "".join(font.names.get(one.code, "") for one in line.letters)
-                for line in lines
+                font.codec.plain([one.code for one in line.letters]) for line in lines
             )
             if len(shows) > 1:
                 detail = f"Shown by slots {_listed(shows)}: an edit changes each"
@@ -444,4 +445,5 @@ INTRO = IntroKind()
 ENDING = EndingKind()
 CREDITS = CreditsKind()
 SCENES = (INTRO, ENDING, CREDITS)
+KINDS = (MESSAGES, *SCENES)
 GROUPS = (GLYPHS_GROUP, LINES_GROUP, OTHERS_GROUP)

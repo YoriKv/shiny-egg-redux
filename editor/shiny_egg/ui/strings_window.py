@@ -9,7 +9,9 @@ the selected name's lines. Then **Intro Story**, **Ending Text** and
 **Credits**, a document each. Messages and the last three are body tabs
 (``ui/strings_tab.py``) over a kind of text
 (:mod:`shiny_egg.strings_kinds`). Under the tabs, the budget of the current
-tab and the first problem of what is being typed.
+tab and the first problem of what is being typed. Under them, the character
+table the markup is spelled with, and Load Table..., Export Table... and Use
+Stock Table to change it (:mod:`shiny_egg.strings_table`).
 
 A typed edit is kept when its field is left (focus out, or Return in a line
 field), as one step of the workspace's history; one with a problem is not.
@@ -22,11 +24,14 @@ reads otherwise. ``docs/editor/strings.md`` is the design.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -42,29 +47,34 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import strings, strings_budget
+from shiny_egg import APP_NAME, strings, strings_budget, strings_table
 from shiny_egg.build import UnpricedUntilBuilt
 from shiny_egg.level_budget import LevelData, read_level_data
 from shiny_egg.project_history import TypingMarker
 from shiny_egg.strings import DOCUMENT, SOURCES, Name, Text
 from shiny_egg.strings_budget import Rooms, TextBudget
-from shiny_egg.strings_font import Font, MarkupError, read_font
+from shiny_egg.strings_font import Font, MarkupError
 from shiny_egg.strings_kinds import CREDITS, ENDING, INTRO, MESSAGES, Edit, Kind
 from shiny_egg.strings_slots import slot_owner
+from shiny_egg.strings_table import TableError, read_font
 from shiny_egg.text_search import holds_words
 from shiny_egg.ui.button_cells import ButtonCells
 from shiny_egg.ui.messages import (
-    close_box,
+    button_row,
     failure_text,
     filter_line,
     heading,
     note,
+    push_button,
+    warn,
 )
 from shiny_egg.ui.picked_cells import VALUE_ROLE, PickedCells
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.searchable_combo import SearchableComboBox, StillSpinBox
+from shiny_egg.ui.settings import load_folder_setting, save_folder_setting
 from shiny_egg.ui.strings_tab import LIST_WIDTH, TYPING, TextTab, pixmap, scrolled
 from shiny_egg.ui.theme import follow_theme, paint_error
+from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace
 from yi_tools import asm_text
 from yi_tools.asm_text import NameLine, TextError
@@ -91,6 +101,18 @@ TEXT_COLUMN_WIDTH = 200
 EMPTY = ""
 #: How wide the message picker is.
 PICKER_SAMPLE = "Tutorial throwing eggs tap"
+#: Where the folder of the last table loaded or exported is remembered.
+TABLE_FOLDER_KEY = "strings/table-folder"
+TABLE_FILTER = "Character tables (*.tbl);;All files (*)"
+#: The name an exported table is offered under.
+EXPORT_NAME = "strings-table.tbl"
+STOCK_TABLE = (
+    "Character table: the stock one, Tables/Fonts/Main.txt and the glyph tokens"
+)
+
+
+def _entries(count: int) -> str:
+    return f"{count} {'entry' if count == 1 else 'entries'}"
 
 
 class NameLineRow(QWidget):
@@ -141,6 +163,10 @@ class StringsWindow(ProjectWindow):
         self._markers: dict[str, TypingMarker] = {}
         #: The current tab, so leaving it can drop its refused text.
         self._current_tab = 0
+        #: What was last done with a character table, said beside the one in
+        #: use until the table changes otherwise; the table as last read.
+        self._table_said = ""
+        self._table: bytes | None = None
 
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
@@ -164,10 +190,34 @@ class StringsWindow(ProjectWindow):
         self._paint_inks()
         layout.addWidget(self.budget_line)
         layout.addWidget(self.problem_line)
-        bottom = QHBoxLayout()
-        bottom.addStretch(1)
-        bottom.addWidget(close_box(self))
-        layout.addLayout(bottom)
+        self.table_line = note()
+        layout.addWidget(self.table_line)
+        self.load_table_button = push_button(
+            "&Load Table...",
+            self.load_table,
+            "Spell the text with a character table file (.tbl) in place of the "
+            "stock one",
+        )
+        self.export_table_button = push_button(
+            "E&xport Table...",
+            self.export_table,
+            "Write the character table in use as a .tbl file",
+        )
+        self.stock_table_button = push_button(
+            "Use &Stock Table",
+            self.use_stock_table,
+            "Spell the text with the stock character table again",
+        )
+        layout.addLayout(
+            button_row(
+                self,
+                [
+                    self.load_table_button,
+                    self.export_table_button,
+                    self.stock_table_button,
+                ],
+            )
+        )
         self.resize(900, 700)
 
     # -- the tabs ---------------------------------------------------------------
@@ -193,8 +243,6 @@ class StringsWindow(ProjectWindow):
             self._unmark(tab.kind.name)
 
     def _keep(self, tab: TextTab, text: str, label: str) -> None:
-        if self._workspace is None:
-            return
         # The real step, if any, takes the marker's place.
         self._unmark(tab.kind.name)
         strings.apply(self._workspace, text, label, tab.kind.document)
@@ -288,7 +336,8 @@ class StringsWindow(ProjectWindow):
     # -- following the workspace ------------------------------------------------
 
     def _entered(self, workspace: Workspace) -> None:
-        self._document = self._sources = None
+        self._document = self._sources = self._table = None
+        self._table_said = ""
 
     def _subscribe(self, workspace: Workspace) -> None:
         """The disk and the undo history too."""
@@ -334,7 +383,7 @@ class StringsWindow(ProjectWindow):
     def _mark(self, field: str, label: str) -> None:
         """``field`` was left with refused text: one marker step for it in
         the project's history, newest, unless it has one."""
-        if field in self._markers or self._workspace is None:
+        if field in self._markers:
             return
         marker = TypingMarker(field)
         self._markers[field] = marker
@@ -343,7 +392,7 @@ class StringsWindow(ProjectWindow):
     def _unmark(self, field: str) -> None:
         """``field``'s refused text is gone: its marker goes with no trace."""
         marker = self._markers.pop(field, None)
-        if marker is None or self._workspace is None:
+        if marker is None:
             return
         history = self._workspace.history
         if history.holds(marker):
@@ -390,6 +439,11 @@ class StringsWindow(ProjectWindow):
                 tab.set_font(self.font_)
             self._document = None
             self._read.clear()
+            table = read(strings_table.TABLE)
+            if table != self._table:
+                self._table = table
+                self._table_said = ""
+            self._show_table()
         document = read(DOCUMENT)
         changed = document != self._document
         if changed:
@@ -457,7 +511,7 @@ class StringsWindow(ProjectWindow):
     # -- message slots -------------------------------------------------------
 
     def _fill_slots(self) -> None:
-        names = self.font_.names
+        codec = self.font_.codec
         current = self.slot_table.currentRow()
         self.slot_table.setRowCount(len(self.text.slots))
         for slot in range(len(self.text.slots)):
@@ -466,7 +520,7 @@ class StringsWindow(ProjectWindow):
                 f"${slot:03X}",
                 slot_owner(slot),
                 shown.title if shown else self._no_body(slot),
-                strings.first_line(shown.items, names) if shown else "",
+                strings.first_line(shown.items, codec) if shown else "",
                 EDIT if shown else "",
             )
             for column, value in enumerate(cells):
@@ -534,8 +588,7 @@ class StringsWindow(ProjectWindow):
 
     def _name_text(self, name: Name) -> str:
         return " / ".join(
-            "".join(self.font_.names.get(code, "?") for code in line.glyphs).strip()
-            for line in name.lines
+            self.font_.codec.plain(line.glyphs, "?").strip() for line in name.lines
         )
 
     def _fill_names(self) -> None:
@@ -609,11 +662,7 @@ class StringsWindow(ProjectWindow):
             self._name_rows_box.addWidget(row)
             self.name_rows.append(row)
         for row, line in zip(self.name_rows, lines, strict=True):
-            row.text.setText(
-                "".join(
-                    self.font_.names.get(code, f"[${code:02X}]") for code in line.glyphs
-                )
-            )
+            row.text.setText(self.font_.codec.spell(line.glyphs))
             row.row.setValue(line.row or 0)
             row.column.setValue(line.column)
         self.remove_line.setEnabled(len(lines) > 1)
@@ -625,7 +674,7 @@ class StringsWindow(ProjectWindow):
         the font has not."""
         lines = []
         for index, row in enumerate(self.name_rows):
-            glyphs = strings.name_glyphs(row.text.text(), self.font_.table, index + 1)
+            glyphs = strings.name_glyphs(row.text.text(), self.font_.codec, index + 1)
             row_value = None if index == 0 else row.row.value()
             lines.append(NameLine(row_value, row.column.value(), glyphs))
         return tuple(lines)
@@ -658,13 +707,26 @@ class StringsWindow(ProjectWindow):
 
     def _name_as_read(self) -> bool:
         """Whether the fields hold the name as the document has it."""
+        if self._name_as_shown():
+            return True
         try:
             return self._name_lines() == self._name.lines
         except MarkupError:
             return False
 
+    def _name_as_shown(self) -> bool:
+        """Whether the fields hold what they were filled with: what a
+        character table need not read back to the name's bytes."""
+        lines = self._name.lines
+        return len(self.name_rows) == len(lines) and all(
+            row.text.text() == self.font_.codec.spell(line.glyphs)
+            and (index == 0 or row.row.value() == line.row)
+            and row.column.value() == line.column
+            for index, (row, line) in enumerate(zip(self.name_rows, lines, strict=True))
+        )
+
     def _keep_name(self) -> None:
-        if self._filling or self._workspace is None:
+        if self._filling or self._name_as_shown():
             return
         lines, problems, _used = self._name_edit()
         if lines is None or problems:
@@ -695,6 +757,93 @@ class StringsWindow(ProjectWindow):
             return self._name_lines()
         except MarkupError:
             return self._name.lines
+
+    # -- the character table -------------------------------------------------
+
+    def _show_table(self) -> None:
+        """Say which character table is in use, and what was last done
+        with one."""
+        if strings_table.custom(self._workspace):
+            used = (
+                f"Character table: the project's own, "
+                f"{_entries(len(self.font_.codec.entries))}"
+            )
+        else:
+            used = STOCK_TABLE
+        self.table_line.setText(
+            f"{used}. {self._table_said}" if self._table_said else used
+        )
+        self.stock_table_button.setEnabled(strings_table.custom(self._workspace))
+
+    def load_table(self) -> None:
+        """Spell the text with a table file the person picks: one step. A
+        file that cannot be the table changes nothing and says why."""
+        chosen = self._choose_open(
+            f"{APP_NAME} - Load Character Table", load_folder_setting(TABLE_FOLDER_KEY)
+        )
+        if chosen is None:
+            return
+        save_folder_setting(TABLE_FOLDER_KEY, chosen)
+        try:
+            data = chosen.read_bytes()
+            loaded = strings_table.read_table(data, chosen.name)
+        except (OSError, TableError) as error:
+            self._warn(
+                f"{chosen.name} was not loaded.",
+                failure_text(error, (OSError, TableError)),
+            )
+            return
+        # Kept as the person wrote it, comments and all.
+        strings_table.use_table(
+            self._workspace, data, f"Load character table {chosen.name}"
+        )
+        self.refresh()
+        self._table_said = (
+            f"Loaded {chosen.name}: {_entries(len(loaded.codec.entries))} read, "
+            f"{quantity(loaded.skipped, 'line')} of other tools' tables skipped."
+        )
+        self._show_table()
+
+    def export_table(self) -> None:
+        """Write the table in use where the person asks: the project's as it
+        was loaded, the stock one as a native table."""
+        chosen = self._choose_save(
+            f"{APP_NAME} - Export Character Table",
+            load_folder_setting(TABLE_FOLDER_KEY) / EXPORT_NAME,
+        )
+        if chosen is None:
+            return
+        try:
+            chosen.write_bytes(strings_table.exported(self._workspace))
+        except OSError as error:
+            self._warn(f"{chosen.name} was not written.", str(error))
+            return
+        save_folder_setting(TABLE_FOLDER_KEY, chosen)
+        self._table_said = f"Exported it to {chosen}."
+        self._show_table()
+
+    def use_stock_table(self) -> None:
+        """Spell the text with the stock table again: one step."""
+        strings_table.use_table(self._workspace, b"", "Use the stock character table")
+        self.refresh()
+
+    def _choose_open(self, title: str, start: Path) -> Path | None:
+        """The table file to load, ``None`` if cancelled; a method so a test
+        can answer."""
+        chosen, _ = QFileDialog.getOpenFileName(self, title, str(start), TABLE_FILTER)
+        return Path(chosen) if chosen else None
+
+    def _choose_save(self, title: str, suggested: Path) -> Path | None:
+        """Where to export the table, ``None`` if cancelled; a method so a
+        test can answer."""
+        chosen, _ = QFileDialog.getSaveFileName(
+            self, title, str(suggested), TABLE_FILTER
+        )
+        return Path(chosen) if chosen else None
+
+    def _warn(self, message: str, detail: str) -> None:
+        """Say that something did not work; a method so a test can hear it."""
+        warn(self, message, detail)
 
     # -- budget and problems -------------------------------------------------
 

@@ -181,7 +181,7 @@ class FeaturesDialog(QDialog):
             return
         try:
             if on:
-                features.enable(self._project, feature_id)
+                features.enable(self._project, feature_id, self._pending)
             else:
                 features.disable(self._project, feature_id, self._pending)
         except features.FeatureBlocked:

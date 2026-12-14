@@ -1,7 +1,9 @@
 """A project's Advanced level settings: what its levels have beyond their
 headers, the graphics file each slot loads and the file each of Layer 2's
-and Layer 3's tilemaps decompresses (Level > Level Graphics), and how the
-player arrives from the world map (an entrance's Arrival).
+and Layer 3's tilemaps decompresses (Level > Level Graphics), how the
+player arrives from the world map (an entrance's Arrival), and where a
+restart after touching each middle ring enters
+(:mod:`shiny_egg.ring_checkpoints`).
 
 The settings live in the overlay's copy of the records include,
 :data:`RECORDS`, at the path the source ships its empty one: the merge carries
@@ -19,6 +21,12 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
   :func:`set_map_arrival` are the same for its map arrival, and
   :func:`level_tilemaps`, :func:`with_tilemaps` and :func:`set_tilemaps`
   for its tilemaps. Each keeps the level's other settings.
+- A level's ring checkpoints are its tab's: :func:`stage_checkpoints` writes
+  what its document carries into the staged file, that level's checkpoints
+  alone, and :func:`checkpoints_unsaved`, :func:`discard_checkpoints` and
+  :func:`save_checkpoints` are the level's part of the file for its tab's
+  Save and Discard. :func:`rebased` keeps a project step of the file's other
+  settings undoable across them.
   :func:`with_settings` and :func:`set_settings` make every level's
   settings a given set, as File > Import ROM does.
 - A file :func:`~yi_tools.advanced_level_settings.parse` refuses is a
@@ -35,12 +43,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from shiny_egg.exits import ARRIVALS
-from shiny_egg.project_history import record_files
+from shiny_egg.project import Project
+from shiny_egg.project_history import Change, FileContent, FilesChange, record_files
 from shiny_egg.workspace import Reads, Workspace
 from yi_tools import advanced_level_settings
 from yi_tools.advanced_level_settings import (
     GRAPHICS_SLOTS,
     TILEMAP_LAYERS,
+    Checkpoint,
     LevelSettings,
     SettingsError,
     fragment,
@@ -67,6 +77,8 @@ CHANGE_LABEL = "Change Level Graphics"
 ARRIVAL_LABEL = "Change Map Arrival"
 #: The undo step a tilemaps edit is recorded as.
 TILEMAPS_LABEL = "Change Level Tilemaps"
+#: The undo step a ring's checkpoint edit in its level's tab is.
+CHECKPOINT_LABEL = "Change Ring Checkpoint"
 #: The undo step a whole set of settings is written as: File > Import ROM's.
 IMPORT_LABEL = "Import Level Settings"
 #: How a level without a map arrival is entered from the map: the game's own.
@@ -88,8 +100,12 @@ def read_settings(reads: Reads) -> dict[int, LevelSettings]:
     """Every level's settings as ``reads`` has the records file, by level.
     A file :func:`~yi_tools.advanced_level_settings.parse` refuses is a
     :class:`LevelSettingsError`."""
+    return _settings_of(reads.read_file(RECORDS))
+
+
+def _settings_of(data: bytes) -> dict[int, LevelSettings]:
+    """Every level's settings as the records file ``data`` holds them."""
     global _parsed
-    data = reads.read_file(RECORDS)
     held = _parsed
     if held is not None and held[0] == data:
         return dict(held[1])
@@ -273,6 +289,143 @@ def set_tilemaps(
     before = workspace.read_file(RECORDS)
     workspace.put(RECORDS, with_tilemaps(workspace, level, tilemaps))
     record_files(workspace, {RECORDS: before}, TILEMAPS_LABEL)
+
+
+def _checkpoints(data: bytes, level: int) -> tuple[Checkpoint, ...] | None:
+    held = _settings_of(data).get(level)
+    return None if held is None else held.checkpoints
+
+
+def _with_checkpoints(
+    project: Project, data: bytes, level: int, checkpoints: tuple[Checkpoint, ...]
+) -> bytes:
+    """The records file ``data`` with ``level``'s checkpoints made
+    ``checkpoints``, its other settings and every other level's kept."""
+    settings = _settings_of(data)
+    one = replace(
+        settings.get(level, LevelSettings(level)), checkpoints=checkpoints or None
+    )
+    if one == LevelSettings(level):
+        settings.pop(level, None)
+    else:
+        settings[level] = one
+    if not settings:
+        return project.stock(RECORDS)
+    return fragment(sorted(settings.values(), key=_level)).encode("utf-8")
+
+
+def _level(one: LevelSettings) -> int:
+    return one.level
+
+
+def stage_checkpoints(
+    workspace: Workspace, level: int, checkpoints: tuple[Checkpoint, ...]
+) -> None:
+    """Make ``level``'s checkpoints ``checkpoints`` in the staged records
+    file, as its tab's edit stages its files: no step of the project's
+    history. Nothing changes when they are the file's already."""
+    data = workspace.read_file(RECORDS)
+    if _checkpoints(data, level) != (checkpoints or None):
+        workspace.put(
+            RECORDS, _with_checkpoints(workspace.project, data, level, checkpoints)
+        )
+
+
+def checkpoints_unsaved(workspace: Workspace, level: int) -> bool:
+    """Whether ``level``'s checkpoints as Save would leave them differ from
+    those on disk. A file that cannot be read holds none a tab staged."""
+    if not workspace.unsaved_file(RECORDS):
+        return False
+    try:
+        return _checkpoints(workspace.read_file(RECORDS), level) != _checkpoints(
+            workspace.project.read(RECORDS), level
+        )
+    except LevelSettingsError:
+        return False
+
+
+def discard_checkpoints(workspace: Workspace, level: int) -> None:
+    """Put ``level``'s checkpoints back as they are on disk in the staged
+    file, its other settings and every other level's as they are staged."""
+    if checkpoints_unsaved(workspace, level):
+        on_disk = _checkpoints(workspace.project.read(RECORDS), level) or ()
+        workspace.put(
+            RECORDS,
+            _with_checkpoints(
+                workspace.project, workspace.read_file(RECORDS), level, on_disk
+            ),
+        )
+
+
+def save_checkpoints(workspace: Workspace, level: int) -> None:
+    """Write ``level``'s checkpoints as they are staged to the file on disk,
+    the rest of it as it is there; what else is staged stays staged. A
+    :class:`~shiny_egg.project.ProjectError` or ``OSError`` writes nothing."""
+    if not checkpoints_unsaved(workspace, level):
+        return
+    project = workspace.project
+    staged = workspace.read_file(RECORDS)
+    written = _with_checkpoints(
+        project, project.read(RECORDS), level, _checkpoints(staged, level) or ()
+    )
+    project.save({RECORDS: None if written == project.stock(RECORDS) else written})
+    workspace.inputs_changed()
+    workspace.put(RECORDS, staged)
+
+
+def rebased(change: Change, reads: Reads) -> Change:
+    """``change``, to undo or redo, with the records file's before and after
+    carrying the checkpoints ``reads`` has now: a step of another setting
+    stays undoable after a tab changed a ring's checkpoint. No step that
+    changes checkpoints is crossed: they are the tabs', the population is
+    no step, and File > Import ROM's goes as it opens the project again. Any
+    other change as it is."""
+    if not isinstance(change, FilesChange):
+        return change
+    files = []
+    for item in change.files:
+        if item.path == RECORDS:
+            try:
+                item = _rebased(item, reads)
+            except LevelSettingsError:
+                pass
+        files.append(item)
+    return replace(change, files=tuple(files))
+
+
+def _rebased(item: FileContent, reads: Reads) -> FileContent:
+    held = _every_checkpoint(read_settings(reads))
+    stock = reads.project.stock(RECORDS)
+    return FileContent(
+        item.path,
+        _carrying(item.before, held, stock),
+        _carrying(item.after, held, stock),
+    )
+
+
+def _every_checkpoint(
+    settings: dict[int, LevelSettings],
+) -> dict[int, tuple[Checkpoint, ...]]:
+    return {
+        level: one.checkpoints for level, one in settings.items() if one.checkpoints
+    }
+
+
+def _carrying(
+    data: bytes, held: dict[int, tuple[Checkpoint, ...]], stock: bytes
+) -> bytes:
+    """The records file ``data`` with every level's checkpoints ``held``'s;
+    ``stock``, the stock file, for none."""
+    settings = {
+        level: replace(one, checkpoints=held.get(level))
+        for level, one in _settings_of(data).items()
+    }
+    for level, checkpoints in held.items():
+        settings.setdefault(level, LevelSettings(level, checkpoints=checkpoints))
+    kept = [one for one in settings.values() if one != LevelSettings(one.level)]
+    if not kept:
+        return stock
+    return fragment(sorted(kept, key=_level)).encode("utf-8")
 
 
 def with_settings(reads: Reads, settings: Iterable[LevelSettings]) -> bytes:

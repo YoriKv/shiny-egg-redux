@@ -4,7 +4,7 @@
 ;#               tail of the bank-crossing sample blob that started in Bank4F.
 ;#
 ;# Contents at a glance:
-;#   $500000  (unlabeled)   -- tail of DATA_4FFCB2.bin ($34E..EOF), continued from Bank4F.
+;#   $500000  (unlabeled)   -- the rest of music block $28 (Music/Block28.bin, $34E..EOF), from Bank4F.
 ;#   $500342  YI_SPCEngine  -- assembled SPC700_Engine_YI.bin; the audio CPU's program image.
 ;#                              Uploaded to the SPC700 at boot by the main-CPU SPC bootstrap.
 ;#   $50B3FA+ -- V1.1 garbage data (only when !ROM_YI_U2); freespace otherwise.
@@ -23,11 +23,12 @@ macro YIBank50Macros(StartBank, EndBank)
 
 !LevelTail_Bank50_Room = 19462					; the free bytes at the end of the bank, which Expandable levels places level data in
 
-	incbin "SPC700/DATA_4FFCB2.bin":$34E..filesize("SPC700/DATA_4FFCB2.bin")	; second half of bank-crossing bin, matches split offset above.
+	incbin "SPC700/Music/Block28.bin":$34E..filesize("SPC700/Music/Block28.bin")	; second half of bank-crossing bin, matches split offset above.
 
 YI_SPCEngine:							; SPC700 driver image -- uploaded to ARAM at boot.
 ;$500342
 	incbin "SPC700/SPC700_Engine_YI.bin"
+	%CustomAudioSongs()						; a custom-audio build's songs and the tables that send them; none in the cartridge (Features/Defaults/CustomAudio/Songs.asm)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($50B3FA, incbin, DATA_50B3FA_YI_U2.bin)	; V1.1: holds extra padding

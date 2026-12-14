@@ -2671,8 +2671,10 @@ CODE_0A91E0:
 ; Signed pixels; (8,8) is the middle of a 16x16 sprite. The GSU collision
 ; pass (FXCODE_098084) adds the offsets to the position each frame
 ; ($1CD6/$1CD8) and box-tests with the half-extents (inclusive, so the
-; effective box is 1 px larger than 2*hw x 2*hh). Handlers may rewrite the
-; four slot words later; this table only supplies the spawn default.
+; effective box is 1 px larger than 2*hw x 2*hh). The collision word's shape
+; bits (DATA_0A9320 bits 0-4) are read only by this seeding, from the table
+; and never from the slot, so changing them in the slot changes no box. A
+; sprite's own code may write the slot's four hitbox words afterward.
 ; Shape $00 (12x12) is used by 346 of 442 sprites; $05 and $0B are unused.
 ; The per-row notes are the dominant users, not exhaustive lists.
 ;-------------------------------------------------------------------------
@@ -2749,6 +2751,7 @@ DATA_sprite_hitbox_shapes:                           ; descriptive alias (main-s
 DATA_0A9320:
 	incsrc "Tables/Sprites/CollisionFlags.asm"
 DATA_sprite_collision_flags_table_end:
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_collision_flags_table)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($0A9694, incbin, DATA_0A9694_YI_U2.bin)
@@ -2795,6 +2798,7 @@ endif
 DATA_0A971E:
 	incsrc "Tables/Sprites/TerrainFlags.asm"
 DATA_sprite_terrain_flags_table_end:
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_terrain_flags_table)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($0A9A92, incbin, DATA_0A9A92_YI_U2.bin)
@@ -2846,6 +2850,7 @@ endif
 DATA_0A9B1C:
 	incsrc "Tables/Sprites/RenderControl.asm"
 DATA_sprite_render_control_table_end:
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_render_control_table)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($0A9E90, incbin, DATA_0A9E90_YI_U2.bin)
@@ -2873,6 +2878,7 @@ endif
 DATA_0A9F1A:
 	incsrc "Tables/Sprites/PriorityAttr.asm"
 DATA_sprite_priority_attr_table_end:
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_priority_attr_table)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($0AA28E, incbin, DATA_0AA28E_YI_U2.bin)
@@ -2901,6 +2907,7 @@ endif
 DATA_0AA318:
 	incsrc "Tables/Sprites/Gravity.asm"
 DATA_sprite_gravity_table_end:
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_gravity_table)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($0AA68C, incbin, DATA_0AA68C_YI_U2.bin)
@@ -2924,6 +2931,7 @@ endif
 DATA_0AA716:
 	incsrc "Tables/Sprites/GfxFile.asm"
 DATA_sprite_gfx_file_table_end:
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_gfx_file_table)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($0AAA8A, incbin, DATA_0AAA8A_YI_U2.bin)
@@ -2932,24 +2940,32 @@ else
 endif
 
 ;-------------------------------------------------------------------------
-; DATA_0AAB14 -- SPIN GRAPHIC of a spat-out sprite, one word per sprite ID
-; (indexed by ID*2); $0000 = none (the sprite is spat without a spinning
-; bitmap). (Original source: ETCADR, "OBJ mode7 chara data address".) Read by
-; CODE_039CCD (spit-out: VRAM cell allocation via CODE_03AD24 / CODE_03AD74) and
-; CODE_03B631 (per-frame rotation draw while $7D38 runs). NOT a plain byte
-; offset -- a packed texel code:
-;   bit 15         1 = 32x32 (4-cell group, $7402 |= $0200, FXCODE_088205)
-;                  0 = 16x16 (1 cell, $7402 |= $0100, FXCODE_08867E)
-;   bits 0-3, 7    texel X / 8     -> GSU R12 bits 3-6, 7
-;   bits 4-6, 8,10 texel row / 8   -> R12 bits 11-13, 14, 15 (rows are 256 bytes)
-;   bit 9          high nibble     -> R12 bit 0 (plot POR bit 2)
-; Texture = $54:(R12 & $FFFE) in the chunky 4bpp sprite bitmap (see
-; docs/yi/graphics-assets.md). E.g. $014A Cannonball -> $54:6050 low nibble;
-; $8388 Giant Egg -> 32x32 at $54:40C0, high nibble. 28 ids are non-zero.
+; DATA_0AAB14 -- SPIT-OUT PICTURE of each sprite ID, one word per ID (indexed
+; by ID*2). (Original source: ETCADR, "OBJ mode7 chara data address".)
+; $0000 = none: the spat sprite draws itself. Any other word names a block of
+; the SuperFX sprite bitmap in bank $54 (DATA_540000 and DATA_548000 read as
+; one 64 KB bitmap of 256-byte rows, a texel per nibble). On spit-out
+; CODE_spit_out_reserve_picture_slot reserves a dynamic slot for it, 16x16
+; (CODE_03AD24) or 32x32 (CODE_03AD74); with none free the sprite draws itself.
+; Until the slot is released at the sprite's fourth landing (see CODE_spit_picture_spin_check),
+; CODE_spit_picture_spin spins the picture into the slot every frame, and
+; CODE_spit_picture_plot_setup packs the word into the plotter's source address R12:
+;   bits 0-3     byte column / 8              -> R12 bits 3-6
+;   bit 7        column + 128                 -> R12 bit 7
+;   bits 4-6     row / 8                      -> R12 bits 11-13
+;   bit 8        row + 64                     -> R12 bit 14
+;   bit 10       row + 128 (DATA_548000 half) -> R12 bit 15
+;   bit 9        the high nibble of each byte, not the low -> R12 bit 0
+;   bits 11-14   not read
+;   bit 15       32x32 (FXCODE_088205), else 16x16 (FXCODE_08867E)
+; E.g. $014A Cannonball -> $54:6050, low nibble; $8388 Giant Egg -> 32x32 at
+; $54:40C0, high nibble. CODE_039C11 sends some IDs elsewhere before the word
+; is read (docs/yi/graphics-assets.md).
 ;-------------------------------------------------------------------------
 DATA_0AAB14:
 	incsrc "Tables/Sprites/SpitGraphic.asm"
 DATA_sprite_spit_graphic_table_end:
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_spit_graphic_table)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($0AAE88, incbin, DATA_0AAE88_YI_U2.bin)
@@ -6723,7 +6739,10 @@ CODE_0ADE17:
 	LSR
 	IWT R15, #CODE_0AD570 : FROM R2
 
+; The SuperFX's spawn of normal sprite R5 as CODE_gsu_spawn_sprite does it,
+; the slot's offset in R4 (CODE_0ADE3D).
 CODE_0ADE1C:
+CODE_gsu_spawn_sprite_r4:
 	SMS ($58), R12
 	SMS ($5A), R13
 	IWT R4, #$0F5C
@@ -6866,7 +6885,7 @@ CODE_0ADE3D:
 	ADD R4
 	FROM R12
 	STW (R0)
-	IWT R0, #$1722
+	IWT R0, #!EXRAM_YI_Level_NorSpr_DynTileIdxLo&$00FFFF
 	ADD R4
 	FROM R12
 	STW (R0)

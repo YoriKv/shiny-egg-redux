@@ -515,6 +515,7 @@ DATA_sprite_inits:
 	dl YI_NorSpr1B7_SeedSpittingMinigameBandit_Init
 	dl YI_NorSpr1B8_WatermelonPot_Init
 	dl YI_NorSpr1B9_P2SeedSpittingMinigameBandit_Init
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_inits)
 
 ;-------------------------------------------------------------------------
 ; DATA_sprite_mains: Main pointer table for normal sprites 0x000-0x1B9.
@@ -965,6 +966,7 @@ DATA_sprite_mains:
 	dl YI_NorSpr1B7_SeedSpittingMinigameBandit_Main
 	dl YI_NorSpr1B8_WatermelonPot_Main
 	dl YI_NorSpr1B9_P2SeedSpittingMinigameBandit_Main
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_mains)
 
 ;-------------------------------------------------------------------------
 ; DATA_head_bops: pointer table for "Yoshi tongues/stomps this sprite" handler.
@@ -1416,6 +1418,7 @@ DATA_head_bops:
 	dl YI_NorSpr1B7_SeedSpittingMinigameBandit_StompRt
 	dl YI_NorSpr1B8_WatermelonPot_StompRt
 	dl YI_NorSpr1B9_P2SeedSpittingMinigameBandit_StompRt
+	%CUSTOM_SPRITE_ROWS(DATA_head_bops)
 
 ;-------------------------------------------------------------------------
 ; DATA_sprite_ridings: pointer table for "sprite is being carried on Yoshi's back".
@@ -1867,6 +1870,7 @@ DATA_sprite_ridings:
 	dl YI_NorSpr1B7_SeedSpittingMinigameBandit_RideYoshiRt
 	dl YI_NorSpr1B8_WatermelonPot_RideYoshiRt
 	dl YI_NorSpr1B9_P2SeedSpittingMinigameBandit_RideYoshiRt
+	%CUSTOM_SPRITE_ROWS(DATA_sprite_ridings)
 
 ;---------------------------------------------------------------------------
 
@@ -2186,7 +2190,7 @@ CODE_check_new_sprites:                              ; Raidenthequick: CODE_chec
 	STA.w $77C0,y
 	DEC
 	STA.w $7362,y
-	STA.w $7722,y
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,y
 	LDA.w #$1FFF
 	STA.w !EXRAM_YI_Level_NorSpr_LiquidState|!EXRAMBankMirror,y ; the word: LiquidMotionScale too
 	LDA.l $7027CE,x
@@ -2319,6 +2323,7 @@ CODE_0397AE:
 	STA.w $7962                                 ; the record's row
 	PLA
 	TAX
+CODE_special_init_dispatch:                          ; a build with special sprite patches rewrites this JSR
 	JSR.w (DATA_special_sprite_inits-$02,x)
 	PLX
 	SEC
@@ -2498,6 +2503,7 @@ CODE_0398FC:
 	BEQ.b CODE_039906
 	ASL
 	TAX
+CODE_special_main_dispatch:                          ; a build with special sprite patches rewrites this JSR
 	JSR.w (DATA_special_sprite_mains-$02,x)
 CODE_039906:
 	DEY
@@ -3848,7 +3854,7 @@ CODE_039C45:
 	ORA.w #$0020
 	STA.w $7042,x
 	STZ.b $76,x
-	BRA.b CODE_039CCD
+	BRA.b CODE_spit_out_reserve_picture_slot
 
 CODE_039C58:
 	CMP.w #!Define_YI_NorSpr017_FrogPirate
@@ -3869,7 +3875,7 @@ CODE_039C64:
 
 CODE_039C7D:
 	CPY.b #$04
-	BCS.b CODE_039CCD
+	BCS.b CODE_spit_out_reserve_picture_slot
 	CMP.w #!Define_YI_NorSpr19A_BooGuy
 	BNE.b CODE_039CB0
 	PHY
@@ -3896,7 +3902,7 @@ CODE_039C7D:
 
 CODE_039CB0:
 	CMP.w #!Define_YI_NorSpr0F3_WoozyGuy
-	BNE.b CODE_039CCD
+	BNE.b CODE_spit_out_reserve_picture_slot
 	PHY
 	JSL.l CODE_039D28
 	PLY
@@ -3911,7 +3917,10 @@ CODE_039CB0:
 	REP.b #$20
 	RTL
 
-CODE_039CCD:
+; The sprite's DATA_sprite_spit_graphic_table word: 0 = no picture; else a
+; 16x16 (CODE_03AD24) or, word bit 15 set, 32x32 (CODE_03AD74) slot, its size
+; in !EXRAM_YI_Level_NorSpr_DynTileSize; with none free the sprite draws itself.
+CODE_spit_out_reserve_picture_slot:
 	REP.b #$10
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
 	ASL
@@ -4687,10 +4696,12 @@ CODE_03A22E:
 ;   2. JSL CODE_spr_state_main (run the about-to-die sprite's Main one last time)
 ;   3. play SoundID $3B (sprite-pop)
 ;   4. JSL CODE_03A31E (despawn the original sprite slot's stage ID)
-;   5. fork on $0B91,x (the carry-by-Yoshi flag) -- if set, spawn an ambient
-;      score-pop and play SoundID $09 (coin SFX); otherwise spawn a new sprite
-;      slot via CODE_03A34E (CODE_spawn_sprite_init), and if the original was a
-;      coin (NorSpr115), nudge YSpeed to $FD00 so it pops upward.
+;   5. read the slot's !RAM_YI_Level_SpriteMorphTable word, the ID to become:
+;      negative ($FFFF, the goal) spawns an ambient score-pop and plays
+;      SoundID $09 (coin SFX); otherwise spawns that ID with Init via
+;      CODE_03A34E (from this slot down) -- $1A2 HealthStar (CODE_0294B4) or
+;      $0CB winged cloud (CODE_enemies_to_cloud_item) -- and if the new
+;      sprite is a coin (NorSpr115), nudges YSpeed to $FD00 so it pops upward.
 ; Raidenthequick: CODE_spr_state_turn_star
 ;-------------------------------------------------------------------------
 CODE_03A247:
@@ -4843,7 +4854,7 @@ CODE_03A331:
 CODE_despawn_sprite_clear_graphics:                  ; Raidenthequick: CODE_despawn_sprite.clear_graphics
 	LDA.w #$00FF                                ; \ clear draw priority
 	STA.w $74A2,x                               ; /
-	LDY.w $7722,x                               ; \ if slot had a dyntile, free it
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x                               ; \ if slot had a dyntile, free it
 	BMI.b CODE_03A342                           ;  | (negative = no dyntile)
 	LDA.w $7ECE,y                               ;  | A = bitmask for this dyntile slot
 	TRB.w $7ECC                                 ; / clear from in-use bitfield $7ECC
@@ -4988,7 +4999,7 @@ CODE_spawn_sprite_clear_slot_fields:                 ; cold-zero ~30 per-slot fi
 	STA.w $77C0,y
 	DEC
 	STA.w $7362,y
-	STA.w $7722,y
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,y
 	LDA.w #$1FFF
 	STA.w !EXRAM_YI_Level_NorSpr_LiquidState|!EXRAMBankMirror,y ; the word: LiquidMotionScale too
 	PLA
@@ -5857,7 +5868,7 @@ CODE_03AA2E:
 	BMI.b CODE_03AA4F
 CODE_03AA3C:
 	PHX
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.w $6004,y
 	AND.w #$FE00
@@ -5880,7 +5891,7 @@ CODE_03AA52:
 	BMI.b CODE_03AA9A
 CODE_03AA60:
 	PHX
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.w $6004,y
 	AND.w #$FE00
@@ -5915,7 +5926,7 @@ CODE_03AA9D:
 	BMI.b CODE_03AB19
 CODE_03AAAB:
 	PHX
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.w $6004,y
 	AND.w #$FE00
@@ -5971,7 +5982,7 @@ CODE_03AB2D:
 	PHB
 	PHK
 	PLB
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.w $6004,y
 	AND.w #$FE00
@@ -6060,7 +6071,7 @@ CODE_03AC0B:
 	PHB
 	PHK
 	PLB
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TAX
 	LDA.w $6004,y
 	AND.w #$FE00
@@ -6207,7 +6218,7 @@ CODE_03AD60:
 	AND.w #$00FF
 	PLB
 	PLX
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	SEC
 	RTL
 
@@ -6241,7 +6252,7 @@ CODE_03AD8A:
 	AND.w #$00FF
 	PLB
 	PLX
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	SEC
 	RTL
 
@@ -6275,7 +6286,7 @@ CODE_03ADB8:
 	AND.w #$00FF
 	PLB
 	PLX
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	SEC
 	RTL
 
@@ -6310,7 +6321,7 @@ CODE_03ADE6:
 	AND.w #$00FF
 	PLB
 	PLX
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	SEC
 	RTL
 
@@ -6320,7 +6331,7 @@ CODE_03ADFE:
 	LDA.w #$FFFF
 	STA.w $7ECE
 	STA.w $7ECC
-	STZ.w $7722,x
+	STZ.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	SEC
 	RTL
 
@@ -6375,7 +6386,7 @@ CODE_03AE4D:
 	AND.w #$00FF
 	PLB
 	PLX
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	RTL
 
 CODE_03AE60:
@@ -6407,7 +6418,7 @@ CODE_03AE76:
 	AND.w #$00FF
 	PLB
 	PLX
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	RTL
 
 CODE_03AE8D:
@@ -6442,7 +6453,7 @@ CODE_03AEA7:
 	AND.w #$00FF
 	PLB
 	PLX
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	RTL
 
 CODE_03AEBE:
@@ -6474,7 +6485,7 @@ CODE_03AED4:
 	AND.w #$00FF
 	PLB
 	PLX
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	RTL
 
 CODE_03AEEB:
@@ -6483,28 +6494,28 @@ CODE_03AEEB:
 	LDA.w #$FFFF
 	STA.w $7ECE
 	STA.w $7ECC
-	STZ.w $7722,x
+	STZ.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	RTL
 
 ;---------------------------------------------------------------------------
 
 CODE_03AEFD:
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LDA.w $7ECE,y
 	TRB.w $7ECC
 	LDA.w #$FFFF
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	RTL
 
 ;---------------------------------------------------------------------------
 
 CODE_03AF0D:
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_03AF1E
 	LDA.w $7ECE,y
 	TRB.w $7ECC
 	LDA.w #$FFFF
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 CODE_03AF1E:
 	RTL
 
@@ -6516,9 +6527,9 @@ DATA_03AF1F:
 CODE_03AF23:
 	LDA.w $7D38,x
 	BEQ.b CODE_03AF42
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_03AF42
-	LDA.w $7403,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileSize|!EXRAMBankMirror,x
 	AND.w #$00FF
 	BEQ.b CODE_03AF42
 	DEC
@@ -6543,7 +6554,7 @@ CODE_03AF54:
 
 CODE_03AF57:
 	LDA.w $7D96,x
-	BEQ.b CODE_03AFB0
+	BEQ.b CODE_spit_picture_spin_check
 	CMP.w #$0020
 	BCS.b CODE_03AF76
 	LSR
@@ -6581,19 +6592,25 @@ CODE_03AFA9:
 	PLY
 	RTL
 
-CODE_03AFB0:
+; While $7D38 is nonzero, CODE_spit_picture_spin turns the picture in the
+; slot (!EXRAM_YI_Level_NorSpr_DynTileIdxLo) by $10 of 256 a frame. $7D38 counts down from $20
+; (CODE_039D28) to 1 and holds there, so the timer does not end the spin:
+; releasing the slot does. A spat sprite bounces on its first three landings
+; (DATA_03B0A6); the fourth releases it (CODE_03B078 through CODE_03AF0D)
+; and re-spawns the sprite, which clears $7D38.
+CODE_spit_picture_spin_check:
 	LDA.w $7D38,x
 	BNE.b CODE_03AFB6
 	RTL
 
 CODE_03AFB6:
 	DEC
-	BEQ.b CODE_03AFBC
+	BEQ.b CODE_spit_picture_spin
 	DEC.w $7D38,x
-CODE_03AFBC:
-	LDY.w $7722,x
+CODE_spit_picture_spin:
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_03AFF0
-	LDA.w $7403,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileSize|!EXRAMBankMirror,x
 	AND.w #$00FF
 	BEQ.b CODE_03AFF0
 	LDA.b $16,x
@@ -6604,7 +6621,7 @@ CODE_03AFBC:
 	STA.w !REGISTER_SuperFX_R5_GeneralPurpose2Lo
 	LDA.w #$0100
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
-	JSL.l CODE_03B631
+	JSL.l CODE_spit_picture_plot_setup
 	LDA.l DATA_03AF1F,x
 	LDX.b #FXCODE_088205>>16
 	JSL.l !RAM_YI_Global_BeginSuperFXProcessingRt
@@ -7433,8 +7450,14 @@ CODE_03B60A:
 	RTL
 
 ;---------------------------------------------------------------------------
-
-CODE_03B631:
+; For CODE_spit_picture_spin.
+; In: Y = the slot (!EXRAM_YI_Level_NorSpr_DynTileIdxLo). Out: R2/R3 = the slot's plot position
+; (DATA_03A9EE / DATA_03A9CE), R13 = the bitmap's bank ($54), R12 = the
+; sprite's DATA_sprite_spit_graphic_table word packed as row<<8 | column |
+; high-nibble flag (the legend is above DATA_0AAB14), X = (!EXRAM_YI_Level_NorSpr_DynTileSize - 1) * 2,
+; the 16x16 or 32x32 index into DATA_03AF1F.
+;---------------------------------------------------------------------------
+CODE_spit_picture_plot_setup:
 	REP.b #$10
 	TYX
 	LDA.l DATA_03A9EE,x
@@ -7444,7 +7467,7 @@ CODE_03B631:
 	LDX.b $12
 	LDA.w #FXDATA_540000>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDA.w $7403,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileSize|!EXRAMBankMirror,x
 	AND.w #$00FF
 	DEC
 	ASL
@@ -9348,7 +9371,7 @@ CODE_03C4B9:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_550000+$70E0)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9EE,x
 	STA.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
@@ -9459,7 +9482,7 @@ CODE_03C57D:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_550000+$6061)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9EE,x
 	STA.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
@@ -11303,6 +11326,9 @@ CODE_03D46A:
 ; The special sprites' Init and Main tables, $1BA-$1F4 each. A slot of
 ; !RAM_YI_Level_NorSpr_ActiveSpecialSpritesTable holds ID - $1B9 (0 is
 ; empty), so both dispatchers read table - 2 + (ID - $1B9) * 2.
+; A build with special sprite patches leaves them as they are and sends the
+; three dispatches through a bridge (docs/yi/custom-sprites.md, "A special
+; sprite's routine").
 DATA_03D46F:
 DATA_special_sprite_inits:                           ; Raidenthequick: DATA_special_sprite_inits (special-sprite Init pointer table, id $1BA-$1F4)
 	dw CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr
@@ -11503,80 +11529,75 @@ CODE_main_autoscrolls:                               ; Raidenthequick: CODE_main
 	LDA.w $0C1C
 	ASL
 	TAX
+CODE_autoscroll_main_dispatch:                       ; a build with special sprite patches rewrites this JSR
 	JSR.w (DATA_special_sprite_mains-$02,x)
 	PLB
 	RTL
 
+; Each autoscroller's start offset into DATA_autoscroller_values, and those
+; checkpoints: table files the editor rewrites (docs/yi/sprite-state-engine.md,
+; "The autoscrollers"). It writes the checkpoints' home at its 376 bytes, so the
+; code after it stays where it is.
 DATA_03D6AD:
-DATA_autoscroller_indices:                           ; Raidenthequick: DATA_autoscroller_indices (per-track start offsets into values table)
-	dw $0000,$000D,$0028,$008C,$00AF,$003E,$0090,$00BC
-	dw $00F0,$00F7,$012E,$0138
+	incsrc "Tables/Autoscroll/Starts.asm"
 
 DATA_03D6C5:
-DATA_autoscroller_values:                            ; Raidenthequick: DATA_autoscroller_values (packed autoscroll command stream)
-	dw $0020,$3004,$0400,$0040,$8004,$0400,$6EFF,$0660
-	dw $6A63,$5B08,$086C,$6C3C,$1E06,$056C,$6916,$1005
-	dw $0565,$600C,$0905,$0557,$4D0A,$1005,$0545,$361A
-	dw $2105,$052D,$2B30,$4008,$062E,$2F50,$FF05,$300B
-	dw $1308,$0836,$371B,$2308,$0839,$3B2A,$4108,$083D
-	dw $3E4B,$6008,$084A,$5264,$6608,$085D,$616E,$7108
-	dw $0867,$6D6E,$6408,$0870,$7054,$4B06,$0470,$6846
-	dw $4104,$045E,$5341,$4304,$044D,$4B48,$5106,$084C
-	dw $5161,$7008,$0855,$5882,$8B06,$0459,$59A0,$FF08
-	dw $5C11,$1810,$185C,$5D1F,$2320,$1D5F,$6230,$5014
-	dw $1269,$6A71,$8F12,$1264,$5FAA,$E012,$155F,$10FF
-	dw $0570,$7040,$7007,$0970,$70A0,$FF0B,$501A,$2005
-	dw $054E,$502C,$3905,$054E,$4A42,$4D05,$0549,$4858
-	dw $6305,$054B,$4E6E,$7E05,$054A,$478A,$9505,$0544
-	dw $43A2,$AE05,$0541,$3FB9,$C005,$053E,$3EE0,$FF05
-	dw $2002,$0202,$0319,$CBFE,$065A,$5DC0,$B008,$085F
-	dw $5DAA,$A608,$085F,$6C98,$8808,$086E,$6780,$7906
-	dw $0860,$606B,$4B08,$085A,$5D40,$3008,$085F,$5D2A
-	dw $2608,$085F,$6C18,$0808,$086E,$6700,$FE08,$6F20
-	dw $8008,$086F,$6FD8,$FF08,$700C,$1408,$086E,$701E
-	dw $2A08,$086A,$6A2E,$3B08,$0870,$7053,$710A,$0A70
-	dw $708F,$9808,$0467,$5B8F,$9006,$032E,$2C94,$9D08
-	dw $082C,$2CA6,$AD08,$0A2F,$36B6,$CA08,$0836,$3AD4
-	dw $E204,$0843,$3FF0,$FF08
+	incsrc "Tables/Autoscroll/Checkpoints.asm"
 
+;-------------------------------------------------------------------------
+; CODE_init_autoscroller: Init of special sprites $1CA-$1D4, Y their slot.
+; With an autoscroll running (CurrentAutoscrollSpriteID) it only frees its
+; slot: one runs at a time. Otherwise it records its number, id - $1B9, as
+; that ID and in AutoscrollXActiveFlag and, but for $1CA ($11) and $1D4
+; ($1B), AutoscrollYActiveFlag, so those two leave vertical scrolling to the
+; player; takes DATA_autoscroller_indices[id - $1CA] into
+; AutoscrollCheckpointIndex; frees its slot; and starts the autoscroll
+; camera where the camera is. CODE_03D897 loads the record at that offset
+; X into DATA_autoscroller_values: the target x*16 and y*16+$1C into
+; AutoscrollNextCheckpointX/Y, the distance to it into
+; AutoscrollX/YDeltaToCheckpoint, and the speed, a signed byte, times 16
+; into AutoscrollNextCheckpointSpeed.
+; Raidenthequick: CODE_init_autoscroller
+;-------------------------------------------------------------------------
 CODE_03D83D:
-CODE_init_autoscroller:                              ; Raidenthequick: CODE_init_autoscroller (autoscroll-region Init)
-	LDA.w $0C1C
+CODE_init_autoscroller:
+	assert CODE_03D83D-DATA_autoscroller_values == 376, "Tables/Autoscroll/Checkpoints.asm does not emit 376 bytes: the code after it would move."
+	LDA.w !RAM_YI_Level_NorSpr_CurrentAutoscrollSpriteIDLo
 	BEQ.b CODE_03D845
 	JMP.w CODE_03D639
 
 CODE_03D845:
-	LDA.w $0C04,y
-	STA.w $0C1C
-	STA.w $0C1E
+	LDA.w !RAM_YI_Level_NorSpr_ActiveSpecialSpritesTable,y
+	STA.w !RAM_YI_Level_NorSpr_CurrentAutoscrollSpriteIDLo
+	STA.w !RAM_YI_Level_AutoscrollXActiveFlagLo
 	CMP.w #$001B
 	BEQ.b CODE_03D85B
 	CMP.w #$0011
 	BEQ.b CODE_03D85B
-	STA.w $0C20
+	STA.w !RAM_YI_Level_AutoscrollYActiveFlagLo
 CODE_03D85B:
 	SEC
 	SBC.w #$0011
 	ASL
 	TAX
 	LDA.w DATA_autoscroller_indices,x
-	STA.w $0C2E
+	STA.w !RAM_YI_Level_AutoscrollCheckpointIndexLo
 	JSR.w CODE_03D639
 	LDA.w $6093
 	AND.w #$FF00
-	STA.w $0C22
+	STA.w !RAM_YI_Level_AutoscrollCameraXLo
 	LDA.w $6095
 	AND.w #$00FF
 	STA.w $0C24
 	LDA.w $609B
 	AND.w #$FF00
-	STA.w $0C26
+	STA.w !RAM_YI_Level_AutoscrollCameraYLo
 	LDA.w $609D
 	AND.w #$00FF
 	STA.w $0C28
-	STZ.w $0C2A
-	STZ.w $0C2C
-	LDX.w $0C2E
+	STZ.w !RAM_YI_Level_AutoscrollVelocityXLo
+	STZ.w !RAM_YI_Level_AutoscrollVelocityYLo
+	LDX.w !RAM_YI_Level_AutoscrollCheckpointIndexLo
 CODE_03D897:
 	LDA.w DATA_autoscroller_values,x
 	AND.w #$00FF
@@ -11584,10 +11605,10 @@ CODE_03D897:
 	ASL
 	ASL
 	ASL
-	STA.w $0C30
+	STA.w !RAM_YI_Level_AutoscrollNextCheckpointXLo
 	SEC
-	SBC.w $0C23
-	STA.w $0C36
+	SBC.w !RAM_YI_Level_AutoscrollCameraXHi
+	STA.w !RAM_YI_Level_AutoscrollXDeltaToCheckpointLo
 	LDA.w DATA_autoscroller_values+$01,x
 	AND.w #$00FF
 	ASL
@@ -11596,10 +11617,10 @@ CODE_03D897:
 	ASL
 	CLC
 	ADC.w #$001C
-	STA.w $0C32
+	STA.w !RAM_YI_Level_AutoscrollNextCheckpointYLo
 	SEC
-	SBC.w $0C27
-	STA.w $0C38
+	SBC.w !RAM_YI_Level_AutoscrollCameraYHi
+	STA.w !RAM_YI_Level_AutoscrollYDeltaToCheckpointLo
 	LDA.w DATA_autoscroller_values+$01,x
 	AND.w #$FF00
 	BPL.b CODE_03D8CE
@@ -11610,40 +11631,51 @@ CODE_03D8CE:
 	ASL
 	ASL
 	ASL
-	STA.w $0C34
+	STA.w !RAM_YI_Level_AutoscrollNextCheckpointSpeedLo
 	RTS
 
 ;---------------------------------------------------------------------------
 
+;-------------------------------------------------------------------------
+; CODE_main_autoscroller: a frame of the autoscroll, run through
+; CODE_main_autoscrolls by CurrentAutoscrollSpriteID, and held while sprites
+; are frozen, a Fuzzy's mosaic runs or an item is in use. CODE_03D942 moves
+; the camera toward the target; once neither axis is short of it (a passed
+; axis is put on it), the byte after the record decides: $FE ends the
+; scroll and frees the camera (both active flags cleared), $FF ends it with
+; the camera left locked, and anything else is the next record's x, loaded
+; at once.
+; Raidenthequick: CODE_main_autoscroller
+;-------------------------------------------------------------------------
 CODE_03D8D7:
-CODE_main_autoscroller:                              ; Raidenthequick: CODE_main_autoscroller (autoscroll-region Main per-frame)
+CODE_main_autoscroller:
 	LDA.w !EXRAM_YI_Level_FreezeSpritesFlagLo|!EXRAMBankMirror
 	ORA.w !RAM_YI_Level_TouchedFuzzyMosaicTimerLo
 	ORA.w !RAM_YI_Level_ItemBeingUsed
 	BNE.b CODE_03D93D
 	JSR.w CODE_03D942
-	LDA.w $0C23
+	LDA.w !RAM_YI_Level_AutoscrollCameraXHi
 	SEC
-	SBC.w $0C30
+	SBC.w !RAM_YI_Level_AutoscrollNextCheckpointXLo
 	BEQ.b CODE_03D8F9
-	EOR.w $0C36
+	EOR.w !RAM_YI_Level_AutoscrollXDeltaToCheckpointLo
 	BMI.b CODE_03D8F9
-	LDA.w $0C30
-	STA.w $0C23
+	LDA.w !RAM_YI_Level_AutoscrollNextCheckpointXLo
+	STA.w !RAM_YI_Level_AutoscrollCameraXHi
 CODE_03D8F9:
 	STA.w $0000
-	LDA.w $0C27
+	LDA.w !RAM_YI_Level_AutoscrollCameraYHi
 	SEC
-	SBC.w $0C32
+	SBC.w !RAM_YI_Level_AutoscrollNextCheckpointYLo
 	BEQ.b CODE_03D910
-	EOR.w $0C38
+	EOR.w !RAM_YI_Level_AutoscrollYDeltaToCheckpointLo
 	BMI.b CODE_03D910
-	LDA.w $0C32
-	STA.w $0C27
+	LDA.w !RAM_YI_Level_AutoscrollNextCheckpointYLo
+	STA.w !RAM_YI_Level_AutoscrollCameraYHi
 CODE_03D910:
 	ORA.w $0000
 	BMI.b CODE_03D93D
-	LDX.w $0C2E
+	LDX.w !RAM_YI_Level_AutoscrollCheckpointIndexLo
 	LDA.w DATA_autoscroller_values+$03,x
 	AND.w #$00FF
 	CMP.w #$00FE
@@ -11651,17 +11683,17 @@ CODE_03D910:
 	INX
 	INX
 	INX
-	STX.w $0C2E
+	STX.w !RAM_YI_Level_AutoscrollCheckpointIndexLo
 	JMP.w CODE_03D897
 
 CODE_03D92C:
 	BNE.b CODE_03D934
-	STZ.w $0C1E
-	STZ.w $0C20
+	STZ.w !RAM_YI_Level_AutoscrollXActiveFlagLo
+	STZ.w !RAM_YI_Level_AutoscrollYActiveFlagLo
 CODE_03D934:
-	STZ.w $0C1C
-	STZ.w $0C2A
-	STZ.w $0C2C
+	STZ.w !RAM_YI_Level_NorSpr_CurrentAutoscrollSpriteIDLo
+	STZ.w !RAM_YI_Level_AutoscrollVelocityXLo
+	STZ.w !RAM_YI_Level_AutoscrollVelocityYLo
 CODE_03D93D:
 	RTS
 
@@ -11670,23 +11702,31 @@ CODE_03D93D:
 DATA_03D93E:
 	dw $FFFF,$0001
 
+;-------------------------------------------------------------------------
+; CODE_03D942: the camera's frame of the autoscroll. FXCODE_09907C answers
+; the velocities that head for the target at AutoscrollNextCheckpointSpeed
+; on the longer axis, the shorter's in proportion, in 256ths of a pixel a
+; frame; each of AutoscrollVelocityX/Y moves one toward its (DATA_03D93E's
+; -1 or +1). CODE_03D997 adds them to the camera, a 32-bit number of 256ths
+; of a pixel from AutoscrollCameraXLo/YLo.
+;-------------------------------------------------------------------------
 CODE_03D942:
-	LDA.w $0C30
+	LDA.w !RAM_YI_Level_AutoscrollNextCheckpointXLo
 	STA.w !REGISTER_SuperFX_R1_PLOTXCoordinateLo
-	LDA.w $0C32
+	LDA.w !RAM_YI_Level_AutoscrollNextCheckpointYLo
 	STA.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
-	LDA.w $0C23
+	LDA.w !RAM_YI_Level_AutoscrollCameraXHi
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
-	LDA.w $0C27
+	LDA.w !RAM_YI_Level_AutoscrollCameraYHi
 	STA.w !REGISTER_SuperFX_R4_LMULTResultLo
-	LDA.w $0C34
+	LDA.w !RAM_YI_Level_AutoscrollNextCheckpointSpeedLo
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
 	SEP.b #$10
 	LDX.b #FXCODE_09907C>>16
 	LDA.w #FXCODE_09907C
 	JSL.l !RAM_YI_Global_BeginSuperFXProcessingRt
 	LDX.b #$00
-	LDA.w $0C2A
+	LDA.w !RAM_YI_Level_AutoscrollVelocityXLo
 	CMP.w !REGISTER_SuperFX_R1_PLOTXCoordinateLo
 	BEQ.b CODE_03D980
 	BPL.b CODE_03D979
@@ -11694,10 +11734,10 @@ CODE_03D942:
 CODE_03D979:
 	CLC
 	ADC.w DATA_03D93E,x
-	STA.w $0C2A
+	STA.w !RAM_YI_Level_AutoscrollVelocityXLo
 CODE_03D980:
 	LDX.b #$00
-	LDA.w $0C2C
+	LDA.w !RAM_YI_Level_AutoscrollVelocityYLo
 	CMP.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
 	BEQ.b CODE_03D995
 	BPL.b CODE_03D98E
@@ -11705,29 +11745,29 @@ CODE_03D980:
 CODE_03D98E:
 	CLC
 	ADC.w DATA_03D93E,x
-	STA.w $0C2C
+	STA.w !RAM_YI_Level_AutoscrollVelocityYLo
 CODE_03D995:
 	REP.b #$10
 CODE_03D997:
 	LDX.w #$0000
-	LDA.w $0C2A
+	LDA.w !RAM_YI_Level_AutoscrollVelocityXLo
 	BPL.b CODE_03D9A0
 	DEX
 CODE_03D9A0:
 	CLC
-	ADC.w $0C22
-	STA.w $0C22
+	ADC.w !RAM_YI_Level_AutoscrollCameraXLo
+	STA.w !RAM_YI_Level_AutoscrollCameraXLo
 	TXA
 	ADC.w $0C24
 	STA.w $0C24
 	LDX.w #$0000
-	LDA.w $0C2C
+	LDA.w !RAM_YI_Level_AutoscrollVelocityYLo
 	BPL.b CODE_03D9B7
 	DEX
 CODE_03D9B7:
 	CLC
-	ADC.w $0C26
-	STA.w $0C26
+	ADC.w !RAM_YI_Level_AutoscrollCameraYLo
+	STA.w !RAM_YI_Level_AutoscrollCameraYLo
 	TXA
 	ADC.w $0C28
 	STA.w $0C28
@@ -11912,7 +11952,7 @@ CODE_03DA88:
 	PHX
 	PLB
 	TYX
-	JSL.l CODE_init_fang_flying
+	%CUSTOM_SPRITE_INIT(13E, CODE_init_fang_flying)
 	PLB
 	INC.w $7A36,x
 CODE_03DAE7:
@@ -11990,7 +12030,7 @@ CODE_03DB30:
 	PHX
 	PLB
 	TYX
-	JSL.l CODE_init_fang_flying
+	%CUSTOM_SPRITE_INIT(13E, CODE_init_fang_flying)
 	PLB
 	INC.w $7A36,x
 CODE_03DB81:
@@ -12320,7 +12360,7 @@ CODE_03DDE2:
 	PHX
 	PLB
 	TYX
-	JSL.l YI_NorSpr152_Flutter_Init
+	%CUSTOM_SPRITE_INIT(152, YI_NorSpr152_Flutter_Init)
 	PLB
 	LDA.w $7040,x
 	AND.w #$FFF3
@@ -12412,7 +12452,7 @@ CODE_03DE9C:
 	PHX
 	PLB
 	TYX
-	JSL.l YI_NorSpr165_NipperSpore_Init
+	%CUSTOM_SPRITE_INIT(165, YI_NorSpr165_NipperSpore_Init)
 	PLB
 CODE_03DF08:
 	PLY
@@ -12531,7 +12571,7 @@ CODE_03DF4B:
 	LDY.b #DATA_07F10C>>16
 	PHY
 	PLB
-	JSL.l YI_NorSpr174_BaronVonZeppelinCarryingNeedlenose_Init
+	%CUSTOM_SPRITE_INIT(174, YI_NorSpr174_BaronVonZeppelinCarryingNeedlenose_Init)
 	PLB
 CODE_03DFEC:
 	PLY
@@ -12635,7 +12675,7 @@ CODE_03E01F:
 	LDY.b #DATA_07F10C>>16
 	PHY
 	PLB
-	JSL.l YI_NorSpr175_BaronVonZeppelinCarryingBomb_Init
+	%CUSTOM_SPRITE_INIT(175, YI_NorSpr175_BaronVonZeppelinCarryingBomb_Init)
 	PLB
 CODE_03E0A9:
 	PLY
@@ -13542,7 +13582,7 @@ CODE_03E70C:
 	BEQ.b CODE_03E761
 	LDA.w !RAM_YI_Level_MessageBoxState 
 	BNE.b CODE_03E761
-	LDA.w $7722,x
+	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_03E761
 	REP.b #$10
 	LDA.w #$0000
@@ -13557,7 +13597,7 @@ CODE_03E730:
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
 	LDA.w #(FXDATA_548000+$2080)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -14234,7 +14274,7 @@ CODE_03EC11:
 	INC
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
 	REP.b #$10
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9EE,x
 	STA.w !REGISTER_SuperFX_R2_PLOTYCoordinateLo
@@ -15606,6 +15646,14 @@ DATA_egg_carry_y_offsets:                            ; 512-byte u16 table indexe
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($03FEEE, incbin, DATA_03FEEE_YI_U2.bin)
 else
+	; With Expandable levels on, DATA_autoscroller_tail takes the first bytes of the patch freespace, which
+	; then starts after it. A start offset reaches it from DATA_autoscroller_values; the editor writes those
+	; offsets with the constant asserted here.
+	if !Define_YI_Feature_ExpandableLevels == !TRUE
+		incsrc "Tables/Autoscroll/Tail.asm"
+DATA_autoscroller_tail_end:
+		assert DATA_autoscroller_tail-DATA_autoscroller_values == $2829, "DATA_autoscroller_tail is not $2829 bytes past DATA_autoscroller_values, the offset the editor writes starts into it with."
+	endif
 	%PATCH_FREESPACE($03FEEE, 274, $FF)
 endif
 %BANK_END(<EndBank>)

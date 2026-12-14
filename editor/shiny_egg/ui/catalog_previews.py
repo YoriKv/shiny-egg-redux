@@ -19,7 +19,8 @@ next objects, one to a plot
 (:func:`~shiny_egg.catalog_preview.plotted_stream`); one the load does not
 prove drawn as alone, and each of a load that fails, is asked alone after.
 Nothing is asked while the loader holds another catalog ask
-(:attr:`LevelLoader.catalog_asks`). With File > Editor Settings' thumbnails
+(:attr:`LevelLoader.catalog_asks`), nor while a sprite portrait waits
+(:attr:`CatalogPreviews.defer`). With File > Editor Settings' thumbnails
 at None the fill stops (:meth:`CatalogPreviews.fill`): its waiting ask is
 dropped, what is answered is kept, and it goes on where it stopped once
 they are back.
@@ -226,6 +227,11 @@ class CatalogPreviews(QObject):
         self._closed = False
         #: Whether the fill asks: the lists draw thumbnails.
         self._filling = True
+        #: While this answers true the fill asks nothing, and the canvas and
+        #: a hover still do: the sprite portraits go first
+        #: (:mod:`shiny_egg.ui.sprite_portraits`), which :meth:`advance`
+        #: once they are done.
+        self.defer: Callable[[], bool] = lambda: False
         loader.catalogued.connect(self._catalogued)
         loader.catalog_failed.connect(self._failed)
         loader.catalog_dropped.connect(self._rest_again)
@@ -260,7 +266,7 @@ class CatalogPreviews(QObject):
         if old or self.pictures:
             self.pictured.emit()
         if self._now is not None and isinstance(self._now.facts, LevelFacts):
-            self._adopt(self._now.basis, self._now.facts)
+            self.adopt(self._now.basis, self._now.facts)
         self._advance()
 
     def _keep(self, basis: CatalogBasis) -> _Answers:
@@ -302,6 +308,10 @@ class CatalogPreviews(QObject):
         self._writer.close()
         self._flush()
 
+    def advance(self) -> None:
+        """Ask for the next row, if the loader holds no catalog ask."""
+        self._advance()
+
     def _advance(self) -> None:
         """Ask for the next row while the loader holds no catalog ask: a
         sprite the canvas wants, else the fill's next row. A special sprite
@@ -318,7 +328,7 @@ class CatalogPreviews(QObject):
             if kind is Listing.SPRITES and not captured(key):
                 self._answer(now, row, None)
                 continue
-            if kind is Listing.SPRITES and self._sharing(key):
+            if kind is Listing.SPRITES and self.sharing(key):
                 if now.facts is None:
                     self._ask_facts(now, background)
                     break
@@ -334,7 +344,7 @@ class CatalogPreviews(QObject):
         if pictured:
             self.pictured.emit()
 
-    def _sharing(self, id: int) -> bool:
+    def sharing(self, id: int) -> bool:
         """Whether sprite ``id``'s picture is looked up and stored shared."""
         return self._facts is not None and shareable(id)
 
@@ -351,21 +361,7 @@ class CatalogPreviews(QObject):
         hover's slot already: a hover's ask takes the fill's from its
         slot."""
         if answers.facts_ask is None:
-            basis = answers.basis
-            same = basis.project.rom == self._shared_rom
-            measure = self._facts(basis, self.shared.code if same else None)
-            answers.facts_ask = CatalogAsk(
-                basis.project,
-                basis.level,
-                basis.world,
-                basis.seed,
-                empty_stream(basis),
-                None,
-                basis.patches,
-                key=(),
-                basis=basis,
-                measure=measure,
-            )
+            answers.facts_ask = self.facts_ask(answers.basis)
         ask = replace(answers.facts_ask, background=background)
         if any(
             held.measure is ask.measure and not held.background
@@ -373,6 +369,26 @@ class CatalogPreviews(QObject):
         ):
             return
         self._loader.ask_catalog(ask)
+
+    def facts_ask(self, basis: CatalogBasis, background: bool = False) -> CatalogAsk:
+        """The ask of ``basis``'s level's facts, whose answer the shared
+        pictures follow (:meth:`adopt`); it reads their file unless they hold
+        its code. Answered over a basis not kept, it is logged and its file's
+        pictures are held for :meth:`adopt`."""
+        same = basis.project.rom == self._shared_rom
+        return CatalogAsk(
+            basis.project,
+            basis.level,
+            basis.world,
+            basis.seed,
+            empty_stream(basis),
+            None,
+            basis.patches,
+            key=(),
+            basis=basis,
+            background=background,
+            measure=self._facts(basis, self.shared.code if same else None),
+        )
 
     @staticmethod
     def _batch(
@@ -396,7 +412,7 @@ class CatalogPreviews(QObject):
             row = (Listing.SPRITES, id)
             if row not in now.images:
                 yield row, False
-        if not self._filling:
+        if not self._filling or self.defer():
             return
         # The list shown first; sorted() keeps the serving order otherwise.
         panels = sorted(
@@ -421,7 +437,7 @@ class CatalogPreviews(QObject):
         if kind is Listing.SPRITES and not captured(key):
             self._answer(now, row, None)
             return
-        if kind is Listing.SPRITES and self._sharing(key):
+        if kind is Listing.SPRITES and self.sharing(key):
             if now.facts is None:
                 self._ask_facts(now, False)
                 return
@@ -494,20 +510,22 @@ class CatalogPreviews(QObject):
         if answers is not None:
             answers.facts = answer.facts
             if answers is self._now:
-                self._adopt(answers.basis, answer.facts)
+                self.adopt(answers.basis, answer.facts)
 
     def _share(self, answers: _Answers, id: int, art: SpriteArt | None) -> None:
         """Store sprite ``id``'s ``art`` answered over ``answers``' basis in
         the shared pictures, when it is shared there."""
-        facts = answers.facts
-        if (
-            self._sharing(id)
-            and isinstance(facts, LevelFacts)
-            and self.shared.store(id, art, facts)
-        ):
+        if isinstance(answers.facts, LevelFacts):
+            self.share(id, art, answers.facts)
+
+    def share(self, id: int, art: SpriteArt | None, facts: LevelFacts) -> None:
+        """Store sprite ``id``'s ``art`` captured over the level of ``facts``
+        in the shared pictures, when it is shared, to be written to their
+        file."""
+        if self.sharing(id) and self.shared.store(id, art, facts):
             self._save_timer.start()
 
-    def _adopt(self, basis: CatalogBasis, facts: LevelFacts) -> None:
+    def adopt(self, basis: CatalogBasis, facts: LevelFacts) -> None:
         """The shared pictures follow the current level's ``facts``: another
         project's ROM's are written and replaced, and another code's are
         dropped for the file's, where it held that code."""

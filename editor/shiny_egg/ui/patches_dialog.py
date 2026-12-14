@@ -5,6 +5,13 @@ manifest and the files of ``patches/`` are the state, so there is no OK and
 Cancel. Patches are edited outside it, so the list is read again from disk
 whenever the dialog is activated.
 
+**A level, game-mode or sprite patch** is made by New..., which asks its
+kind and targets (:mod:`shiny_egg.ui.patch_targets`), and retargeted by
+Targets...;
+its row names its targets and the pane its entry points. What a build would
+refuse of a patch on its own (:attr:`shiny_egg.patches.ProjectPatch.problem`)
+marks its row before any build.
+
 What the main window reads afterwards is :attr:`PatchesDialog.applied_changed`:
 whether what the built cartridge holds would change -- a toggle, a move that
 changes the enabled order, removing an enabled patch, adding from the catalog
@@ -24,49 +31,42 @@ whether it was made for a headered ROM is asked about before it starts.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog,
     QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QScrollArea,
-    QTreeWidget,
-    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from shiny_egg import APP_NAME, patches
-from shiny_egg.build import BuildError
+from shiny_egg import APP_NAME, patches, sprite_catalog
+from shiny_egg.levels import level_ids
+from shiny_egg.nicknames import id_label
 from shiny_egg.project import Project, ProjectError
-from shiny_egg.stock_build import stock
-from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
-from shiny_egg.ui.job_dialog import JobDialog
 from shiny_egg.ui.messages import (
     choose,
     close_box,
-    confirm,
     failure_text,
     note,
     push_button,
     show_folder,
-    warn,
 )
+from shiny_egg.ui.patch_sources import CatalogDialog, ImportDialog, ImportOutcome
+from shiny_egg.ui.patch_targets import NewPatch, NewPatchDialog, TargetsDialog
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.settings import load_folder_setting, save_folder_setting
+from shiny_egg.ui.write_through import PROBLEM_MARK, WriteThroughDialog
 from shiny_egg.wording import quantity
 from yi_tools.patch_conflicts import PatchConflict
-from yi_tools.patches import PatchError
+from yi_tools.patches import LEVEL, NEW_SPECIAL_SPRITE_IDS, SPRITE, PatchError
 
 #: The item data slot holding the patch's id.
 _ID_ROLE = Qt.ItemDataRole.UserRole
@@ -105,15 +105,26 @@ def conflict_line(conflict: PatchConflict, chosen: str, names: dict[str, str]) -
     )
 
 
-class PatchesDialog(QDialog):
+class PatchesDialog(WriteThroughDialog):
     """One project's patches. Construct, ``exec``, then read
-    :attr:`applied_changed`; :meth:`run` does all three."""
+    :attr:`applied_changed`; :meth:`run` does all three. ``level``, the level
+    being edited, is the one New... offers ticked for level code."""
 
-    def __init__(self, project: Project, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        project: Project,
+        parent: QWidget | None = None,
+        level: int | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} - Patches of {project.name}")
         self.setMinimumSize(700, 480)
         self._project = project
+        self._level = level
+        #: The game modes' descriptions, read when a pane first names one.
+        self._modes: dict[int, str] | None = None
+        #: The project's levels, read with the rows where a level patch is.
+        self._levels: tuple[int, ...] = ()
         #: Whether what the built cartridge holds would change.
         self.applied_changed = False
         self._rows: tuple[patches.ProjectPatch, ...] = ()
@@ -146,6 +157,12 @@ class PatchesDialog(QDialog):
         row.addWidget(push_button("Add from &Catalog...", self.add_from_catalog))
         self.edit_button = push_button("&Edit", self.edit_patch)
         row.addWidget(self.edit_button)
+        self.targets_button = push_button(
+            "&Targets...",
+            self.retarget_patch,
+            "Change the levels, game modes or sprite this code is for",
+        )
+        row.addWidget(self.targets_button)
         row.addStretch()
         self.up_button = push_button("&Up", lambda: self.move(-1))
         self.down_button = push_button("&Down", lambda: self.move(1))
@@ -202,21 +219,32 @@ class PatchesDialog(QDialog):
         chosen = select or self.current_id()
         try:
             self._rows = patches.listed(self._project)
+            # Read for the rows' notes: a level may be added since.
+            self._levels = (
+                level_ids(self._project)
+                if any(row.header.kind == LEVEL for row in self._rows)
+                else ()
+            )
             # Asked again at every reading: a patch is edited outside.
-            self._current = self._report is not None and patches.built(
-                self._project
-            ) == patches.applied(row.path for row in self._rows if row.enabled)
-        except REFUSALS as error:
+            self._current = self._report is not None and patches.as_built(
+                self._project, self._rows
+            )
+        except OSError as error:
             self._rows = ()
             self._alert(
                 f"The patches of {self._project.name} could not be read.",
                 str(error),
             )
         marked = self._marked()
+        nicknames = self._project.nicknames
         self._list.blockSignals(True)
         self._list.clear()
         for row in self._rows:
             title = row.name
+            if targets := patches.targets_text(row.header, nicknames):
+                title += f"  ({targets})"
+            if row.problem:
+                title += f"  {PROBLEM_MARK}"
             if row.id in marked:
                 title += f"  {CONFLICT_MARK}"
             item = QListWidgetItem(title)
@@ -260,6 +288,7 @@ class PatchesDialog(QDialog):
         row = self._current_row()
         at = self._list.currentRow()
         self.edit_button.setEnabled(row is not None)
+        self.targets_button.setEnabled(row is not None and bool(row.header.kind))
         self.remove_button.setEnabled(row is not None)
         self.up_button.setEnabled(at > 0)
         self.down_button.setEnabled(0 <= at < self._list.count() - 1)
@@ -275,12 +304,67 @@ class PatchesDialog(QDialog):
         ]
         if facts:
             lines.append("\n".join(facts))
+        if header.kind:
+            lines += self._typed(row)
+        elif row.problem:
+            lines.append(f"A build would refuse it: {row.problem}")
         if header.description:
             lines.append(header.description)
         if header.imports:
             lines.append("\n".join(f"Import: {line}" for line in header.imports))
         lines += self._conflicts(row)
         self._detail.setText("\n\n".join(lines))
+
+    def _typed(self, row: patches.ProjectPatch) -> list[str]:
+        """What the pane says of a level, game-mode or sprite patch: its
+        targets one a line, its entry points, what a build would refuse,
+        the levels it names that the project lacks, and whether the sprite it
+        names is a stock sprite's or a stub with no custom sprite."""
+        kind, targets = row.header.kind, row.header.targets
+        if kind == SPRITE:
+            named = [patches.sprite_named(targets[0])]
+        elif kind == LEVEL:
+            nicknames = self._project.nicknames
+            named = [id_label(nicknames, level) for level in targets]
+        else:
+            if self._modes is None:
+                self._modes = patches.game_modes(self._project)
+            named = [f"${mode:02X}  {self._modes[mode]}" for mode in targets]
+        lines = [
+            "\n".join(
+                [
+                    f"{patches.KIND_NAMES[kind]}, "
+                    f"{'of' if kind == SPRITE else 'run in'}:",
+                    *named,
+                ]
+            ),
+            patches.entries_text(row),
+        ]
+        if row.problem:
+            lines.append(f"A build would refuse it: {row.problem}")
+        customs = sprite_catalog.customs()
+        if patches.foreign_sprite(row, customs):
+            lines.append(
+                "A stub with no custom sprite of this project: a build with it on "
+                "is refused. Make the sprite in Project > Sprites, or "
+                "change Targets."
+            )
+        elif kind == SPRITE and targets[0] in NEW_SPECIAL_SPRITE_IDS:
+            lines.append(
+                "A new command sprite: this is all its code, and an entry point "
+                "left out does nothing."
+            )
+        elif kind == SPRITE and targets[0] not in customs:
+            lines.append(
+                "The stock sprite's own code: each entry point replaces its "
+                "routine, and the rest stay stock."
+            )
+        if foreign := patches.foreign_levels(row, self._levels):
+            lines.append(
+                f"Not levels of this project, so it never runs there: "
+                f"{', '.join(f'${level:02X}' for level in foreign)}"
+            )
+        return lines
 
     def _conflicts(self, row: patches.ProjectPatch) -> list[str]:
         if not any(r.enabled for r in self._rows):
@@ -292,12 +376,6 @@ class PatchesDialog(QDialog):
         return (
             ["\n".join(conflict_line(c, row.id, names) for c in found)] if found else []
         )
-
-    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
-        # Patches are edited outside: activated again, the dialog reads them.
-        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
-            self.refill()
-        super().changeEvent(event)
 
     # -- what the rows and buttons do ------------------------------------------
 
@@ -349,15 +427,32 @@ class PatchesDialog(QDialog):
         self.refill()
 
     def new_patch(self) -> None:
-        name = self._ask_name()
-        if not name:
+        """Ask a new patch's name, kind and targets, and make it, off."""
+        asked = self._ask_new()
+        if asked is None:
             return
         try:
-            made = patches.new(self._project, name)
+            made = patches.new(self._project, asked.name, asked.kind, asked.targets)
         except REFUSALS as error:
             self._alert("The patch could not be made.", str(error))
             return
         self.refill(select=made.id)
+
+    def retarget_patch(self) -> None:
+        """Ask the selected level, game-mode or sprite patch's targets anew and
+        write them into its header; an enabled one's change is built."""
+        row = self._current_row()
+        targets = self._ask_targets(row)
+        if targets is None or targets == row.header.targets:
+            return
+        try:
+            patches.retarget(self._project, row.id, targets)
+        except REFUSALS as error:
+            self._alert(f"{row.name} could not be retargeted.", str(error))
+        else:
+            if row.enabled:
+                self.applied_changed = True
+        self.refill(select=row.id)
 
     def add_from_catalog(self) -> None:
         chosen = self._choose_catalog()
@@ -417,9 +512,11 @@ class PatchesDialog(QDialog):
 
     # -- the modals, replaced by the tests -------------------------------------
 
-    def _ask_name(self) -> str:
-        name, accepted = QInputDialog.getText(self, f"{APP_NAME} - New Patch", "Name:")
-        return name.strip() if accepted else ""
+    def _ask_new(self) -> NewPatch | None:
+        return NewPatchDialog.ask(self._project, self._level, self)
+
+    def _ask_targets(self, row: patches.ProjectPatch) -> tuple[int, ...] | None:
+        return TargetsDialog.ask(self._project, row, self)
 
     def _choose_imports(self) -> list[Path]:
         chosen, _ = QFileDialog.getOpenFileNames(
@@ -450,184 +547,19 @@ class PatchesDialog(QDialog):
         )
         return None if answer is None else answer == 0
 
-    def _confirm(self, message: str, detail: str, action: str) -> bool:
-        return confirm(self, message, detail, action)
-
-    def _open(self, path: Path) -> bool:
-        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-
-    def _alert(self, message: str, detail: str) -> None:
-        warn(self, message, detail)
-
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
         self._reader.close()
         super().done(result)
 
     @classmethod
-    def run(cls, project: Project, parent: QWidget | None = None) -> bool:
-        """Show ``project``'s patches until closed; whether what the built
-        cartridge holds would change."""
-        dialog = cls(project, parent)
-        dialog.exec()
-        return dialog.applied_changed
-
-
-@dataclass(frozen=True)
-class ImportOutcome:
-    path: Path
-    #: The patch it became, or why it did not.
-    result: patches.Arrived | str
-
-
-class ImportDialog(JobDialog):
-    """Importing files on a thread: the stock cartridge built where it must
-    be, then each file converted, an ``.ips`` in ``headers`` with that
-    answer. A file that will not convert is an outcome; only the stock build
-    failing fails the job."""
-
-    refusal = BuildError
-
-    def __init__(
-        self,
-        project: Project,
-        paths: Sequence[Path],
-        headers: dict[Path, bool],
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(
-            QDialogButtonBox.StandardButton.Close,
-            "Importing Patches",
-            f"Converting {quantity(len(paths), 'file')} against the "
-            f"stock cartridge, built the first time.",
-            parent,
-        )
-        self._project = project
-        self._paths = tuple(paths)
-        self._headers = dict(headers)
-        #: How many assembler passes run at once, as Editor Settings says.
-        self._workers = editor_preferences().build_processes
-
-    def work(self, on_progress: Callable[[str], None]) -> list[ImportOutcome]:
-        found = stock(self._project, on_progress, self._workers)
-        outcome = []
-        for path in self._paths:
-            on_progress(f"converting {path.name}")
-            try:
-                result: patches.Arrived | str = patches.import_file(
-                    self._project, path, found, self._headers.get(path)
-                )
-            except REFUSALS as error:
-                result = str(error)
-            outcome.append(ImportOutcome(path, result))
-        return outcome
-
-    def show_failure(self, message: str, error: Exception) -> None:
-        self._say(f"The stock cartridge could not be built.\n\n{message}")
-
-    @classmethod
     def run(
-        cls,
-        project: Project,
-        paths: Sequence[Path],
-        headers: dict[Path, bool],
-        parent: QWidget | None = None,
-    ) -> list[ImportOutcome] | None:
-        """Import ``paths``, an ``.ips`` in ``headers`` with that answer: each
-        one's outcome, or ``None`` if the stock build failed and the failure
-        has been read."""
-        return cls(project, paths, headers, parent).outcome_of_run()
-
-
-#: A catalog row already in the project: its title's mark.
-ADDED_MARK = "(added)"
-
-
-class CatalogDialog(QDialog):
-    """The patches that come with Shiny Egg, by category, each described;
-    one the project already holds is shown added and cannot be chosen."""
-
-    def __init__(self, project: Project, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(f"{APP_NAME} - Add from Catalog")
-        self.setMinimumSize(480, 400)
-        self._by_id: dict[str, patches.CatalogPatch] = {}
-        self._tree = QTreeWidget()
-        self._tree.setHeaderHidden(True)
-        for category, found in patches.catalog(project).items():
-            group = QTreeWidgetItem([category])
-            group.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            self._tree.addTopLevelItem(group)
-            for patch in found:
-                added = patches.has(project, patch.id)
-                item = QTreeWidgetItem(
-                    [f"{patch.name}  {ADDED_MARK}" if added else patch.name]
-                )
-                item.setData(0, _ID_ROLE, patch.id)
-                item.setToolTip(0, patch.header.description)
-                if added:
-                    item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                group.addChild(item)
-                self._by_id[patch.id] = patch
-            group.setExpanded(True)
-        self._tree.currentItemChanged.connect(lambda *_: self._describe())
-        self._tree.itemDoubleClicked.connect(lambda *_: self._accept_chosen())
-        self._detail = QLabel()
-        self._detail.setTextFormat(Qt.TextFormat.PlainText)
-        self._detail.setWordWrap(True)
-        self._detail.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-        )
-        self._buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        self._add = self._buttons.addButton(
-            "Add", QDialogButtonBox.ButtonRole.AcceptRole
-        )
-        self._buttons.accepted.connect(self._accept_chosen)
-        self._buttons.rejected.connect(self.reject)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self._tree, 1)
-        layout.addWidget(self._detail)
-        layout.addWidget(self._buttons)
-        self._describe()
-
-    @property
-    def chosen(self) -> patches.CatalogPatch | None:
-        """The selected patch, when it can be added."""
-        item = self._tree.currentItem()
-        if item is None or not item.flags() & Qt.ItemFlag.ItemIsSelectable:
-            return None
-        return self._by_id.get(item.data(0, _ID_ROLE))
-
-    def select(self, patch_id: str) -> None:
-        for item in self._tree.findItems(
-            "*", Qt.MatchFlag.MatchWildcard | Qt.MatchFlag.MatchRecursive
-        ):
-            if item.data(0, _ID_ROLE) == patch_id:
-                self._tree.setCurrentItem(item)
-
-    def _describe(self) -> None:
-        item = self._tree.currentItem()
-        patch = None if item is None else self._by_id.get(item.data(0, _ID_ROLE))
-        self._add.setEnabled(self.chosen is not None)
-        if patch is None:
-            self._detail.setText("")
-            return
-        lines = [patch.name]
-        if patch.header.author:
-            lines.append(f"By: {patch.header.author}")
-        if patch.header.description:
-            lines.append(patch.header.description)
-        if self.chosen is None:
-            lines.append("Already in this project.")
-        self._detail.setText("\n\n".join(lines))
-
-    def _accept_chosen(self) -> None:
-        if self.chosen is not None:
-            self.accept()
-
-    @classmethod
-    def choose(
-        cls, project: Project, parent: QWidget | None = None
-    ) -> patches.CatalogPatch | None:
-        dialog = cls(project, parent)
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        return dialog.chosen if accepted else None
+        cls, project: Project, parent: QWidget | None = None, level: int | None = None
+    ) -> bool:
+        """Show ``project``'s patches until closed, ``level`` the one being
+        edited; whether what the built cartridge holds would change."""
+        dialog = cls(project, parent, level)
+        dialog.exec()
+        changed = dialog.applied_changed
+        # Parented to the window, it would otherwise live until that closed.
+        dialog.deleteLater()
+        return changed

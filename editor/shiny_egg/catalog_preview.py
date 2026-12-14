@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from shiny_egg.edit import Level
 from shiny_egg.invisible import invisible
@@ -37,11 +38,14 @@ from shiny_egg.level_snapshot import (
     cell_of,
 )
 from shiny_egg.objects import LevelObject, LevelStream, serialize
+from shiny_egg.preview import DATA_FILE, layer, names_beside, patched
 from shiny_egg.project import Project
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster
-from shiny_egg.sprite_catalog import SPECIAL
+from shiny_egg.sprite_catalog import SPECIAL, stock
+from shiny_egg.sprite_properties import TABLES, WORD
 from shiny_egg.sprites import LevelSprite, SpriteStream
 from shiny_egg.sprites import serialize as serialize_sprites
+from yi_tools.rom_map import rom_offset
 
 #: Where the one record is placed: the middle of the level, so an object has
 #: room to reach on every side and the capture's player, far up and left of
@@ -156,7 +160,7 @@ def sprite_level(basis: CatalogBasis, id: int) -> bytes:
             basis.document.new(companion.extended, companion.id).moved(
                 x + companion.dx, y + companion.dy
             )
-            for companion in COMPANIONS.get(id, ())
+            for companion in COMPANIONS.get(stock(id), ())
         ),
     )
 
@@ -228,6 +232,54 @@ def sprite_stream(id: int) -> bytes:
 def captured(id: int) -> bool:
     """Whether sprite ``id`` is captured at all: special sprites never are."""
     return id < SPECIAL
+
+
+def property_starts(rom: Path) -> tuple[int, ...]:
+    """The ROM offset of each sprite property table
+    (:data:`shiny_egg.sprite_properties.TABLES`, in its order), read from the
+    symbol files beside the built ROM at ``rom``."""
+    sources = [table.source for table in TABLES]
+    names = names_beside(rom, sources)
+    return tuple(rom_offset(names[source.symbols[0]]) for source in sources)
+
+
+def with_properties(
+    patches: Mapping[int, bytes],
+    starts: Sequence[int],
+    id: int,
+    words: Sequence[int],
+) -> dict[int, bytes]:
+    """``patches`` with sprite ``id``'s row of each property table, at
+    ``starts`` (:func:`property_starts`), holding ``words`` in their order:
+    what a load shows once those words are built."""
+    rows = {
+        start + id * WORD: word.to_bytes(WORD, "little")
+        for start, word in zip(starts, words, strict=True)
+    }
+    return layer(patches, rows)
+
+
+def shows_alike(a: Mapping[int, bytes], b: Mapping[int, bytes], rom: bytes) -> bool:
+    """Whether a load over the patch set ``a`` shows the bytes one over
+    ``b`` does, ``rom`` the built ROM's: the runs that differ are written
+    over the ROM's bytes they span and compared. A differing run of the data
+    file is not weighed: they are not alike."""
+    differing = [
+        (at, run)
+        for one, other in ((a, b), (b, a))
+        for at, run in one.items()
+        if other.get(at) != run
+    ]
+    if not differing:
+        return True
+    if any(at & DATA_FILE for at, _ in differing):
+        return False
+    low = min(at for at, _ in differing)
+    high = max(at + len(run) for at, run in differing)
+    if high > len(rom):
+        return False
+    window = rom[low:high]
+    return patched(window, low, a) == patched(window, low, b)
 
 
 def _stream(basis: CatalogBasis, objects: tuple[LevelObject, ...]) -> bytes:

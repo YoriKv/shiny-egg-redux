@@ -60,7 +60,7 @@ from shiny_egg.tilemap_rows import scene_colors
 from shiny_egg.tilemaps import Shown, Sources, placement, tilemap_layer
 from shiny_egg.workspace import Reads, Workspace
 from yi_tools import asm_data
-from yi_tools.level_data import SLOTS, SLOTS_PER_WORLD
+from yi_tools.level_data import ADDED_LEVELS, SLOTS, SLOTS_PER_WORLD
 
 type Read = Callable[[Path], bytes]
 #: An edit: each file it changes, as its new text.
@@ -315,6 +315,18 @@ def read(read_file: Read) -> WorldMap:
             for field, table in TABLES.items()
         }
     )
+
+
+def added_played(found: WorldMap) -> set[int]:
+    """The levels Expandable levels adds that a slot's entrance or midway
+    entrance plays, which a build without it does not have."""
+    plays = set()
+    for slot in range(SLOTS):
+        entrance = found.entrance(slot)
+        plays |= {one.plays for one in found.midways_of(slot)}
+        if entrance is not None:
+            plays.add(entrance.plays)
+    return plays & set(ADDED_LEVELS)
 
 
 # -- edits ---------------------------------------------------------------------

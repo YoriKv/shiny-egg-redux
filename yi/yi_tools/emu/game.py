@@ -667,12 +667,17 @@ BANK = LOROM_BANK
 
 
 def free_rom(core: MesenCore) -> tuple[int, int]:
-    """The longest run of ``$FF`` in the mapped ROM that stays inside one
-    bank, as ``(image offset, length)``: where a run-time routine or a made
-    level stream can go. An image without a ``$FF`` byte raises: a built
-    one has free bytes and level streams that end in ``$FF``."""
+    """:func:`free_room` of the mapped ROM."""
+    return free_room(core.dump("rom"))
+
+
+def free_room(image: bytes) -> tuple[int, int]:
+    """The longest run of ``$FF`` in ``image`` that stays inside one bank,
+    as ``(image offset, length)``: where a run-time routine or a made level
+    stream can go. An image without a ``$FF`` byte raises: a built one has
+    free bytes and level streams that end in ``$FF``."""
     best = (0, 0)
-    for run in re.finditer(rb"\xff+", core.dump("rom")):
+    for run in re.finditer(rb"\xff+", image):
         at = run.start()
         while at < run.end():
             end = min(run.end(), (at // BANK + 1) * BANK)
@@ -680,7 +685,7 @@ def free_rom(core: MesenCore) -> tuple[int, int]:
                 best = (at, end - at)
             at = end
     if not best[1]:
-        raise ValueError("the mapped ROM has no $FF byte to find free room in")
+        raise ValueError("the image has no $FF byte to find free room in")
     return best
 
 

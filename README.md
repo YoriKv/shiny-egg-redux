@@ -57,7 +57,8 @@ executable (`chmod +x shiny-egg-x86_64.AppImage`) and run it.
 2. **Create a new project** - a folder is created to store all of your modified files.
 3. **Edit a level** - `Ctrl+L` opens a level. Click to select, drag to move, and use
    the Objects and Sprites panel to place objects and sprites.
-4. **Test it** - `Ctrl+R` plays the level with your edits in it.
+4. **Test it** - `Ctrl+R` plays the level with your edits in it. Optionally, press R to
+   place the test level spawn point where your mouse is on the level and start testing from there.
 5. **Save** - `Ctrl+S` writes the level into the project. `Ctrl+B` builds the
    project's ROM.
 

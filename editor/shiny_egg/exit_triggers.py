@@ -8,7 +8,7 @@ Qt-free.
 
 from __future__ import annotations
 
-from shiny_egg import catalog
+from shiny_egg import catalog, sprite_catalog
 from shiny_egg.edit import Item
 from shiny_egg.objects import LevelObject
 from shiny_egg.sprites import LevelSprite
@@ -40,10 +40,16 @@ SPRITES: frozenset[int] = frozenset(
 PIPE_CATEGORY = "pipe"
 
 
+def sprite_triggers(id: int) -> bool:
+    """Whether sprite ``id`` starts the exit of the screen it is on: one of
+    :data:`SPRITES`, or a clone of one (:func:`shiny_egg.sprite_catalog.stock`)."""
+    return sprite_catalog.stock(id) in SPRITES
+
+
 def triggers(item: Item) -> bool:
     """Whether record ``item`` starts the exit of the screen it is on."""
     if isinstance(item, LevelSprite):
-        return item.id in SPRITES
+        return sprite_triggers(item.id)
     return (item.extended, item.id) in OBJECTS
 
 

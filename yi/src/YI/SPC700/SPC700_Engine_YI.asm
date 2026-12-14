@@ -1,24 +1,37 @@
 
 ; The title song's N-SPC instrument table: 6-byte records (SRCN, ADSR1, ADSR2, GAIN, pitch multiplier
 ; hi, lo), indexed by the $E0 opcode's instrument. Every music block uploads its own table here.
-%SPCDataBlockStart(3D00)
+; The cartridge assembles its page-0 operands written $00xx absolute; custom-audio assembles them direct page,
+; a byte and a cycle shorter each (MOV!Page0).
+if !Define_YI_Feature_CustomAudio == !TRUE
+	!Page0 = ".b"
+else
+	!Page0 = ""
+endif
+
+%SPCDataBlockStart(!ARAM_SPC_TblInstruments)
 DATA_title_screen_instrument_table:
 	db $00,$FF,$E0,$B8,$06,$1C,$01,$FF,$E0,$B8,$02,$1E,$02,$FF,$E0,$B8
 	db $03,$C5,$03,$FF,$F6,$B8,$03,$FF,$04,$FF,$E0,$B8,$08,$02,$05,$FF
 	db $E0,$B8,$04,$7E,$06,$FF,$EC,$B8,$0A,$02,$07,$FF,$E0,$B8,$07,$A8
 	db $08,$FF,$E0,$B8,$07,$A8,$09,$FF,$EF,$B8,$03,$C0,$0A,$FF,$E0,$B8
 	db $01,$AB
-%SPCDataBlockEnd(3D00)
+%SPCDataBlockEnd()
+
+; Where the rows a song may index end: a block's table and a custom song's rows stop short of it.
+base !ARAM_SPC_TblInstrumentsEnd
+DATA_instrument_table_end:
+base off
 
 ; Note parameters a sequence's quantization/velocity byte indexes: $3FE8 holds 8 gate lengths (high
 ; nibble), $3FF0 16 velocities (low nibble). Every music block uploads the same 24 bytes again.
-%SPCDataBlockStart(3FE8)
+%SPCDataBlockStart(!ARAM_SPC_TblNoteGateVelocity)
 DATA_note_gate_and_velocity_table:
 	db $33,$66,$7F,$99,$B2,$CC,$E5,$FC,$19,$33,$4C,$66,$72,$7F,$8C,$99
 	db $A5,$B2,$BF,$CC,$D8,$E5,$F2,$FC
-%SPCDataBlockEnd(3FE8)
+%SPCDataBlockEnd()
 
-%SPCDataBlockStart(0400)
+%SPCDataBlockStart(!ARAM_SPC_EngineCode)
 CODE_spc_engine_boot:
 	CLRP
 	MOV X, #$CF
@@ -27,7 +40,11 @@ CODE_spc_engine_boot:
 	MOV X, A
 CODE_spc_clear_zero_page_loop:
 	MOV (X+), A
+if !Define_YI_Feature_CustomAudio == !TRUE
+	CMP X, #$F0						; custom-audio's voice flags too
+else
 	CMP X, #$E0
+endif
 	BNE CODE_spc_clear_zero_page_loop
 	MOV X, #$00
 CODE_spc_clear_shadow_table_0200_loop:
@@ -38,6 +55,10 @@ CODE_spc_clear_shadow_table_0300_loop:
 	MOV $0300+x, A
 	INC X
 	BNE CODE_spc_clear_shadow_table_0300_loop
+if !Define_YI_Feature_CustomAudio == !TRUE
+	MOV !ARAM_SPC_CustomEchoEndPage, #!ARAM_SPC_StockEchoEnd
+	MOV !ARAM_SPC_CustomKeyOffTick, #$02
+endif
 	INC A
 	CALL CODE_music_dsp_echo_commit
 	SET5 $48
@@ -46,16 +67,16 @@ CODE_spc_clear_shadow_table_0300_loop:
 	CALL CODE_spc_dsp_write
 	MOV Y, #$1C
 	CALL CODE_spc_dsp_write
-	MOV A, #$3C
+	MOV A, #DATA_title_screen_sample_directory>>8
 	MOV Y, #$5D
 	CALL CODE_spc_dsp_write
 	MOV A, #$F0
-	MOV $00F1, A
+	MOV!Page0 $00F1, A
 	MOV A, #$10
-	MOV $00FA, A
+	MOV!Page0 $00FA, A
 	MOV $53, A
 	MOV A, #$01
-	MOV $00F1, A
+	MOV!Page0 $00F1, A
 CODE_spc_main_loop_top:
 	MOV Y, #$0A
 CODE_spc_flush_dsp_shadows:
@@ -68,11 +89,11 @@ CODE_0451:
 	BBS7 $4C, CODE_spc_post_flush_reset
 CODE_spc_flush_dsp_shadow_slot:
 	MOV A, DATA_spc_dsp_shadow_indices+y
-	MOV $00F2, A
+	MOV!Page0 $00F2, A
 	MOV A, DATA_spc_dsp_shadow_src_addrs+y
 	MOV X, A
 	MOV A, (X)
-	MOV $00F3, A
+	MOV!Page0 $00F3, A
 CODE_spc_post_flush_reset:
 	DBNZ Y, CODE_spc_flush_dsp_shadows
 	MOV $45, Y
@@ -85,7 +106,7 @@ CODE_spc_post_flush_reset:
 	ROR $18
 	ROR $19
 CODE_spc_wait_timer0_tick:
-	MOV Y, $00FD
+	MOV!Page0 Y, $00FD
 	BEQ CODE_spc_wait_timer0_tick
 	PUSH Y
 	MOV A, #$38
@@ -97,8 +118,10 @@ CODE_spc_wait_timer0_tick:
 	CALL CODE_music_command_dispatch
 	MOV X, #$01
 	CALL CODE_spc_port_read_stable
-	MOV X, #$02
-	CALL CODE_spc_port_read_stable
+if !Define_YI_Feature_CustomAudio == !FALSE
+	MOV X, #$02                                ; port 2 lands in $02, which nothing reads, and the
+	CALL CODE_spc_port_read_stable             ; 65816 never reads the port's echo
+endif
 	CALL CODE_sfx_decode_dispatch
 	CALL CODE_sfx_mailbox_poll
 	CMP $4C, $4D
@@ -145,10 +168,10 @@ CODE_04D7:
 
 CODE_spc_port_read_stable:
 	MOV A, $04+x
-	MOV $00F4+x, A
+	MOV!Page0 $00F4+x, A
 CODE_spc_port_read_retry:
-	MOV A, $00F4+x
-	CMP A, $00F4+x
+	MOV!Page0 A, $00F4+x
+	CMP!Page0 A, $00F4+x
 	BNE CODE_spc_port_read_retry
 	MOV Y, A
 	MOV $00+x, Y
@@ -159,10 +182,10 @@ CODE_04EA:
 
 CODE_spc_port_read_edge:
 	MOV A, $04+x
-	MOV $00F4+x, A
+	MOV!Page0 $00F4+x, A
 CODE_04F0:
-	MOV A, $00F4+x
-	CMP A, $00F4+x
+	MOV!Page0 A, $00F4+x
+	CMP!Page0 A, $00F4+x
 	BNE CODE_04F0
 	MOV Y, A
 	MOV A, $08+x
@@ -313,8 +336,8 @@ CODE_spc_dsp_write_if_unlocked:
 	POP A
 	BNE CODE_0600
 CODE_spc_dsp_write:
-	MOV $00F2, Y
-	MOV $00F3, A
+	MOV!Page0 $00F2, Y
+	MOV!Page0 $00F3, A
 CODE_0600:
 	RET
 
@@ -329,13 +352,19 @@ CODE_music_engine_reset:
 	MOV A, #$FF
 	MOV Y, #$5C
 	CALL CODE_spc_dsp_write
+if !Define_YI_Feature_CustomAudio == !TRUE
+	SET5 $48						; echo writes off, so a buffer over what the upload
+	MOV A, $48						; writes leaves it alone; the next song with echo
+	MOV Y, #$6C						; turns them on again
+	CALL CODE_spc_dsp_write
+endif
 	CALL CODE_ipl_upload_handshake
 	MOV A, #$00
 	MOV $03CA, A
 	MOV $04, A
-	MOV $0005, A
-	MOV $0006, A
-	MOV $0007, A
+	MOV!Page0 $0005, A
+	MOV!Page0 $0006, A
+	MOV!Page0 $0007, A
 	MOV $1A, A
 	MOV Y, #$10
 CODE_062B:
@@ -389,28 +418,30 @@ CODE_music_global_opcode_dispatch:
 	CMP A, #$F3
 	BEQ CODE_music_resume_restore_volume
 	CMP A, #$F4
-	BEQ CODE_music_master_vol_slide_short
+	BEQ CODE_music_tempo_fade_slow
 	CMP A, #$F5
-	BEQ CODE_music_master_vol_slide_long
+	BEQ CODE_music_tempo_fade_fast
 	CMP A, #$F6
-	BEQ CODE_music_master_vol_restore
+	BEQ CODE_music_tempo_restore
 	CMP A, #$F0
 	BEQ CODE_music_stop_and_unmute
 	CMP A, #$14
 	BCC CODE_music_load_song
 	RET
 
-CODE_music_master_vol_restore:
+; Port-0 commands $F4 and $F5 fade the tempo ($53) to $16 or $44; $F6 restores the tempo
+; the song's last $E7 set ($03CF).
+CODE_music_tempo_restore:
 	MOV A, $03CF
 	MOV $53, A
 	MOV $54, #$00
 	JMP CODE_music_tick_song_gate
 
-CODE_music_master_vol_slide_long:
+CODE_music_tempo_fade_fast:
 	MOV $54, #$EF
 	MOV A, #$44
 	BNE CODE_06AC
-CODE_music_master_vol_slide_short:
+CODE_music_tempo_fade_slow:
 	MOV $54, #$8F
 	MOV A, #$16
 CODE_06AC:
@@ -462,14 +493,14 @@ CODE_music_load_song:
 	MOV $04, A
 	ASL A
 	MOV X, A
-	MOV A, $FF8F+x
+	MOV A, DATA_title_screen_song_pointers-$01+x
 	MOV Y, A
 	BNE CODE_06FB
 	MOV $04, A
 	RET
 
 CODE_06FB:
-	MOV A, $FF8E+x
+	MOV A, DATA_title_screen_song_pointers-$02+x
 	MOVW $40, YA
 	MOV $0C, #$02
 	MOV A, $1A
@@ -490,7 +521,7 @@ CODE_music_song_start_voice_loop:
 	MOV A, #$FF
 	MOV $0301+x, A
 	MOV A, #$0A
-	CALL CODE_voice_envelope_phase_init
+	CALL CODE_voice_pan_set
 	MOV $0211+x, A
 	MOV $0381+x, A
 	MOV $02F0+x, A
@@ -511,6 +542,16 @@ CODE_073B:
 	MOV $50, A
 	MOV $42, A
 	MOV $5F, A
+if !Define_YI_Feature_CustomAudio == !TRUE
+CODE_custom_song_start_echo_end:					; yi_tools.audio reads the page from its operand
+	MOV !ARAM_SPC_CustomEchoEndPage, #!ARAM_SPC_StockEchoEnd	; the stock songs' echo buffer,
+	MOV !ARAM_SPC_CustomKeyOffTick, #$02			; light staccato off, and every voice's legato
+	MOV X, #$0F						; and amplify cleared (A = 0): its envelope
+CODE_custom_song_start_clear:					; stands in only once $FE sets bit 7 again
+	MOV !ARAM_SPC_ChCustomFlags+x, A
+	DEC X
+	BPL CODE_custom_song_start_clear
+endif
 	MOV $59, #$C0
 	MOV $53, #$20
 CODE_0753:
@@ -572,6 +613,10 @@ CODE_music_voice_header_per_voice:
 CODE_07A9:
 	MOV A, #$00
 	MOV $80+x, A
+if !Define_YI_Feature_CustomAudio == !TRUE
+	MOV !ARAM_SPC_ChOuterCallCount+x, A			; no subroutine, nested or not, and no
+	MOV !ARAM_SPC_ChCustomLegatoHeld+x, A			; legato mark left by another song
+endif
 	PUSH A
 	MOV A, $47
 	AND A, $1A
@@ -609,6 +654,10 @@ CODE_music_voice_fetch_next_event:
 	MOV $30+x, A
 	MOV A, $0231+x
 	MOV $31+x, A
+if !Define_YI_Feature_CustomAudio == !TRUE
+	MOV A, !ARAM_SPC_ChOuterCallCount+x
+	BNE CODE_custom_outer_subroutine			; back in an outer subroutine
+endif
 	BRA CODE_music_voice_fetch_next_event
 
 CODE_music_voice_note_decode:
@@ -620,12 +669,12 @@ CODE_music_voice_note_decode:
 	XCN A
 	AND A, #$07
 	MOV Y, A
-	MOV A, $3FE8+y
+	MOV A, DATA_note_gate_and_velocity_table+y
 	MOV $0201+x, A
 	POP A
 	AND A, #$0F
 	MOV Y, A
-	MOV A, $3FF0+y
+	MOV A, DATA_note_gate_and_velocity_table+$08+y
 	MOV $0210+x, A
 	CALL CODE_seq_voice_fetch_byte
 CODE_music_voice_note_vs_opcode:
@@ -641,7 +690,15 @@ CODE_music_voice_note_dispatch:
 	POP A
 	BNE CODE_music_voice_note_kon
 	CALL CODE_spc_channel_note_decode
+if !Define_YI_Feature_CustomAudio == !TRUE
+	MOV A, !ARAM_SPC_ChCustomLegatoHeld+x			; no key-on for a note legato holds over
+	TCLR $0045, A
+endif
 CODE_music_voice_note_kon:
+if !Define_YI_Feature_CustomAudio == !TRUE
+	MOV A, #$00						; every note, rest and tie spends the mark
+	MOV !ARAM_SPC_ChCustomLegatoHeld+x, A
+endif
 	MOV A, $0200+x
 	MOV $70+x, A
 	MOV Y, A
@@ -662,10 +719,28 @@ CODE_083F:
 	INC X
 	INC X
 	ASL $47
-	BEQ CODE_music_master_vol_slide_tick
+	BEQ CODE_music_tempo_fade_tick
 	JMP CODE_music_voice_tick
 
-CODE_music_master_vol_slide_tick:
+if !Define_YI_Feature_CustomAudio == !TRUE
+; An inner subroutine played out inside an outer one (A = the outer one's count): the outer one's state back
+; where the engine keeps the current subroutine's.
+CODE_custom_outer_subroutine:
+	MOV $80+x, A
+	MOV A, #$00
+	MOV !ARAM_SPC_ChOuterCallCount+x, A
+	MOV A, !ARAM_SPC_ChOuterCallStartLo+x
+	MOV $0240+x, A
+	MOV A, !ARAM_SPC_ChOuterCallStartHi+x
+	MOV $0241+x, A
+	MOV A, !ARAM_SPC_ChOuterCallReturnLo+x
+	MOV $0230+x, A
+	MOV A, !ARAM_SPC_ChOuterCallReturnHi+x
+	MOV $0231+x, A
+	JMP CODE_music_voice_fetch_next_event
+endif
+
+CODE_music_tempo_fade_tick:
 	MOV A, $54
 	BEQ CODE_music_echo_vol_slide_tick
 	MOVW YA, $56
@@ -676,7 +751,7 @@ CODE_0855:
 	MOVW $52, YA
 CODE_music_echo_vol_slide_tick:
 	MOV A, $68
-	BEQ CODE_music_pan_slide_tick
+	BEQ CODE_music_master_volume_fade_tick
 	MOVW YA, $64
 	ADDW YA, $60
 	MOVW $60, YA
@@ -688,7 +763,7 @@ CODE_music_echo_vol_slide_tick:
 	MOV Y, $6A
 CODE_086E:
 	MOVW $62, YA
-CODE_music_pan_slide_tick:
+CODE_music_master_volume_fade_tick:
 	MOV A, $5A
 	BEQ CODE_music_tick_voice_walk
 	MOVW YA, $5C
@@ -714,17 +789,20 @@ CODE_088E:
 
 ;---------------------------------------------------------------------------
 
+; A = a command, $E0-$FF. Y = 2*A, its bit 8 dropped, indexes the handler table from $E0's entry, and
+; A AND $7F the operand counts: the handler is entered by RET with its first operand in A and Y, when it
+; has one. Under custom-audio both tables are the custom driver's, which run to $FF.
 CODE_seq_voice_opcode_dispatch:
 	ASL A
 	MOV Y, A
-	MOV A, $0A9D+y
+	MOV A, DATA_seq_voice_opcode_handlers-$C0+$01+y
 	PUSH A
-	MOV A, $0A9C+y
+	MOV A, DATA_seq_voice_opcode_handlers-$C0+y
 	PUSH A
 	MOV A, Y
 	LSR A
 	MOV Y, A
-	MOV A, $0B32+y
+	MOV A, DATA_seq_voice_opcode_arg_counts-$60+y
 	BEQ CODE_seq_voice_dispatch_jump
 CODE_seq_voice_fetch_byte:
 	MOV A, ($30+x)
@@ -738,6 +816,15 @@ CODE_seq_voice_dispatch_jump:
 
 ;---------------------------------------------------------------------------
 
+if !Define_YI_Feature_CustomAudio == !TRUE
+; Command $E0, entered with the instrument in A and Y: it ends the voice's $FE envelope, which then follows
+; the row as before.
+CODE_custom_set_instrument:
+	MOV A, !ARAM_SPC_ChCustomFlags+x
+	AND A, #$7F
+	MOV !ARAM_SPC_ChCustomFlags+x, A
+	MOV A, Y
+endif
 CODE_voice_set_instrument:
 	MOV $0211+x, A
 	MOV Y, A
@@ -751,8 +838,8 @@ CODE_08BD:
 	MUL YA
 	MOVW $14, YA
 	CLRC
-	ADC $14, #$00
-	ADC $15, #$3D
+	ADC $14, #DATA_title_screen_instrument_table&$FF
+	ADC $15, #DATA_title_screen_instrument_table>>8
 	MOV A, $1A
 	AND A, $47
 	BNE CODE_0909
@@ -778,8 +865,8 @@ CODE_08EA:
 CODE_voice_dsp_write_instrument_loop:
 	MOV A, ($14)+y
 CODE_08F1:
-	MOV $00F2, X
-	MOV $00F3, A
+	MOV!Page0 $00F2, X
+	MOV!Page0 $00F3, A
 	INC X
 	INC Y
 	CMP Y, #$04
@@ -790,12 +877,34 @@ CODE_08F1:
 	INC Y
 	MOV A, ($14)+y
 	MOV $0220+x, A
+if !Define_YI_Feature_CustomAudio == !TRUE
+	MOV A, !ARAM_SPC_ChCustomFlags+x			; a $FE envelope outlives the row's, so a
+	BMI CODE_custom_write_envelope				; pattern's row 0 and a sound effect's end
+endif								; (CODE_sfx_finalize_arm) keep it
 CODE_0909:
 	RET
 
+if !Define_YI_Feature_CustomAudio == !TRUE
+; The $FE envelope to voice X/2's ADSR1, ADSR2 and GAIN.
+CODE_custom_write_envelope:
+	MOV A, X
+	XCN A
+	LSR A
+	OR A, #$05
+	MOV Y, A
+	MOV A, !ARAM_SPC_ChCustomAdsr1+x
+	CALL CODE_spc_dsp_write
+	INC Y
+	MOV A, !ARAM_SPC_ChCustomAdsr2+x
+	CALL CODE_spc_dsp_write
+	INC Y
+	MOV A, !ARAM_SPC_ChCustomGain+x
+	JMP CODE_spc_dsp_write
+endif
+
 ;---------------------------------------------------------------------------
 
-CODE_voice_envelope_phase_init:
+CODE_voice_pan_set:
 	MOV $0351+x, A
 	AND A, #$1F
 	MOV $0331+x, A
@@ -805,7 +914,7 @@ CODE_voice_envelope_phase_init:
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_pitch_envelope_set:
+CODE_voice_pan_fade_set:
 	MOV $91+x, A
 	PUSH A
 	CALL CODE_seq_voice_fetch_byte
@@ -821,13 +930,13 @@ CODE_voice_pitch_envelope_set:
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_tremolo_set:
+CODE_voice_vibrato_set:
 	MOV $02B0+x, A
 	CALL CODE_seq_voice_fetch_byte
 	MOV $02A1+x, A
 	CALL CODE_seq_voice_fetch_byte
 ; Command $E4 enters here with A = 0: the depth set to 0.
-CODE_voice_tremolo_off:
+CODE_voice_vibrato_off:
 	MOV $B1+x, A
 	MOV $02C1+x, A
 	MOV A, #$00
@@ -836,7 +945,7 @@ CODE_voice_tremolo_off:
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_tremolo_compute_step:
+CODE_voice_vibrato_fade_set:
 	MOV $02B1+x, A
 	PUSH A
 	MOV Y, #$00
@@ -849,7 +958,7 @@ CODE_voice_tremolo_compute_step:
 
 ;---------------------------------------------------------------------------
 
-CODE_music_master_volume_zero:
+CODE_music_master_volume_set:
 	MOV A, $03CA
 	BNE CODE_0966
 	MOV A, $03F1
@@ -861,7 +970,7 @@ CODE_0966:
 
 ;---------------------------------------------------------------------------
 
-CODE_music_master_vol_slide_set:
+CODE_music_master_volume_fade_set:
 	MOV $5A, A
 	CALL CODE_seq_voice_fetch_byte
 	MOV $5B, A
@@ -874,7 +983,7 @@ CODE_music_master_vol_slide_set:
 
 ;---------------------------------------------------------------------------
 
-CODE_music_master_vol_snapshot:
+CODE_music_tempo_set:
 	MOV A, #$00
 	MOVW $52, YA
 	MOV $03CF, Y
@@ -882,7 +991,7 @@ CODE_music_master_vol_snapshot:
 
 ;---------------------------------------------------------------------------
 
-CODE_music_transpose_slide_set:
+CODE_music_tempo_fade_set:
 	MOV $54, A
 	CALL CODE_seq_voice_fetch_byte
 	MOV $55, A
@@ -901,7 +1010,7 @@ CODE_music_transpose_set:
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_detune_set:
+CODE_voice_transpose_set:
 	MOV $03D0+x, A
 	MOV A, $03A0+x
 	BNE CODE_09A4
@@ -912,23 +1021,23 @@ CODE_09A4:
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_vibrato_set:
+CODE_voice_tremolo_set:
 	MOV $02E0+x, A
 	CALL CODE_seq_voice_fetch_byte
 	MOV $02D1+x, A
 	CALL CODE_seq_voice_fetch_byte
 ; Command $EC enters here with A = 0: the depth set to 0.
-CODE_voice_vibrato_off:
+CODE_voice_tremolo_off:
 	MOV $C1+x, A
 	RET
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_tie_set:
+CODE_voice_pitch_envelope_to_set:
 	MOV A, #$01
 	BRA CODE_09BA
 
-CODE_voice_portamento_set:
+CODE_voice_pitch_envelope_from_set:
 	MOV A, #$00
 CODE_09BA:
 	MOV $0290+x, A
@@ -950,14 +1059,14 @@ CODE_09D1:
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_tie_clear:
+CODE_voice_pitch_envelope_off:
 	MOV $0280+x, A
 	MOV $03E1+x, A
 	RET
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_volume_envelope_set:
+CODE_voice_volume_set:
 	MOV $0301+x, A
 	MOV A, #$00
 	MOV $0300+x, A
@@ -965,7 +1074,7 @@ CODE_voice_volume_envelope_set:
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_volume_envelope_slide_set:
+CODE_voice_volume_fade_set:
 	MOV $90+x, A
 	PUSH A
 	CALL CODE_seq_voice_fetch_byte
@@ -981,7 +1090,7 @@ CODE_voice_volume_envelope_slide_set:
 
 ;---------------------------------------------------------------------------
 
-CODE_voice_sustain_target_set:
+CODE_voice_fine_tune_set:
 	MOV $03E0+x, A
 	MOV A, $03A0+x
 	BNE CODE_0A12
@@ -992,6 +1101,24 @@ CODE_0A12:
 
 ;---------------------------------------------------------------------------
 
+if !Define_YI_Feature_CustomAudio == !TRUE
+; Command $EF, entered with its first operand in A and Y: inside a subroutine, the outer one's count, start
+; and return are saved, so the call nests two deep. A third level overwrites the second's.
+CODE_custom_call_subroutine:
+	MOV A, $80+x
+	BEQ CODE_custom_call_from_track
+	MOV !ARAM_SPC_ChOuterCallCount+x, A
+	MOV A, $0240+x
+	MOV !ARAM_SPC_ChOuterCallStartLo+x, A
+	MOV A, $0241+x
+	MOV !ARAM_SPC_ChOuterCallStartHi+x, A
+	MOV A, $0230+x
+	MOV !ARAM_SPC_ChOuterCallReturnLo+x, A
+	MOV A, $0231+x
+	MOV !ARAM_SPC_ChOuterCallReturnHi+x, A
+CODE_custom_call_from_track:
+	MOV A, Y
+endif
 CODE_seq_voice_call_subroutine:
 	MOV $0240+x, A
 	CALL CODE_seq_voice_fetch_byte
@@ -1011,7 +1138,7 @@ CODE_seq_voice_subroutine_enter:
 
 ;---------------------------------------------------------------------------
 
-CODE_music_echo_setup:
+CODE_music_echo_on:
 	MOV $03C3, A
 	MOV $4A, A
 	CALL CODE_seq_voice_fetch_byte
@@ -1045,7 +1172,7 @@ CODE_music_echo_vol_slide_set:
 
 ;---------------------------------------------------------------------------
 
-CODE_music_echo_vol_snap:
+CODE_music_echo_off:
 	MOVW $60, YA
 	MOVW $62, YA
 	SET5 $48
@@ -1053,7 +1180,7 @@ CODE_music_echo_vol_snap:
 
 ;---------------------------------------------------------------------------
 
-CODE_music_set_fir_filter:
+CODE_music_echo_params_set:
 	CALL CODE_music_dsp_echo_commit
 	CALL CODE_seq_voice_fetch_byte
 	MOV $4E, A
@@ -1076,11 +1203,15 @@ CODE_0A85:
 
 ;---------------------------------------------------------------------------
 
+; A = the echo delay (EDL). A change zeroes the echo volumes, feedback and EON, turns echo
+; writes off and starts the settle count in $4C, which the main loop steps up to $4D before
+; flushing the echo shadows again. ESA = $3C - 8*EDL: the buffer ends at $3BFF, the sample
+; directory's page; under custom-audio it ends at DATA_custom_echo_end_page's.
 CODE_music_dsp_echo_commit:
 	MOV $4D, A
 	MOV Y, #$7D
-	MOV $00F2, Y
-	MOV A, $00F3
+	MOV!Page0 $00F2, Y
+	MOV!Page0 A, $00F3
 	CMP A, $4D
 	BEQ CODE_0ACF
 	AND A, #$0F
@@ -1093,9 +1224,9 @@ CODE_0AAE:
 	MOV Y, #$04
 CODE_0AB2:
 	MOV A, DATA_spc_dsp_shadow_indices+y
-	MOV $00F2, A
+	MOV!Page0 $00F2, A
 	MOV A, #$00
-	MOV $00F3, A
+	MOV!Page0 $00F3, A
 	DBNZ Y, CODE_0AB2
 	MOV A, $48
 	OR A, #$20
@@ -1110,7 +1241,11 @@ CODE_0ACF:
 	ASL A
 	EOR A, #$FF
 	SETC
-	ADC A, #$3C
+if !Define_YI_Feature_CustomAudio == !TRUE
+	ADC A, !ARAM_SPC_CustomEchoEndPage
+else
+	ADC A, #DATA_title_screen_sample_directory>>8
+endif
 	MOV Y, #$6D
 	JMP CODE_spc_dsp_write
 
@@ -1120,9 +1255,95 @@ CODE_voice_set_drum_bank:
 	MOV $5F, A
 	RET
 
+if !Define_YI_Feature_CustomAudio == !TRUE
 ;---------------------------------------------------------------------------
 
-CODE_voice_tie_continuation:
+; $FB kind value. Kind 0 sets the echo buffer's end page to value, for the $F7 after it; kinds 1-3 toggle,
+; their value 0: legato on this voice, light staccato on every voice, echo on this voice. Any other kind
+; does nothing.
+CODE_custom_option:
+	PUSH A
+	CALL CODE_seq_voice_fetch_byte
+	POP Y
+	CMP Y, #$00
+	BEQ CODE_custom_option_echo_end
+	CMP Y, #$01
+	BEQ CODE_custom_option_legato
+	CMP Y, #$02
+	BEQ CODE_custom_option_light_staccato
+	CMP Y, #$03
+	BNE CODE_custom_option_done
+; The song's echo voices ($03C3, which a sound effect's end restores from) and, when no sound effect holds
+; the voice, EON's shadow.
+	MOV A, $03C3
+	EOR A, $47
+	MOV $03C3, A
+	MOV A, $47
+	AND A, $1A
+	BNE CODE_custom_option_done
+	MOV A, $47
+	TCLR $004A, A
+	AND A, $03C3
+	TSET $004A, A
+CODE_custom_option_done:
+	RET
+
+CODE_custom_option_echo_end:
+	MOV !ARAM_SPC_CustomEchoEndPage, A
+	RET
+
+CODE_custom_option_legato:
+	MOV A, !ARAM_SPC_ChCustomFlags+x
+	EOR A, #$01
+	MOV !ARAM_SPC_ChCustomFlags+x, A
+	RET
+
+CODE_custom_option_light_staccato:
+	EOR !ARAM_SPC_CustomKeyOffTick, #$03
+	RET
+
+; $FC amplify: the voice's volume times 1 + amplify/256 from the next time it is worked out
+; (CODE_voice_volume_to_dsp), at most $FF.
+CODE_custom_amplify:
+	MOV !ARAM_SPC_ChCustomAmplify+x, A
+	RET
+
+; $FD c0 ... c7: the echo FIR coefficients, C0-C7, written as they come. A later $F7 writes its FIR set
+; over them.
+CODE_custom_fir:
+	MOV Y, #$0F
+CODE_custom_fir_loop:
+	CALL CODE_spc_dsp_write
+	CMP Y, #$7F
+	BEQ CODE_custom_option_done
+	MOV A, Y
+	CLRC
+	ADC A, #$10
+	PUSH A
+	CALL CODE_seq_voice_fetch_byte
+	POP Y
+	BRA CODE_custom_fir_loop
+
+; $FE adsr1 adsr2 gain: the voice's envelope until its next $E0. ADSR1 bit 7 picks ADSR over GAIN, as the
+; DSP reads it; a sound effect holding the voice leaves it to the effect's end.
+CODE_custom_envelope:
+	MOV !ARAM_SPC_ChCustomAdsr1+x, A
+	CALL CODE_seq_voice_fetch_byte
+	MOV !ARAM_SPC_ChCustomAdsr2+x, A
+	CALL CODE_seq_voice_fetch_byte
+	MOV !ARAM_SPC_ChCustomGain+x, A
+	MOV A, !ARAM_SPC_ChCustomFlags+x
+	OR A, #$80
+	MOV !ARAM_SPC_ChCustomFlags+x, A
+	MOV A, $47
+	AND A, $1A
+	BNE CODE_custom_option_done
+	JMP CODE_custom_write_envelope
+endif
+
+;---------------------------------------------------------------------------
+
+CODE_voice_pitch_slide_set:
 	PUSH A
 	MOV A, $47
 	AND A, $1A
@@ -1207,49 +1428,70 @@ CODE_0B5B:
 
 ;---------------------------------------------------------------------------
 
+; The voice commands' handlers, $E0-$FA in order (yi_tools.audio's HANDLERS), then each command's
+; operand count. Commands $FB-$FF read past both tables, into the counts and the code after them. Under
+; custom-audio both run to $FF (CUSTOM_HANDLERS), $E0 and $EF entering ahead of the stock handlers.
 DATA_seq_voice_opcode_handlers:
-	dw $08B1
-	dw $090A
-	dw $0918
-	dw $0931
-	dw $093D
-	dw $0958
-	dw $0967
-	dw $0979
-	dw $0981
-	dw $0993
-	dw $0996
-	dw $09A5
-	dw $09B1
-	dw $09E2
-	dw $09EB
-	dw $0A13
-	dw $0948
-	dw $09B4
-	dw $09B8
-	dw $09DB
-	dw $0A04
-	dw $0A36
-	dw $0A6D
-	dw $0A74
-	dw $0A4C
-	dw $0ADF
-	dw $0ADC
+if !Define_YI_Feature_CustomAudio == !TRUE
+	dw CODE_custom_set_instrument				; $E0
+else
+	dw CODE_voice_set_instrument				; $E0
+endif
+	dw CODE_voice_pan_set					; $E1
+	dw CODE_voice_pan_fade_set				; $E2
+	dw CODE_voice_vibrato_set				; $E3
+	dw CODE_voice_vibrato_off				; $E4
+	dw CODE_music_master_volume_set				; $E5
+	dw CODE_music_master_volume_fade_set			; $E6
+	dw CODE_music_tempo_set					; $E7
+	dw CODE_music_tempo_fade_set				; $E8
+	dw CODE_music_transpose_set				; $E9
+	dw CODE_voice_transpose_set				; $EA
+	dw CODE_voice_tremolo_set				; $EB
+	dw CODE_voice_tremolo_off				; $EC
+	dw CODE_voice_volume_set				; $ED
+	dw CODE_voice_volume_fade_set				; $EE
+if !Define_YI_Feature_CustomAudio == !TRUE
+	dw CODE_custom_call_subroutine				; $EF
+else
+	dw CODE_seq_voice_call_subroutine			; $EF
+endif
+	dw CODE_voice_vibrato_fade_set				; $F0
+	dw CODE_voice_pitch_envelope_to_set			; $F1
+	dw CODE_voice_pitch_envelope_from_set			; $F2
+	dw CODE_voice_pitch_envelope_off			; $F3
+	dw CODE_voice_fine_tune_set				; $F4
+	dw CODE_music_echo_on					; $F5
+	dw CODE_music_echo_off					; $F6
+	dw CODE_music_echo_params_set				; $F7
+	dw CODE_music_echo_vol_slide_set			; $F8
+	dw CODE_voice_pitch_slide_set				; $F9
+	dw CODE_voice_set_drum_bank				; $FA
+if !Define_YI_Feature_CustomAudio == !TRUE
+	dw CODE_custom_option					; $FB
+	dw CODE_custom_amplify					; $FC
+	dw CODE_custom_fir					; $FD
+	dw CODE_custom_envelope					; $FE
+	dw CODE_0909						; $FF: free, a RET
+endif
 
 DATA_seq_voice_opcode_arg_counts:
 	db $01,$01,$02,$03,$00,$01,$02,$01,$02,$01,$01,$03,$00,$01,$02,$03
 	db $01,$03,$03,$00,$01,$03,$00,$03,$03,$03,$01
+if !Define_YI_Feature_CustomAudio == !TRUE
+	db $02,$01,$08,$03,$00
+endif
 
 ;---------------------------------------------------------------------------
 
 CODE_voice_lfo_apply_tick:
 	MOV A, $90+x
-	BEQ CODE_voice_vibrato_phase_step
+	BEQ CODE_voice_tremolo_tick
 	MOV A, #$00
 	MOV Y, #$03
 	DEC $90+x
 	CALL CODE_voice_lfo_pre_kon_init
-CODE_voice_vibrato_phase_step:
+CODE_voice_tremolo_tick:
 	MOV Y, $C1+x
 	BEQ CODE_0BE1
 	MOV A, $02E0+x
@@ -1290,22 +1532,22 @@ CODE_0BF3:
 	MOV Y, A
 	MOV A, $0330+x
 	MOVW $10, YA
-CODE_voice_pitch_apply_envelope:
+CODE_voice_volume_pan_write:
 	MOV A, X
 	XCN A
 	LSR A
 	MOV $12, A
 CODE_0C07:
 	MOV Y, $11
-	MOV A, DATA_pitch_envelope_curve+$01+y
+	MOV A, DATA_pan_table+$01+y
 	SETC
-	SBC A, DATA_pitch_envelope_curve+y
+	SBC A, DATA_pan_table+y
 	MOV Y, $10
 	MUL YA
 	MOV A, Y
 	MOV Y, $11
 	CLRC
-	ADC A, DATA_pitch_envelope_curve+y
+	ADC A, DATA_pan_table+y
 	MOV Y, A
 	MOV $0250+x, A
 	MOV A, $0321+x
@@ -1361,12 +1603,34 @@ CODE_0C62:
 
 ;---------------------------------------------------------------------------
 
+if !Define_YI_Feature_CustomAudio == !TRUE
+; The release lookahead met A, a note, drum or rest after the ringing note: a note or drum holds the note
+; while the voice has legato on, and marks the next note's key-on skipped (CODE_music_voice_note_dispatch).
+; A rest, and a voice a sound effect holds, key off as before.
+CODE_custom_lookahead_note:
+	CMP A, #$C9
+	BEQ CODE_voice_dsp_koff
+	MOV A, !ARAM_SPC_ChCustomFlags+x
+	LSR A
+	BCC CODE_voice_dsp_koff
+	MOV A, $47
+	AND A, $1A
+	BNE CODE_voice_dsp_koff
+	MOV A, $47
+	MOV !ARAM_SPC_ChCustomLegatoHeld+x, A
+	BRA CODE_voice_portamento_tick
+endif
+
 CODE_voice_sustain_release:
 	MOV A, $71+x
 	BEQ CODE_voice_portamento_tick
 	DEC $71+x
 	BEQ CODE_0C74
+if !Define_YI_Feature_CustomAudio == !TRUE
+	MOV A, !ARAM_SPC_CustomKeyOffTick			; 2 ticks left, or 1 under light staccato
+else
 	MOV A, #$02
+endif
 	CBNE $70+x, CODE_voice_portamento_tick
 CODE_0C74:
 	MOV A, $80+x
@@ -1388,14 +1652,19 @@ CODE_0C86:
 CODE_0C8D:
 	CMP A, #$C8
 	BEQ CODE_voice_portamento_tick
+CODE_voice_lookahead_not_tie:
 	CMP A, #$EF
 	BEQ CODE_0CBE
 	CMP A, #$E0
+if !Define_YI_Feature_CustomAudio == !TRUE
+	BCC CODE_custom_lookahead_note
+else
 	BCC CODE_voice_dsp_koff
+endif
 	PUSH Y
 	MOV Y, A
 	POP A
-	ADC A, $0AB2+y
+	ADC A, DATA_seq_voice_opcode_arg_counts-$E0+y		; the carry the CMP left skips the command byte too
 	MOV Y, A
 	BRA CODE_0C80
 
@@ -1434,22 +1703,22 @@ CODE_voice_dsp_koff:
 CODE_voice_portamento_tick:
 	CLR7 $13
 	MOV A, $A0+x
-	BEQ CODE_voice_tremolo_apply_tick
+	BEQ CODE_voice_vibrato_tick
 	MOV A, $A1+x
 	BEQ CODE_0CDE
 	DEC $A1+x
-	BRA CODE_voice_tremolo_apply_tick
+	BRA CODE_voice_vibrato_tick
 
 CODE_0CDE:
 	MOV A, $1A
 	AND A, $47
-	BNE CODE_voice_tremolo_apply_tick
+	BNE CODE_voice_vibrato_tick
 	SET7 $13
 	MOV A, #$60
 	MOV Y, #$03
 	DEC $A0+x
 	CALL CODE_voice_lfo_init_inner
-CODE_voice_tremolo_apply_tick:
+CODE_voice_vibrato_tick:
 	CALL CODE_voice_pitch_load_working
 	MOV A, $B1+x
 	BEQ CODE_0D42
@@ -1477,7 +1746,7 @@ CODE_0D16:
 	CLRC
 	ADC A, $02A1+x
 	MOV $02A0+x, A
-CODE_voice_volume_finalize:
+CODE_voice_vibrato_apply:
 	MOV $12, A
 	ASL A
 	ASL A
@@ -1529,7 +1798,7 @@ CODE_0D55:
 	CALL CODE_voice_envelope_step_apply
 CODE_0D6C:
 	BBC7 $13, CODE_0D72
-	CALL CODE_voice_pitch_apply_envelope
+	CALL CODE_voice_volume_pan_write
 CODE_0D72:
 	CLR7 $13
 	CALL CODE_voice_pitch_load_working
@@ -1552,7 +1821,7 @@ CODE_0D89:
 	MOV A, Y
 	CLRC
 	ADC A, $02A0+x
-	JMP CODE_voice_volume_finalize
+	JMP CODE_voice_vibrato_apply
 
 CODE_voice_envelope_step_apply:
 	SET7 $13
@@ -1602,19 +1871,38 @@ CODE_voice_volume_to_dsp:
 	MOV A, Y
 	MUL YA
 	MOV A, Y
+if !Define_YI_Feature_CustomAudio == !TRUE
+	MOV Y, !ARAM_SPC_ChCustomAmplify+x			; times 1 + amplify/256, at most $FF
+	BEQ CODE_voice_volume_store
+	PUSH A
+	MUL YA
+	MOV !ARAM_SPC_CustomScratch, Y
+	POP A
+	CLRC
+	ADC A, !ARAM_SPC_CustomScratch
+	BCC CODE_voice_volume_store
+	MOV A, #$FF
+CODE_voice_volume_store:
+endif
 	MOV $0321+x, A
 	RET
 
 ;---------------------------------------------------------------------------
 
-DATA_pitch_envelope_curve:
+DATA_pan_table:
 	db $00,$01,$03,$07,$0D,$15,$1E,$29,$34,$42,$51,$5E,$67,$6E,$73,$77
 	db $7A,$7C,$7D,$7E,$7F
 
+; Four 8-tap FIR sets; the fourth's last byte is DATA_spc_dsp_shadow_indices' first ($EB).
 DATA_fir_coefficient_banks:
 	db $7F,$00,$00,$00,$00,$00,$00,$00,$58,$BF,$DB,$F0,$FE,$07,$0C,$0C
 	db $0C,$21,$2B,$2B,$13,$FE,$F3,$F9,$34,$33,$00,$D9,$E5,$01,$FC
 
+; The flush at CODE_spc_flush_dsp_shadows writes DSP register indices[Y] from DP
+; src_addrs[Y] for Y = $0A down to 1: index 0 is never read, and indices[$0A] is
+; src_addrs[0] ($5C, KOF). KOF from $46, PMON from $4B, NON from $49, KOF again from $0E
+; (always 0), KON from $45; FLG from $48 unless $4C bit 7; EON from $4A, EFB from $4E and
+; EVOL R/L from $63/$61 only once $4C = $4D.
 DATA_spc_dsp_shadow_indices:
 	db $EB,$2C,$3C,$0D,$4D,$6C,$4C,$5C,$3D,$2D
 
@@ -1625,28 +1913,30 @@ DATA_spc_pitch_table_row_bases:
 	dw $085F,$08DE,$0965,$09F4,$0A8C,$0B2C,$0BD6,$0C8B
 	dw $0D4A,$0E14,$0EEA,$0FCD,$10BE
 
+if !Define_YI_Feature_CustomAudio == !FALSE
 DATA_version_string:
 	db "*Ver S1.20*"
+endif
 
 CODE_ipl_upload_handshake:
 	MOV A, #$AA
-	MOV $00F4, A
+	MOV!Page0 $00F4, A
 	MOV A, #$BB
-	MOV $00F5, A
+	MOV!Page0 $00F5, A
 CODE_0E61:
-	MOV A, $00F4
+	MOV!Page0 A, $00F4
 	CMP A, #$CC
 	BNE CODE_0E61
 	BRA CODE_0E8A
 
 CODE_0E6A:
-	MOV Y, $00F4
+	MOV!Page0 Y, $00F4
 	BNE CODE_0E6A
 CODE_0E6F:
-	CMP Y, $00F4
+	CMP!Page0 Y, $00F4
 	BNE CODE_0E83
-	MOV A, $00F5
-	MOV $00F4, Y
+	MOV!Page0 A, $00F5
+	MOV!Page0 $00F4, Y
 	MOV ($14)+y, A
 	INC Y
 	BNE CODE_0E6F
@@ -1655,24 +1945,25 @@ CODE_0E6F:
 
 CODE_0E83:
 	BPL CODE_0E6F
-	CMP Y, $00F4
+	CMP!Page0 Y, $00F4
 	BPL CODE_0E6F
 CODE_0E8A:
-	MOV A, $00F6
-	MOV Y, $00F7
+	MOV!Page0 A, $00F6
+	MOV!Page0 Y, $00F7
 	MOVW $14, YA
-	MOV Y, $00F4
-	MOV A, $00F5
-	MOV $00F4, Y
+	MOV!Page0 Y, $00F4
+	MOV!Page0 A, $00F5
+	MOV!Page0 $00F4, Y
 	BNE CODE_0E6A
 	MOV X, #$31
-	MOV $00F1, X
+	MOV!Page0 $00F1, X
 	RET
-%SPCDataBlockEnd(0400)
+CODE_engine_code_end:
+%SPCDataBlockEnd()
 
 ; The SFX chain: indexed by sound ID $01-$CF, a nonzero entry is a second sound ID that
 ; CODE_sfx_arm_new_command starts on another voice together with the first.
-%SPCDataBlockStart(3EBB)
+%SPCDataBlockStart(!ARAM_SPC_TblSfxChain)
 DATA_sfx_chain_table:
 	db $B3,$B3,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
 	db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$B4
@@ -1687,9 +1978,14 @@ DATA_sfx_chain_table:
 	db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
 	db $00,$B1,$B2,$00,$00,$00,$00,$B9,$BA,$00,$30,$00,$00,$00,$00,$00
 	db $00,$00,$00,$C5,$00,$00,$C8,$00,$CA,$00,$00,$00,$00,$00,$00
-%SPCDataBlockEnd(3EBB)
+%SPCDataBlockEnd()
 
-%SPCDataBlockStart(0EB0)
+if !Define_YI_Feature_CustomAudio == !TRUE
+%SPCDataBlockStart(CODE_engine_code_end)			; the SFX block follows the longer code
+else
+%SPCDataBlockStart(!ARAM_SPC_SfxBlock)
+	assert CODE_engine_code_end <= !ARAM_SPC_SfxBlock, "The engine code runs into the SFX block."
+endif
 DATA_sfx_priority_group_table:
 	db $6F,$6F,$68,$58,$6D,$68,$58,$4D,$4C,$58,$58,$58,$58,$58,$58,$58
 	db $58,$58,$59,$48,$68,$58,$6E,$58,$58,$58,$51,$58,$68,$68,$57,$6E
@@ -1708,239 +2004,696 @@ DATA_sfx_priority_group_table:
 ; SFX script pointers by port-3 sound ID: IDs $00-$7F here, $80-$CF in the next table
 ; (CODE_sfx_load_seq_pointer). The scripts follow them.
 DATA_sfx_script_ptrs_00_7F:
-	db $46,$46,$84,$1D,$84,$1D,$64,$11,$98,$11,$26,$12,$BD,$11,$EE,$11
-	db $09,$12,$15,$12,$94,$14,$C3,$12,$D0,$12,$D7,$12,$DE,$12,$E5,$12
-	db $EC,$12,$F3,$12,$FA,$12,$3D,$13,$64,$13,$7A,$13,$D4,$13,$DE,$13
-	db $ED,$13,$11,$14,$2A,$14,$3A,$14,$81,$14,$D4,$14,$DE,$14,$18,$15
-	db $E8,$15,$1D,$11,$63,$13,$74,$16,$63,$13,$3A,$11,$46,$14,$84,$1B
-	db $53,$1A,$59,$1A,$5F,$1A,$65,$1A,$6B,$1A,$71,$1A,$77,$1A,$7D,$1A
-	db $BD,$1B,$EB,$1B,$A1,$12,$BF,$14,$BF,$13,$A4,$13,$B6,$12,$7D,$15
-	db $6E,$18,$83,$18,$89,$18,$A1,$18,$AD,$18,$C3,$18,$43,$1A,$49,$1A
-	db $22,$15,$39,$15,$63,$13,$59,$15,$DA,$16,$7A,$16,$29,$16,$65,$16
-	db $35,$18,$68,$18,$6D,$15,$49,$12,$53,$12,$5D,$12,$67,$12,$71,$12
-	db $7B,$12,$01,$13,$0B,$13,$15,$13,$1F,$13,$29,$13,$33,$13,$18,$18
-	db $21,$18,$A7,$18,$F7,$17,$37,$1A,$B7,$1A,$C7,$1A,$E8,$1A,$83,$1A
-	db $89,$1A,$8F,$1A,$95,$1A,$AF,$1A,$F1,$14,$03,$1B,$13,$1B,$4B,$1B
-	db $80,$16,$AA,$16,$D6,$1B,$DD,$1B,$E4,$1B,$A0,$15,$D2,$16,$00,$00
-	db $B4,$1C,$B4,$1C,$B4,$1C,$74,$11,$0B,$16,$B3,$18,$59,$19,$61,$19
-	db $13,$19,$53,$19,$78,$19,$28,$1A,$19,$1A,$CD,$18,$52,$14,$64,$14
+	dw $4646				; ID $00: no script, and not an address
+	dw DATA_sfx_script_01
+	dw DATA_sfx_script_02
+	dw DATA_sfx_script_03
+	dw DATA_sfx_script_04
+	dw DATA_sfx_script_05
+	dw DATA_sfx_script_06
+	dw DATA_sfx_script_07
+	dw DATA_sfx_script_08
+	dw DATA_sfx_script_09
+	dw DATA_sfx_script_0A
+	dw DATA_sfx_script_0B
+	dw DATA_sfx_script_0C
+	dw DATA_sfx_script_0D
+	dw DATA_sfx_script_0E
+	dw DATA_sfx_script_0F
+	dw DATA_sfx_script_10
+	dw DATA_sfx_script_11
+	dw DATA_sfx_script_12
+	dw DATA_sfx_script_13
+	dw DATA_sfx_script_14
+	dw DATA_sfx_script_15
+	dw DATA_sfx_script_16
+	dw DATA_sfx_script_17
+	dw DATA_sfx_script_18
+	dw DATA_sfx_script_19
+	dw DATA_sfx_script_1A
+	dw DATA_sfx_script_1B
+	dw DATA_sfx_script_1C
+	dw DATA_sfx_script_1D
+	dw DATA_sfx_script_1E
+	dw DATA_sfx_script_1F
+	dw DATA_sfx_script_20
+	dw DATA_sfx_script_21
+	dw DATA_sfx_script_22
+	dw DATA_sfx_script_23
+	dw DATA_sfx_script_24
+	dw DATA_sfx_script_25
+	dw DATA_sfx_script_26
+	dw DATA_sfx_script_27
+	dw DATA_sfx_script_28
+	dw DATA_sfx_script_29
+	dw DATA_sfx_script_2A
+	dw DATA_sfx_script_2B
+	dw DATA_sfx_script_2C
+	dw DATA_sfx_script_2D
+	dw DATA_sfx_script_2E
+	dw DATA_sfx_script_2F
+	dw DATA_sfx_script_30
+	dw DATA_sfx_script_31
+	dw DATA_sfx_script_32
+	dw DATA_sfx_script_33
+	dw DATA_sfx_script_34
+	dw DATA_sfx_script_35
+	dw DATA_sfx_script_36
+	dw DATA_sfx_script_37
+	dw DATA_sfx_script_38
+	dw DATA_sfx_script_39
+	dw DATA_sfx_script_3A
+	dw DATA_sfx_script_3B
+	dw DATA_sfx_script_3C
+	dw DATA_sfx_script_3D
+	dw DATA_sfx_script_3E
+	dw DATA_sfx_script_3F
+	dw DATA_sfx_script_40
+	dw DATA_sfx_script_41
+	dw DATA_sfx_script_42
+	dw DATA_sfx_script_43
+	dw DATA_sfx_script_44
+	dw DATA_sfx_script_45
+	dw DATA_sfx_script_46
+	dw DATA_sfx_script_47
+	dw DATA_sfx_script_48
+	dw DATA_sfx_script_49
+	dw DATA_sfx_script_4A
+	dw DATA_sfx_script_4B
+	dw DATA_sfx_script_4C
+	dw DATA_sfx_script_4D
+	dw DATA_sfx_script_4E
+	dw DATA_sfx_script_4F
+	dw DATA_sfx_script_50
+	dw DATA_sfx_script_51
+	dw DATA_sfx_script_52
+	dw DATA_sfx_script_53
+	dw DATA_sfx_script_54
+	dw DATA_sfx_script_55
+	dw DATA_sfx_script_56
+	dw DATA_sfx_script_57
+	dw DATA_sfx_script_58
+	dw DATA_sfx_script_59
+	dw DATA_sfx_script_5A
+	dw DATA_sfx_script_5B
+	dw DATA_sfx_script_5C
+	dw DATA_sfx_script_5D
+	dw DATA_sfx_script_5E
+	dw DATA_sfx_script_5F
+	dw DATA_sfx_script_60
+	dw DATA_sfx_script_61
+	dw DATA_sfx_script_62
+	dw DATA_sfx_script_63
+	dw DATA_sfx_script_64
+	dw DATA_sfx_script_65
+	dw DATA_sfx_script_66
+	dw DATA_sfx_script_67
+	dw DATA_sfx_script_68
+	dw DATA_sfx_script_69
+	dw DATA_sfx_script_6A
+	dw DATA_sfx_script_6B
+	dw DATA_sfx_script_6C
+	dw DATA_sfx_script_6D
+	dw DATA_sfx_script_6E
+	dw $0000				; no script
+	dw DATA_sfx_script_70
+	dw DATA_sfx_script_71
+	dw DATA_sfx_script_72
+	dw DATA_sfx_script_73
+	dw DATA_sfx_script_74
+	dw DATA_sfx_script_75
+	dw DATA_sfx_script_76
+	dw DATA_sfx_script_77
+	dw DATA_sfx_script_78
+	dw DATA_sfx_script_79
+	dw DATA_sfx_script_7A
+	dw DATA_sfx_script_7B
+	dw DATA_sfx_script_7C
+	dw DATA_sfx_script_7D
+	dw DATA_sfx_script_7E
+	dw DATA_sfx_script_7F
 
 DATA_sfx_script_ptrs_80_CF:
-	db $2C,$19,$5C,$16,$FC,$15,$05,$1A,$FF,$14,$8F,$18,$95,$18,$9F,$19
-	db $9B,$18,$CC,$15,$AE,$17,$7A,$17,$93,$17,$65,$17,$D0,$17,$84,$1D
-	db $40,$1D,$38,$17,$EA,$16,$4C,$1D,$54,$1D,$84,$1C,$61,$1D,$36,$1C
-	db $04,$18,$65,$16,$87,$15,$03,$19,$5A,$1B,$69,$1B,$78,$1B,$78,$1D
-	db $CD,$11,$D9,$11,$FB,$19,$00,$00,$00,$00,$63,$13,$00,$00,$00,$00
-	db $00,$00,$00,$00,$00,$00,$49,$15,$00,$00,$00,$00,$00,$00,$00,$00
-	db $9F,$1B,$8C,$1D,$63,$13,$63,$13,$F2,$15,$9E,$12,$E0,$16,$48,$1B
-	db $DC,$1C,$07,$1D,$2A,$1D,$1A,$16,$2F,$1B,$49,$15,$57,$1B,$66,$1B
-	db $75,$1B,$BD,$17,$4D,$17,$0F,$17,$94,$1C,$A4,$1C,$B6,$15,$50,$1C
-	db $6A,$1C,$35,$18,$29,$16,$1A,$16,$2F,$1B,$49,$15,$57,$1B,$66,$1B
+	dw DATA_sfx_script_80
+	dw DATA_sfx_script_81
+	dw DATA_sfx_script_82
+	dw DATA_sfx_script_83
+	dw DATA_sfx_script_84
+	dw DATA_sfx_script_85
+	dw DATA_sfx_script_86
+	dw DATA_sfx_script_87
+	dw DATA_sfx_script_88
+	dw DATA_sfx_script_89
+	dw DATA_sfx_script_8A
+	dw DATA_sfx_script_8B
+	dw DATA_sfx_script_8C
+	dw DATA_sfx_script_8D
+	dw DATA_sfx_script_8E
+	dw DATA_sfx_script_8F
+	dw DATA_sfx_script_90
+	dw DATA_sfx_script_91
+	dw DATA_sfx_script_92
+	dw DATA_sfx_script_93
+	dw DATA_sfx_script_94
+	dw DATA_sfx_script_95
+	dw DATA_sfx_script_96
+	dw DATA_sfx_script_97
+	dw DATA_sfx_script_98
+	dw DATA_sfx_script_99
+	dw DATA_sfx_script_9A
+	dw DATA_sfx_script_9B
+	dw DATA_sfx_script_9C
+	dw DATA_sfx_script_9D
+	dw DATA_sfx_script_9E
+	dw DATA_sfx_script_9F
+	dw DATA_sfx_script_A0
+	dw DATA_sfx_script_A1
+	dw DATA_sfx_script_A2
+	dw $0000				; no script
+	dw $0000				; no script
+	dw DATA_sfx_script_A5
+	dw $0000				; no script
+	dw $0000				; no script
+	dw $0000				; no script
+	dw $0000				; no script
+	dw $0000				; no script
+	dw DATA_sfx_script_AB
+	dw $0000				; no script
+	dw $0000				; no script
+	dw $0000				; no script
+	dw $0000				; no script
+	dw DATA_sfx_script_B0
+	dw DATA_sfx_script_B1
+	dw DATA_sfx_script_B2
+	dw DATA_sfx_script_B3
+	dw DATA_sfx_script_B4
+	dw DATA_sfx_script_B5
+	dw DATA_sfx_script_B6
+	dw DATA_sfx_script_B7
+	dw DATA_sfx_script_B8
+	dw DATA_sfx_script_B9
+	dw DATA_sfx_script_BA
+	dw DATA_sfx_script_BB
+	dw DATA_sfx_script_BC
+	dw DATA_sfx_script_BD
+	dw DATA_sfx_script_BE
+	dw DATA_sfx_script_BF
+	dw DATA_sfx_script_C0
+	dw DATA_sfx_script_C1
+	dw DATA_sfx_script_C2
+	dw DATA_sfx_script_C3
+	dw DATA_sfx_script_C4
+	dw DATA_sfx_script_C5
+	dw DATA_sfx_script_C6
+	dw DATA_sfx_script_C7
+	dw DATA_sfx_script_C8
+	dw DATA_sfx_script_C9
+	dw DATA_sfx_script_CA
+	dw DATA_sfx_script_CB
+	dw DATA_sfx_script_CC
+	dw DATA_sfx_script_CD
+	dw DATA_sfx_script_CE
+	dw DATA_sfx_script_CF
 
 DATA_sfx_scripts:
+DATA_sfx_script_21:
 	db $E0,$0B,$18,$64,$F9,$AD,$00,$18,$AB,$15,$59,$F1,$00,$12,$B5,$18
-	db $64,$F9,$B0,$00,$18,$AF,$15,$59,$F1,$00,$12,$B5,$00,$E0,$14,$0C
-	db $50,$F9,$A1,$00,$0C,$A3,$09,$59,$F1,$00,$06,$9F,$0C,$46,$F9,$9C
-	db $00,$0C,$9F,$09,$59,$F1,$00,$06,$9A,$0C,$3C,$F9,$98,$00,$0C,$9A
-	db $09,$59,$F1,$00,$06,$97,$00,$E0,$01,$0C,$6F,$F9,$A1,$00,$0C,$9F
-	db $15,$77,$F1,$00,$12,$C1,$00,$E0,$01,$0C,$64,$F9,$A9,$00,$0A,$B9
-	db $0C,$F9,$AD,$00,$0A,$BC,$06,$F9,$AF,$00,$04,$BE,$06,$46,$F9,$AF
-	db $00,$04,$BE,$06,$28,$F9,$AF,$00,$04,$BE,$00,$E0,$01,$03,$59,$A4
-	db $A6,$A7,$A8,$A9,$AA,$AB,$AC,$03,$4D,$A9,$AA,$AB,$AC,$03,$46,$A9
-	db $AA,$AB,$AC,$03,$3F,$A9,$AA,$AB,$AC,$03,$38,$A9,$AA,$AB,$AC,$00
+	db $64,$F9,$B0,$00,$18,$AF,$15,$59,$F1,$00,$12,$B5,$00
+DATA_sfx_script_25:
+	db $E0,$14,$0C,$50,$F9,$A1,$00,$0C,$A3,$09,$59,$F1,$00,$06,$9F,$0C
+	db $46,$F9,$9C,$00,$0C,$9F,$09,$59,$F1,$00,$06,$9A,$0C,$3C,$F9,$98
+	db $00,$0C,$9A,$09,$59,$F1,$00,$06,$97,$00
+DATA_sfx_script_03:
+	db $E0,$01,$0C,$6F,$F9,$A1,$00,$0C,$9F,$15,$77,$F1,$00,$12,$C1,$00
+DATA_sfx_script_73:
+	db $E0,$01,$0C,$64,$F9,$A9,$00,$0A,$B9,$0C,$F9,$AD,$00,$0A,$BC,$06
+	db $F9,$AF,$00,$04,$BE,$06,$46,$F9,$AF,$00,$04,$BE,$06,$28,$F9,$AF
+	db $00,$04,$BE,$00
+DATA_sfx_script_04:
+	db $E0,$01,$03,$59,$A4,$A6,$A7,$A8,$A9,$AA,$AB,$AC,$03,$4D,$A9,$AA
+	db $AB,$AC,$03,$46,$A9,$AA,$AB,$AC,$03,$3F,$A9,$AA,$AB,$AC,$03,$38
+	db $A9,$AA,$AB,$AC,$00
+DATA_sfx_script_06:
 	db $E0,$02,$06,$38,$B4,$B7,$12,$00,$C8,$06,$38,$B4,$B7,$B6,$BA,$00
-	db $E0,$17,$09,$78,$B0,$08,$B3,$07,$B6,$06,$BA,$00,$E0,$17,$04,$78
-	db $B0,$B5,$B2,$B8,$B3,$B6,$AF,$AE,$B4,$B1,$06,$00,$B1,$06,$78,$B1
-	db $00,$E0,$02,$09,$1C,$1C,$B0,$08,$19,$1F,$AE,$07,$1F,$19,$AC,$06
-	db $15,$23,$AA,$05,$23,$15,$A8,$04,$0E,$2A,$A6,$00,$E0,$02,$0C,$59
-	db $B4,$B7,$C0,$BC,$BE,$24,$C3,$00,$E0,$02,$08,$50,$5A,$BB,$12,$C0
-	db $12,$14,$0A,$C0,$10,$08,$0F,$C0,$00,$E0,$02,$03,$46,$98,$9C,$9F
-	db $A4,$9F,$A4,$A8,$AB,$B0,$AB,$A0,$A4,$A7,$AC,$A7,$AC,$B0,$B3,$B8
-	db $B3,$A2,$A6,$A9,$AE,$A9,$AE,$B2,$B5,$BA,$B5,$00,$E0,$02,$06,$64
-	db $00,$A8,$B0,$A8,$B0,$00,$E0,$02,$06,$50,$28,$A9,$B2,$A9,$B2,$00
-	db $E0,$02,$06,$3C,$3C,$AB,$B4,$AB,$B4,$00,$E0,$02,$06,$28,$50,$AD
-	db $B5,$AD,$B5,$00,$E0,$02,$06,$00,$64,$AF,$B7,$AF,$B7,$00,$E0,$02
-	db $06,$64,$00,$B7,$06,$50,$1E,$B9,$06,$46,$28,$BB,$06,$3C,$32,$BC
-	db $06,$32,$3C,$BE,$06,$28,$46,$C0,$06,$1E,$50,$C1,$06,$00,$64,$C3
-	db $00,$0C,$00,$A4,$E0,$02,$08,$32,$B0,$B6,$08,$28,$BA,$0C,$1E,$BC
-	db $18,$14,$08,$BC,$30,$08,$00,$BC,$00,$E0,$02,$08,$50,$B7,$BE,$0C
-	db $3C,$C3,$18,$1E,$C3,$00,$E0,$04,$06,$59,$AE,$B5,$08,$14,$B5,$08
-	db $0A,$B5,$00,$E0,$04,$06,$59,$B0,$B7,$00,$E0,$04,$06,$59,$B2,$B9
-	db $00,$E0,$04,$06,$59,$B4,$BB,$00,$E0,$04,$06,$59,$B6,$BD,$00,$E0
-	db $04,$06,$59,$B8,$BF,$00,$E0,$04,$06,$59,$BA,$C1,$00,$E0,$04,$06
-	db $59,$BC,$C3,$00,$E0,$01,$18,$50,$F9,$C7,$00,$15,$BB,$00,$E0,$01
-	db $18,$46,$F9,$C3,$00,$15,$B7,$00,$E0,$01,$18,$3C,$F9,$BF,$00,$15
-	db $B3,$00,$E0,$01,$18,$3C,$F9,$BB,$00,$15,$AF,$00,$E0,$01,$18,$46
-	db $F9,$B7,$00,$15,$AB,$00,$E0,$01,$18,$50,$F9,$B3,$00,$15,$A7,$00
+DATA_sfx_script_A0:
+	db $E0,$17,$09,$78,$B0,$08,$B3,$07,$B6,$06,$BA,$00
+DATA_sfx_script_A1:
+	db $E0,$17,$04,$78,$B0,$B5,$B2,$B8,$B3,$B6,$AF,$AE,$B4,$B1,$06,$00
+	db $B1,$06,$78,$B1,$00
+DATA_sfx_script_07:
+	db $E0,$02,$09,$1C,$1C,$B0,$08,$19,$1F,$AE,$07,$1F,$19,$AC,$06,$15
+	db $23,$AA,$05,$23,$15,$A8,$04,$0E,$2A,$A6,$00
+DATA_sfx_script_08:
+	db $E0,$02,$0C,$59,$B4,$B7,$C0,$BC,$BE,$24,$C3,$00
+DATA_sfx_script_09:
+	db $E0,$02,$08,$50,$5A,$BB,$12,$C0,$12,$14,$0A,$C0,$10,$08,$0F,$C0
+	db $00
+DATA_sfx_script_05:
+	db $E0,$02,$03,$46,$98,$9C,$9F,$A4,$9F,$A4,$A8,$AB,$B0,$AB,$A0,$A4
+	db $A7,$AC,$A7,$AC,$B0,$B3,$B8,$B3,$A2,$A6,$A9,$AE,$A9,$AE,$B2,$B5
+	db $BA,$B5,$00
+DATA_sfx_script_4B:
+	db $E0,$02,$06,$64,$00,$A8,$B0,$A8,$B0,$00
+DATA_sfx_script_4C:
+	db $E0,$02,$06,$50,$28,$A9,$B2,$A9,$B2,$00
+DATA_sfx_script_4D:
+	db $E0,$02,$06,$3C,$3C,$AB,$B4,$AB,$B4,$00
+DATA_sfx_script_4E:
+	db $E0,$02,$06,$28,$50,$AD,$B5,$AD,$B5,$00
+DATA_sfx_script_4F:
+	db $E0,$02,$06,$00,$64,$AF,$B7,$AF,$B7,$00
+DATA_sfx_script_50:
+	db $E0,$02,$06,$64,$00,$B7,$06,$50,$1E,$B9,$06,$46,$28,$BB,$06,$3C
+	db $32,$BC,$06,$32,$3C,$BE,$06,$28,$46,$C0,$06,$1E,$50,$C1,$06,$00
+	db $64,$C3,$00
+DATA_sfx_script_B5:
+	db $0C,$00,$A4
+DATA_sfx_script_32:
+	db $E0,$02,$08,$32,$B0,$B6,$08,$28,$BA,$0C,$1E,$BC,$18,$14,$08,$BC
+	db $30,$08,$00,$BC,$00
+DATA_sfx_script_36:
+	db $E0,$02,$08,$50,$B7,$BE,$0C,$3C,$C3,$18,$1E,$C3,$00
+DATA_sfx_script_0B:
+	db $E0,$04,$06,$59,$AE,$B5,$08,$14,$B5,$08,$0A,$B5,$00
+DATA_sfx_script_0C:
+	db $E0,$04,$06,$59,$B0,$B7,$00
+DATA_sfx_script_0D:
+	db $E0,$04,$06,$59,$B2,$B9,$00
+DATA_sfx_script_0E:
+	db $E0,$04,$06,$59,$B4,$BB,$00
+DATA_sfx_script_0F:
+	db $E0,$04,$06,$59,$B6,$BD,$00
+DATA_sfx_script_10:
+	db $E0,$04,$06,$59,$B8,$BF,$00
+DATA_sfx_script_11:
+	db $E0,$04,$06,$59,$BA,$C1,$00
+DATA_sfx_script_12:
+	db $E0,$04,$06,$59,$BC,$C3,$00
+DATA_sfx_script_51:
+	db $E0,$01,$18,$50,$F9,$C7,$00,$15,$BB,$00
+DATA_sfx_script_52:
+	db $E0,$01,$18,$46,$F9,$C3,$00,$15,$B7,$00
+DATA_sfx_script_53:
+	db $E0,$01,$18,$3C,$F9,$BF,$00,$15,$B3,$00
+DATA_sfx_script_54:
+	db $E0,$01,$18,$3C,$F9,$BB,$00,$15,$AF,$00
+DATA_sfx_script_55:
+	db $E0,$01,$18,$46,$F9,$B7,$00,$15,$AB,$00
+DATA_sfx_script_56:
+	db $E0,$01,$18,$50,$F9,$B3,$00,$15,$A7,$00
+DATA_sfx_script_13:
 	db $E0,$05,$08,$54,$F9,$9F,$00,$08,$A3,$12,$F1,$00,$12,$AB,$06,$3F
 	db $F1,$00,$06,$A8,$11,$31,$F1,$00,$11,$AB,$08,$23,$F1,$00,$08,$A8
-	db $0F,$15,$F1,$00,$0C,$AB,$00,$E0,$05,$0F,$54,$F9,$8C,$00,$0C,$90
-	db $0C,$00,$8C,$E0,$01,$1B,$59,$F9,$96,$00,$18,$93,$00,$E0,$05,$0C
-	db $2A,$0E,$F9,$A1,$00,$0C,$98,$06,$F1,$00,$06,$A3,$0C,$0E,$31,$F9
-	db $A4,$00,$0C,$9B,$06,$F1,$00,$06,$A6,$0C,$3F,$15,$F9,$A7,$00,$0C
-	db $9E,$09,$F1,$00,$06,$A8,$00,$E0,$03,$0C,$54,$F9,$9C,$00,$0C,$9F
-	db $12,$F1,$00,$12,$A4,$06,$3F,$F1,$00,$06,$9C,$11,$31,$F1,$00,$0F
-	db $98,$00,$E0,$00,$08,$54,$F9,$9C,$00,$08,$9F,$12,$F1,$00,$12,$A8
-	db $0C,$3F,$F1,$00,$09,$A4,$00,$E0,$06,$1B,$46,$F9,$90,$00,$18,$9F
-	db $00,$E0,$06,$06,$74,$F9,$98,$00,$06,$AD,$0F,$F1,$00,$0C,$A4,$00
+	db $0F,$15,$F1,$00,$0C,$AB
+DATA_sfx_script_22:
+DATA_sfx_script_24:
+DATA_sfx_script_42:
+DATA_sfx_script_A5:
+DATA_sfx_script_B2:
+DATA_sfx_script_B3:
+	db $00
+DATA_sfx_script_14:
+	db $E0,$05,$0F,$54,$F9,$8C,$00,$0C,$90,$0C,$00,$8C,$E0,$01,$1B,$59
+	db $F9,$96,$00,$18,$93,$00
+DATA_sfx_script_15:
+	db $E0,$05,$0C,$2A,$0E,$F9,$A1,$00,$0C,$98,$06,$F1,$00,$06,$A3,$0C
+	db $0E,$31,$F9,$A4,$00,$0C,$9B,$06,$F1,$00,$06,$A6,$0C,$3F,$15,$F9
+	db $A7,$00,$0C,$9E,$09,$F1,$00,$06,$A8,$00
+DATA_sfx_script_35:
+	db $E0,$03,$0C,$54,$F9,$9C,$00,$0C,$9F,$12,$F1,$00,$12,$A4,$06,$3F
+	db $F1,$00,$06,$9C,$11,$31,$F1,$00,$0F,$98,$00
+DATA_sfx_script_34:
+	db $E0,$00,$08,$54,$F9,$9C,$00,$08,$9F,$12,$F1,$00,$12,$A8,$0C,$3F
+	db $F1,$00,$09,$A4,$00
+DATA_sfx_script_16:
+	db $E0,$06,$1B,$46,$F9,$90,$00,$18,$9F,$00
+DATA_sfx_script_17:
+	db $E0,$06,$06,$74,$F9,$98,$00,$06,$AD,$0F,$F1,$00,$0C,$A4,$00
+DATA_sfx_script_18:
 	db $E0,$06,$03,$54,$B5,$B4,$B5,$B4,$03,$46,$B5,$B4,$03,$38,$B5,$B4
 	db $03,$2A,$B5,$B4,$04,$0A,$15,$B5,$B4,$05,$05,$0A,$B5,$B4,$06,$08
-	db $05,$B5,$B4,$00,$E0,$06,$0C,$38,$0E,$F9,$A4,$00,$0C,$B7,$18,$1C
-	db $1C,$F1,$00,$18,$B0,$34,$0E,$38,$F1,$00,$30,$A4,$00,$E0,$06,$0F
-	db $64,$F9,$98,$00,$0C,$93,$0F,$F9,$9C,$00,$0C,$9E,$00,$E0,$13,$06
-	db $1E,$B5,$06,$00,$B5,$06,$14,$B5,$00,$E0,$09,$06,$5A,$C1,$06,$00
-	db $B5,$06,$5A,$C0,$00,$E0,$17,$0A,$7F,$78,$BB,$BB,$0A,$BA,$B6,$14
-	db $B9,$0A,$AE,$AE,$AE,$AE,$00,$E0,$17,$06,$7F,$78,$BB,$06,$BB,$06
-	db $BB,$06,$BB,$06,$BB,$06,$BB,$06,$BB,$06,$BB,$06,$BB,$06,$BB,$06
-	db $BB,$18,$BB,$00,$E0,$16,$09,$4F,$F9,$A4,$00,$06,$AB,$E0,$08,$1B
-	db $72,$F9,$B7,$00,$0C,$A4,$00,$E0,$13,$04,$3E,$3E,$BB,$C0,$04,$45
-	db $37,$AB,$A6,$04,$37,$45,$98,$9A,$04,$4C,$30,$9C,$91,$04,$30,$4C
-	db $95,$97,$04,$53,$29,$90,$8C,$04,$29,$53,$8B,$82,$04,$5A,$22,$85
-	db $87,$00,$E0,$0C,$06,$78,$A9,$E0,$08,$0C,$7A,$BB,$E0,$12,$0C,$7A
-	db $BB,$E0,$17,$0C,$7A,$A3,$00,$E0,$08,$0F,$54,$F9,$A4,$00,$0C,$9F
-	db $00,$E0,$10,$06,$64,$B0,$E0,$02,$06,$B7,$06,$50,$C3,$06,$28,$C3
-	db $06,$14,$C3,$00,$E0,$0C,$09,$78,$B0,$0B,$78,$B7,$E0,$02,$0C,$28
-	db $C0,$00,$E0,$13,$09,$78,$F9,$9F,$00,$06,$93,$09,$78,$F9,$9F,$00
-	db $06,$93,$E0,$17,$04,$78,$95,$30,$78,$AD,$00,$E0,$08,$07,$6E,$F9
-	db $9C,$00,$04,$B4,$00,$E0,$1A,$03,$78,$A1,$A1,$A1,$A1,$A1,$A1,$05
-	db $A1,$A1,$A1,$07,$A1,$A1,$A1,$09,$A1,$A1,$A1,$00,$E0,$0C,$06,$78
-	db $A8,$06,$00,$9A,$1B,$78,$F9,$AF,$00,$18,$A8,$00,$E0,$0C,$06,$78
-	db $9C,$06,$00,$8E,$1B,$78,$F9,$A3,$00,$18,$9C,$00,$E0,$0A,$0F,$64
-	db $F9,$9A,$00,$0C,$AB,$0F,$00,$8C,$1B,$64,$F9,$A4,$00,$18,$A1,$00
+	db $05,$B5,$B4,$00
+DATA_sfx_script_19:
+	db $E0,$06,$0C,$38,$0E,$F9,$A4,$00,$0C,$B7,$18,$1C,$1C,$F1,$00,$18
+	db $B0,$34,$0E,$38,$F1,$00,$30,$A4,$00
+DATA_sfx_script_1A:
+	db $E0,$06,$0F,$64,$F9,$98,$00,$0C,$93,$0F,$F9,$9C,$00,$0C,$9E,$00
+DATA_sfx_script_1B:
+	db $E0,$13,$06,$1E,$B5,$06,$00,$B5,$06,$14,$B5,$00
+DATA_sfx_script_26:
+	db $E0,$09,$06,$5A,$C1,$06,$00,$B5,$06,$5A,$C0,$00
+DATA_sfx_script_7E:
+	db $E0,$17,$0A,$7F,$78,$BB,$BB,$0A,$BA,$B6,$14,$B9,$0A,$AE,$AE,$AE
+	db $AE,$00
+DATA_sfx_script_7F:
+	db $E0,$17,$06,$7F,$78,$BB,$06,$BB,$06,$BB,$06,$BB,$06,$BB,$06,$BB
+	db $06,$BB,$06,$BB,$06,$BB,$06,$BB,$06,$BB,$18,$BB,$00
+DATA_sfx_script_1C:
+	db $E0,$16,$09,$4F,$F9,$A4,$00,$06,$AB,$E0,$08,$1B,$72,$F9,$B7,$00
+	db $0C,$A4,$00
+DATA_sfx_script_0A:
+	db $E0,$13,$04,$3E,$3E,$BB,$C0,$04,$45,$37,$AB,$A6,$04,$37,$45,$98
+	db $9A,$04,$4C,$30,$9C,$91,$04,$30,$4C,$95,$97,$04,$53,$29,$90,$8C
+	db $04,$29,$53,$8B,$82,$04,$5A,$22,$85,$87,$00
+DATA_sfx_script_33:
+	db $E0,$0C,$06,$78,$A9,$E0,$08,$0C,$7A,$BB,$E0,$12,$0C,$7A,$BB,$E0
+	db $17,$0C,$7A,$A3,$00
+DATA_sfx_script_1D:
+	db $E0,$08,$0F,$54,$F9,$A4,$00,$0C,$9F,$00
+DATA_sfx_script_1E:
+	db $E0,$10,$06,$64,$B0,$E0,$02,$06,$B7,$06,$50,$C3,$06,$28,$C3,$06
+	db $14,$C3,$00
+DATA_sfx_script_64:
+	db $E0,$0C,$09,$78,$B0,$0B,$78,$B7,$E0,$02,$0C,$28,$C0,$00
+DATA_sfx_script_84:
+	db $E0,$13,$09,$78,$F9,$9F,$00,$06,$93,$09,$78,$F9,$9F,$00,$06,$93
+	db $E0,$17,$04,$78,$95,$30,$78,$AD,$00
+DATA_sfx_script_1F:
+	db $E0,$08,$07,$6E,$F9,$9C,$00,$04,$B4,$00
+DATA_sfx_script_40:
+	db $E0,$1A,$03,$78,$A1,$A1,$A1,$A1,$A1,$A1,$05,$A1,$A1,$A1,$07,$A1
+	db $A1,$A1,$09,$A1,$A1,$A1,$00
+DATA_sfx_script_41:
+	db $E0,$0C,$06,$78,$A8,$06,$00,$9A,$1B,$78,$F9,$AF,$00,$18,$A8,$00
+DATA_sfx_script_AB:
+DATA_sfx_script_BD:
+DATA_sfx_script_CD:
+	db $E0,$0C,$06,$78,$9C,$06,$00,$8E,$1B,$78,$F9,$A3,$00,$18,$9C,$00
+DATA_sfx_script_43:
+	db $E0,$0A,$0F,$64,$F9,$9A,$00,$0C,$AB,$0F,$00,$8C,$1B,$64,$F9,$A4
+	db $00,$18,$A1,$00
+DATA_sfx_script_4A:
 	db $E0,$0A,$0C,$32,$F9,$9F,$00,$0C,$A4,$1B,$32,$F1,$00,$18,$95,$00
-	db $E0,$0E,$12,$78,$F9,$A4,$00,$0F,$B4,$00,$E0,$13,$30,$64,$3C,$F9
-	db $C7,$00,$30,$C3,$30,$50,$50,$F1,$00,$30,$BE,$30,$3C,$64,$F1,$00
-	db $2E,$BB,$00,$E0,$20,$30,$50,$F9,$BB,$00,$30,$B7,$30,$64,$F1,$00
-	db $30,$B2,$30,$78,$F1,$00,$2E,$AB,$00,$E0,$20,$30,$50,$F9,$B5,$00
-	db $30,$B2,$30,$64,$F1,$00,$30,$AD,$30,$78,$F1,$00,$2E,$A6,$00,$E0
-	db $1F,$60,$50,$F9,$C7,$00,$60,$C3,$60,$64,$F1,$00,$60,$BE,$60,$64
-	db $F1,$00,$60,$B7,$60,$78,$F1,$00,$5E,$B0,$00,$E0,$0D,$60,$78,$F9
-	db $A6,$00,$5D,$B4,$00,$E0,$0D,$60,$5A,$F9,$BB,$00,$5D,$C7,$00,$E0
-	db $1F,$60,$78,$F9,$C7,$00,$60,$BB,$60,$F1,$00,$5D,$AF,$00,$E0,$1F
-	db $24,$78,$F9,$9A,$00,$24,$B2,$60,$F1,$00,$5D,$AB,$00,$E0,$1F,$24
-	db $78,$F9,$A9,$00,$24,$C1,$60,$F1,$00,$5D,$B0,$00,$E0,$1C,$0C,$00
-	db $54,$9C,$08,$1C,$0E,$9C,$0C,$46,$38,$9C,$12,$38,$54,$9D,$0C,$0E
-	db $1C,$9A,$12,$2A,$1C,$98,$18,$1C,$0E,$97,$08,$0E,$1C,$9C,$0C,$1C
-	db $0E,$98,$06,$2A,$15,$9A,$08,$0E,$1C,$9C,$30,$1C,$1C,$9A,$00,$E0
-	db $14,$12,$78,$F9,$90,$00,$10,$9A,$E0,$0C,$60,$64,$F9,$9C,$00,$60
-	db $98,$60,$F1,$00,$5E,$95,$00,$E0,$1C,$30,$78,$98,$00,$E0,$0C,$0C
-	db $32,$BE,$00,$E0,$14,$0C,$64,$F9,$9A,$00,$0A,$9C,$0C,$00,$A4,$0C
-	db $64,$F9,$9D,$00,$0A,$9F,$0C,$F9,$9A,$00,$0A,$9C,$0C,$00,$A4,$0C
-	db $64,$F9,$9D,$00,$0A,$9F,$0C,$F9,$9A,$00,$0A,$9C,$00,$E0,$14,$0C
-	db $64,$F9,$95,$00,$0A,$98,$0C,$00,$A4,$0C,$64,$F9,$95,$00,$0A,$98
-	db $0C,$00,$A4,$12,$64,$F9,$91,$00,$10,$94,$0C,$00,$A4,$0C,$64,$F9
-	db $95,$00,$0A,$98,$00,$E0,$14,$0A,$64,$A9,$A9,$A9,$00,$E0,$14,$48
-	db $64,$A5,$00,$E0,$14,$0C,$00,$A5,$48,$0A,$28,$A5,$00,$E0,$14,$06
-	db $78,$F9,$89,$00,$06,$93,$12,$F1,$00,$10,$8B,$0C,$F9,$85,$00,$0C
-	db $90,$18,$F1,$00,$16,$89,$0C,$F9,$82,$00,$0C,$8C,$30,$F1,$00,$2E
-	db $87,$00,$E0,$14,$12,$00,$A4,$06,$28,$50,$F9,$89,$00,$06,$93,$12
-	db $F1,$00,$10,$8B,$0C,$F9,$85,$00,$0C,$90,$18,$F1,$00,$16,$89,$0C
-	db $F9,$82,$00,$0C,$8C,$30,$F1,$00,$2E,$87,$00,$E0,$14,$30,$6E,$3C
-	db $F9,$82,$00,$30,$8C,$48,$F1,$00,$48,$8E,$5A,$F1,$00,$58,$8B,$00
+DATA_sfx_script_37:
+	db $E0,$0E,$12,$78,$F9,$A4,$00,$0F,$B4,$00
+DATA_sfx_script_9A:
+	db $E0,$13,$30,$64,$3C,$F9,$C7,$00,$30,$C3,$30,$50,$50,$F1,$00,$30
+	db $BE,$30,$3C,$64,$F1,$00,$2E,$BB,$00
+DATA_sfx_script_6D:
+	db $E0,$20,$30,$50,$F9,$BB,$00,$30,$B7,$30,$64,$F1,$00,$30,$B2,$30
+	db $78,$F1,$00,$2E,$AB,$00
+DATA_sfx_script_C6:
+	db $E0,$20,$30,$50,$F9,$B5,$00,$30,$B2,$30,$64,$F1,$00,$30,$AD,$30
+	db $78,$F1,$00,$2E,$A6,$00
+DATA_sfx_script_89:
+	db $E0,$1F,$60,$50,$F9,$C7,$00,$60,$C3,$60,$64,$F1,$00,$60,$BE,$60
+	db $64,$F1,$00,$60,$B7,$60,$78,$F1,$00,$5E,$B0,$00
+DATA_sfx_script_20:
+	db $E0,$0D,$60,$78,$F9,$A6,$00,$5D,$B4,$00
+DATA_sfx_script_B4:
+	db $E0,$0D,$60,$5A,$F9,$BB,$00,$5D,$C7,$00
+DATA_sfx_script_82:
+	db $E0,$1F,$60,$78,$F9,$C7,$00,$60,$BB,$60,$F1,$00,$5D,$AF,$00
+DATA_sfx_script_74:
+	db $E0,$1F,$24,$78,$F9,$9A,$00,$24,$B2,$60,$F1,$00,$5D,$AB,$00
+DATA_sfx_script_BB:
+DATA_sfx_script_CB:
+	db $E0,$1F,$24,$78,$F9,$A9,$00,$24,$C1,$60,$F1,$00,$5D,$B0,$00
+DATA_sfx_script_46:
+DATA_sfx_script_CA:
+	db $E0,$1C,$0C,$00,$54,$9C,$08,$1C,$0E,$9C,$0C,$46,$38,$9C,$12,$38
+	db $54,$9D,$0C,$0E,$1C,$9A,$12,$2A,$1C,$98,$18,$1C,$0E,$97,$08,$0E
+	db $1C,$9C,$0C,$1C,$0E,$98,$06,$2A,$15,$9A,$08,$0E,$1C,$9C,$30,$1C
+	db $1C,$9A,$00
+DATA_sfx_script_81:
+	db $E0,$14,$12,$78,$F9,$90,$00,$10,$9A
+DATA_sfx_script_47:
+DATA_sfx_script_99:
+	db $E0,$0C,$60,$64,$F9,$9C,$00,$60,$98,$60,$F1,$00,$5E,$95,$00
+DATA_sfx_script_23:
+	db $E0,$1C,$30,$78,$98,$00
+DATA_sfx_script_45:
+	db $E0,$0C,$0C,$32,$BE,$00
+DATA_sfx_script_68:
+	db $E0,$14,$0C,$64,$F9,$9A,$00,$0A,$9C,$0C,$00,$A4,$0C,$64,$F9,$9D
+	db $00,$0A,$9F,$0C,$F9,$9A,$00,$0A,$9C,$0C,$00,$A4,$0C,$64,$F9,$9D
+	db $00,$0A,$9F,$0C,$F9,$9A,$00,$0A,$9C,$00
+DATA_sfx_script_69:
+	db $E0,$14,$0C,$64,$F9,$95,$00,$0A,$98,$0C,$00,$A4,$0C,$64,$F9,$95
+	db $00,$0A,$98,$0C,$00,$A4,$12,$64,$F9,$91,$00,$10,$94,$0C,$00,$A4
+	db $0C,$64,$F9,$95,$00,$0A,$98,$00
+DATA_sfx_script_6E:
+	db $E0,$14,$0A,$64,$A9,$A9,$A9,$00
+DATA_sfx_script_44:
+	db $E0,$14,$48,$64,$A5,$00
+DATA_sfx_script_B6:
+	db $E0,$14,$0C,$00,$A5,$48,$0A,$28,$A5,$00
+DATA_sfx_script_92:
+	db $E0,$14,$06,$78,$F9,$89,$00,$06,$93,$12,$F1,$00,$10,$8B,$0C,$F9
+	db $85,$00,$0C,$90,$18,$F1,$00,$16,$89,$0C,$F9,$82,$00,$0C,$8C,$30
+	db $F1,$00,$2E,$87,$00
+DATA_sfx_script_C3:
+	db $E0,$14,$12,$00,$A4,$06,$28,$50,$F9,$89,$00,$06,$93,$12,$F1,$00
+	db $10,$8B,$0C,$F9,$85,$00,$0C,$90,$18,$F1,$00,$16,$89,$0C,$F9,$82
+	db $00,$0C,$8C,$30,$F1,$00,$2E,$87,$00
+DATA_sfx_script_91:
+	db $E0,$14,$30,$6E,$3C,$F9,$82,$00,$30,$8C,$48,$F1,$00,$48,$8E,$5A
+	db $F1,$00,$58,$8B,$00
+DATA_sfx_script_C2:
 	db $E0,$14,$12,$00,$8B,$30,$3C,$50,$F9,$82,$00,$30,$8C,$48,$F1,$00
-	db $48,$8E,$5A,$F1,$00,$58,$8B,$00,$E0,$14,$18,$3C,$F9,$89,$00,$24
-	db $8E,$24,$64,$F1,$00,$24,$9A,$30,$F1,$00,$2E,$95,$00,$E0,$14,$06
-	db $64,$F9,$91,$00,$06,$AD,$06,$F1,$00,$04,$A9,$06,$00,$A4,$12,$64
-	db $F9,$A9,$00,$10,$A1,$00,$E0,$14,$06,$64,$F9,$91,$00,$06,$A9,$06
-	db $F1,$00,$04,$A6,$06,$64,$F9,$91,$00,$06,$A4,$06,$F1,$00,$04,$A1
-	db $00,$E0,$14,$0C,$64,$F9,$91,$00,$0C,$A9,$18,$F1,$00,$16,$9D,$00
+	db $48,$8E,$5A,$F1,$00,$58,$8B,$00
+DATA_sfx_script_8D:
+	db $E0,$14,$18,$3C,$F9,$89,$00,$24,$8E,$24,$64,$F1,$00,$24,$9A,$30
+	db $F1,$00,$2E,$95,$00
+DATA_sfx_script_8B:
+	db $E0,$14,$06,$64,$F9,$91,$00,$06,$AD,$06,$F1,$00,$04,$A9,$06,$00
+	db $A4,$12,$64,$F9,$A9,$00,$10,$A1,$00
+DATA_sfx_script_8C:
+	db $E0,$14,$06,$64,$F9,$91,$00,$06,$A9,$06,$F1,$00,$04,$A6,$06,$64
+	db $F9,$91,$00,$06,$A4,$06,$F1,$00,$04,$A1,$00
+DATA_sfx_script_8A:
+	db $E0,$14,$0C,$64,$F9,$91,$00,$0C,$A9,$18,$F1,$00,$16,$9D,$00
+DATA_sfx_script_C1:
 	db $E0,$14,$0C,$00,$AA,$0C,$0A,$28,$F9,$91,$00,$0C,$A9,$18,$F1,$00
-	db $16,$9D,$00,$E0,$14,$0C,$64,$F9,$95,$00,$0C,$AD,$18,$F1,$00,$16
-	db $A1,$0C,$64,$F9,$91,$00,$0C,$A9,$18,$F1,$00,$16,$9D,$0C,$64,$F9
-	db $8E,$00,$0C,$A6,$18,$F1,$00,$16,$9A,$00,$E0,$14,$06,$32,$BD,$04
-	db $00,$BD,$06,$32,$BE,$BE,$00,$E0,$14,$06,$78,$F9,$9D,$00,$03,$85
-	db $04,$00,$A4,$0C,$78,$F9,$A1,$00,$09,$89,$00,$E0,$05,$06,$64,$BE
-	db $0C,$50,$BE,$00,$E0,$05,$06,$64,$C7,$06,$50,$C7,$C7,$C7,$08,$00
-	db $A4,$06,$64,$C7,$C7,$C7,$C7,$00,$E0,$0C,$0C,$46,$B0,$06,$30,$AF
-	db $06,$18,$AD,$0C,$2A,$A9,$12,$38,$A6,$18,$3F,$A5,$0C,$46,$A6,$12
-	db $54,$A3,$18,$59,$A1,$0C,$54,$A0,$24,$1C,$9F,$18,$0E,$9E,$06,$1D
-	db $A1,$0C,$18,$A0,$12,$1C,$9F,$30,$0E,$9E,$00,$E0,$03,$30,$50,$A4
-	db $00,$E0,$1E,$08,$54,$F9,$B9,$00,$08,$B2,$06,$F1,$00,$06,$B4,$0C
-	db $3F,$F1,$00,$09,$BC,$00,$E0,$10,$30,$50,$A4,$00,$E0,$11,$30,$50
-	db $A4,$00,$E0,$12,$30,$78,$98,$00,$E0,$12,$30,$78,$9C,$00,$E0,$12
-	db $30,$78,$9F,$00,$E0,$12,$30,$50,$A4,$00,$E0,$13,$48,$78,$91,$00
-	db $E0,$14,$0C,$78,$9F,$00,$E0,$14,$06,$50,$BB,$06,$00,$BB,$0C,$50
-	db $F9,$BB,$00,$0A,$BE,$00,$E0,$15,$0C,$50,$A4,$A4,$A4,$A4,$A4,$00
+	db $16,$9D,$00
+DATA_sfx_script_8E:
+	db $E0,$14,$0C,$64,$F9,$95,$00,$0C,$AD,$18,$F1,$00,$16,$A1,$0C,$64
+	db $F9,$91,$00,$0C,$A9,$18,$F1,$00,$16,$9D,$0C,$64,$F9,$8E,$00,$0C
+	db $A6,$18,$F1,$00,$16,$9A,$00
+DATA_sfx_script_5A:
+	db $E0,$14,$06,$32,$BD,$04,$00,$BD,$06,$32,$BE,$BE,$00
+DATA_sfx_script_98:
+	db $E0,$14,$06,$78,$F9,$9D,$00,$03,$85,$04,$00,$A4,$0C,$78,$F9,$A1
+	db $00,$09,$89,$00
+DATA_sfx_script_57:
+	db $E0,$05,$06,$64,$BE,$0C,$50,$BE,$00
+DATA_sfx_script_58:
+	db $E0,$05,$06,$64,$C7,$06,$50,$C7,$C7,$C7,$08,$00,$A4,$06,$64,$C7
+	db $C7,$C7,$C7,$00
+DATA_sfx_script_48:
+DATA_sfx_script_C9:
+	db $E0,$0C,$0C,$46,$B0,$06,$30,$AF,$06,$18,$AD,$0C,$2A,$A9,$12,$38
+	db $A6,$18,$3F,$A5,$0C,$46,$A6,$12,$54,$A3,$18,$59,$A1,$0C,$54,$A0
+	db $24,$1C,$9F,$18,$0E,$9E,$06,$1D,$A1,$0C,$18,$A0,$12,$1C,$9F,$30
+	db $0E,$9E,$00
+DATA_sfx_script_49:
+	db $E0,$03,$30,$50,$A4,$00
+DATA_sfx_script_38:
+	db $E0,$1E,$08,$54,$F9,$B9,$00,$08,$B2,$06,$F1,$00,$06,$B4,$0C,$3F
+	db $F1,$00,$09,$BC,$00
+DATA_sfx_script_39:
+	db $E0,$10,$30,$50,$A4,$00
+DATA_sfx_script_3A:
+	db $E0,$11,$30,$50,$A4,$00
+DATA_sfx_script_85:
+	db $E0,$12,$30,$78,$98,$00
+DATA_sfx_script_86:
+	db $E0,$12,$30,$78,$9C,$00
+DATA_sfx_script_88:
+	db $E0,$12,$30,$78,$9F,$00
+DATA_sfx_script_3B:
+	db $E0,$12,$30,$50,$A4,$00
+DATA_sfx_script_59:
+	db $E0,$13,$48,$78,$91,$00
+DATA_sfx_script_3C:
+	db $E0,$14,$0C,$78,$9F,$00
+DATA_sfx_script_75:
+	db $E0,$14,$06,$50,$BB,$06,$00,$BB,$0C,$50,$F9,$BB,$00,$0A,$BE,$00
+DATA_sfx_script_3D:
+	db $E0,$15,$0C,$50,$A4,$A4,$A4,$A4,$A4,$00
+DATA_sfx_script_7D:
 	db $E0,$0B,$0C,$00,$A4,$12,$50,$F9,$A9,$00,$12,$B0,$18,$F1,$00,$16
 	db $A1,$12,$3C,$F9,$A4,$00,$12,$AD,$18,$F1,$00,$16,$9D,$12,$28,$F9
 	db $9D,$00,$12,$A4,$18,$F1,$00,$16,$95,$12,$1E,$F9,$98,$00,$12,$A1
-	db $18,$F1,$00,$16,$91,$00,$E0,$14,$06,$78,$F9,$A8,$00,$04,$9A,$06
-	db $F9,$AB,$00,$04,$9D,$00,$E0,$14,$12,$78,$F9,$90,$00,$10,$9A,$06
-	db $00,$A4,$12,$78,$F9,$90,$00,$12,$93,$18,$F1,$00,$16,$87,$00,$E0
-	db $14,$12,$64,$F9,$90,$00,$12,$93,$18,$F1,$00,$16,$87,$12,$64,$F9
-	db $8C,$00,$12,$90,$18,$F1,$00,$16,$84,$12,$64,$F9,$89,$00,$12,$8C
-	db $30,$F1,$00,$2E,$80,$00,$E0,$15,$30,$64,$95,$00,$E0,$15,$08,$64
-	db $A1,$A2,$A3,$00,$E0,$15,$08,$64,$A1,$A2,$A3,$08,$50,$A6,$08,$3C
-	db $A6,$08,$28,$A6,$08,$14,$A6,$08,$0A,$A6,$00,$E0,$15,$12,$64,$F9
-	db $90,$00,$12,$93,$18,$F1,$00,$16,$87,$0C,$64,$F9,$8C,$00,$0C,$91
-	db $12,$F1,$00,$10,$85,$0C,$64,$F9,$89,$00,$0C,$8E,$12,$F1,$00,$10
-	db $82,$00,$E0,$1F,$14,$78,$F9,$A4,$00,$14,$A8,$1A,$F1,$00,$18,$9C
-	db $13,$F9,$A6,$00,$13,$A9,$19,$F1,$00,$17,$9D,$12,$F9,$A8,$00,$12
-	db $AB,$18,$F1,$00,$16,$9F,$11,$F9,$A9,$00,$11,$AD,$17,$F1,$00,$15
-	db $A1,$10,$F9,$AB,$00,$10,$AF,$16,$F1,$00,$14,$A3,$15,$F9,$AD,$00
-	db $15,$B0,$0F,$F1,$00,$0D,$A4,$0E,$F9,$AF,$00,$0E,$B2,$14,$F1,$00
-	db $12,$A6,$0D,$F9,$B0,$00,$0D,$B4,$13,$F1,$00,$11,$A8,$00,$E0,$13
-	db $12,$5A,$F9,$90,$00,$10,$87,$00,$E0,$13,$0C,$78,$F9,$84,$00,$0C
-	db $AB,$0C,$F1,$00,$0C,$93,$18,$F1,$00,$16,$87,$00,$E0,$16,$0C,$78
-	db $F9,$8C,$00,$0C,$90,$24,$F1,$00,$22,$87,$00,$E0,$13,$08,$78,$F9
-	db $8C,$00,$08,$A8,$12,$F1,$00,$10,$87,$00,$E0,$14,$06,$50,$AB,$AB
-	db $A9,$B0,$0C,$A6,$9F,$00,$E0,$16,$30,$50,$98,$00,$E0,$14,$18,$50
-	db $F9,$8C,$00,$16,$91,$00,$E0,$17,$30,$78,$98,$00,$E0,$17,$30,$78
-	db $A1,$00,$E0,$17,$30,$78,$9D,$00,$E0,$17,$30,$78,$A6,$00,$E0,$17
-	db $30,$78,$AB,$00,$E0,$17,$30,$78,$91,$00,$E0,$17,$30,$78,$97,$00
-	db $E0,$17,$30,$78,$95,$00,$E0,$1B,$24,$78,$98,$00,$E0,$1B,$18,$78
-	db $9D,$00,$E0,$1B,$18,$78,$A9,$00,$E0,$1B,$18,$78,$F9,$8C,$00,$16
-	db $89,$00,$E0,$1B,$0C,$78,$F9,$98,$00,$0A,$89,$0C,$F9,$98,$00,$0A
-	db $89,$00,$E0,$06,$06,$78,$B2,$B2,$B2,$00,$E0,$01,$06,$3C,$F9,$B9
-	db $00,$06,$BC,$06,$F9,$B9,$00,$04,$BC,$00,$E0,$12,$08,$78,$B0,$B1
-	db $B2,$B3,$08,$64,$B2,$B3,$B4,$B5,$08,$50,$B4,$B5,$B6,$B7,$08,$3C
-	db $B6,$B7,$B8,$B9,$08,$28,$B8,$B9,$BA,$BB,$00,$E0,$03,$06,$78,$98
-	db $99,$9A,$9B,$06,$64,$9A,$9B,$9C,$9D,$06,$78,$98,$99,$9A,$9B,$06
-	db $64,$9A,$9B,$9C,$9D,$00,$E0,$03,$04,$78,$98,$99,$9A,$04,$00,$9A
-	db $04,$64,$9C,$9D,$9E,$00,$E0,$17,$06,$78,$AF,$E0,$0C,$08,$AF,$A3
-	db $E0,$17,$06,$A9,$E0,$12,$06,$BB,$06,$5A,$BB,$06,$46,$BB,$06,$28
-	db $BB,$00,$E0,$0C,$0C,$78,$9D,$E0,$17,$04,$78,$A9,$BB,$B7,$BE,$AF
-	db $04,$5A,$B2,$04,$46,$98,$04,$28,$A8,$00,$00,$06,$00,$A4,$E0,$12
-	db $08,$78,$AB,$12,$B8,$10,$14,$28,$B8,$00,$06,$00,$A4,$E0,$12,$08
-	db $78,$AF,$12,$BC,$10,$14,$28,$BC,$00,$06,$00,$A4,$E0,$12,$08,$78
-	db $B2,$12,$BF,$10,$14,$28,$BF,$00,$06,$00,$A4,$E0,$12,$08,$78,$B5
-	db $12,$C2,$10,$14,$28,$C2,$00,$E0,$1D,$06,$5A,$B0,$B1,$B2,$B3,$06
-	db $64,$B4,$B6,$B7,$BA,$06,$78,$BC,$BD,$BE,$BF,$06,$64,$C0,$24,$28
-	db $C0,$00,$E0,$1D,$04,$00,$A4,$06,$5A,$A9,$AA,$AB,$AC,$06,$64,$AD
-	db $AE,$B0,$B1,$06,$78,$B2,$B3,$B4,$B6,$06,$64,$B7,$24,$28,$B7,$00
+	db $18,$F1,$00,$16,$91,$00
+DATA_sfx_script_9B:
+	db $E0,$14,$06,$78,$F9,$A8,$00,$04,$9A,$06,$F9,$AB,$00,$04,$9D,$00
+DATA_sfx_script_78:
+	db $E0,$14,$12,$78,$F9,$90,$00,$10,$9A,$06,$00,$A4,$12,$78,$F9,$90
+	db $00,$12,$93,$18,$F1,$00,$16,$87,$00
+DATA_sfx_script_80:
+	db $E0,$14,$12,$64,$F9,$90,$00,$12,$93,$18,$F1,$00,$16,$87,$12,$64
+	db $F9,$8C,$00,$12,$90,$18,$F1,$00,$16,$84,$12,$64,$F9,$89,$00,$12
+	db $8C,$30,$F1,$00,$2E,$80,$00
+DATA_sfx_script_79:
+	db $E0,$15,$30,$64,$95,$00
+DATA_sfx_script_76:
+	db $E0,$15,$08,$64,$A1,$A2,$A3,$00
+DATA_sfx_script_77:
+	db $E0,$15,$08,$64,$A1,$A2,$A3,$08,$50,$A6,$08,$3C,$A6,$08,$28,$A6
+	db $08,$14,$A6,$08,$0A,$A6,$00
+DATA_sfx_script_7A:
+	db $E0,$15,$12,$64,$F9,$90,$00,$12,$93,$18,$F1,$00,$16,$87,$0C,$64
+	db $F9,$8C,$00,$0C,$91,$12,$F1,$00,$10,$85,$0C,$64,$F9,$89,$00,$0C
+	db $8E,$12,$F1,$00,$10,$82,$00
+DATA_sfx_script_87:
+	db $E0,$1F,$14,$78,$F9,$A4,$00,$14,$A8,$1A,$F1,$00,$18,$9C,$13,$F9
+	db $A6,$00,$13,$A9,$19,$F1,$00,$17,$9D,$12,$F9,$A8,$00,$12,$AB,$18
+	db $F1,$00,$16,$9F,$11,$F9,$A9,$00,$11,$AD,$17,$F1,$00,$15,$A1,$10
+	db $F9,$AB,$00,$10,$AF,$16,$F1,$00,$14,$A3,$15,$F9,$AD,$00,$15,$B0
+	db $0F,$F1,$00,$0D,$A4,$0E,$F9,$AF,$00,$0E,$B2,$14,$F1,$00,$12,$A6
+	db $0D,$F9,$B0,$00,$0D,$B4,$13,$F1,$00,$11,$A8,$00
+DATA_sfx_script_A2:
+	db $E0,$13,$12,$5A,$F9,$90,$00,$10,$87,$00
+DATA_sfx_script_83:
+	db $E0,$13,$0C,$78,$F9,$84,$00,$0C,$AB,$0C,$F1,$00,$0C,$93,$18,$F1
+	db $00,$16,$87,$00
+DATA_sfx_script_7C:
+	db $E0,$16,$0C,$78,$F9,$8C,$00,$0C,$90,$24,$F1,$00,$22,$87,$00
+DATA_sfx_script_7B:
+	db $E0,$13,$08,$78,$F9,$8C,$00,$08,$A8,$12,$F1,$00,$10,$87,$00
+DATA_sfx_script_5B:
+	db $E0,$14,$06,$50,$AB,$AB,$A9,$B0,$0C,$A6,$9F,$00
+DATA_sfx_script_3E:
+	db $E0,$16,$30,$50,$98,$00
+DATA_sfx_script_3F:
+	db $E0,$14,$18,$50,$F9,$8C,$00,$16,$91,$00
+DATA_sfx_script_28:
+	db $E0,$17,$30,$78,$98,$00
+DATA_sfx_script_29:
+	db $E0,$17,$30,$78,$A1,$00
+DATA_sfx_script_2A:
+	db $E0,$17,$30,$78,$9D,$00
+DATA_sfx_script_2B:
+	db $E0,$17,$30,$78,$A6,$00
+DATA_sfx_script_2C:
+	db $E0,$17,$30,$78,$AB,$00
+DATA_sfx_script_2D:
+	db $E0,$17,$30,$78,$91,$00
+DATA_sfx_script_2E:
+	db $E0,$17,$30,$78,$97,$00
+DATA_sfx_script_2F:
+	db $E0,$17,$30,$78,$95,$00
+DATA_sfx_script_5F:
+	db $E0,$1B,$24,$78,$98,$00
+DATA_sfx_script_60:
+	db $E0,$1B,$18,$78,$9D,$00
+DATA_sfx_script_61:
+	db $E0,$1B,$18,$78,$A9,$00
+DATA_sfx_script_62:
+	db $E0,$1B,$18,$78,$F9,$8C,$00,$16,$89,$00,$E0,$1B,$0C,$78,$F9,$98
+	db $00,$0A,$89,$0C,$F9,$98,$00,$0A,$89,$00
+DATA_sfx_script_63:
+	db $E0,$06,$06,$78,$B2,$B2,$B2,$00
+DATA_sfx_script_5C:
+	db $E0,$01,$06,$3C,$F9,$B9,$00,$06,$BC,$06,$F9,$B9,$00,$04,$BC,$00
+DATA_sfx_script_5D:
+	db $E0,$12,$08,$78,$B0,$B1,$B2,$B3,$08,$64,$B2,$B3,$B4,$B5,$08,$50
+	db $B4,$B5,$B6,$B7,$08,$3C,$B6,$B7,$B8,$B9,$08,$28,$B8,$B9,$BA,$BB
+	db $00
+DATA_sfx_script_5E:
+	db $E0,$03,$06,$78,$98,$99,$9A,$9B,$06,$64,$9A,$9B,$9C,$9D,$06,$78
+	db $98,$99,$9A,$9B,$06,$64,$9A,$9B,$9C,$9D,$00
+DATA_sfx_script_65:
+	db $E0,$03,$04,$78,$98,$99,$9A,$04,$00,$9A,$04,$64,$9C,$9D,$9E,$00
+DATA_sfx_script_66:
+	db $E0,$17,$06,$78,$AF,$E0,$0C,$08,$AF,$A3,$E0,$17,$06,$A9,$E0,$12
+	db $06,$BB,$06,$5A,$BB,$06,$46,$BB,$06,$28,$BB,$00
+DATA_sfx_script_BC:
+DATA_sfx_script_CC:
+	db $E0,$0C,$0C,$78,$9D,$E0,$17,$04,$78,$A9,$BB,$B7,$BE,$AF,$04,$5A
+	db $B2,$04,$46,$98,$04,$28,$A8,$00,$00
+DATA_sfx_script_B7:
+	db $06,$00,$A4
+DATA_sfx_script_67:
+	db $E0,$12,$08,$78,$AB,$12,$B8,$10,$14,$28,$B8,$00
+DATA_sfx_script_BE:
+DATA_sfx_script_CE:
+	db $06,$00,$A4
+DATA_sfx_script_9C:
+	db $E0,$12,$08,$78,$AF,$12,$BC,$10,$14,$28,$BC,$00
+DATA_sfx_script_BF:
+DATA_sfx_script_CF:
+	db $06,$00,$A4
+DATA_sfx_script_9D:
+	db $E0,$12,$08,$78,$B2,$12,$BF,$10,$14,$28,$BF,$00
+DATA_sfx_script_C0:
+	db $06,$00,$A4
+DATA_sfx_script_9E:
+	db $E0,$12,$08,$78,$B5,$12,$C2,$10,$14,$28,$C2,$00
+DATA_sfx_script_27:
+	db $E0,$1D,$06,$5A,$B0,$B1,$B2,$B3,$06,$64,$B4,$B6,$B7,$BA,$06,$78
+	db $BC,$BD,$BE,$BF,$06,$64,$C0,$24,$28,$C0,$00
+DATA_sfx_script_B0:
+	db $E0,$1D,$04,$00,$A4,$06,$5A,$A9,$AA,$AB,$AC,$06,$64,$AD,$AE,$B0
+	db $B1,$06,$78,$B2,$B3,$B4,$B6,$06,$64,$B7,$24,$28,$B7,$00
+DATA_sfx_script_30:
 	db $E0,$1D,$06,$78,$BC,$BF,$BC,$BF,$BC,$BF,$BC,$BF,$06,$64,$BC,$BF
-	db $BC,$BF,$12,$3C,$BF,$24,$28,$BF,$00,$E0,$02,$0C,$50,$B0,$B7,$00
-	db $E0,$02,$0C,$50,$B4,$B7,$00,$E0,$02,$0C,$50,$BC,$B7,$00,$E0,$05
-	db $03,$00,$4C,$AD,$AB,$03,$18,$37,$A8,$A4,$03,$1F,$29,$A3,$9F,$03
-	db $26,$00,$9D,$9A,$03,$4C,$00,$AD,$AB,$03,$37,$22,$A8,$A4,$03,$33
-	db $29,$A3,$9F,$03,$00,$30,$9D,$9A,$03,$00,$4C,$AD,$AB,$03,$22,$37
-	db $A8,$A4,$03,$33,$29,$A3,$9F,$03,$30,$00,$9D,$9A,$00,$12,$64,$F9
-	db $90,$00,$12,$93,$18,$F1,$00,$16,$87,$E0,$19,$24,$64,$B2,$12,$B2
-	db $B2,$B2,$18,$B7,$B5,$B5,$B9,$60,$F9,$BB,$00,$60,$BB,$30,$F1,$00
-	db $2E,$BB,$00,$E0,$19,$24,$64,$A3,$12,$A3,$A3,$A3,$18,$A6,$A4,$A4
-	db $A9,$60,$F9,$AB,$00,$60,$AB,$30,$F1,$00,$2E,$AB,$00,$E0,$19,$24
-	db $64,$AB,$12,$AB,$AB,$AB,$18,$AF,$AD,$AD,$B0,$60,$F9,$B2,$00,$60
-	db $B2,$30,$F1,$00,$2E,$B2,$00,$E0,$19,$18,$64,$B7,$0C,$B7,$B7,$B7
-	db $10,$B7,$B4,$B5,$60,$B7,$00,$E0,$19,$18,$64,$B4,$0C,$B4,$B4,$B4
-	db $10,$B4,$B0,$B2,$60,$B4,$00,$E0,$19,$18,$64,$B0,$0C,$B0,$B0,$B0
-	db $10,$B0,$AB,$AE,$60,$B0,$00,$E0,$0F,$1C,$00,$4B,$A4,$1C,$1E,$2D
-	db $A8,$1C,$3C,$0F,$AC,$1C,$00,$4B,$A8,$1C,$1E,$2D,$AC,$1C,$3C,$0F
-	db $B0,$E0,$19,$24,$64,$B3,$12,$B5,$24,$B7,$12,$BA,$60,$BC,$00,$E0
-	db $0F,$0E,$00,$A4,$1C,$0F,$3C,$A6,$1C,$2D,$1E,$AA,$1C,$4B,$00,$AE
-	db $1C,$0F,$3C,$AA,$1C,$2D,$1E,$AE,$0E,$4B,$00,$B2,$E0,$19,$24,$5A
-	db $A4,$12,$A6,$24,$A8,$12,$A9,$60,$AB,$00,$E0,$0F,$1C,$00,$A4,$1C
-	db $2D,$1E,$A2,$38,$0F,$3C,$A0,$1C,$2D,$1E,$A6,$1C,$0F,$3C,$A4,$E0
-	db $19,$24,$5A,$AC,$12,$AE,$24,$B0,$12,$B2,$60,$B4,$00,$E0,$0F,$70
-	db $00,$A4,$38,$00,$AC,$E0,$19,$24,$46,$9B,$12,$9D,$24,$9F,$12,$A2
-	db $60,$A4,$00,$E0,$05,$08,$6E,$95,$06,$00,$95,$18,$6E,$95,$00,$E0
-	db $05,$08,$78,$B5,$B9,$BC,$00,$E0,$05,$08,$78,$B5,$B9,$BC,$C1,$BC
-	db $B9,$18,$B5,$00,$E0,$10,$08,$78,$B5,$B5,$C1,$08,$64,$B5,$B5,$C1
-	db $08,$50,$B5,$B5,$C1,$08,$46,$B5,$B5,$C1,$00,$E0,$18,$06,$78,$9D
-	db $06,$00,$A9,$06,$78,$9C,$00,$E0,$02,$10,$3C,$B4,$30,$B4,$00,$E0
-	db $02,$08,$00,$B0,$10,$3C,$B0,$30,$B0,$00
+	db $BC,$BF,$12,$3C,$BF,$24,$28,$BF,$00
+DATA_sfx_script_6A:
+	db $E0,$02,$0C,$50,$B0,$B7,$00
+DATA_sfx_script_6B:
+	db $E0,$02,$0C,$50,$B4,$B7,$00
+DATA_sfx_script_6C:
+	db $E0,$02,$0C,$50,$BC,$B7,$00
+DATA_sfx_script_31:
+	db $E0,$05,$03,$00,$4C,$AD,$AB,$03,$18,$37,$A8,$A4,$03,$1F,$29,$A3
+	db $9F,$03,$26,$00,$9D,$9A,$03,$4C,$00,$AD,$AB,$03,$37,$22,$A8,$A4
+	db $03,$33,$29,$A3,$9F,$03,$00,$30,$9D,$9A,$03,$00,$4C,$AD,$AB,$03
+	db $22,$37,$A8,$A4,$03,$33,$29,$A3,$9F,$03,$30,$00,$9D,$9A,$00,$12
+	db $64,$F9,$90,$00,$12,$93,$18,$F1,$00,$16,$87
+DATA_sfx_script_97:
+	db $E0,$19,$24,$64,$B2,$12,$B2,$B2,$B2,$18,$B7,$B5,$B5,$B9,$60,$F9
+	db $BB,$00,$60,$BB,$30,$F1,$00,$2E,$BB,$00
+DATA_sfx_script_C7:
+	db $E0,$19,$24,$64,$A3,$12,$A3,$A3,$A3,$18,$A6,$A4,$A4,$A9,$60,$F9
+	db $AB,$00,$60,$AB,$30,$F1,$00,$2E,$AB,$00
+DATA_sfx_script_C8:
+	db $E0,$19,$24,$64,$AB,$12,$AB,$AB,$AB,$18,$AF,$AD,$AD,$B0,$60,$F9
+	db $B2,$00,$60,$B2,$30,$F1,$00,$2E,$B2,$00
+DATA_sfx_script_95:
+	db $E0,$19,$18,$64,$B7,$0C,$B7,$B7,$B7,$10,$B7,$B4,$B5,$60,$B7,$00
+DATA_sfx_script_C4:
+	db $E0,$19,$18,$64,$B4,$0C,$B4,$B4,$B4,$10,$B4,$B0,$B2,$60,$B4,$00
+DATA_sfx_script_C5:
+	db $E0,$19,$18,$64,$B0,$0C,$B0,$B0,$B0,$10,$B0,$AB,$AE,$60,$B0,$00
+DATA_sfx_script_70:
+DATA_sfx_script_71:
+DATA_sfx_script_72:
+	db $E0,$0F,$1C,$00,$4B,$A4,$1C,$1E,$2D,$A8,$1C,$3C,$0F,$AC,$1C,$00
+	db $4B,$A8,$1C,$1E,$2D,$AC,$1C,$3C,$0F,$B0,$E0,$19,$24,$64,$B3,$12
+	db $B5,$24,$B7,$12,$BA,$60,$BC,$00
+DATA_sfx_script_B8:
+	db $E0,$0F,$0E,$00,$A4,$1C,$0F,$3C,$A6,$1C,$2D,$1E,$AA,$1C,$4B,$00
+	db $AE,$1C,$0F,$3C,$AA,$1C,$2D,$1E,$AE,$0E,$4B,$00,$B2,$E0,$19,$24
+	db $5A,$A4,$12,$A6,$24,$A8,$12,$A9,$60,$AB,$00
+DATA_sfx_script_B9:
+	db $E0,$0F,$1C,$00,$A4,$1C,$2D,$1E,$A2,$38,$0F,$3C,$A0,$1C,$2D,$1E
+	db $A6,$1C,$0F,$3C,$A4,$E0,$19,$24,$5A,$AC,$12,$AE,$24,$B0,$12,$B2
+	db $60,$B4,$00
+DATA_sfx_script_BA:
+	db $E0,$0F,$70,$00,$A4,$38,$00,$AC,$E0,$19,$24,$46,$9B,$12,$9D,$24
+	db $9F,$12,$A2,$60,$A4,$00
+DATA_sfx_script_90:
+	db $E0,$05,$08,$6E,$95,$06,$00,$95,$18,$6E,$95,$00
+DATA_sfx_script_93:
+	db $E0,$05,$08,$78,$B5,$B9,$BC,$00
+DATA_sfx_script_94:
+	db $E0,$05,$08,$78,$B5,$B9,$BC,$C1,$BC,$B9,$18,$B5,$00
+DATA_sfx_script_96:
+	db $E0,$10,$08,$78,$B5,$B5,$C1,$08,$64,$B5,$B5,$C1,$08,$50,$B5,$B5
+	db $C1,$08,$46,$B5,$B5,$C1,$00
+DATA_sfx_script_9F:
+	db $E0,$18,$06,$78,$9D,$06,$00,$A9,$06,$78,$9C,$00
+DATA_sfx_script_01:
+DATA_sfx_script_02:
+DATA_sfx_script_8F:
+	db $E0,$02,$10,$3C,$B4,$30,$B4,$00
+DATA_sfx_script_B1:
+	db $E0,$02,$08,$00,$B0,$10,$3C,$B0,$30,$B0,$00
 
-; SFX instruments, in the format of the $3D00 table; CODE_sfx_script_op_e0_set_instrument indexes it
-; through a literal base address, not this label.
+; SFX instruments, in the format of DATA_title_screen_instrument_table's records; CODE_sfx_script_op_e0_set_instrument
+; indexes them.
 DATA_sfx_instrument_table:
 	db $03,$FE,$F5,$B8,$03,$02
 	db $10,$FE,$0A,$B8,$03,$00,$03,$FE,$11,$B8,$04,$00,$0B,$FE,$E0,$B8
@@ -2015,7 +2768,7 @@ CODE_voice14_fade_tick:
 	MOV $11, A
 	MOV $10, #$00
 	MOV X, #$0E
-	CALL CODE_voice_pitch_apply_envelope
+	CALL CODE_voice_volume_pan_write
 	RET
 
 ;---------------------------------------------------------------------------
@@ -2088,7 +2841,7 @@ CODE_1F46:
 	MOV A, $05
 	AND A, #$0F
 	MOV X, A
-	MOV A, $2014+x
+	MOV A, DATA_voice7_preset_notes+x
 	MOV $03CD, A
 	MOV X, #$0E
 	MOV $44, X
@@ -2113,7 +2866,7 @@ CODE_music_stop_or_fadeout:
 	MOV A, $0330+x
 	MOVW $10, YA
 	MOV A, #$0E
-	CALL CODE_voice_pitch_apply_envelope
+	CALL CODE_voice_volume_pan_write
 	RET
 
 CODE_music_alarm_alternating:
@@ -2167,14 +2920,17 @@ CODE_1FCB:
 	MOV A, DATA_voice7_instrument_preset_table+x
 	MOV $022F, A
 	INC X
-	MOV A, $1FE4+x
+	MOV A, DATA_voice7_instrument_preset_table+x
 	MOV $022E, A
 	RET
 
+; Voice 7's instruments: eight records as DATA_title_screen_instrument_table's, by port 1's top three bits
+; (CODE_apply_voice7_instrument_preset); then the notes, by its low four (CODE_music_start_set_instrument).
 DATA_voice7_instrument_preset_table:
 	db $09,$00,$00,$E8,$03,$00,$17,$00,$00,$E8,$00,$70,$00,$00,$00,$E8
 	db $08,$C0,$09,$00,$00,$E5,$01,$00,$00,$00,$00,$E8,$02,$C0,$17,$00
 	db $00,$E8,$0C,$C0,$0A,$00,$00,$E8,$01,$40,$09,$00,$00,$20,$06,$C0
+DATA_voice7_preset_notes:
 	db $A4,$A6,$A7,$A8,$A6,$A7,$A8,$A9,$B0,$B0,$B0,$B0,$98,$98,$98,$98
 
 ;---------------------------------------------------------------------------
@@ -2219,10 +2975,10 @@ CODE_2056:
 ;---------------------------------------------------------------------------
 
 CODE_sfx_mailbox_poll:
-	MOV A, $00F7
-	CMP A, $00F7
+	MOV!Page0 A, $00F7
+	CMP!Page0 A, $00F7
 	BNE CODE_sfx_mailbox_poll
-	MOV $00F7, A
+	MOV!Page0 $00F7, A
 	MOV Y, A
 	MOV A, $0B
 	MOV $0B, Y
@@ -2246,7 +3002,7 @@ CODE_sfx_cmd_enter_fade_mode:
 	MOV $B1, A
 	MOV $02C1, A
 	MOV A, #$F4
-	MOV $0000, A
+	MOV!Page0 $0000, A
 	RET
 
 CODE_sfx_cmd_leave_fade_mode:
@@ -2258,7 +3014,7 @@ CODE_sfx_cmd_leave_fade_mode:
 	MOV $B1, A
 	MOV $02C1, A
 	MOV A, #$F6
-	MOV $0000, A
+	MOV!Page0 $0000, A
 	RET
 
 CODE_sfx_cmd_resume:
@@ -2298,7 +3054,7 @@ CODE_sfx_arm_inner:
 	CMP A, #$72
 	BCS CODE_20FA
 	MOV A, #$F2
-	MOV $0000, A
+	MOV!Page0 $0000, A
 	BRA CODE_2108
 
 CODE_20FA:
@@ -2318,14 +3074,14 @@ CODE_2108:
 	MOV $0381+x, A
 	MOV $02F0+x, A
 	MOV A, $03C1
-	OR A, $0007
-	MOV $0007, A
+	OR!Page0 A, $0007
+	MOV!Page0 $0007, A
 	MOV A, $03C1
 	MOV Y, #$5C
 	CALL CODE_spc_dsp_write
 	MOV A, $03A0+x
 	MOV X, A
-	MOV A, $3EBA+x
+	MOV A, DATA_sfx_chain_table-$01+x
 	MOV $03, A
 	BNE CODE_20D5
 	RET
@@ -2333,7 +3089,7 @@ CODE_2108:
 ;---------------------------------------------------------------------------
 
 CODE_sfx_decode_dispatch:
-	MOV A, $0007
+	MOV!Page0 A, $0007
 	MOV $03CE, A
 	BEQ CODE_216B
 	MOV X, #$0C
@@ -2400,7 +3156,7 @@ CODE_sfx_finalize_arm:
 	CMP A, #$72
 	BCS CODE_21BB
 	MOV A, #$F3
-	MOV $0000, A
+	MOV!Page0 $0000, A
 CODE_21BB:
 	MOV A, #$00
 	MOV $03A0+x, A
@@ -2415,10 +3171,10 @@ CODE_21BB:
 	SETC
 	SBC A, $03C1
 	MOV $1A, A
-	MOV A, $0007
+	MOV!Page0 A, $0007
 	SETC
 	SBC A, $03C1
-	MOV $0007, A
+	MOV!Page0 $0007, A
 	MOV $44, X
 	MOV A, $0211+x
 	CALL CODE_voice_set_instrument
@@ -2433,10 +3189,12 @@ CODE_21BB:
 	MOV $4A, A
 	MOV Y, #$4D
 	CALL CODE_spc_dsp_write
-	MOV A, $03F3
-	SETC
-	SBC A, $03C1
-	MOV $03F3, A
+if !Define_YI_Feature_CustomAudio == !FALSE
+	MOV A, $03F3                               ; \ nothing else reads $03F3
+	SETC                                      ; |
+	SBC A, $03C1                              ; |
+	MOV $03F3, A                              ; /
+endif
 CODE_2211:
 	MOV X, $03C0
 	RET
@@ -2570,17 +3328,17 @@ CODE_sfx_script_op_f1_pitch_slide:
 	MOV $44, X
 	CALL CODE_voice_portamento_kon_step
 	JMP CODE_sfx_script_note_played
-%SPCDataBlockEnd(0EB0)
+%SPCDataBlockEnd()
 
-%SPCDataBlockStart(3E20)
+%SPCDataBlockStart(!ARAM_SPC_SfxCode)
 CODE_sfx_script_op_e0_set_instrument:
 	MOV X, #$00
 	INCW $2C
 	MOV A, ($2C+x)
 	MOV Y, #$06
 	MUL YA
-	MOV $D2, #$97
-	MOV $D3, #$1D
+	MOV $D2, #DATA_sfx_instrument_table&$FF
+	MOV $D3, #DATA_sfx_instrument_table>>8
 	ADDW YA, $D2
 	MOVW $D2, YA
 	MOV Y, #$00
@@ -2636,6 +3394,8 @@ CODE_dsp_key_on_voice:
 
 ;---------------------------------------------------------------------------
 
+if !Define_YI_Feature_CustomAudio == !FALSE
+; No caller: nothing calls CODE_music_volume_push_and_duck by label or address.
 CODE_music_volume_push_and_duck:
 	MOV A, $03F1
 	BNE CODE_3EA5
@@ -2647,6 +3407,7 @@ CODE_music_volume_push_and_duck:
 
 ;---------------------------------------------------------------------------
 
+endif
 CODE_music_volume_pop:
 	MOV A, $03F1
 	BEQ CODE_3EA5
@@ -2671,19 +3432,19 @@ CODE_music_voice_release_echo_slot:
 	CALL CODE_spc_dsp_write
 CODE_music_return:
 	RET
-%SPCDataBlockEnd(3E20)
+%SPCDataBlockEnd()
 
-%SPCDataBlockStart(D000)
-DATA_title_screen_music_data:
-	incbin "SPC700/TitleScreenMusic.bin"
-%SPCDataBlockEnd(D000)
 
-%SPCDataBlockStart(FF90)
+%SPCDataBlockStart(!ARAM_SPC_TitleSongData)
+	incsrc "Music/TitleSong.asm"
+%SPCDataBlockEnd()
+
+%SPCDataBlockStart(!ARAM_SPC_SongPointers)
 DATA_title_screen_song_pointers:
-	db $00,$D0,$96,$D8,$02,$D0
-%SPCDataBlockEnd(FF90)
+	dw DATA_title_song_01,DATA_title_song_02,DATA_title_song_03
+%SPCDataBlockEnd()
 
-%SPCDataBlockStart(3C00)
+%SPCDataBlockStart(!ARAM_SPC_TblSampleDir)
 DATA_title_screen_sample_directory:
 	dw DATA_4000	:	dw DATA_4000+$0024
 	dw DATA_title_screen_sample_01	:	dw DATA_title_screen_sample_01+$001B
@@ -2697,10 +3458,10 @@ DATA_title_screen_sample_directory:
 	dw DATA_title_screen_sample_09	:	dw DATA_title_screen_sample_09+$041D
 	dw DATA_title_screen_sample_0_a	:	dw DATA_title_screen_sample_0_a+$03D5
 
-	%FREE_BYTES($3C2C, 4, $FF)
-%SPCDataBlockEnd(3C00)
+	%FREE_BYTES(DATA_title_screen_sample_directory+$2C, 4, $FF)
+%SPCDataBlockEnd()
 
-%SPCDataBlockStart(4000)
+%SPCDataBlockStart(!ARAM_SPC_TitleSamples)
 DATA_4000:
 	incbin "Samples/TitleScreen/00.brr"
 
@@ -2733,6 +3494,6 @@ DATA_title_screen_sample_09:
 
 DATA_title_screen_sample_0_a:
 	incbin "Samples/TitleScreen/0A.brr"
-%SPCDataBlockEnd(4000)
+%SPCDataBlockEnd()
 
-%EndSPCUploadAndJumpToEngine($0400)
+%EndSPCUploadAndJumpToEngine(CODE_spc_engine_boot)

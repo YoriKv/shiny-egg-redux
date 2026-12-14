@@ -13,9 +13,10 @@ first. Closing one level's tab asks the same of that level's changes alone.
 Build and the three exports assemble what is on disk, through one
 :class:`~shiny_egg.ui.build_dialog.BuildDialog`; with unsaved changes they ask
 Save / Discard / Cancel, where Discard leaves the changes out of this build
-and keeps them. Closing Project > Features or Project > Patches runs that
-same Build when the project asks for other features or patches than its
-cartridge was built with; a build that leaves two patches writing the same
+and keeps them. Closing Project > Features, Project > Patches or Project >
+Sprites runs that same Build when the project asks for other features,
+patches or custom sprites than its cartridge was built with; a build that
+leaves two patches writing the same
 bytes says so. File > Import ROM writes what a person accepts of a
 foreign image (:mod:`~shiny_egg.ui.rom_import_dialog`), opens the project
 again so every window reads it, builds it and checks the build. Opening a
@@ -34,7 +35,7 @@ as the window first lays them out.
 
 Project > Memory Map, Project > Files, Project > Levels, Project > Palettes,
 Project > Graphics, Project > Tilemaps, Project > World Map, Project > Strings,
-Project > Sprite Properties, Level > Level Header, Level > Level Graphics,
+Project > Sprites, Level > Level Header, Level > Level Graphics,
 Level > Custom Tiles and Level > Exits Map are modeless windows the window
 keeps, each closed with the project, and so is the editor window opened from
 them (Tilemap Editor in Tiles, Pixel Editor in Pixels), whose edits are staged
@@ -66,12 +67,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import APP_NAME, patches
-from shiny_egg.build import Build, built_features
+from shiny_egg import APP_NAME, custom_sprites, level_settings, patches, ring_population
+from shiny_egg.build import Build, built_features, disown
+from shiny_egg.built_symbols import lacking
 from shiny_egg.crash import CrashReport
 from shiny_egg.editor_settings import ThumbnailSize
 from shiny_egg.emu import EmulatorSupervisor, PlaySupervisor
-from shiny_egg.export import PATCH_SUFFIX, export, export_patch, suffix
+from shiny_egg.export import (
+    PATCH_SUFFIX,
+    Exported,
+    ExportError,
+    export,
+    export_patch,
+    put,
+    suffix,
+)
 from shiny_egg.graphics import GraphicsError, GraphicsFile
 from shiny_egg.graphics_rows import NO_USAGE
 from shiny_egg.layer_area import Area, LayerArea
@@ -82,10 +92,13 @@ from shiny_egg.nicknames import long_name, short_name
 from shiny_egg.project import Project, ProjectError, projects, projects_root
 from shiny_egg.setup import Readiness, assets_ready, readiness
 from shiny_egg.source_files import Kind as DataKind
+from shiny_egg.stages import StageMap
 from shiny_egg.status_log import Entry, Kind, StatusLog
 from shiny_egg.tilemap_layers import EditRequest
 from shiny_egg.ui import menus
 from shiny_egg.ui.area_pick_mode import AreaPickMode
+from shiny_egg.ui.audio_window import AudioWindow
+from shiny_egg.ui.audition_player import AuditionPlayer
 from shiny_egg.ui.backup_dialog import BackupDialog, Backups
 from shiny_egg.ui.build_dialog import BuildDialog
 from shiny_egg.ui.canvas import ZOOM_STEPS
@@ -149,7 +162,7 @@ from shiny_egg.ui.settings import (
 from shiny_egg.ui.side_buttons import SideButtons
 from shiny_egg.ui.source_files_window import SourceFilesWindow
 from shiny_egg.ui.sprite_panel import SpritePanel
-from shiny_egg.ui.sprite_properties_window import SpritePropertiesWindow
+from shiny_egg.ui.sprites_window import SpritesWindow
 from shiny_egg.ui.status_log_view import StatusLogButton, StatusLogWindow
 from shiny_egg.ui.stock_dialog import StockDialog
 from shiny_egg.ui.strings_window import StringsWindow
@@ -159,6 +172,7 @@ from shiny_egg.ui.tilemap_window import TilemapWindow
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.ui.world_map_window import WorldMapWindow
 from shiny_egg.uses import Target, target_of
+from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace
 from yi_tools.patches import PatchError
 
@@ -201,6 +215,20 @@ SAID_MS = 4000
 DONE_MS = 6000
 
 
+def exported_text(written: Exported) -> str:
+    """What the status bar says once ``written`` has landed: it and the
+    files beside it, each with its size, and its tracks as one with their
+    count and their bytes."""
+    files = [
+        f"{path.name} - {path.stat().st_size:,} bytes"
+        for path in (written.path, *written.beside)
+    ]
+    if written.tracks:
+        size = sum(path.stat().st_size for path in written.tracks)
+        files.append(f"{quantity(len(written.tracks), 'track')} - {size:,} bytes")
+    return f"Exported {', '.join(files)}"
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -212,6 +240,9 @@ class MainWindow(QMainWindow):
         self._opening = False
         # A build's dialog is up: see build_project.
         self._building = False
+        # The project's windows are being closed with it: see
+        # _sprites_closed.
+        self._closing_windows = False
         #: Project > Memory Map, Levels, Palettes and the others, and the two
         #: editors: made as first asked for, closed with the project.
         self.project_windows = ProjectWindows(lambda: self._workspace)
@@ -253,9 +284,7 @@ class MainWindow(QMainWindow):
         self.minimap_dock = self._dock("Minimap", "minimap-dock", self.minimap, left)
         self.properties_panel = PropertiesPanel(self.level_pane)
         self.properties_panel.strings_asked.connect(self.show_in_strings)
-        self.properties_panel.sprite_properties_asked.connect(
-            self.show_in_sprite_properties
-        )
+        self.properties_panel.sprite_asked.connect(self.show_in_sprites)
         self.properties_dock = self._dock(
             "Properties", "properties-dock", self.properties_panel, right
         )
@@ -290,8 +319,11 @@ class MainWindow(QMainWindow):
         self.level_pane.changed.connect(self.testing.changed)
         self.level_pane.start_changed.connect(self.testing.changed)
         self.menu_actions = menus.build(self)
+        # The one audition, which Project > Audio and the header's Music row
+        # share: the last Play wins, either Stop stops.
+        self.audition = AuditionPlayer(self)
         # Level > Level Header, kept for the window's life: see view_header.
-        self._level_header = HeaderDialog(self.level_pane, self)
+        self._level_header = HeaderDialog(self.level_pane, self.audition, self)
         # A header edit is an undo step.
         self._undoable(self._level_header)
         # Level > Level Graphics, kept alike: see view_level_graphics.
@@ -383,6 +415,11 @@ class MainWindow(QMainWindow):
         already asked about unsaved work. Everything that follows the
         workspace before stops following it."""
         self._close_windows()
+        # Before anything reads the ROM: one built by another version of the
+        # editor, lacking a label it reads, is forgotten as a build.
+        disowned = bool(lacking(project))
+        if disowned:
+            disown(project)
         self._opening = True
         self.setEnabled(False)
         try:
@@ -396,6 +433,7 @@ class MainWindow(QMainWindow):
         finally:
             self._opening = False
             self.setEnabled(True)
+        populated = self._populate_checkpoints(project, stage_map)
         self._follow(Workspace(project))
         workspace = self._workspace
         workspace.history.on_changed(self._sync)
@@ -403,11 +441,38 @@ class MainWindow(QMainWindow):
         save_str_setting(PROJECT_KEY, project.name)
         self._sync()
         self._say(f"Opened project {project.name}", DONE_MS)
+        if disowned:
+            self._say(
+                f"{project.rom.name} was built by another version of Shiny Egg:"
+                " it is built again when a level opens"
+            )
+        if populated:
+            self._say(ring_population.POPULATED)
         self._hand_workspace(workspace)
         self.level_pane.set_workspace(workspace, stage_map)
 
+    def _populate_checkpoints(self, project: Project, stage_map: StageMap) -> bool:
+        """Give each middle ring of ``project`` the stock game's checkpoint
+        on disk, before anything is pending, when its Advanced level
+        settings are on and its rings were not yet given theirs
+        (:func:`shiny_egg.ring_population.populate_on_open`). Whether it
+        did; a file that could not be written is said, and the project
+        opens as it is."""
+        try:
+            return ring_population.populate_on_open(project, stage_map)
+        except (ProjectError, OSError) as error:
+            self._alert(
+                f"The middle rings of {project.name} could not be given their "
+                "checkpoints.",
+                str(error),
+            )
+            return False
+
     def _hand_workspace(self, workspace: Workspace | None) -> None:
-        """Hand the windows beside the level ``workspace``, or ``None``."""
+        """Hand the windows beside the level ``workspace``, or ``None``, and
+        the catalog and the sprite list its custom sprites."""
+        custom_sprites.refresh_catalog(None if workspace is None else workspace.project)
+        self.sprite_panel.refill()
         for window in (self._level_header, self._level_graphics, self._custom_tiles):
             window.set_workspace(workspace)
         self.search_panel.set_workspace(workspace)
@@ -498,10 +563,12 @@ class MainWindow(QMainWindow):
         # A screen exit is deleted and duplicated; the clipboard, the stream's
         # order and the records' details are the records'. An arrival marker
         # is another level's exit seen from here, edited only by its landing;
-        # a landmark the world map's, which Delete says it does not delete.
+        # a landmark the world map's, which Delete says it does not delete;
+        # an autoscroll checkpoint its track's, which Delete takes out.
         exit_held = opened and editor.selected_exit is not None
         arrival_held = opened and editor.selected_arrival is not None
         landmark_held = opened and editor.selected_landmark is not None
+        checkpoint_held = opened and editor.selected_checkpoint is not None
         held = opened and bool(editor.selection) and not exit_held
         rows.paste.setEnabled(
             opened
@@ -509,6 +576,7 @@ class MainWindow(QMainWindow):
             and not exit_held
             and not arrival_held
             and not landmark_held
+            and not checkpoint_held
         )
         for row in (
             rows.cut,
@@ -519,7 +587,7 @@ class MainWindow(QMainWindow):
         ):
             row.setEnabled(held)
         rows.duplicate.setEnabled(held or exit_held)
-        rows.delete.setEnabled(held or exit_held or landmark_held)
+        rows.delete.setEnabled(held or exit_held or landmark_held or checkpoint_held)
         rows.add_exit.setEnabled(opened)
         rows.select_all.setEnabled(opened)
         rows.find_uses.setEnabled(held and target_of(editor.held()) is not None)
@@ -655,11 +723,21 @@ class MainWindow(QMainWindow):
         if answer is Choice.DISCARD:
             for path in level_files(level):
                 self._workspace.unstage(path)
+            level_settings.discard_checkpoints(self._workspace, level)
             return True
         paths = [
             path for path in level_files(level) if self._workspace.unsaved_file(path)
         ]
         if not self._write(paths):
+            return False
+        try:
+            level_settings.save_checkpoints(self._workspace, level)
+        except (ProjectError, OSError) as error:
+            self._alert(
+                f"The checkpoints of level {label(level)}'s middle rings could not "
+                "be saved.",
+                str(error),
+            )
             return False
         self._say(f"Saved level {label(level)}", DONE_MS)
         return True
@@ -700,8 +778,8 @@ class MainWindow(QMainWindow):
                 pane.rom_built(result.rebuilt)
         if result is not None:
             self.project_windows.built()
-            shown = self.project_windows.get(MemoryMapDialog)
-            if shown is not None and shown.isVisible():
+            shown = self.project_windows.shown(MemoryMapDialog)
+            if shown is not None:
                 shown.show_project(project)
         return result
 
@@ -740,9 +818,9 @@ class MainWindow(QMainWindow):
         Render Only shows it, to a PNG where the person asks."""
         pane = self.level_pane
 
-        def write(chosen: Path) -> Path:
-            chosen.write_bytes(png_bytes(pane.canvas.rendered()))
-            return chosen
+        def write(chosen: Path) -> Exported:
+            put(chosen, png_bytes(pane.canvas.rendered()))
+            return Exported(chosen)
 
         self._export(
             "Export Level as PNG",
@@ -752,7 +830,11 @@ class MainWindow(QMainWindow):
         )
 
     def _export(
-        self, title: str, name: str, file_filter: str, write: Callable[[Path], Path]
+        self,
+        title: str,
+        name: str,
+        file_filter: str,
+        write: Callable[[Path], Exported],
     ) -> None:
         """Ask where an export goes, offering ``name`` in the folder last
         exported to, and ``write`` it there, saying what landed."""
@@ -765,14 +847,12 @@ class MainWindow(QMainWindow):
             return
         try:
             written = write(chosen)
-        except OSError as error:
-            self._alert(f"{chosen.name} could not be written.", str(error))
+        except ExportError as error:
+            self._alert(str(error), str(error.reason))
             return
         # Remembered only once it has landed.
-        save_folder_setting(EXPORT_KEY, written)
-        self._say(
-            f"Exported {written.name} - {written.stat().st_size:,} bytes", DONE_MS
-        )
+        save_folder_setting(EXPORT_KEY, written.path)
+        self._say(exported_text(written), DONE_MS)
 
     def import_rom(self) -> None:
         """Read a foreign image, show what importing it would do, and on
@@ -868,6 +948,9 @@ class MainWindow(QMainWindow):
         size = editor_preferences().thumbnail_size
         for panel in (self.object_panel, self.sprite_panel):
             panel.set_thumbnail_size(size)
+        sprites = self.project_windows.get(SpritesWindow)
+        if sprites is not None:
+            sprites.set_thumbnail_size(size)
         self.level_pane.catalog_previews.fill(size is not ThumbnailSize.NONE)
 
     # -- Project -------------------------------------------------------------
@@ -878,11 +961,16 @@ class MainWindow(QMainWindow):
         again first; then, if the project now asks for other features than
         its cartridge was built with, it is built as File > Build builds it."""
         project = self.project
-        if FeaturesDialog.run(project, self, self._workspace.view().changes):
-            self._workspace.inputs_changed()
+        workspace = self._workspace
+        records = project.read(level_settings.RECORDS)
+        if FeaturesDialog.run(project, self, workspace.view().changes):
+            if project.read(level_settings.RECORDS) != records:
+                # A migration wrote the file as Save would have left it.
+                workspace.unstage(level_settings.RECORDS)
+            workspace.inputs_changed()
             self.level_pane.levels_changed()
-            levels = self.project_windows.get(LevelsDialog)
-            if levels is not None and levels.isVisible():
+            levels = self.project_windows.shown(LevelsDialog)
+            if levels is not None:
                 levels.refresh()
             self._say(
                 f"{project.name}'s features changed: the next build has them", DONE_MS
@@ -897,11 +985,61 @@ class MainWindow(QMainWindow):
         edited outside, so the next load or test asks whether the ROM is
         current, whatever the dialog answers."""
         project = self.project
-        changed = PatchesDialog.run(project, self)
+        changed = PatchesDialog.run(project, self, self.level_pane.level)
+        # A sprite patch gives a new command sprite code, or takes it away.
+        self._custom_sprites_changed()
         self._workspace.inputs_changed()
-        if changed and (patches.built(project) or ()) != (
-            patches.applied(patch.path for patch in patches.enabled(project))
-        ):
+        if changed and self._applies_otherwise(project):
+            self.build_project()
+
+    @staticmethod
+    def _applies_otherwise(project: Project) -> bool:
+        """Whether ``project`` applies other patches or custom sprites than
+        its cartridge was built with (:func:`shiny_egg.patches.as_built`): a
+        build state that records no patches, a project never built among
+        them, applies otherwise."""
+        return not patches.as_built(project)
+
+    def _placed(self, id: int) -> tuple[int, ...]:
+        """The level of each record of the project's levels placing sprite
+        ``id``: the census of Find Uses."""
+        index = self.level_pane.use_index
+        return tuple(use.level for use in index.uses(Target.of_sprite(id)))
+
+    def _custom_sprites_changed(self) -> None:
+        """The project's custom sprites, sprite nicknames or sprite patches
+        may have changed in Project > Sprites or Project > Patches: the
+        catalog, the sprite list and the properties panel read them again.
+        No count or reading off the UI thread spans the catalog's swap
+        (:func:`shiny_egg.sprite_catalog.use_custom`): the loader's counts
+        are dropped and Statistics reads again. Opening a project closes the
+        project's windows first, so only the catalog and the list follow
+        there (:meth:`_hand_workspace`)."""
+        custom_sprites.refresh_catalog(self.project)
+        # The portraits' stamp covers the custom sprites: they look again.
+        self.level_pane.sprite_portraits.follow()
+        self.sprite_panel.refill()
+        self.properties_panel.names_changed()
+        self.level_pane.loader.forget_counts()
+        stats = self.project_windows.shown(LevelStatsWindow)
+        if stats is not None:
+            # Asked again now, so a reading in flight is dropped.
+            stats.refresh()
+
+    def _sprites_closed(self) -> None:
+        """Project > Sprites was closed or hidden: a file may have been
+        edited outside, so the next load or test asks whether the ROM is
+        current; and if a sprite file or an enabled sprite patch was written
+        and the project builds other than its cartridge was built with, it
+        is built as File > Build does. Not while the project's windows are
+        closed with it."""
+        window = self.project_windows.get(SpritesWindow)
+        written, window.written = window.written, False
+        if self._closing_windows:
+            return
+        project = self.project
+        self._workspace.inputs_changed()
+        if written and self._applies_otherwise(project):
             self.build_project()
 
     def _say_patch_conflicts(self, project: Project) -> None:
@@ -938,20 +1076,25 @@ class MainWindow(QMainWindow):
 
     def _close_windows(self) -> None:
         """Put the kept windows away with the project they were read from:
-        every modeless window the window keeps is closed here, and the test
-        session with its window. A reading of patch conflicts is forgotten.
-        The editors' documents are settled first (:meth:`_settle_editors`),
-        so closing them asks nothing."""
-        for kept in (
-            self._conflicts,
-            self.project_windows,
-            self._level_header,
-            self._level_graphics,
-            self._custom_tiles,
-            self._exit_map,
-        ):
-            kept.close()
+        every modeless window the window keeps is closed here, the test
+        session with its window, and the audition child. A reading of patch
+        conflicts is forgotten. The editors' documents are settled first
+        (:meth:`_settle_editors`), so closing them asks nothing."""
+        self._closing_windows = True
+        try:
+            for kept in (
+                self._conflicts,
+                self.project_windows,
+                self._level_header,
+                self._level_graphics,
+                self._custom_tiles,
+                self._exit_map,
+            ):
+                kept.close()
+        finally:
+            self._closing_windows = False
         self.testing.end()
+        self.audition.close()
 
     def view_memory_map(self) -> None:
         """Open the map of the project's last build, or bring it forward and
@@ -962,6 +1105,31 @@ class MainWindow(QMainWindow):
         )
         shown.show_project(self.project)
         bring_forward(shown)
+
+    def view_audio(self) -> AudioWindow:
+        """Open the project's audio, or bring it forward and read it again.
+        One window, kept while the project is open."""
+        shown = self.project_windows.show(AudioWindow, self._make_audio)
+        bring_forward(shown)
+        return shown
+
+    def _make_audio(self) -> AudioWindow:
+        window = AudioWindow(self.audition, self)
+        window.features_changed.connect(self._audio_features_changed)
+        return window
+
+    def _audio_features_changed(self) -> None:
+        """Importing a song switched custom audio on, as Project > Features
+        would."""
+        self._workspace.inputs_changed()
+        self.level_pane.levels_changed()
+        self._say(
+            f"{self.project.name}'s features changed: the next build has them", DONE_MS
+        )
+
+    def import_music(self) -> None:
+        """File > Import Music...: the Audio window's import."""
+        self.view_audio().import_music()
 
     def view_files(self) -> None:
         """Open the project's source files and its overlay, or bring them
@@ -995,8 +1163,8 @@ class MainWindow(QMainWindow):
             pane.set_nickname,
             lambda: pane.level,
             self,
+            pane.stages_changed,
         )
-        pane.stages_changed.connect(levels.stale)
         levels.features_requested.connect(self.edit_features)
         # Delete and Restore are undo steps.
         return self._undoable(levels)
@@ -1096,22 +1264,26 @@ class MainWindow(QMainWindow):
         self.view_strings()
         self.project_windows.get(StringsWindow).edit_slot_message(slot)
 
-    def view_sprite_properties(self) -> None:
-        """Open the normal sprites' property tables, or bring them forward
-        and read them again. One window, kept while the project is open, as
-        the Palettes window is."""
-        # A choice is an undo step.
-        bring_forward(
-            self.project_windows.show(
-                SpritePropertiesWindow,
-                lambda: self._undoable(SpritePropertiesWindow(self)),
-            )
-        )
+    def view_sprites(self) -> None:
+        """Open the sprites, or bring them forward and read them
+        again. One window, kept while the project is open, as the Palettes
+        window is."""
+        bring_forward(self.project_windows.show(SpritesWindow, self._make_sprites))
 
-    def show_in_sprite_properties(self, sprite: int) -> None:
-        """Open Project > Sprite Properties on the normal sprite ``sprite``."""
-        self.view_sprite_properties()
-        self.project_windows.get(SpritePropertiesWindow).select(sprite)
+    def _make_sprites(self) -> SpritesWindow:
+        sprites = SpritesWindow(self.level_pane.sprite_portraits, self._placed, self)
+        sprites.sprites_changed.connect(self._custom_sprites_changed)
+        sprites.closed.connect(self._sprites_closed)
+        # Applied, a sprite's properties are an undo step; the keys undo
+        # the pending changes first.
+        rows = self.menu_actions
+        sprites.use_project_actions(rows.undo, rows.redo, rows.save)
+        return sprites
+
+    def show_in_sprites(self, sprite: int) -> None:
+        """Open Project > Sprites on sprite ``sprite``."""
+        self.view_sprites()
+        self.project_windows.get(SpritesWindow).select(sprite)
 
     def edit_tilemap(self, request: EditRequest) -> None:
         """Open the editor window on ``request``'s file, in Tiles: Project >
@@ -1377,12 +1549,17 @@ class MainWindow(QMainWindow):
         return True if answer is Choice.DISCARD else self.save()
 
     def _settle_editors(self) -> bool:
-        """Ask about the editor window's unsaved documents before the
-        project is replaced or closed. ``True`` to go on; ``False`` on a
-        Cancel or a save that failed. A build or a test run does not ask: a
-        document not saved is left out of it, as it is of the preview."""
+        """Ask about the editor window's unsaved documents and Project >
+        Sprites' pending changes before the project is replaced or closed.
+        ``True`` to go on; ``False`` on a Cancel, a save that failed or an
+        Apply refused. A build or a test run does not ask: a document not
+        saved, or a change not applied, is left out of it, as it is of the
+        preview."""
         editor = self.project_windows.get(EditorWindow)
-        return editor is None or editor.settle()
+        if editor is not None and not editor.settle():
+            return False
+        sprites = self.project_windows.get(SpritesWindow)
+        return sprites is None or sprites.settle()
 
     def _undoable(self, window: W) -> W:
         """``window``, its edits undo steps: Undo, Redo and Save work while

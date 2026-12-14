@@ -1,7 +1,7 @@
-"""The normal sprites' property tables, as Project > Sprite Properties edits
-them: seven words per sprite ID, each table a file of ``YI/Tables/Sprites/``
-that the SuperFX program's ``Bank0A.asm`` includes, which the spawn routines
-copy into a fresh slot.
+"""The normal sprites' property tables, as Project > Sprites edits them:
+seven words per sprite ID, each table a file of ``YI/Tables/Sprites/`` that
+the SuperFX program's ``Bank0A.asm`` includes, which the spawn routines copy
+into a fresh slot.
 
 The schema is :data:`TABLES` and :data:`FIELDS`: each table's title and
 summary and its :class:`~shiny_egg.preview.SourceTable`, and each field's
@@ -11,9 +11,18 @@ legends above each table in the source; ``docs/yi/sprite-state-engine.md``
 §4.2 is their summary.
 
 :func:`read` is every table's words as a :class:`~shiny_egg.workspace.Reads`
-gives the files, :func:`stock` the shipped files'; :func:`set_word`,
-:func:`set_words` and :func:`reset_sprite` are each one step of the
-project's history.
+gives the files, :func:`stock` the shipped files'; :func:`set_word` and
+:func:`set_words` are each one step of the project's history.
+
+**A custom sprite's rows may be derived** (:func:`derived`, or
+:func:`derived_of` for a custom sprite given): the build writes a clone's
+seven rows from its base's, and a custom sprite's graphics row from its
+file (``docs/yi/custom-sprites.md``), over whatever the tables hold in its
+ID. Those rows are shown as the build writes them (:func:`built_word`,
+:func:`built_word_of`) and never written: a write of one raises.
+
+A field lives in its table's word and is shown in that table's section,
+or in :attr:`Field.section`'s (:func:`shown_in`).
 ``docs/editor/sprite-properties.md`` is the design.
 
 Qt-free.
@@ -21,7 +30,7 @@ Qt-free.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -45,6 +54,7 @@ from yi_tools import asm_data
 if TYPE_CHECKING:
     from shiny_egg.project import Project
     from shiny_egg.workspace import Reads, Workspace
+    from yi_tools.custom_sprites import CustomSprite
 
 #: How many sprite IDs have a row: the normal sprites, ``$000`` up to the
 #: first special one.
@@ -76,7 +86,7 @@ COLLISION = Table(
 )
 TERRAIN = Table(
     "terrain",
-    "Terrain and sprite behaviour",
+    "Terrain and sprite behavior",
     "How it meets the level's tiles, and what the game takes it for.",
     SPRITE_TERRAIN,
 )
@@ -107,7 +117,8 @@ GFX_FILE = Table(
 SPIT_GRAPHIC = Table(
     "spit-graphic",
     "Spit-out graphic",
-    "The spinning picture shown as Yoshi spits it out.",
+    "The spinning picture shown as Yoshi spits it out: a 16×16 or 32×32 block "
+    "of the SuperFX sprite bitmap.",
     SPRITE_SPIT_GRAPHIC,
 )
 #: The seven tables, in the source's order.
@@ -131,6 +142,8 @@ class Kind(Enum):
     NUMBER = "number"
     #: The collision word's hitbox shape, an index of :data:`HITBOX_SHAPES`.
     HITBOX = "hitbox"
+    #: A spriteset graphics file's number, offered by name.
+    GRAPHICS = "graphics"
 
 
 @dataclass(frozen=True)
@@ -142,6 +155,7 @@ class Field:
     label: str
     #: The field's lowest bit.
     shift: int
+    #: How many bits run up from :attr:`shift`.
     bits: int
     kind: Kind
     tooltip: str
@@ -153,24 +167,44 @@ class Field:
     advanced: bool = False
     #: No reader of it is known: changing it may do nothing.
     unverified: bool = False
+    #: The table whose section the window shows it in, where that is not
+    #: :attr:`table`, the word it lives in.
+    section: Table | None = None
+    #: The value's higher bits, where they are not next to the first run:
+    #: (shift, bits) runs, each holding the value's next bits up.
+    more: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def runs(self) -> tuple[tuple[int, int], ...]:
+        """The field's (shift, bits) runs, the value's lowest bits first."""
+        return ((self.shift, self.bits), *self.more)
+
+    @property
+    def width(self) -> int:
+        """How many bits the value has, over every run."""
+        return sum(bits for _, bits in self.runs)
 
     @property
     def mask(self) -> int:
-        return ((1 << self.bits) - 1) << self.shift
+        return sum(((1 << bits) - 1) << shift for shift, bits in self.runs)
 
     @property
     def lowest(self) -> int:
-        return -(1 << self.bits - 1) if self.signed else 0
+        return -(1 << self.width - 1) if self.signed else 0
 
     @property
     def highest(self) -> int:
-        return (1 << self.bits - 1) - 1 if self.signed else (1 << self.bits) - 1
+        return (1 << self.width - 1) - 1 if self.signed else (1 << self.width) - 1
 
     def get(self, word: int) -> int:
         """The field's value in ``word``."""
-        raw = (word & self.mask) >> self.shift
-        if self.signed and raw >> self.bits - 1:
-            return raw - (1 << self.bits)
+        raw = 0
+        at = 0
+        for shift, bits in self.runs:
+            raw |= (word >> shift & (1 << bits) - 1) << at
+            at += bits
+        if self.signed and raw >> self.width - 1:
+            return raw - (1 << self.width)
         return raw
 
     def set(self, word: int, value: int) -> int:
@@ -180,12 +214,16 @@ class Field:
             raise ValueError(
                 f"{value} does not fit {self.label}, {self.lowest} to {self.highest}"
             )
-        raw = value & (1 << self.bits) - 1
-        return word & ~self.mask & MAX_WORD | raw << self.shift
+        raw = value & (1 << self.width) - 1
+        word &= ~self.mask & MAX_WORD
+        for shift, bits in self.runs:
+            word |= (raw & (1 << bits) - 1) << shift
+            raw >>= bits
+        return word
 
 
 def _flag(
-    table: Table, id: str, label: str, bit: int, tooltip: str, **more: bool
+    table: Table, id: str, label: str, bit: int, tooltip: str, **more: object
 ) -> Field:
     return Field(table, id, label, bit, 1, Kind.FLAG, tooltip, **more)
 
@@ -219,11 +257,11 @@ TERRAIN_PRESETS = (
     "Large (Giant Shy Guy)",
     "Standard with tile details (Koopa shell)",
     "Slightly tall (Snifit, Kamek)",
-    "Wide, raised centre (Giant Egg)",
+    "Wide, raised center (Giant Egg)",
     "Square sensing with tile details (Platforms, Bomb)",
-    "Centre only (Eggs, Torpedo)",
-    "Centre with coin checks (Watermelon Seed)",
-    "Centre with tile details (Flame, Ski Lift)",
+    "Center only (Eggs, Torpedo)",
+    "Center with coin checks (Watermelon Seed)",
+    "Center with tile details (Flame, Ski Lift)",
     "Extra large (Large Milde)",
 )
 
@@ -270,14 +308,14 @@ FIELDS: tuple[Field, ...] = (
     _flag(
         COLLISION,
         "sprite-target",
-        "Other sprites can detect it",
+        "Other sprites collide with it",
         9,
         "Other sprites' collision checks include it.",
     ),
     _flag(
         COLLISION,
         "sprite-checker",
-        "Checks for other sprites",
+        "Collides with other sprites",
         10,
         "It checks for collisions with other sprites on the frames it does "
         "not touch Yoshi.",
@@ -373,6 +411,7 @@ FIELDS: tuple[Field, ...] = (
         "Cannot be swallowed",
         12,
         "Held in Yoshi's mouth until he spits it out.",
+        section=COLLISION,
     ),
     Field(
         TERRAIN,
@@ -395,6 +434,7 @@ FIELDS: tuple[Field, ...] = (
         "No egg when swallowed",
         15,
         "Yoshi takes it in as his tongue comes back, as a coin or a star.",
+        section=COLLISION,
     ),
     # -- DATA_sprite_render_control_table --
     Field(
@@ -441,9 +481,10 @@ FIELDS: tuple[Field, ...] = (
     _flag(
         RENDER,
         "instant-swallow",
-        "Swallowed at once",
+        "Swallowed immediately",
         7,
         "Yoshi swallows it as soon as his tongue catches it.",
+        section=COLLISION,
     ),
     _flag(
         RENDER,
@@ -558,7 +599,7 @@ FIELDS: tuple[Field, ...] = (
         "Graphics file",
         0,
         8,
-        Kind.NUMBER,
+        Kind.GRAPHICS,
         "Looked for among the level's six spriteset files to set its tile "
         "base. 0, or a file the spriteset lacks, draws from the common "
         "sprite page.",
@@ -577,13 +618,42 @@ FIELDS: tuple[Field, ...] = (
     # -- DATA_sprite_spit_graphic_table --
     Field(
         SPIT_GRAPHIC,
-        "spit-code",
-        "Texel code",
+        "spit-column",
+        "Column",
         0,
-        15,
+        4,
         Kind.NUMBER,
-        "Where the spinning picture is in the chunky sprite bitmap, as a "
-        "packed code. 0 with the size bit clear is none.",
+        "Where the picture starts across the SuperFX sprite bitmap, in steps "
+        "of 8 pixels.",
+        more=((7, 1),),
+    ),
+    Field(
+        SPIT_GRAPHIC,
+        "spit-row",
+        "Row",
+        4,
+        3,
+        Kind.NUMBER,
+        "Where the picture starts down the bitmap, in steps of 8 pixels. 16 "
+        "and up is the bitmap's second file.",
+        more=((8, 1), (10, 1)),
+    ),
+    _flag(
+        SPIT_GRAPHIC,
+        "spit-high",
+        "High nibble",
+        9,
+        "The picture is in the high four bits of each byte: the bitmap holds "
+        "two pictures in the same place.",
+    ),
+    Field(
+        SPIT_GRAPHIC,
+        "spit-unread",
+        "Unread bits",
+        11,
+        4,
+        Kind.NUMBER,
+        "Not read by the game.",
         advanced=True,
     ),
     _flag(
@@ -592,7 +662,6 @@ FIELDS: tuple[Field, ...] = (
         "32×32 picture",
         15,
         "The spinning picture is 32×32 rather than 16×16.",
-        advanced=True,
     ),
 )
 
@@ -608,6 +677,17 @@ def _shift(field: Field) -> int:
     return field.shift
 
 
+def shown_in(table: Table) -> tuple[Field, ...]:
+    """The fields ``table``'s section shows: its own that it shows, lowest
+    bit first, then those of other tables shown there, as :data:`FIELDS`
+    has them."""
+    own = [field for field in fields(table) if field.section is None]
+    return (
+        *own,
+        *(field for field in FIELDS if field.section is table),
+    )
+
+
 @dataclass(frozen=True)
 class Properties:
     """Every table's words: a tuple of :data:`SPRITES` for each of
@@ -621,6 +701,59 @@ class Properties:
     def of(self, sprite: int) -> tuple[int, ...]:
         """Sprite ``sprite``'s seven words, in :data:`TABLES`' order."""
         return tuple(words[sprite] for words in self.words)
+
+
+@dataclass(frozen=True)
+class Derived:
+    """Rows of a custom sprite the build writes from elsewhere."""
+
+    #: The tables whose row is derived.
+    tables: tuple[Table, ...]
+    #: Why, and where to change them, in a sentence.
+    reason: str
+
+
+def derived(sprite: int) -> Derived | None:
+    """The rows of ``sprite`` the build derives as the catalog has its
+    custom sprite (:func:`derived_of`)."""
+    return derived_of(sprite_catalog.custom(sprite))
+
+
+def derived_of(custom: CustomSprite | None) -> Derived | None:
+    """The rows the build derives for a sprite whose custom sprite is
+    ``custom``: a clone's seven from its base, a custom sprite's graphics
+    row from the ``graphics`` its file names; ``None`` for a sprite whose
+    rows are all the tables' own, a sprite that keeps its own stock rows
+    among them, or one that is not custom."""
+    if custom is None:
+        return None
+    if custom.clones is not None:
+        base = sprite_catalog.bundled(custom.clones).name
+        said = f"${custom.clones:03X} {base}"
+        return Derived(TABLES, f"Same as {said}.")
+    if custom.graphics is not None:
+        return Derived((GFX_FILE,), "Its graphics file is its custom sprite's.")
+    return None
+
+
+def built_word(properties: Properties, table: Table, sprite: int) -> int:
+    """``sprite``'s word of ``table`` as the build writes it, as the catalog
+    has its custom sprite (:func:`built_word_of`)."""
+    return built_word_of(properties, table, sprite, sprite_catalog.custom(sprite))
+
+
+def built_word_of(
+    properties: Properties, table: Table, sprite: int, custom: CustomSprite | None
+) -> int:
+    """``sprite``'s word of ``table`` as the build writes it where its
+    custom sprite is ``custom``: a derived row's (:func:`derived_of`) from
+    its base or its custom sprite's file, else the table's own."""
+    if custom is not None:
+        if table is GFX_FILE and custom.graphics is not None:
+            return custom.graphics
+        if custom.clones is not None:
+            return properties.word(table, custom.clones)
+    return properties.word(table, sprite)
 
 
 def _error(path: Path, reason: str) -> SpritePropertiesError:
@@ -721,8 +854,8 @@ def shapes(text: str) -> tuple[Shape, ...]:
 
 #: The step a field's change is, by the sprite's name and the field's label.
 CHANGE_STEP = "Change {name} {field}"
-#: The step :func:`reset_sprite` is, by the sprite's name.
-RESET_STEP = "Reset {name}"
+#: The step several fields' change is, by the sprite's name.
+CHANGES_STEP = "Change {name} Properties"
 #: The step a ROM import's words are (:func:`set_words`).
 IMPORT_STEP = "Import Sprite Properties"
 
@@ -732,9 +865,27 @@ def change_step(sprite: int, field: Field) -> str:
     return CHANGE_STEP.format(name=sprite_catalog.info(sprite).name, field=field.label)
 
 
+def changes_step(sprite: int, changed: Sequence[Field]) -> str:
+    """The step changing the ``changed`` fields of ``sprite`` is called:
+    :func:`change_step` for one, else :data:`CHANGES_STEP`."""
+    if len(changed) == 1:
+        return change_step(sprite, changed[0])
+    return CHANGES_STEP.format(name=sprite_catalog.info(sprite).name)
+
+
 def _sprite(sprite: int) -> None:
     if not 0 <= sprite < SPRITES:
         raise ValueError(f"${sprite:03X} is not a normal sprite")
+
+
+def _own(table: Table, sprite: int) -> None:
+    """Refuse a write of a row the build derives (:func:`derived`)."""
+    found = derived(sprite)
+    if found is not None and table in found.tables:
+        raise ValueError(
+            f"${sprite:03X}'s {table.title.lower()} row is derived at build: "
+            f"{found.reason}"
+        )
 
 
 def _edit(
@@ -778,20 +929,10 @@ def set_words(
     """Make each of ``words``, each table's by sprite, as one step called
     ``label``: the ROM import's (:data:`IMPORT_STEP`). Only the values that
     change are rewritten."""
-    for changes in words.values():
+    for table, changes in words.items():
         for sprite, value in changes.items():
             _sprite(sprite)
+            _own(table, sprite)
             if not 0 <= value <= MAX_WORD:
                 raise ValueError(f"{value:#x} is not a word")
     _edit(workspace, words, label)
-
-
-def reset_sprite(workspace: Workspace, sprite: int) -> None:
-    """Put ``sprite``'s seven words back to the stock file's, as one step."""
-    _sprite(sprite)
-    shipped = stock(workspace.project).of(sprite)
-    _edit(
-        workspace,
-        {table: {sprite: word} for table, word in zip(TABLES, shipped, strict=True)},
-        RESET_STEP.format(name=sprite_catalog.info(sprite).name),
-    )

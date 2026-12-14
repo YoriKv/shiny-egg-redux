@@ -8,8 +8,10 @@ stage has the cartridge's name (:mod:`shiny_egg.stage_names`).
 
 Extraction also derives a file for each level the cartridge has none for
 (:data:`yi_tools.level_layout.DERIVED`), which only a build with Expandable
-levels reads. A level whose object file is one of them is listed only while
-the project has that feature on: the stock build would not read its edits.
+levels reads: among them the levels that feature adds
+(:data:`yi_tools.level_data.ADDED_LEVELS`), blank as extracted. A level whose
+object file is one of them is listed only while the project has that feature
+on: the stock build would not read its edits.
 
 **A deleted level is blank: both its files are no bytes**, which only a
 build with Expandable levels places (Project > Levels deletes a level so).

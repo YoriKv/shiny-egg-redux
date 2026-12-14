@@ -3,12 +3,12 @@
 ;#
 ;# THE level-data pointer table for Yoshi's Island. This macro emits five back-to-back data
 ;# blocks. The most important is `Ptrs:` -- 222 entries of `dl object_ptr, sprite_ptr`
-;# (6 bytes per level), keyed by the runtime level ID byte. Any editor or any code that
+;# (6 bytes per level), 256 with Expandable levels on, keyed by the runtime level ID byte. Any editor or any code that
 ;# touches per-level object/sprite data lands in this table eventually.
 ;#
 ;# Emit sites (version-gated -- see docs/yi/level-loader.md S3 for the full story):
-;#   CODE_17F346+$5E   %DATATABLE_YI_LevelDataPtrsAndEntranceData($17F3E7)   -- V1.0 (Ptrs: at $17:F7C3)
-;#   CODE_0FDFA4+$24   %DATATABLE_YI_LevelDataPtrsAndEntranceData($0FE446)   -- V1.1 (Ptrs: at $0F:E822)
+;#   Banks/Bank17.asm  %DATATABLE_YI_LevelDataPtrsAndEntranceData($17F3E7)   -- V1.0 (Ptrs: at $17:F7C3)
+;#   Banks/Bank0F.asm  %DATATABLE_YI_LevelDataPtrsAndEntranceData($0FE446)   -- V1.1 (Ptrs: at $0F:E822)
 ;# Only ONE of these compiles per build, gated by !ROM_YI_U2 in the surrounding Bank file.
 ;# V1.0 ships from Bank17; V1.1 hoisted the entire table to bank $0F and pads $17:F7C3 with
 ;# `FF FE FE ...`. The MD5 cb472164c5a71ccd3739963390ec6a50 gate validates the V1.0 emit.
@@ -18,7 +18,8 @@
 ;#   +$08A (e.g. $17F471)  DATA_map_level_entrances           (224 bytes = 56 records x 4 bytes)
 ;#   +$16A (e.g. $17F551)  DATA_level_midway_entrance_indexes (138 bytes = 69 word entries)
 ;#   +$1F4 (e.g. $17F5DB)  DATA_map_level_midway_entrances    (488 bytes = 122 records x 4 bytes)
-;#   +$3DC (e.g. $17F7C3)  Ptrs: (level_pointer_table)         (222 entries x 6 bytes = dl obj_ptr, spr_ptr)
+;#   +$3DC (e.g. $17F7C3)  Ptrs: (level_pointer_table)         (222 entries x 6 bytes = dl obj_ptr, spr_ptr;
+;#                                                               256 with Expandable levels)
 ;#
 ;# The translevel-ID -> level-data resolution is a TWO-STAGE indirection (verified against
 ;# the engine: Bank01 CODE_01AFA4 + CODE_load_level_data_pointers stage-intro path, Bank10 CODE_10DA33 gm38):
@@ -46,7 +47,8 @@
 ;#   $DA-$DB   Empty slots (entering one resets the machine)
 ;#   $DC       Unused: a cut variant of $6B
 ;#   $DD       Sub-room of 6-8 "King Bowser's Castle"
-;# Total = 222 entries. Slots labeled "(unnamed slot; not in LevelIDs.asm)" are reached
+;# Total = 222 entries. With Expandable levels on, 256: $DE-$E9, the bandit minigames' IDs, are
+;# never read, and $EA-$FF are levels a build adds (Features/AddedLevels.asm). Slots labeled "(unnamed slot; not in LevelIDs.asm)" are reached
 ;# numerically by the engine (via DATA_map_level_midway_entrances / pipe entries), not via
 ;# world-map tile selection. Some entries reuse the same DATA_* labels (vestigial / shared rooms).
 ;#
@@ -200,6 +202,8 @@ DATA_level_midway_entrance_indexes:
 ;   +3 -- arrival state, a screen exit's (NOT a progression target). Bank01 CODE_01E652 (gm35 midring
 ;         restart) stages bytes +0/+1/+2/+3 into the live exit table $7F:7E00..03; the gm0c
 ;         re-entry path (CODE_set_player_entrance_from_exit) then consumes $7F:7E03 as !EXRAM_YI_Player_CurrentStateLo.
+; With Advanced level settings, a ring with a checkpoint writes the checkpoint's four bytes over the
+; staged record (CODE_AdvancedLevelSettings_Checkpoint); the Bowser room Kamek's restart keeps the record.
 ; Records appear here as word-pairs (`dw lohi, lohi`) because the raw bytes group naturally into
 ; a u16/u16 layout; cross-reference bank17.asm (YI_LevelDataPtrsAndEntranceData_DATA_17F5DB) for the byte-by-byte breakdown.
 ; Raidenthequick: bank17.asm `DATA_map_level_midway_entrances`.
@@ -239,9 +243,9 @@ DATA_map_level_midway_entrances:
 	dw $D735,$001C,$676C,$004B
 
 ;-------------------------------------------------------------------------
-; Ptrs: -- THE 222-entry per-level data pointer table. Six bytes per level:
-; `dl object_data_ptr, sprite_data_ptr` (two 3-byte 24-bit LoROM addresses).
-; Indexed by the level-data ID byte (0..221) x6. That byte is NOT $021A directly -- it is
+; Ptrs: -- THE 222-entry per-level data pointer table, 256 with Expandable levels
+; on. Six bytes per level: `dl object_data_ptr, sprite_data_ptr` (two 3-byte
+; 24-bit LoROM addresses). Indexed by the level-data ID byte x6. That byte is NOT $021A directly -- it is
 ; record byte +0 of a DATA_map_level_entrances / DATA_map_level_midway_entrances record (fresh
 ; entry / midring restart), or byte +0 of the live exit table $7F:7E00,x (screen-exit warp).
 ; See docs/yi/level-loader.md S3 for the full translevel -> level-data resolution.
@@ -522,6 +526,38 @@ else
 endif
 	dl DATA_level_DC_obj,DATA_level_DC_spr    ; $DC unused: no entrance, exit or code names it; a cut variant of $6B, whose exit to $DD it shares
 	dl DATA_level_DD_obj,DATA_level_DD_spr    ; $DD sub-room of 6-8 "King Bowser's Castle" -- behind $6B
+if !Define_YI_Feature_ExpandableLevels == !TRUE
+	; $DE up to !ExpandableLevels_FirstAdded, the bandit minigames' IDs: never read, as
+	; CODE_ExpandableLevels_ExitDestination sends a destination among them to its minigame before the
+	; table is indexed, and no entrance names one. Each repeats $DD's row, a level that loads.
+	rep !ExpandableLevels_FirstAdded-$DE : dl DATA_level_DD_obj,DATA_level_DD_spr
+	assert pc() == Ptrs+(!ExpandableLevels_FirstAdded*6), "The minigames' rows do not end at row !ExpandableLevels_FirstAdded."
+	; The levels Expandable levels adds, each with its own two files, of no bytes as extracted: blank
+	; levels (yi_tools/level_layout.py's DERIVED).
+	dl DATA_level_EA_obj,DATA_level_EA_spr    ; $EA added level
+	dl DATA_level_EB_obj,DATA_level_EB_spr    ; $EB added level
+	dl DATA_level_EC_obj,DATA_level_EC_spr    ; $EC added level
+	dl DATA_level_ED_obj,DATA_level_ED_spr    ; $ED added level
+	dl DATA_level_EE_obj,DATA_level_EE_spr    ; $EE added level
+	dl DATA_level_EF_obj,DATA_level_EF_spr    ; $EF added level
+	dl DATA_level_F0_obj,DATA_level_F0_spr    ; $F0 added level
+	dl DATA_level_F1_obj,DATA_level_F1_spr    ; $F1 added level
+	dl DATA_level_F2_obj,DATA_level_F2_spr    ; $F2 added level
+	dl DATA_level_F3_obj,DATA_level_F3_spr    ; $F3 added level
+	dl DATA_level_F4_obj,DATA_level_F4_spr    ; $F4 added level
+	dl DATA_level_F5_obj,DATA_level_F5_spr    ; $F5 added level
+	dl DATA_level_F6_obj,DATA_level_F6_spr    ; $F6 added level
+	dl DATA_level_F7_obj,DATA_level_F7_spr    ; $F7 added level
+	dl DATA_level_F8_obj,DATA_level_F8_spr    ; $F8 added level
+	dl DATA_level_F9_obj,DATA_level_F9_spr    ; $F9 added level
+	dl DATA_level_FA_obj,DATA_level_FA_spr    ; $FA added level
+	dl DATA_level_FB_obj,DATA_level_FB_spr    ; $FB added level
+	dl DATA_level_FC_obj,DATA_level_FC_spr    ; $FC added level
+	dl DATA_level_FD_obj,DATA_level_FD_spr    ; $FD added level
+	dl DATA_level_FE_obj,DATA_level_FE_spr    ; $FE added level
+	dl DATA_level_FF_obj,DATA_level_FF_spr    ; $FF added level
+	assert pc() == Ptrs+($100*6), "The pointer table is not 256 rows."
+endif
 
 namespace off
 endmacro

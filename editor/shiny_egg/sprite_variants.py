@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from shiny_egg import sprite_catalog
 from shiny_egg.sprites import LevelSprite
 
 
@@ -357,8 +358,9 @@ VARIANTS: dict[int, Entry] = {
 
 
 def variant(record: LevelSprite) -> Variant | None:
-    """The variant ``record`` is, or ``None`` for a sprite that has none."""
-    entry = VARIANTS.get(record.id)
+    """The variant ``record`` is, or ``None`` for a sprite that has none; a
+    clone's is its base's (:func:`shiny_egg.sprite_catalog.stock`)."""
+    entry = VARIANTS.get(sprite_catalog.stock(record.id))
     if entry is None:
         return None
     selector = entry.selector

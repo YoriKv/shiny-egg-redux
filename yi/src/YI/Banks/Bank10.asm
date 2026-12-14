@@ -1483,14 +1483,15 @@ CODE_108DA0:
 	STA.l $704070
 ; Game mode $0E is done: game mode $0F, and the player's state cleared, which ends the level intro's.
 CODE_108DB5:
+%HOOK_START(6)
 if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
 	JSL.l CODE_AdvancedLevelSettings_MapArrivalKeep	; in place of the two below, which it runs but for the STZ after a map arrival
-	NOP
-	NOP
+	%HOOK_PAD()
 else
 	INC.w !RAM_YI_Global_CurrentGameMode
 	STZ.w !EXRAM_YI_Player_CurrentStateLo|!EXRAMBankMirror
 endif
+%HOOK_END()
 CODE_108DBB:
 	STZ.w !RAM_YI_Level_TransitionProgressLo
 	SEP.b #$20
@@ -6677,8 +6678,9 @@ CODE_10B9DD:
 DATA_10B9E0:
 	db $00,$01,$02,$05
 
+; Entry 0 is a sound, queued; the others are songs, sent as music (CODE_10B9C5).
 DATA_10B9E4:
-	db !Define_YI_SoundID7D_YoshiLostChallenge,!Define_YI_SoundID05_Powerup,!Define_YI_SoundID05_Powerup,!Define_YI_SoundID05_Powerup
+	db !Define_YI_SoundID7D_YoshiLostChallenge,!Define_YI_MusicID05_BonusAndVictoryTheme,!Define_YI_MusicID05_BonusAndVictoryTheme,!Define_YI_MusicID05_BonusAndVictoryTheme
 
 DATA_10B9E8:
 	dw $0006,$0004,$0004,$0004

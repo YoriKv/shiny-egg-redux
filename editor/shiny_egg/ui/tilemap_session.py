@@ -24,7 +24,8 @@ layer, the picker and the layers together draw it exactly as a save would.
 (:class:`shiny_egg.tilemap_edit.TilemapDocument`), its history ticked by the
 session's clock, which the pixel history shares. Pixels mode paints the
 layer on view as an :class:`~shiny_egg.pixel_documents.AreaDocument` read
-from the words as they stand (:meth:`TilemapSession.read_area`).
+from the words as they stand (:meth:`TilemapSession.read_area`); a Tiles
+copy reads its pixels so (:meth:`TilemapSession.pixels_of`).
 
 ``docs/editor/tilemap-editor.md`` is the design.
 """
@@ -42,6 +43,7 @@ from shiny_egg.graphics_source import VramFiles
 from shiny_egg.history import Clock, walked
 from shiny_egg.layer_area import LayerArea
 from shiny_egg.pixel_documents import AreaDocument
+from shiny_egg.pixel_edit import Region
 from shiny_egg.raster import colors
 from shiny_egg.tilemap_catalog import Scene, TilemapFile
 from shiny_egg.tilemap_edit import TilemapDocument
@@ -575,6 +577,25 @@ class TilemapSession:
             picture.cgram,
             self.choice.offsets,
         )
+
+    def pixels_of(
+        self, picture: LayerPicture, x: int, y: int, width: int, height: int
+    ) -> Region | None:
+        """The rectangle at ``(x, y)`` of ``picture``'s layer as Pixels reads
+        it (:meth:`read_area`), unsaved paint included: its pixels' indices.
+        ``None`` while the layer's VRAM is being built again or where its
+        characters cannot be read."""
+        if picture.slot.layer in self._stale:
+            return None
+        reads = self._reads(self._window.workspace.view())
+        try:
+            picked = self.read_area(picture)
+            surface = layer_area.surface_of(
+                picked, lambda file: graphics.picture(reads, file)
+            )
+        except GraphicsError:
+            return None
+        return surface.region(x, y, width, height)
 
     def _together(self):  # noqa: ANN202 - a raster or why not
         """The filled layers laid together, or why there is nothing to

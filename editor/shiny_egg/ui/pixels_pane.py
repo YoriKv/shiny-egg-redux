@@ -602,10 +602,15 @@ class PixelsPane(QWidget):
     # -- the clipboard ---------------------------------------------------------
 
     def copy(self) -> None:
+        """The selection's indices, and its picture as the canvas shows it,
+        pixels in the air included, to the clipboard."""
         region = self.tools.selected_region()
         if region is None:
             return
-        pixel_clipboard.put(region, self.colors)
+        picture, table = self.document.picture(
+            self.tools.shown(), self.tools.held, self.drawn
+        )
+        pixel_clipboard.put(region, picture, table)
         self._window.say(f"Copied {region.width}x{region.height} pixels.")
 
     def cut(self) -> None:

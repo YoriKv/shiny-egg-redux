@@ -1,6 +1,6 @@
 """What every kind of text in Project > Strings is spelled and drawn with:
-the message font, the glyph tokens, the pieces of a line of markup, and the
-drawing of glyphs.
+the character table's codec and the stock table's glyph tokens, the pieces
+of a line of markup, the message font, and the drawing of glyphs.
 
 Bank ``$51``'s messages and names (:mod:`shiny_egg.strings`) and the intro
 story, the ending and the credits (:mod:`shiny_egg.strings_scenes`) all draw
@@ -9,9 +9,10 @@ with the message font, so they share this. Qt-free.
 
 from __future__ import annotations
 
+import functools
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from shiny_egg.project import ASSETS_NAME, TARGET
@@ -29,36 +30,6 @@ PICTURES = Path(ASSETS_NAME, "Graphics", "GFX_1BPPMesaageBoxPictures.bin")
 
 #: A glyph's rows and the bytes of one.
 GLYPH_ROWS = 12
-
-
-# -- the font -------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Font:
-    """What the text is spelled and drawn with."""
-
-    #: Each character's byte (``Main.txt``), and each byte's character.
-    table: Mapping[str, int]
-    names: Mapping[int, str]
-    #: Each glyph's 12 rows, a byte a row, the leftmost pixel in bit 7.
-    glyphs: bytes
-    #: Each glyph's advance in pixels.
-    widths: bytes
-    #: The pictures, :data:`PICTURES_WIDTH` pixels wide.
-    pictures: bytes
-
-    def glyph(self, code: int) -> bytes:
-        return self.glyphs[code * GLYPH_ROWS : (code + 1) * GLYPH_ROWS]
-
-
-def read_font(read: Callable[[Path], bytes]) -> Font:
-    """The font, each file as ``read`` gives it."""
-    table = asm_text.font(read(FONT_TABLE).decode("utf-8"))
-    widths = asm_data.run(
-        read(WIDTHS_FILE).decode("utf-8"), *WIDTHS, WIDTHS_FILE.as_posix()
-    ).data
-    return Font(table, asm_text.characters(table), read(GLYPHS), widths, read(PICTURES))
 
 
 # -- the markup -----------------------------------------------------------------
@@ -82,8 +53,8 @@ GLYPHS_GROUP = "Glyphs"
 LINES_GROUP = "Lines and pages"
 OTHERS_GROUP = "Others"
 
-#: The font's glyphs with no character in ``Main.txt`` that are named,
-#: several bytes first so the longest spells them. The rest are ``[$XX]``.
+#: The font's glyphs with no character in ``Main.txt`` that the stock
+#: table names; the rest are ``[$XX]``.
 GLYPH_TOKENS: tuple[Token, ...] = tuple(
     Token(name, bytes(codes), label=label, group=GLYPHS_GROUP)
     for name, codes, label in (
@@ -124,37 +95,204 @@ TOKEN = re.compile(r"\[([^\[\]]*)\]")
 #: A glyph or a control written by number: ``$XX`` and ``$XXFF``.
 HEX_GLYPH = re.compile(r"\$([0-9A-Fa-f]{2})")
 HEX_CONTROL = re.compile(r"\$([0-9A-Fa-f]{2})FF", re.I)
-_BY_GLYPH_NAME = {token.name.lower(): token.glyphs for token in GLYPH_TOKENS}
 
 
-def glyph_token_at(codes: Sequence[int], at: int) -> Token | None:
-    """The glyph token ``codes`` spell from ``at``, the longest first."""
-    for token in GLYPH_TOKENS:
-        if tuple(codes[at : at + len(token.glyphs)]) == tuple(token.glyphs):
-            return token
-    return None
+@dataclass(frozen=True)
+class TableEntry:
+    """One entry of a character table: the glyph bytes it matches and the
+    text they are, a glyph token's ``[name]`` or plain characters; a
+    token's description, for its menu."""
+
+    key: bytes
+    text: str
+    description: str = ""
+
+    @property
+    def token(self) -> str | None:
+        """The name of the glyph token the entry is; ``None`` for text."""
+        if self.text.startswith("[") and self.text.endswith("]"):
+            return self.text[1:-1]
+        return None
 
 
-def spell(codes: Sequence[int], names: Mapping[int, str]) -> str:
-    """Glyph codes as markup: characters, glyph tokens, ``[$XX]``."""
-    pieces: list[str] = []
-    at = 0
-    while at < len(codes):
-        if (token := glyph_token_at(codes, at)) is not None:
-            pieces.append(f"[{token.name}]")
-            at += len(token.glyphs)
-            continue
-        pieces.append(names.get(codes[at], f"[${codes[at]:02X}]"))
-        at += 1
-    return "".join(pieces)
+@dataclass(frozen=True)
+class Codec:
+    """What markup spells glyph bytes with: a character table's entries.
+    Spelling bytes takes the longest key that matches, any byte none
+    covers being ``[$XX]``; reading text takes the longest text that
+    matches, the shortest key for it and the first of those in the table's
+    order. A glyph token ``[name]`` is matched in any case."""
+
+    entries: tuple[TableEntry, ...]
+    _by_key: dict[bytes, TableEntry] = field(init=False, compare=False, repr=False)
+    _by_text: dict[str, bytes] = field(init=False, compare=False, repr=False)
+    _by_name: dict[str, bytes] = field(init=False, compare=False, repr=False)
+    _longest_key: int = field(init=False, compare=False, repr=False)
+    _longest_text: int = field(init=False, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        by_key: dict[bytes, TableEntry] = {}
+        by_text: dict[str, bytes] = {}
+        by_name: dict[str, bytes] = {}
+        for entry in self.entries:
+            if not entry.key or not entry.text or entry.key in by_key:
+                raise ValueError(f"a character table's entry {entry!r} is no entry")
+            by_key[entry.key] = entry
+            if (name := entry.token) is not None:
+                by_name[name.lower()] = entry.key
+            elif (held := by_text.get(entry.text)) is None or len(entry.key) < len(
+                held
+            ):
+                by_text[entry.text] = entry.key
+        object.__setattr__(self, "_by_key", by_key)
+        object.__setattr__(self, "_by_text", by_text)
+        object.__setattr__(self, "_by_name", by_name)
+        object.__setattr__(self, "_longest_key", max(map(len, by_key), default=0))
+        object.__setattr__(self, "_longest_text", max(map(len, by_text), default=0))
+
+    @functools.cached_property
+    def tokens(self) -> tuple[Token, ...]:
+        """The glyph tokens, in the table's order, for the token menus."""
+        return tuple(
+            Token(entry.token, entry.key, label=entry.description, group=GLYPHS_GROUP)
+            for entry in self.entries
+            if entry.token is not None
+        )
+
+    def _matches(self, codes: Sequence[int]) -> Iterator[tuple[TableEntry | None, int]]:
+        """Each entry ``codes`` spell in turn, the longest key first, with
+        the byte it starts at; ``None`` for a byte no entry covers."""
+        data = bytes(codes)
+        at = 0
+        while at < len(data):
+            for length in range(min(self._longest_key, len(data) - at), 0, -1):
+                if (entry := self._by_key.get(data[at : at + length])) is not None:
+                    yield entry, at
+                    at += length
+                    break
+            else:
+                yield None, at
+                at += 1
+
+    def spell(self, codes: Sequence[int]) -> str:
+        """Glyph codes as markup: the entries' text, ``[$XX]`` for a byte
+        none covers."""
+        return "".join(
+            f"[${codes[at]:02X}]" if entry is None else entry.text
+            for entry, at in self._matches(codes)
+        )
+
+    def plain(self, codes: Sequence[int], missing: str = "") -> str:
+        """Glyph codes as plain text: a glyph token's bytes and a byte no
+        entry covers are each ``missing``."""
+        pieces = []
+        for entry, _at in self._matches(codes):
+            if entry is None:
+                pieces.append(missing)
+            elif entry.token is None:
+                pieces.append(entry.text)
+            else:
+                pieces.append(missing * len(entry.key))
+        return "".join(pieces)
+
+    def character(self, code: int) -> str:
+        """The plain text of the one byte ``code``, else ``$XX``: what a
+        problem names a glyph by."""
+        entry = self._by_key.get(bytes((code,)))
+        return entry.text if entry and entry.token is None else f"${code:02X}"
+
+    def encode(
+        self,
+        text: str,
+        number: int,
+        reserved: Collection[int] = (),
+        role: str = "",
+    ) -> list[int]:
+        """The glyph codes line ``number``'s characters ``text`` spell. A
+        character no entry covers raises, naming each; so does text spelling
+        a byte of ``reserved``, which the kind's ``role`` keeps."""
+        codes: list[int] = []
+        missing: list[str] = []
+        at = 0
+        while at < len(text):
+            for length in range(min(self._longest_text, len(text) - at), 0, -1):
+                piece = text[at : at + length]
+                if (key := self._by_text.get(piece)) is not None:
+                    if held := sorted(set(key) & set(reserved)):
+                        raise MarkupError(
+                            f"line {number}: {piece!r} is ${held[0]:02X}, {role}"
+                        )
+                    codes += key
+                    at += length
+                    break
+            else:
+                if text[at] not in missing:
+                    missing.append(text[at])
+                at += 1
+        if missing:
+            raise MarkupError(
+                f"line {number}: the character table has no "
+                f"{', '.join(map(repr, sorted(missing)))}"
+            )
+        return codes
+
+    def glyphs_named(self, name: str) -> bytes | None:
+        """The glyphs a glyph token's name spells, ``[$XX]`` included;
+        ``None`` for another token."""
+        if hexed := HEX_GLYPH.fullmatch(name):
+            return bytes((int(hexed[1], 16),))
+        return self._by_name.get(name.lower())
 
 
-def glyphs_named(name: str) -> bytes | None:
-    """The glyphs a glyph token's name spells, ``[$XX]`` included; ``None``
-    for another token."""
-    if hexed := HEX_GLYPH.fullmatch(name):
-        return bytes((int(hexed[1], 16),))
-    return _BY_GLYPH_NAME.get(name.lower())
+def stock_codec(table: str) -> Codec:
+    """The stock character table: ``Main.txt``'s text ``table``, a
+    character a line, then :data:`GLYPH_TOKENS`."""
+    return Codec(
+        tuple(
+            TableEntry(bytes((code,)), character)
+            for character, code in asm_text.font(table).items()
+        )
+        + tuple(
+            TableEntry(token.glyphs, f"[{token.name}]", token.label)
+            for token in GLYPH_TOKENS
+        )
+    )
+
+
+# -- the font -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Font:
+    """What the text is spelled and drawn with."""
+
+    #: Each character's byte in ``Main.txt``, and each byte's character:
+    #: what the source rows are read and written through.
+    table: Mapping[str, int]
+    names: Mapping[int, str]
+    #: Each glyph's 12 rows, a byte a row, the leftmost pixel in bit 7.
+    glyphs: bytes
+    #: Each glyph's advance in pixels.
+    widths: bytes
+    #: The pictures, :data:`PICTURES_WIDTH` pixels wide.
+    pictures: bytes
+    #: What the markup is spelled with: the project's character table.
+    codec: Codec
+
+    def glyph(self, code: int) -> bytes:
+        return self.glyphs[code * GLYPH_ROWS : (code + 1) * GLYPH_ROWS]
+
+
+def font_of(read: Callable[[Path], bytes], codec: Codec) -> Font:
+    """The font, each file as ``read`` gives it, its markup spelled with
+    ``codec``."""
+    table = asm_text.font(read(FONT_TABLE).decode("utf-8"))
+    widths = asm_data.run(
+        read(WIDTHS_FILE).decode("utf-8"), *WIDTHS, WIDTHS_FILE.as_posix()
+    ).data
+    return Font(
+        table, asm_text.characters(table), read(GLYPHS), widths, read(PICTURES), codec
+    )
 
 
 def pieces(line: str, number: int) -> Iterator[tuple[str, str]]:
@@ -173,16 +311,6 @@ def _plain(text: str, number: int) -> str:
         if bracket in text:
             raise MarkupError(f"line {number}: a {bracket} with no token")
     return text
-
-
-def table_codes(text: str, table: Mapping[str, int], number: int) -> list[int]:
-    """The glyph codes ``table`` gives line ``number``'s characters."""
-    missing = sorted({character for character in text if character not in table})
-    if missing:
-        raise MarkupError(
-            f"line {number}: the font has no {', '.join(map(repr, missing))}"
-        )
-    return [table[character] for character in text]
 
 
 # -- drawing ---------------------------------------------------------------------

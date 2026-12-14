@@ -13,14 +13,16 @@ cannot rot; :func:`pools` reads the files, and nothing here restates them.
 into: :data:`TAILS`, in the order they are filled, each declaring its room as
 ``!LevelTail_<name>_Room`` in ``Banks/<name>.asm``.
 
-**Seven levels have no file of their own in the cartridge** (:data:`DERIVED`):
+**Some levels have no file of their own in the cartridge** (:data:`DERIVED`):
 two share one object stream, one has an object stream whose exit list is the
 next file's first byte, two have a sprite pointer into another level's
-sprite list's ``$FFFF``, and two (``$DA``, ``$DB``) are empty slots whose
-pointers land in free bytes. Extraction derives a file for each, which the
-stock build does not read; with Expandable levels on, the pointer table names
-them instead, and :func:`plan` places each in its level's run, or, for a file
-that belongs to no run, as it places a file a run gives up.
+sprite list's ``$FFFF``, two (``$DA``, ``$DB``) are empty slots whose
+pointers land in free bytes, and the cartridge has no row for those
+Expandable levels adds (:data:`yi_tools.level_data.ADDED_LEVELS`).
+Extraction derives a file for each, which the stock build does not read;
+with Expandable levels on, the pointer table names them instead, and
+:func:`plan` places each in its level's run, or, for a file that belongs to
+no run, as it places a file a run gives up.
 
 **A level file of no bytes is blank** (:data:`yi_tools.level_data.
 BLANK_OBJECTS`, :data:`~yi_tools.level_data.BLANK_SPRITES`): with Expandable
@@ -80,7 +82,7 @@ import os
 import re
 import shutil
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from yi_tools import asm_lex, asm_text, packed
@@ -92,6 +94,7 @@ from yi_tools.assets import (
 )
 from yi_tools.features import EXPANDABLE_GRAPHICS, EXPANDABLE_LEVELS
 from yi_tools.level_data import (
+    ADDED_LEVELS,
     BLANK_OBJECTS,
     BLANK_SPRITES,
     LEVEL_FILE_LABEL,
@@ -100,6 +103,7 @@ from yi_tools.level_data import (
     level_file,
     level_label,
 )
+from yi_tools.msu_music import reserved
 from yi_tools.paths import GAME_FOLDER
 
 #: Where the pools are declared, within the game folder.
@@ -181,10 +185,11 @@ DERIVED: tuple[Derived, ...] = (
     Derived(0x19, "spr", None, SPRITE_TERMINATOR, joins="DATA_level_19_obj"),
     # Its sprite pointer is the $FFFF that ends level $C4's sprite list.
     Derived(0xCB, "spr", None, SPRITE_TERMINATOR, joins="DATA_level_CB_obj"),
-    # Empty slots: their pointers land in free bytes.
+    # Empty slots, whose pointers land in free bytes, and the levels
+    # Expandable levels adds: blank.
     *(
         Derived(level, kind, None, b"")
-        for level in (0xDA, 0xDB)
+        for level in (0xDA, 0xDB, *ADDED_LEVELS)
         for kind in ("obj", "spr")
     ),
 )
@@ -215,8 +220,13 @@ class Entry:
 @dataclass(frozen=True)
 class Pool:
     name: str
+    #: The bytes its level files and the text moved to it may take: the
+    #: room it declares less :attr:`reserved`.
     room: int
     entries: tuple[Entry, ...]
+    #: The bytes at the end of its free bytes a feature's code takes
+    #: (:func:`yi_tools.msu_music.reserved`).
+    reserved: int = 0
 
 
 _LABEL = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
@@ -261,13 +271,21 @@ def _alias(entries: list[Entry], label: str, where: str) -> None:
     entries[-1] = Entry(last.label, (*last.aliases, label))
 
 
-def pools(src_dir: Path) -> tuple[Pool, ...]:
-    """Every pool the source declares, by file name."""
+def pools(src_dir: Path, features: Sequence[str] = ()) -> tuple[Pool, ...]:
+    """Every pool the source declares, by file name, each less what a
+    feature of ``features`` reserves of it (MSU-1 music's code in bank
+    ``$00``'s, :func:`yi_tools.msu_music.reserved`)."""
     folder = src_dir / GAME_FOLDER / POOL_FOLDER
     found = tuple(_pool(path) for path in sorted(folder.glob("*.asm")))
     if not found:
         raise LayoutError(f"{folder} declares no level pools")
-    return found
+    taken = reserved(src_dir, features)
+    return tuple(
+        Pool(pool.name, pool.room - taken[pool.name], pool.entries, taken[pool.name])
+        if pool.name in taken
+        else pool
+        for pool in found
+    )
 
 
 #: What a tail's region name starts with.
@@ -450,6 +468,9 @@ class Region:
     entries: tuple[Entry, ...]
     used: int
     claimed: int = 0
+    #: The bytes a feature's code takes of a run's room
+    #: (:attr:`Pool.reserved`), which :attr:`room` is without.
+    reserved: int = 0
     #: Where each of :attr:`entries` starts, as bus addresses: the tail
     #: after the compressed streams only.
     starts: tuple[int, ...] = ()
@@ -598,16 +619,23 @@ def plan(
     expandable: bool,
     claim: Claim = NO_CLAIM,
     after: AfterGraphics | None = None,
+    features: Sequence[str] = (),
 ) -> Plan:
-    """:func:`arrange` of the pools ``src_dir`` declares, and with
-    ``expandable`` its tails, bank ``$51``'s less what its text grew by
-    and ``claim`` (:func:`with_text`), then those ``after`` the compressed
-    graphics, each file's size read from the assets root ``assets_dir``."""
+    """:func:`arrange` of the pools ``src_dir`` declares, less what
+    ``features`` reserve of them (:func:`pools`), and with ``expandable``
+    its tails, bank ``$51``'s less what its text grew by and ``claim``
+    (:func:`with_text`), then those ``after`` the compressed graphics, each
+    file's size read from the assets root ``assets_dir``."""
     rooms = {}
     if expandable:
         rooms = with_text(tail_rooms(src_dir), text_growth(src_dir), claim)
     return arrange(
-        pools(src_dir), rooms, file_sizes(assets_dir), expandable, claim, after
+        pools(src_dir, features),
+        rooms,
+        file_sizes(assets_dir),
+        expandable,
+        claim,
+        after,
     )
 
 
@@ -648,7 +676,9 @@ def arrange(
             given += [held[at] for at in gone]
             kept = [entry for at, entry in enumerate(held) if at not in gone]
         used = sum(sizes[entry.label] for entry in kept)
-        runs.append(Region(pool.name, POOL, room, tuple(kept), used, claimed))
+        runs.append(
+            Region(pool.name, POOL, room, tuple(kept), used, claimed, pool.reserved)
+        )
     if not expandable:
         placed = {entry.label: run.name for run in runs for entry in run.entries}
         return Plan(False, tuple(runs), sizes, placed, blank)
@@ -785,14 +815,7 @@ def _spread(
             f"for it, though {left:,} bytes are free across them"
         )
     regions = [
-        Region(
-            run.name,
-            POOL,
-            run.room,
-            tuple(held[run.name]),
-            run.room - free[run.name],
-            run.claimed,
-        )
+        replace(run, entries=tuple(held[run.name]), used=run.room - free[run.name])
         for run in runs
     ]
     regions += [
@@ -910,7 +933,7 @@ def write(found: Plan, output_dir: Path) -> Path:
             "",
         ]
         if region.kind == POOL:
-            declared = region.room + region.claimed
+            declared = region.room + region.claimed + region.reserved
             lines += [f"!LevelPool_{region.name}_Room = {declared}", ""]
         elif region.name == tail_name(TAILS[0]) and found.blank:
             lines += _blank_lines(found.blank)
@@ -994,16 +1017,22 @@ def bytes_text(count: int) -> str:
 
 def overflowing_text(over: Sequence[Region]) -> str:
     """The runs of ``over`` as a refusal names them: each by the bytes it is
-    over, and the room the credits take of it."""
+    over, and the room the credits and MSU-1 music's code take of it."""
     return ", ".join(
-        f"{run.name} by {bytes_text(run.over)}"
-        + (
-            f" (the credits take {bytes_text(run.claimed)} of it)"
-            if run.claimed
-            else ""
-        )
-        for run in over
+        f"{run.name} by {bytes_text(run.over)}" + _taken(run) for run in over
     )
+
+
+def _taken(run: Region) -> str:
+    taken = [
+        f"the {what} take {bytes_text(count)} of it"
+        for what, count in (
+            ("credits", run.claimed),
+            ("MSU-1 music's code and tracks", run.reserved),
+        )
+        if count
+    ]
+    return f" ({' and '.join(taken)})" if taken else ""
 
 
 def lay_out(
@@ -1032,7 +1061,7 @@ def lay_out(
                 f"{', '.join(blank)}: a level file of no bytes is a blank level, "
                 f"which only a build with {EXPANDABLE_LEVELS.name} can place"
             )
-        if over := plan(src_dir, assets_dir, False, claim).overflowing:
+        if over := plan(src_dir, assets_dir, False, claim, None, features).overflowing:
             raise LayoutError(
                 f"the level data is over its runs' room: {overflowing_text(over)}; "
                 f"only a build with {EXPANDABLE_LEVELS.name} can move what does "
@@ -1042,5 +1071,5 @@ def lay_out(
     after = None
     if EXPANDABLE_GRAPHICS.on(features):
         after = after_graphics(src_dir, graphics)
-    found = plan(src_dir, assets_dir, True, claim, after)
+    found = plan(src_dir, assets_dir, True, claim, after, features)
     return found, write(found, output_dir)

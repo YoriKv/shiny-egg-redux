@@ -25,6 +25,14 @@ stream's encoding, the layout and the comparison; while the overlay's files
 are those the ROM was built from, it is read from the ROM
 (:func:`built_saved`), with no merge.
 
+**An added file in the MSU-1 data file is patched there**: with Expandable
+graphics and MSU-1 data on, its raw bytes, saved or staged, are compared with
+its part of the data file the build wrote, at the offset the build recorded
+(:func:`in_data_file`), and each run that differs is a patch of that file
+(:data:`~shiny_egg.preview.DATA_FILE`). A part keeps its length: a file the
+build did not lay out at its declared length waits on the build its
+declaration owes.
+
 **Refused when the build would refuse**: a picture that cannot be converted,
 or streams past their room, raise :class:`AssetPreviewError` with the
 build's own sentence. **Unknown until built** where pricing would fill a
@@ -51,6 +59,7 @@ from shiny_egg.build import (
     BuildError,
     UnpricedUntilBuilt,
     built_assets,
+    built_data_file,
     converted,
     hold_priced,
     overlay_assets,
@@ -58,13 +67,21 @@ from shiny_egg.build import (
 )
 from shiny_egg.graphics_catalog import LZ2_TABLE, LZ16_TABLE, by_relative, catalogue
 from shiny_egg.graphics_png import GraphicsError
-from shiny_egg.preview import differing
+from shiny_egg.preview import differing, to_data_file
 from shiny_egg.project import ASSETS_NAME, TARGET, Project
 from shiny_egg.tilemap_catalog import RAW
 from shiny_egg.workspace import WorkspaceView
 from yi_tools import asm_lex
-from yi_tools.added_graphics import LZ2
+from yi_tools.added_graphics import (
+    LZ2,
+    AddedFile,
+    in_file,
+    length_text,
+    missing_text,
+    part_name,
+)
 from yi_tools.assets import AssetError, read_state
+from yi_tools.msu import STAMP_BYTES, msu_path
 from yi_tools.packed import (
     FILL_END,
     POINTER_TABLES,
@@ -212,7 +229,13 @@ class Saved:
     #: source places each under; any other is as the ROM holds it.
     raws: dict[PurePosixPath, bytes]
     labelled: dict[PurePosixPath, tuple[str, bool]]
+    #: The added files a build keeps in the MSU-1 data file, by raw path in
+    #: the assets root (:func:`in_data_file`), and the saved raw bytes of
+    #: those that may differ from it.
+    in_data: dict[PurePosixPath, InFile] = field(default_factory=dict)
+    file_raws: dict[PurePosixPath, bytes] = field(default_factory=dict)
     _built: Built | None = None
+    _data_file: bytes | None = None
     #: Where each uncompressed file is in the ROM, as it is first needed.
     _placed: dict[PurePosixPath, int] = field(default_factory=dict)
     #: Each staged stream encoded, by its path and raw bytes.
@@ -273,9 +296,24 @@ class Saved:
             if path not in staged:
                 patches.update(found)
         for path, raw in staged.items():
-            if path not in self.packed:
+            if path not in self.packed and path not in self.in_data:
                 patches.update(differing(image, self._at(path), raw))
+        for path, held in self.in_data.items():
+            raw = staged.get(path, self.file_raws.get(path))
+            if raw is not None and held.at is not None:
+                patches.update(self._in_data_file(held, raw))
         return patches
+
+    def _in_data_file(self, held: InFile, raw: bytes) -> dict[int, bytes]:
+        """The data file's patches of an added file kept there whose raw
+        bytes are ``raw``: refused as the build refuses another length."""
+        one = held.file
+        if len(raw) != one.length:
+            path = self.project.assets / one.raw_relative
+            raise AssetPreviewError(length_text(one, path, len(raw)))
+        if self._data_file is None:
+            self._data_file = msu_path(self.rom).read_bytes()
+        return to_data_file(differing(self._data_file, held.at, raw))
 
     def _at(self, path: PurePosixPath) -> int:
         """Where the uncompressed file ``path`` is in the ROM."""
@@ -364,6 +402,7 @@ def built_saved(project: Project) -> Saved:
         streams=streams,
         raws={},
         labelled={},
+        in_data=in_data_file(project, declared.values()),
         _built=Built(image, names),
     )
 
@@ -395,6 +434,7 @@ def _saved(project: Project, rom: Path, tree: Path, priced: Compiled) -> Saved:
         *UNCOMPRESSED_TILEMAPS,
     ]
     labelled = incbin_labels(tree, paths)
+    kept = in_data_file(project, added(tree, features))
     return Saved(
         project=project,
         priced=priced,
@@ -404,7 +444,57 @@ def _saved(project: Project, rom: Path, tree: Path, priced: Compiled) -> Saved:
         streams=streams,
         raws=_spread(lambda path: (tree / ASSETS_NAME / path).read_bytes(), labelled),
         labelled=labelled,
+        in_data=kept,
+        file_raws=_spread(
+            lambda path: _added_raw(tree, kept[path].file),
+            [path for path, held in kept.items() if held.at is not None],
+        ),
     )
+
+
+def _added_raw(tree: Path, one: AddedFile) -> bytes:
+    """``one``'s raw bytes in the merged ``tree``, refused as the build
+    refuses a missing one."""
+    path = tree / ASSETS_NAME / one.raw_relative
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        raise AssetPreviewError(missing_text(one, path)) from None
+
+
+@dataclass(frozen=True)
+class InFile:
+    """An added file a build keeps in the MSU-1 data file, and where the
+    build on disk put its raw bytes in it: ``None`` where that build did
+    not lay it out at its declared length, so its edit waits on the build
+    its declaration owes."""
+
+    file: AddedFile
+    at: int | None
+
+
+def in_data_file(
+    project: Project, files: Iterable[AddedFile]
+) -> dict[PurePosixPath, InFile]:
+    """Each of the added ``files`` a build of ``project`` keeps in the MSU-1
+    data file, by raw path in the assets root: all of them with Expandable
+    graphics and MSU-1 data on (:func:`yi_tools.added_graphics.in_file`),
+    else none. Where each is comes from the parts its build recorded
+    (:func:`~shiny_egg.build.built_data_file`): its part's offset, past the
+    part's length word."""
+    if not in_file(project.feature_state):
+        return {}
+    at: dict[str, tuple[int, int]] = {}
+    offset = STAMP_BYTES
+    for name, length in built_data_file(project) or ():
+        at[name] = offset + 2, length - 2
+        offset += length
+    found = {}
+    for one in files:
+        laid = at.get(part_name(one))
+        kept = laid is not None and laid[1] == one.length
+        found[one.raw_relative] = InFile(one, laid[0] if kept else None)
+    return found
 
 
 def _spread[K, V](read: Callable[[K], V], keys: Iterable[K]) -> dict[K, V]:

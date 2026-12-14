@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 
+from shiny_egg import sprite_catalog
 from shiny_egg.edit import Level
 from shiny_egg.sprites import LevelSprite
 
@@ -64,7 +65,7 @@ _BY_ID = {id: cap for cap in CAPS for id in cap.ids}
 
 def cap(id: int) -> Cap | None:
     """Sprite ``id``'s cap; ``None`` for a sprite with none."""
-    return _BY_ID.get(id)
+    return _BY_ID.get(sprite_catalog.stock(id))
 
 
 @dataclass(frozen=True)
@@ -103,15 +104,16 @@ class Count:
 
 def counts(sprites: Iterable[LevelSprite]) -> dict[int, Count]:
     """The count of each capped sprite ID among ``sprites``, by ID: its
-    group's records, the ID's own and the rest of its group's."""
+    group's records, the ID's own and the rest of its group's; a clone
+    counts in its base's group (:func:`shiny_egg.sprite_catalog.stock`)."""
     placed: dict[Cap, int] = {}
     ids = set()
     for sprite in sprites:
-        found = _BY_ID.get(sprite.id)
+        found = cap(sprite.id)
         if found is not None:
             placed[found] = placed.get(found, 0) + 1
             ids.add(sprite.id)
-    return {id: Count(_BY_ID[id], placed[_BY_ID[id]]) for id in ids}
+    return {id: Count(cap(id), placed[cap(id)]) for id in ids}
 
 
 def caps(document: Level) -> dict[int, Count]:

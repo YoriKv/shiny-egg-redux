@@ -196,6 +196,8 @@ class Label:
     #: past ``corner``: a marker enlarged on a shrunk level, a generator's
     #: emblem at its outline's corner.
     after: Hashable = None
+    #: Its box's color, where not the one its slot paints labels in.
+    fill: QColor | None = None
 
 
 #: An end of a :class:`Segment`: a picture pixel, fractions allowed, or the
@@ -550,8 +552,9 @@ class Canvas(QWidget):
     def set_marks(self, marks: Sequence[Mark], notes: Sequence[Label] = ()) -> None:
         """Draw ``marks`` over the picture and the outlines, in order, in
         place of the ones before, and ``notes`` over them: labels in
-        :data:`BEHAVIOUR_NOTE` that are never hit, and are left out where
-        neither their text nor their short one fits their room."""
+        :data:`BEHAVIOUR_NOTE` or their own fill, that are never hit, and
+        are left out where neither their text nor their short one fits their
+        room."""
         marks, notes = tuple(marks), tuple(notes)
         if (marks, notes) != (self._marks, self._notes):
             self._marks, self._notes = marks, notes
@@ -1237,7 +1240,7 @@ class Canvas(QWidget):
                 box.width() / ratio,
                 box.height() / ratio,
             )
-            painter.fillRect(logical, fill)
+            painter.fillRect(logical, fill if label.fill is None else label.fill)
             painter.setPen(NOTE_INK)
             painter.drawText(logical, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()

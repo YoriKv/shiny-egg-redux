@@ -10,18 +10,22 @@
 ;#
 ;# Region map at a glance:
 ;#   $0000-$00DF   Engine zero-page (work registers + per-channel state head).
-;#   $00E0-$00EF   Reserved (cleared at boot; not used by engine).
+;#   $00E0-$00EF   Not used by the stock engine (boot clears $00-$DF only); custom-audio's.
 ;#   $00F0-$00FF   S-SMP hardware regs (TEST/CONTROL/DSPADDR/DSPDATA/CPUIO/TIMER/COUNTER).
 ;#                 Already defined in global/HardwareRegisters/SPC700.asm; not duplicated here.
-;#   $0100-$01FF   Engine stack + page-1 channel state (tremolo accumulator).
+;#   $0100-$01FF   Engine stack (from $01CF down) + page-1 channel state (vibrato fade count).
 ;#   $0200-$02FF   Per-channel state table 1 (16 fields x 8 voices x 2 bytes).
 ;#   $0300-$03FF   Per-channel state table 2 (more per-voice state + engine flags).
 ;#   $0400-$0EA2   Engine code.
 ;#   $0EB0-$230D   SFX: priorities, script pointers, scripts, DATA_sfx_instrument_table,
-;#                 then the sound code; DATA_voice7_instrument_preset_table at $1FE4.
+;#                 DATA_voice7_instrument_preset_table, then the sound code. Under
+;#                 custom-audio the block follows the engine code, which is longer.
 ;#   $230E-$264B   Never written.
 ;#   $264C-$2BFA   Overworld songs (music blocks $1C and $2E).
-;#   $2BFB-$3BFF   Never written.
+;#   $2BFB-$2BFF   Never written.
+;#   $2C00-$3BFF   Echo buffer: ESA = $3C - 8*EDL (CODE_music_dsp_echo_commit), and every
+;#                 stock song that turns echo on sets EDL 2. Boot sets EDL 1 ($3400-$3BFF)
+;#                 with echo writes off.
 ;#   $3C00-$3C6F   DSP sample directory (BRR start/loop pointers, 4 bytes per entry).
 ;#   $3D00-$3DA7   N-SPC instrument table, 6-byte records (SRCN, ADSR1, ADSR2, GAIN, pitch
 ;#                 multiplier hi, lo); each music block uploads its own.
@@ -31,6 +35,8 @@
 ;#   $4000-$CFDF   BRR samples: the global pack to $B95F, a level pack from $B960.
 ;#   $D000-$FF8F   Song data.
 ;#   $FF90-$FFB5   Song pointers, a word per music ID $01-$13.
+;#   That is the stock layout. Under custom-audio the build plans its own (AudioLayout/Layout.asm, from
+;#   yi_tools/audio_plan.py): everything after the SFX block moves. docs/yi/audio-layout.md has both.
 ;#   What each upload writes, and how ARAM builds up over the route, is in
 ;#   docs/yi/engine-core.md (SPC700 upload protocol).
 ;#
@@ -39,11 +45,10 @@
 ;#   !ARAM_SPC_Ch*  Per-channel state (indexed with X = 2*voice; X = 0..$E)
 ;#   !ARAM_SPC_Tbl* ARAM data tables (sample directory, instruments, SFX chain, note tables)
 ;#
-;# Note: SPC700 engine asm uses bare hex addresses (`MOV $43, A`) for these
-;# regions; the defines below are reference/documentation symbols. They are
-;# safe to !-eval (asar evaluates them at assembly time, but the SPC700
-;# code stream is incbin'd as `.bin` so the defines don't affect emitted
-;# bytes).
+;# Every pass sees these defines (they come in through the ROM map). The engine
+;# addresses its state by number (`MOV $43, A`), which these defines name for
+;# the reader; the layout defines at the end are what the sound passes place
+;# their chunks by, and the custom-audio state is addressed by its defines.
 ;#############################################################################################################
 
 ;-------------------------------------------------------------------------
@@ -88,34 +93,40 @@
 !ARAM_SPC_GlobalLoopCount      = $0042
 !ARAM_SPC_SubTickAccum         = $0043    ; +=  $38 * Y each loop; overflow drives music-tick
 !ARAM_SPC_XSave                = $0044
-!ARAM_SPC_FlushRequestA        = $0045
-!ARAM_SPC_FlushRequestB        = $0046
+; $45-$4E: DSP register shadows, written to the DSP each main-loop pass through
+; DATA_spc_dsp_shadow_indices / DATA_spc_dsp_shadow_src_addrs.
+!ARAM_SPC_DspKonShadow         = $0045    ; KON; cleared after each flush
+!ARAM_SPC_DspKofShadow         = $0046    ; KOF; cleared after each flush
 !ARAM_SPC_CurrentChannelBit    = $0047    ; rotating ($01, $02, ..., $80) inside 8-voice walk
-!ARAM_SPC_EngineFlags          = $0048    ; bit-5 = "engine initialized"
-!ARAM_SPC_DspKonShadow         = $0049
-!ARAM_SPC_EchoEonShadow        = $004A    ; echo-enable channel mask (committed to DSP $4D = EON; see CODE_music_voice_release_echo_slot)
-!ARAM_SPC_EchoEfbShadow        = $004B
-!ARAM_SPC_KeyOnPending         = $004C    ; bit-7 = "music paused" override
-!ARAM_SPC_KeyOnCommitted       = $004D
-!ARAM_SPC_EchoEvolShadow       = $004E
+!ARAM_SPC_DspFlgShadow         = $0048    ; FLG: bit 5 echo writes off, bits 0-4 noise clock
+!ARAM_SPC_DspNonShadow         = $0049    ; NON
+!ARAM_SPC_DspEonShadow         = $004A    ; EON (see CODE_music_voice_release_echo_slot)
+!ARAM_SPC_DspPmonShadow        = $004B    ; PMON; no code writes it, so it stays 0
+!ARAM_SPC_EchoSettleCount      = $004C    ; counts up to $4D after an EDL change; the echo
+                                          ; shadows flush only once it equals $4D, FLG only
+                                          ; while bit 7 is clear
+!ARAM_SPC_DspEdlShadow         = $004D    ; EDL, set by $F7 (CODE_music_dsp_echo_commit)
+!ARAM_SPC_DspEfbShadow         = $004E    ; EFB, set by $F7
 
 !ARAM_SPC_GlobalTranspose      = $0050
 !ARAM_SPC_TempoAccum           = $0051    ; $51 += $53 * Y per loop
 !ARAM_SPC_TempoAccumHi         = $0052
 !ARAM_SPC_TempoMaster          = $0053    ; $10 at boot
 
-; $0054-$0057: master-volume slide state.
-!ARAM_SPC_MasterVolSlideCounter = $0054
-!ARAM_SPC_MasterVolSlideTarget = $0055
-!ARAM_SPC_MasterVolSlideStepLo = $0056
-!ARAM_SPC_MasterVolSlideStepHi = $0057
+; $0054-$0057: tempo fade ($E8, port-0 $F4/$F5), ticked by CODE_music_tempo_fade_tick.
+!ARAM_SPC_TempoFadeCounter = $0054
+!ARAM_SPC_TempoFadeTarget = $0055
+!ARAM_SPC_TempoFadeStepLo = $0056
+!ARAM_SPC_TempoFadeStepHi = $0057
 
-!ARAM_SPC_MasterVolL = $0058
-!ARAM_SPC_MasterVolR = $0059
-!ARAM_SPC_MasterVolSlideRateLo = $005A
-!ARAM_SPC_MasterVolSlideRateHi = $005B
-!ARAM_SPC_MasterVolSlideAcc = $005C
-!ARAM_SPC_MasterVolSlideEnv = $005D
+; $0058-$005D: master volume ($E5) and its fade ($E6), ticked by
+; CODE_music_master_volume_fade_tick.
+!ARAM_SPC_MasterVolumeLo = $0058
+!ARAM_SPC_MasterVolume = $0059
+!ARAM_SPC_MasterVolumeFadeCounter = $005A
+!ARAM_SPC_MasterVolumeFadeTarget = $005B
+!ARAM_SPC_MasterVolumeFadeStepLo = $005C
+!ARAM_SPC_MasterVolumeFadeStepHi = $005D
 !ARAM_SPC_KonEdgeFiredAny = $005E
 !ARAM_SPC_DrumInstBase = $005F          ; added to instruments >= $CA
 
@@ -127,18 +138,30 @@
 !ARAM_SPC_EchoVolSlideStepHi = $0065
 !ARAM_SPC_EchoVolSlideCounter = $0068
 
+; Custom-audio's page-0 state, which the stock engine never reads or writes (docs/yi/audio-custom-driver.md),
+; written with two digits so the engine addresses it as direct page.
+!ARAM_SPC_ChCustomAdsr1            = $1C      ; per voice (X = 2*voice): $FE's ADSR1, ADSR2 at $1D+x
+!ARAM_SPC_ChCustomAdsr2            = $1D
+!ARAM_SPC_CustomEchoEndPage        = $D5      ; the page the echo buffer ends at ($FB $00)
+!ARAM_SPC_CustomKeyOffTick         = $D6      ; a ringing note keys off with this many ticks left
+!ARAM_SPC_CustomScratch            = $D7
+!ARAM_SPC_ChCustomLegatoHeld       = $81      ; per voice: its bit when legato holds the ringing note
+                                          ; over the next, whose key-on is then dropped
+!ARAM_SPC_ChCustomFlags            = $E0      ; per voice: bit 0 legato, bit 7 the $FE envelope stands in
+!ARAM_SPC_ChCustomAmplify          = $E1      ; per voice: $FC's amplify, 0 for none
+
 ; -- Per-channel state head -- $30..$C1 (X = 0..$E for voices 0..7).
 ;
 ;   $30+x, $31+x   sequence pointer (lo/hi)
 ;   $70+x          duration remaining (ticks)
 ;   $71+x          gate remaining (MUL YA hi byte; KOFF when 0)
 ;   $80+x          track-loop DBNZ counter
-;   $90+x          volume-envelope ramp counter
-;   $91+x          pitch-envelope ramp counter
-;   $A0+x, $A1+x   portamento state (steps remaining + pre-delay)
-;   $B0+x, $B1+x   tremolo phase / depth
-;   $C0+x, $C1+x   vibrato phase / depth
-;   $0100+x        tremolo phase accumulator (page-1, indexed via SETP/CLRP)
+;   $90+x          volume fade counter ($EE)
+;   $91+x          pan fade counter ($E2)
+;   $A0+x, $A1+x   pitch slide state (steps remaining + pre-delay)
+;   $B0+x, $B1+x   vibrato delay count / depth ($E3)
+;   $C0+x, $C1+x   tremolo delay count / depth ($EB)
+;   $0100+x        vibrato fade count ($F0; page-1, indexed via SETP/CLRP)
 ;
 ; (These are not given individual !-defines to keep the file readable; the
 ; engine asm uses `$30+x`-style direct indexing.)
@@ -154,27 +177,33 @@
 !ARAM_SPC_ChGateFactor             = $0201
 !ARAM_SPC_ChNoteVolume             = $0210
 !ARAM_SPC_ChInstrument             = $0211
-!ARAM_SPC_ChPanL                   = $0220
-!ARAM_SPC_ChPanR                   = $0221
+!ARAM_SPC_ChPitchMultiplierLo      = $0220    ; the instrument record's last byte
+!ARAM_SPC_ChPitchMultiplierHi      = $0221
 !ARAM_SPC_ChTrackLoopTargetPtrLo   = $0230
 !ARAM_SPC_ChTrackLoopTargetPtrHi   = $0231
 !ARAM_SPC_ChSubroutineReturnPtrLo  = $0240
 !ARAM_SPC_ChSubroutineReturnPtrHi  = $0241
-!ARAM_SPC_ChVibratoSample          = $0250
-!ARAM_SPC_ChPortamentoTarget       = $0280
-!ARAM_SPC_ChPortamentoPostDelay    = $0281
-!ARAM_SPC_ChPortamentoMode         = $0290    ; $00 = tie, $01 = slide
-!ARAM_SPC_ChPortamentoLength       = $0291
-!ARAM_SPC_ChTremoloAccum           = $02A0
-!ARAM_SPC_ChTremoloIncrement       = $02A1
-!ARAM_SPC_ChTremoloDelay           = $02B0
-!ARAM_SPC_ChTremoloRange           = $02B1
-!ARAM_SPC_ChTremoloStep            = $02C0
-!ARAM_SPC_ChTremoloInit            = $02C1
-!ARAM_SPC_ChVibratoAccum           = $02D0
-!ARAM_SPC_ChVibratoIncrement       = $02D1
-!ARAM_SPC_ChVibratoDelay           = $02E0
-!ARAM_SPC_ChDetune                 = $02F0
+!ARAM_SPC_ChPanLevel               = $0250    ; DATA_pan_table value last written
+!ARAM_SPC_ChOuterCallCount         = $0251    ; custom-audio: a nested call's outer subroutine,
+!ARAM_SPC_ChOuterCallStartLo       = $0260    ; its remaining count (0 for none), start
+!ARAM_SPC_ChOuterCallStartHi       = $0261
+!ARAM_SPC_ChOuterCallReturnLo      = $0270    ; and return
+!ARAM_SPC_ChOuterCallReturnHi      = $0271
+!ARAM_SPC_ChPitchEnvelopeLength    = $0280    ; $F1/$F2
+!ARAM_SPC_ChPitchEnvelopeDelay     = $0281
+!ARAM_SPC_ChPitchEnvelopeMode      = $0290    ; $00 = from ($F2), $01 = to ($F1)
+!ARAM_SPC_ChPitchEnvelopeSemitones = $0291
+!ARAM_SPC_ChVibratoPhase           = $02A0
+!ARAM_SPC_ChVibratoRate            = $02A1
+!ARAM_SPC_ChVibratoDelay           = $02B0
+!ARAM_SPC_ChVibratoFadeLength      = $02B1
+!ARAM_SPC_ChVibratoFadeStep        = $02C0
+!ARAM_SPC_ChVibratoDepth           = $02C1
+!ARAM_SPC_ChTremoloPhase           = $02D0
+!ARAM_SPC_ChTremoloRate            = $02D1
+!ARAM_SPC_ChTremoloDelay           = $02E0
+!ARAM_SPC_ChCustomGain             = $02E1    ; custom-audio: $FE's GAIN
+!ARAM_SPC_ChTranspose              = $02F0    ; $EA, in semitones
 
 ;-------------------------------------------------------------------------
 ; Page 3 ($0300-$03FF): per-channel state table 2 + engine flags.
@@ -188,39 +217,27 @@
 !ARAM_SPC_ChPitchInterpHi          = $0371
 !ARAM_SPC_ChPendingBasePitchLo     = $0380
 !ARAM_SPC_ChPendingBasePitchHi     = $0381
-!ARAM_SPC_EngineFadeCounter        = $03C7
-!ARAM_SPC_EngineDisableSfx         = $03CA
+!ARAM_SPC_EchoSettleToggle         = $03C7    ; $4C steps on every second tick
+!ARAM_SPC_EngineFadeOutCount       = $03CA    ; port-0 $F1: the song stops at 0
 !ARAM_SPC_EngineQueuedSfxBitmap    = $03CE
-!ARAM_SPC_EngineSavedTempo         = $03F1
-!ARAM_SPC_EngineFadeDirection      = $03F8
+!ARAM_SPC_EngineSavedTempo         = $03CF    ; the last $E7's tempo, restored by port-0 $F6
+!ARAM_SPC_EngineSavedMasterVolume  = $03F1    ; port-0 $F2 saves it, $F3 restores it
+!ARAM_SPC_EnginePaused             = $03F8    ; sound $02 sets it and the music halts; $01 clears it
 
 ;-------------------------------------------------------------------------
-; High ARAM ($3C00-$3FFF): data tables the uploads rewrite.
-;
-; The engine upload writes them for the title; sample packs rewrite the
-; directory, music blocks the instrument and note tables.
+; The layout: where the sound passes put what another pass, the engine's code or a music block finds by
+; address. Each pass's chunks start at these. What may move is in AudioLayout/Layout.asm, from the include
+; path: the cartridge's in Features/Defaults/, or a custom-audio build's own (docs/yi/audio-layout.md).
 ;-------------------------------------------------------------------------
 
-!ARAM_SPC_TblSampleDir = $3C00     ; DSP sample directory: 4 bytes per entry
-                                   ; (start_lo, start_hi, loop_lo, loop_hi).
-                                   ; Level packs write from $3C60 (entry $18),
-                                   ; the Bowser pack from $3C50 (entry $14).
+!ARAM_SPC_EngineCode = $0400       ; the engine's code from its boot, where every stream's end word jumps
+!ARAM_SPC_SfxBlock = $0EB0         ; the SFX tables, scripts and code (DATA_sfx_priority_group_table);
+                                   ; under custom-audio they follow the engine's code
+!ARAM_SPC_BowserDirEntry = $14     ; the Bowser pack's first entry, over the global pack's from there
+!ARAM_SPC_LevelDirEntry = $18      ; a level pack's first entry, the global pack's last plus one
 
-!ARAM_SPC_TblInstruments = $3D00   ; N-SPC instrument table, 6 bytes a record
-                                   ; (SRCN, ADSR1, ADSR2, GAIN, pitch mult hi, lo);
-                                   ; DATA_title_screen_instrument_table, then
-                                   ; each music block's own
+incsrc "AudioLayout/Layout.asm"
 
-!ARAM_SPC_TblSfxChain = $3EBB      ; 207 bytes (DATA_sfx_chain_table): sound ID ->
-                                   ; the sound started with it on another voice
-
-!ARAM_SPC_TblNoteGateVelocity = $3FE8 ; 24 bytes (DATA_note_gate_and_velocity_table):
-                                   ; 8 gate lengths, then 16 velocities
-
-;-------------------------------------------------------------------------
-; High ARAM ($4000-$FFFF): song-data + BRR samples; hot-swapped per song.
-;
-; Layout varies per sample bank; the resident engine looks them up via
-; the song pointers at $FF90 and the sample directory at $3C00.
-; See per-bank `yi/src/YI/SPC700/*SampleBank.asm` files for the upload contents.
-;-------------------------------------------------------------------------
+assert !ARAM_SPC_TblSampleDir&$FF == 0, "The sample directory must start a page: DSP register DIR is its page."
+assert !ARAM_SPC_TblSampleDir+4*!ARAM_SPC_LevelDirEntry <= !ARAM_SPC_TblInstruments, "The level pack's directory entries run into the instrument table."
+assert !ARAM_SPC_TblInstruments < !ARAM_SPC_TblInstrumentsEnd, "The instrument table has no room."

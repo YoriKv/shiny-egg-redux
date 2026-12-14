@@ -8,7 +8,7 @@ Qt-free.
 from __future__ import annotations
 
 import html
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from shiny_egg import header
 from shiny_egg.level_stats import SPRITE_LIMIT, RoomStats, value_name
@@ -96,12 +96,13 @@ def counts_text(rows: Sequence[Sequence[str]], em: int) -> str:
     return f'<table border="0" cellspacing="0" cellpadding="0">{"".join(lines)}</table>'
 
 
-def header_lines(room: RoomStats) -> str:
+def header_lines(room: RoomStats, music: Mapping[int, str]) -> str:
     """``room``'s Item Memory, music and level mode as rich text, a line
-    each, its value bold beside its label."""
+    each, its value bold beside its label; ``music`` names each music
+    setting."""
     fields = (
         ("Item Memory", value_name(header.ITEM_MEMORY, room.item_memory)),
-        ("Music", value_name(header.MUSIC, room.music)),
+        ("Music", music[room.music]),
         ("Level mode", value_name(header.MODE_FIELD, room.mode)),
     )
     return "<br>".join(

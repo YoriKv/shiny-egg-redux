@@ -13,8 +13,9 @@
 ;#   $1AA-$1B9   Boss-related (doors, explosion, defeated key)
 ;#   $1BA-$1C9   Auto-scroll controllers, graphics/palette swap triggers
 ;#   $1CA-$1F4   Sprite generators (Gusties, Fangs, Flutters, Baron von Zeppelin, etc.)
-;#   $1F5-$22E   V1.1 framework extensions (additional generators / markers / unused)
-;#   $22F-$244   Sparse, marked Invalid; intro-cutscene-only / engine-reserved
+;#   $1F5-$22E   More effect puffs and the Bandit minigame's ambients
+;# The ambient IDs end at $22E, the last of DATA_ambient_sprite_routines' 117 entries. The IDs past it,
+;# $22F-$244, are cutscene sprites, not ambient ones: see CutsceneSpriteIDs.asm.
 ;#
 ;# Ambient sprites occupy the lower 16-slot table at WRAM $70:0EC0..0EFF: 16 slots interleaved
 ;# with the 24 regular-sprite slots at $70:0F00.. Each slot is 4 bytes per field; the ID stored
@@ -106,8 +107,6 @@
 ;#   $22C/$22E    Bandit-minigame regular-row chain (non-jackpot row head -> final fade)
 ;#                Bank11 also spawns $22B/$22C/$22E directly from minigame code paths,
 ;#                so the head -> tail link is not strictly linear.
-;# The four `_Invalid` slots at the bottom of this file are confirmed (asm-side) to be
-;# unallocated in the V1.0/V1.1 cart we build against.
 ;#
 ;# Variant mechanism -- relevant for normal sprites, not ambient ones:
 ;# certain sprites (e.g. the ?-cloud family) use the LSBs of X/Y tile position bytes as variant
@@ -233,8 +232,3 @@
 !Define_YI_AmbSpr22D = $022D	; Bandit-minigame jackpot popup tail (CODE_009A19): cycles $7E4E stage 4..$0B with per-stage holds (parity-based reload from $7E4E&1) and on first frame ($7E8E=0) does a JSL CODE_1191B8 then writes slot index back to $7E4A. IMPORTANT: CODE_1191B8 is the Bandit-minigame STATE-MACHINE DISPATCHER (CODE_bonus_game_state_dispatcher) which jumps via 3-entry DATA_1191D9 (CODE_11922A / CODE_1192B6 / CODE_1191DF) indexed by state $10E2 -- it advances the minigame scene, NOT a 1up award (the 1up SFX was already queued by $22B's CODE_009A96 helper). Spawn: only via $22B's CODE_00995F internal chain -- no direct Bank11 caller.
 !Define_YI_AmbSpr22E = $022E	; Bandit-minigame final fade -- last allocated ambient ID (CODE_009A66): 8-stage countdown cycling $7E4E 0..7 with uniform hold 3 (reloads $7E4C=3 each step), zeroes $7782 to despawn on stage 8. Spawn: chained internally from $22C's CODE_009998 (regular-row tail); also spawned directly (CODE_11A527 prep path -- when jackpot RNG returns $22B but state $10E2=0, spawns $22E first then falls into $22B spawn at CODE_11A5AD+$3).
 
-; -- Engine-reserved / unallocated entries (sparse, gaps deliberate) ----------
-!Define_YI_AmbSpr22F_Invalid = $022F	; Unallocated slot -- no handler in V1.0/V1.1.
-!Define_YI_AmbSpr233_Invalid = $0233	; Unallocated slot -- no handler in V1.0/V1.1.
-!Define_YI_AmbSpr236_Invalid = $0236	; Unallocated slot -- no handler in V1.0/V1.1.
-!Define_YI_AmbSpr244_Invalid = $0244	; Unallocated slot -- no handler in V1.0/V1.1.

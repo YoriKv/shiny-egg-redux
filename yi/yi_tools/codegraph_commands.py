@@ -2,8 +2,9 @@
 
 Each reads the target's symbol files (built on demand into the output directory,
 :func:`~yi_tools.symbol_build.ensure_symbols`) and its cached code graph
-(:func:`~yi_tools.codegraph.load_graph`). Progress goes to stderr, so the
-answer on stdout can be piped.
+(:func:`~yi_tools.codegraph.load_graph`), for the build with the features its
+``--feature`` names on (:func:`~yi_tools.symbol_build.symbols_dir`). Progress
+goes to stderr, so the answer on stdout can be piped.
 """
 
 from __future__ import annotations
@@ -13,13 +14,20 @@ import math
 import re
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from yi_tools.closure import bundle, closure
 from yi_tools.codegraph import CodeGraph, Label, is_memory, load_graph
+from yi_tools.features import add_feature_argument, checked
 from yi_tools.paths import add_tree_arguments
 from yi_tools.rom_versions import DEFAULT_VERSION
-from yi_tools.symbol_build import ensure_symbols, list_sources, load_symbol_table
+from yi_tools.symbol_build import (
+    ensure_symbols,
+    list_sources,
+    load_symbol_table,
+    symbols_dir,
+)
 from yi_tools.symbols import (
     ADDRESS_GRAMMAR,
     SUPERFX_FOLDER,
@@ -49,15 +57,31 @@ def _say(message: str) -> None:
     print(f"> {message}", file=sys.stderr)
 
 
-def _graph(args: argparse.Namespace) -> CodeGraph:
+def command_graph(args: argparse.Namespace, features: Iterable[str] = ()) -> CodeGraph:
+    """The code graph of the tree a command's ``--src``, ``--assets`` and
+    ``--output-dir`` name, as built with ``features`` on, its symbols built
+    first where they are stale. The graph is cached beside the symbols."""
+    held = checked(features)
     # One walk of the source tree serves the staleness check and the cache key.
     sources = list_sources(args.src)
     main, superfx = ensure_symbols(
-        DEFAULT_VERSION, args.src, args.assets, args.output_dir, _say, sources
+        DEFAULT_VERSION,
+        args.src,
+        args.assets,
+        args.output_dir,
+        _say,
+        sources,
+        features=held,
     )
     started = time.monotonic()
     graph = load_graph(
-        DEFAULT_VERSION, main, superfx, args.src, args.output_dir, _say, sources=sources
+        DEFAULT_VERSION,
+        main,
+        superfx,
+        args.src,
+        symbols_dir(args.output_dir, held),
+        _say,
+        sources=sources,
     )
     seconds = time.monotonic() - started
     if seconds > 1:
@@ -67,7 +91,12 @@ def _graph(args: argparse.Namespace) -> CodeGraph:
 
 def _symbol_table(args: argparse.Namespace) -> SymbolTable:
     return load_symbol_table(
-        DEFAULT_VERSION, args.src, args.assets, args.output_dir, _say
+        DEFAULT_VERSION,
+        args.src,
+        args.assets,
+        args.output_dir,
+        _say,
+        features=args.feature,
     )
 
 
@@ -195,7 +224,7 @@ def run_symbol(args: argparse.Namespace) -> int:
             return _symbol_address(args, base + offset)
         if offset:
             return _symbol_offset(args, query)
-    graph = _graph(args)
+    graph = command_graph(args, args.feature)
     name = query.removeprefix("!")
     if name in graph.defines:
         define = graph.defines[name]
@@ -247,7 +276,7 @@ def _symbol_offset(args: argparse.Namespace, query: str) -> int:
 def _symbol_address(args: argparse.Namespace, addr: int) -> int:
     print(f"{format_address(addr)}{_byte_at(addr)}")
     if is_memory(canonical(addr)):
-        graph = _graph(args)
+        graph = command_graph(args, args.feature)
         named = _named(graph.memory(), addr)
         parts = [named] if named is not None else []
         parts += graph.by_addr.get(addr, [])
@@ -272,7 +301,7 @@ def _symbol_address(args: argparse.Namespace, addr: int) -> int:
 
 
 def run_xref(args: argparse.Namespace) -> int:
-    graph = _graph(args)
+    graph = command_graph(args, args.feature)
     if args.stats:
         return _xref_stats(graph)
     if args.search:
@@ -423,7 +452,7 @@ def _xref_stats(graph: CodeGraph) -> int:
 
 
 def run_closure(args: argparse.Namespace) -> int:
-    graph = _graph(args)
+    graph = command_graph(args, args.feature)
     entry = args.label
     addr = parse_address(entry)
     if entry not in graph.labels and addr is not None and graph.by_addr.get(addr):
@@ -463,9 +492,10 @@ def run_closure(args: argparse.Namespace) -> int:
 # The parsers
 
 
-#: What the analysis commands do with the assets root and the output.
+#: What the analysis commands do with the assets root, the output and a feature.
 _ASSETS = "assets root, for building the symbols"
 _OUTPUT = "where the symbols and the graph cache live"
+_FEATURE = "answer for a build with this feature on"
 
 
 def add_analysis_commands(commands) -> None:
@@ -479,6 +509,7 @@ def add_analysis_commands(commands) -> None:
         "query", help="a label, a !define, an address like $00:8062, or LABEL+N"
     )
     add_tree_arguments(symbol, _ASSETS, _OUTPUT)
+    add_feature_argument(symbol, _FEATURE)
     symbol.set_defaults(run=run_symbol)
 
     xref = commands.add_parser(
@@ -492,6 +523,7 @@ def add_analysis_commands(commands) -> None:
     xref.add_argument("--writers", metavar="NAME", help="what writes a !define/address")
     xref.add_argument("--stats", action="store_true", help="graph summary")
     add_tree_arguments(xref, _ASSETS, _OUTPUT)
+    add_feature_argument(xref, _FEATURE)
     xref.set_defaults(run=run_xref)
 
     cl = commands.add_parser(
@@ -514,4 +546,5 @@ def add_analysis_commands(commands) -> None:
     cl.add_argument("--source", action="store_true", help="print each routine's source")
     cl.add_argument("--out", type=Path, help="write the source bundle to a file")
     add_tree_arguments(cl, _ASSETS, _OUTPUT)
+    add_feature_argument(cl, _FEATURE)
     cl.set_defaults(run=run_closure)

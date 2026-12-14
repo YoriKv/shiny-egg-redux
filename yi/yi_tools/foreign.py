@@ -87,14 +87,21 @@ BASE_SITES = tuple(Site(LEVEL_LOADER, offset) for offset, _ in LEVEL_TABLE_READS
 class Rom:
     """An image read through the stock build's labels: ``image``, possibly
     foreign, and the stock cartridge's ``stock_image`` and main-pass
-    ``labels`` (name to bus address)."""
+    ``labels`` (name to bus address); ``data``, the MSU-1 data file beside
+    an image that holds MSU-1 data (:mod:`yi_tools.msu`), whose file rows
+    name its parts, else ``None``."""
 
     def __init__(
-        self, image: bytes, stock_image: bytes, labels: Mapping[str, int]
+        self,
+        image: bytes,
+        stock_image: bytes,
+        labels: Mapping[str, int],
+        data: bytes | None = None,
     ) -> None:
         self.image = image
         self.stock_image = stock_image
         self.labels = labels
+        self.data = data
 
     @classmethod
     def stock(cls, stock_image: bytes, labels: Mapping[str, int]) -> Rom:

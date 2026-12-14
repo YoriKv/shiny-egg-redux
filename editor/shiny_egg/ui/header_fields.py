@@ -19,7 +19,9 @@ reference's cards. Beside a tileset field's combo, a menu wearing a palette
 mark (:attr:`~shiny_egg.ui.icons.Icon.PALETTE`), its tooltip naming it,
 offers the palettes the other levels holding that tileset pair it with
 (:func:`~shiny_egg.header_guide.matching_palettes`); a pick sets the paired
-palette field, one undo step as any.
+palette field, one undo step as any. The Music row names each setting by the
+song it starts in the last build and has a Play beside its combo
+(:class:`~shiny_egg.ui.header_music.HeaderMusic`).
 ``docs/editor/header.md`` is the design.
 """
 
@@ -32,9 +34,9 @@ from typing import TYPE_CHECKING, Protocol
 from PySide6.QtCore import QObject, Qt, SignalInstance
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
-from shiny_egg import header_catalog
+from shiny_egg import header_catalog, project_audio
 from shiny_egg.edit import Level, reinterpreted
-from shiny_egg.header import fields, position
+from shiny_egg.header import MUSIC, fields, position
 from shiny_egg.header_catalog import FieldInfo
 from shiny_egg.header_guide import (
     PAIRED_PALETTES,
@@ -49,7 +51,9 @@ from shiny_egg.header_guide import (
     value_text,
 )
 from shiny_egg.stages import StageMap
+from shiny_egg.ui.audition_player import AuditionPlayer
 from shiny_egg.ui.editing_kinds import Editors
+from shiny_egg.ui.header_music import HeaderMusic
 from shiny_egg.ui.header_reference import ReferenceWindow
 from shiny_egg.ui.icon_font import palette_icon
 from shiny_egg.ui.icons import Icon
@@ -139,7 +143,9 @@ class HeaderFields(QObject):
     document, each put in its window by ``place`` (its field, its label and
     the cell of its combo and detail). ``ask`` answers the tileset 2
     question; ``changed`` is called when the saved headers land or could
-    not be read, or something was written, for the window to show again."""
+    not be read, or something was written, for the window to show again.
+    With the Music field among ``indices``, ``audition`` is what its Play
+    plays through."""
 
     def __init__(
         self,
@@ -149,6 +155,7 @@ class HeaderFields(QObject):
         ask: Callable[[str, str], bool],
         changed: Callable[[], None],
         parent: QWidget,
+        audition: AuditionPlayer | None = None,
     ) -> None:
         super().__init__(parent)
         self._editors = editors
@@ -163,10 +170,12 @@ class HeaderFields(QObject):
         self.unread: Exception | None = None
         self._reader = Reader(self)
         #: What the rows were last filled from: the document's header, every
-        #: level's (``None`` until read), the stage map and the document's
-        #: level, which the matching palettes leave out.
+        #: level's (``None`` until read), the stage map, the document's
+        #: level, which the matching palettes leave out, and the version of
+        #: the build's music.
         self._filled: (
-            tuple[bytes, dict[int, bytes] | None, StageMap, int | None] | None
+            tuple[bytes, dict[int, bytes] | None, StageMap, int | None, int | None]
+            | None
         ) = None
         #: Each field's row, by field.
         self.rows: dict[int, FieldRow] = {}
@@ -177,6 +186,13 @@ class HeaderFields(QObject):
         #: it, as :func:`~shiny_egg.header_guide.examples` gives them; empty
         #: until the saved headers are read.
         self._samples: dict[int, dict[int, tuple[tuple[int, str], ...]]] = {}
+        #: The Music row's names and Play; ``None`` without the row.
+        self.music: HeaderMusic | None = None
+        #: The level the Music row's Play was last shown for.
+        self._music_level: int | None = None
+        if MUSIC in indices:
+            self.music = HeaderMusic(audition, changed, self)
+            editors.level_changed.connect(self._level_moved)
         for index in indices:
             info = header_catalog.field(index)
             button = layers = mode = None
@@ -219,7 +235,8 @@ class HeaderFields(QObject):
             stack.setSpacing(2)
             line = QHBoxLayout()
             line.addWidget(row.combo)
-            for beside in (button, matches):
+            playing = self.music.button if index == MUSIC else None
+            for beside in (button, matches, playing):
                 if beside is not None:
                     line.addWidget(beside)
             line.addStretch(1)
@@ -242,6 +259,8 @@ class HeaderFields(QObject):
         when no project is open."""
         self._following.follow(workspace, inputs_changed=self._written)
         self._workspace = workspace
+        if self.music is not None:
+            self.music.set_project(None if workspace is None else workspace.project)
         self._forget()
 
     def _forget(self) -> None:
@@ -260,8 +279,8 @@ class HeaderFields(QObject):
 
     @property
     def reading(self) -> bool:
-        """The saved headers are being read."""
-        return self._reader.reading
+        """The saved headers, or the build's music, are being read."""
+        return self._reader.reading or (self.music is not None and self.music.reading)
 
     @property
     def unread_text(self) -> str:
@@ -275,6 +294,8 @@ class HeaderFields(QObject):
         """End the reader's thread, and close the reference windows. Headers
         in flight are asked for again when next needed."""
         self._reader.close()
+        if self.music is not None:
+            self.music.close()
         for window in self.references.values():
             window.close()
 
@@ -295,6 +316,13 @@ class HeaderFields(QObject):
 
     def _go_to(self, level: int) -> None:
         self._editors.go_to(level)
+
+    def _level_moved(self) -> None:
+        """The current tab may be another level: the header's music of the
+        one left stops."""
+        if self._editors.level != self._music_level:
+            self._music_level = self._editors.level
+            self.music.release()
 
     # -- showing -------------------------------------------------------------
 
@@ -330,18 +358,23 @@ class HeaderFields(QObject):
 
     def show_document(self, document: Level) -> None:
         """Fill the rows from ``document``'s header, when it, the levels'
-        headers or the stage map changed since they were last filled."""
+        headers, the stage map or the build's music changed since they were
+        last filled."""
+        if self.music is not None:
+            self.music.follow_build()
         filled = (
             document.header,
             self._headers(),
             self._editors.stage_map,
             self._editors.level,
+            None if self.music is None else self.music.version,
         )
         if self._filled is not None and (
             filled[0] == self._filled[0]
             and filled[1] == self._filled[1]
             and filled[2] is self._filled[2]
             and filled[3] == self._filled[3]
+            and filled[4] == self._filled[4]
         ):
             return
         self._filled = filled
@@ -362,6 +395,12 @@ class HeaderFields(QObject):
         being read, or as unread, and nothing matches."""
         bits = document.header_bits
         held = fields(document.header, bits)
+        # What the project's songs make of the music settings.
+        songs = (
+            project_audio.music_choices(self._workspace.project)
+            if MUSIC in self.rows and self._workspace is not None
+            else {}
+        )
         for index, row in self.rows.items():
             value = held[index]
             info = header_catalog.field(index)
@@ -373,13 +412,24 @@ class HeaderFields(QObject):
             combo = row.combo
             combo.blockSignals(True)
             combo.clear()
+            choices = songs if index == MUSIC else {}
             for option in offered:
-                combo.addItem(
-                    self._value_text(info, option, width, levels, stage_map), option
-                )
+                choice = choices.get(option)
+                if index == MUSIC:
+                    text = value_text(option, width, self.music.name(option, choice))
+                else:
+                    text = self._value_text(info, option, width, levels, stage_map)
+                combo.addItem(text, option)
+                if choice is not None and not choice.available and option != value:
+                    combo.model().item(combo.count() - 1).setEnabled(False)
             combo.setCurrentIndex(offered.index(value))
             combo.blockSignals(False)
-            detail = info.values[value].detail if value in info.values else ""
+            if index == MUSIC:
+                detail = self.music.detail(value, choices.get(value))
+                self.music.show(value, choices.get(value))
+                self._music_level = self._editors.level
+            else:
+                detail = info.values[value].detail if value in info.values else ""
             row.detail.setText(detail)
             row.detail.setVisible(bool(detail))
             row.label.setToolTip(f"{info.hint}\n\n{bits_text(index, bits)}")

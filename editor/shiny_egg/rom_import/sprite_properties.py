@@ -17,6 +17,9 @@ the editor reads and never writes, is not this kind's.
 **The plan** makes the project's tables the image's, a word that ends stock's
 putting back a project's edit of it, a line per sprite whose words change,
 and writes through the model (:func:`shiny_egg.sprite_properties.set_words`).
+A custom sprite's row the build derives
+(:func:`shiny_egg.sprite_properties.derived`) is the build's, neither
+written nor compared.
 
 Qt-free.
 """
@@ -74,8 +77,8 @@ READERS: dict[str, tuple[tuple[Site, int], ...]] = {
         (Site("CODE_spawn_sprite_clear_slot_fields", 0x64), 0),
     ),
     model.SPIT_GRAPHIC.key: (
-        (Site("CODE_039CCD", 0x07), 0),
-        (Site("CODE_03B631", 0x27), 0),
+        (Site("CODE_spit_out_reserve_picture_slot", 0x07), 0),
+        (Site("CODE_spit_picture_plot_setup", 0x27), 0),
     ),
 }
 
@@ -101,8 +104,7 @@ def _words(rom: Rom, table: model.Table) -> tuple[tuple[int, ...], int]:
 
 
 def subject(sprite: int) -> str:
-    """Sprite ``sprite`` as a plan names it: as the Sprite Properties window
-    does."""
+    """Sprite ``sprite`` as a plan names it: as the Sprites window does."""
     return sprite_catalog.named(sprite)
 
 
@@ -144,7 +146,7 @@ class SpritePropertiesKind:
                 for sprite, (word, held) in enumerate(
                     zip(target[table.key], have.words[index], strict=True)
                 )
-                if word != held
+                if word != held and not _derived(table, sprite)
             }
             if changes:
                 writes[table.key] = changes
@@ -205,12 +207,18 @@ class SpritePropertiesKind:
             for sprite, (word, made) in enumerate(
                 zip(wanted[table.key], other, strict=True)
             ):
-                if word != made:
+                if word != made and not _derived(table, sprite):
                     lines.append(
                         f"{subject(sprite)}, {table.title}: the build has "
                         f"${made:04X}, not ${word:04X}"
                     )
         return tuple(lines)
+
+
+def _derived(table: model.Table, sprite: int) -> bool:
+    """Whether the build writes ``sprite``'s row of ``table`` from elsewhere."""
+    found = model.derived(sprite)
+    return found is not None and table in found.tables
 
 
 def _content(found: model.Properties) -> dict[str, tuple[int, ...]]:

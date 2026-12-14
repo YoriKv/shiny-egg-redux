@@ -318,6 +318,7 @@ class EditorWindow(DocumentWindow):
         if workspace is self._workspace:
             return
         self._leave()
+        self._hear_refusal()
         self._follower.follow(workspace, self._heard)
         self._following.follow(workspace, inputs_changed=self.pixels.look_underneath)
         self.session.reset()
@@ -327,6 +328,7 @@ class EditorWindow(DocumentWindow):
         self.refresh()
 
     def _leave(self) -> None:
+        self._stop_refusal()
         self._follower.leave()
         self._following.stop()
         self.session.leave()

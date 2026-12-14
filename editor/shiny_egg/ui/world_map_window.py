@@ -23,7 +23,6 @@ Editor on the panel's level pictures under the world's colors
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -66,7 +65,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import graphics, level_icons, palette_map, palettes, world_map
+from shiny_egg import (
+    graphics,
+    level_icons,
+    level_settings,
+    palette_map,
+    palettes,
+    world_map,
+)
 from shiny_egg import world_map_rows as rows
 from shiny_egg.asset_preview import held_graphics
 from shiny_egg.exits import ARRIVALS
@@ -88,7 +94,6 @@ from shiny_egg.ui.canvas import (
     CanvasView,
     Label,
     Mark,
-    Segment,
     ants,
     linked,
 )
@@ -100,6 +105,13 @@ from shiny_egg.ui.picture_view import ZoomBox
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.render import raster_to_image
 from shiny_egg.ui.searchable_combo import StillComboBox, StillSpinBox
+from shiny_egg.ui.walk_marks import (
+    cased,
+    hop_mark,
+    line_marks,
+    point_marks,
+    walk_line,
+)
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace
 from shiny_egg.world_map import (
@@ -110,6 +122,7 @@ from shiny_egg.world_map import (
     WorldMap,
 )
 from shiny_egg.world_map_rows import BAND_WIDTH, Hit
+from yi_tools.features import ADVANCED_LEVEL_SETTINGS
 from yi_tools.level_data import WORLDS
 
 TITLE = "World Map"
@@ -120,6 +133,12 @@ WARNING = (
 PAGES_NOTE = (
     "A page is where a restart from a middle ring enters: page k when the "
     "room the player is in has k in its header's item-memory field."
+)
+#: The pages' note while the rings have checkpoints of their own.
+RING_PAGES_NOTE = (
+    f"With {ADVANCED_LEVEL_SETTINGS.name} on, a restart enters at the "
+    "checkpoint of the last middle ring touched, set per ring on the level "
+    "canvas, and not at these pages."
 )
 READING = "Reading the map's graphics..."
 #: The files the tables and the colors are read from.
@@ -161,10 +180,9 @@ SWATCH = (30, 12)
 POINT_SIDE = 3
 #: The ring round the selected point's box, in logical pixels.
 HELD_RING = 2
-#: The map's marks, each over a dark casing: a stage's Yoshi, and a walk's
-#: points, line and hop.
+#: A stage's Yoshi's mark, over a dark casing as the walk's
+#: (:mod:`shiny_egg.ui.walk_marks`) are.
 STAGE_COLOR = QColor(0xFF, 0xFF, 0xFF)
-WALK_COLOR = QColor(0x28, 0xE0, 0xFF)
 #: The slot's band's section of the Yoshi's map position and walk points.
 WALK_TITLE = "Yoshi Walk Positions"
 #: Why Edit Map Tilemap is not offered yet.
@@ -411,8 +429,8 @@ class WorldMapWindow(ProjectWindow):
         self.revert_all_button = push_button("Revert &All", self.revert_all)
         layout.addLayout(button_row(self, (self.revert_button, self.revert_all_button)))
 
-        pane.stages_changed.connect(self._stages_changed)
-        pane.nicknames_changed.connect(self._relabel_pages)
+        self._listen(pane.stages_changed, self._stages_changed)
+        self._listen(pane.nicknames_changed, self._relabel_pages)
         self._size_to_fit()
 
     def _map_height(self) -> int:
@@ -657,14 +675,12 @@ class WorldMapWindow(ProjectWindow):
         return self._sourcer.reading or self._drawer.reading
 
     def _stages_changed(self) -> None:
-        if self._workspace is not None and self.found is not None:
+        if self.found is not None:
             self._levels = level_ids(self._workspace.project)
             self._fill()
 
     def _reread(self) -> None:
         """Read the files again where they changed, and show them."""
-        if self._workspace is None:
-            return
         read = self._workspace.read_file
         held = tuple(read(path) for path in SOURCES)
         if held != self._read:
@@ -761,7 +777,7 @@ class WorldMapWindow(ProjectWindow):
     def _ask_picture(self) -> None:
         """Show the world's picture, drawn again only when what it is drawn
         from moved."""
-        if self._known is None or self._workspace is None or self.found is None:
+        if self._known is None or self.found is None:
             return
         world = self.world
         key = self._picture_key(world)
@@ -941,6 +957,10 @@ class WorldMapWindow(ProjectWindow):
             self.remove_point_button.setEnabled(used > 1)
         for widget in (self.pages_title, self.pages_note, self.pages_box):
             widget.setVisible(bool(pages))
+        per_ring = level_settings.feature_on(self._workspace)
+        self.pages_note.setText(RING_PAGES_NOTE if per_ring else PAGES_NOTE)
+        self.pages_box.setEnabled(not per_ring)
+        self.pages_box.setToolTip(RING_PAGES_NOTE if per_ring else "")
         rooms = self._rooms(slot) if chosen else ()
         for page, row in enumerate(self.pages):
             shown = page < len(pages)
@@ -1001,34 +1021,21 @@ class WorldMapWindow(ProjectWindow):
             mine = slot == self.slot
             box = rows.body_box(found, slot)
             path = rows.path(found, slot)
-            line = tuple(
-                Segment(_middle(a), _middle(b))
-                for a, b in zip(path, path[1:], strict=False)
-            )
-            if line:
-                marks.append(Mark((), WALK_COLOR, segments=line, cased=True))
+            line = walk_line(path)
+            marks += line_marks(line)
             hop = rows.hop(found, slot)
             if hop is not None:
-                marks.append(
-                    Mark(
-                        (),
-                        WALK_COLOR,
-                        dashed=True,
-                        segments=(Segment(*map(_middle, hop)),),
-                        cased=True,
-                    )
-                )
+                marks.append(hop_mark(*hop))
             for point, pixel in enumerate(rows.walk_pixels(found, slot)):
-                edges = boxed(_point_box(pixel))
-                if mine and point == self.point:
-                    selected += _cased(ants(edges))
-                else:
-                    marks.append(Mark(edges, WALK_COLOR, cased=True))
+                held = mine and point == self.point
+                (selected if held else marks).extend(
+                    point_marks(pixel, POINT_SIDE, held)
+                )
             edges = boxed(box)
             if mine and self.point is None:
-                selected += _cased(ants(edges))
+                selected += cased(ants(edges))
             elif mine:
-                selected += _cased(linked(line))
+                selected += cased(linked(line))
                 selected.append(Mark(edges, STAGE_COLOR, cased=True))
             else:
                 marks.append(Mark(edges, STAGE_COLOR, cased=True))
@@ -1372,7 +1379,7 @@ class WorldMapWindow(ProjectWindow):
         """Make one step called ``label`` of the edit ``make`` answers, for
         ``slot`` (the selected one by default). What the model refuses is
         said in the line and nothing is made."""
-        if self._filling or self._workspace is None:
+        if self._filling:
             return
         slot = self.slot if slot is None else slot
         try:
@@ -1434,17 +1441,3 @@ def _blank() -> QImage:
     image = QImage(BAND_WIDTH, BAND_HEIGHT, QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.black)
     return image
-
-
-def _cased(marks: Sequence[Mark]) -> list[Mark]:
-    """``marks`` each over a dark casing, as the map's others are."""
-    return [replace(mark, cased=True) for mark in marks]
-
-
-def _middle(pixel: tuple[int, int]) -> tuple[float, float]:
-    return pixel[0] + 0.5, pixel[1] + 0.5
-
-
-def _point_box(pixel: tuple[int, int]) -> tuple[int, int, int, int]:
-    x, y = pixel
-    return x - POINT_SIDE, y - POINT_SIDE, 2 * POINT_SIDE + 1, 2 * POINT_SIDE + 1

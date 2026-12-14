@@ -7,8 +7,19 @@ from collections.abc import Callable, Sequence
 from enum import Enum
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QPalette
+from PySide6.QtCore import QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QFont,
+    QFontDatabase,
+    QFontMetrics,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+)
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -19,11 +30,16 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
+    QStyle,
+    QStyleOption,
+    QStyleOptionFocusRect,
     QVBoxLayout,
     QWidget,
 )
 
 from shiny_egg import APP_NAME
+from shiny_egg.ui.settings import load_bool_setting, save_bool_setting
 
 #: The button a window offers where what was asked needs a feature that is
 #: off: its window's ``features_requested``, which opens Project > Features.
@@ -128,6 +144,16 @@ def failure_text(
     return (
         str(error) if isinstance(error, refusal) else f"{type(error).__name__}: {error}"
     )
+
+
+def answered[T](dialog: QDialog, answer: Callable[[], T]) -> T | None:
+    """Ask ``dialog``, hand back ``answer()`` where it was accepted and
+    ``None`` where it was taken back, and let the dialog go: an ask parented
+    to a window would otherwise live until that window closed."""
+    accepted = dialog.exec() == QDialog.DialogCode.Accepted.value
+    held = answer() if accepted else None
+    dialog.deleteLater()
+    return held
 
 
 def close_box(dialog: QDialog) -> QDialogButtonBox:
@@ -250,6 +276,146 @@ class SectionHeader(QWidget):
         rule.setFrameShadow(QFrame.Shadow.Sunken)
         layout.addWidget(heading(title))
         layout.addWidget(rule)
+
+
+#: How far a fold's header band leans from the window's color toward its
+#: text's: enough to read as a band in the light theme and the dark.
+FOLD_BAND = 0.12
+#: The space inside a fold's header band, around its arrow and title.
+FOLD_PADDING = 4
+
+
+def _mixed(ground: QColor, ink: QColor, share: float) -> QColor:
+    """``ground`` moved ``share`` of the way toward ``ink``."""
+    return QColor.fromRgbF(
+        ground.redF() + (ink.redF() - ground.redF()) * share,
+        ground.greenF() + (ink.greenF() - ground.greenF()) * share,
+        ground.blueF() + (ink.blueF() - ground.blueF()) * share,
+    )
+
+
+class FoldHeader(QWidget):
+    """A fold's header: a full-width band, its arrow and its title in bold,
+    one click target. It takes the keyboard, and Space or Enter toggles
+    it, as a click does. The band is the window's color leaned toward its
+    text's (:data:`FOLD_BAND`), read from the palette as it paints, so it
+    follows the theme."""
+
+    toggled = Signal(bool)
+
+    def __init__(self, title: str) -> None:
+        super().__init__()
+        self.title = title
+        self._opened = True
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName(title)
+
+    def _font(self) -> QFont:
+        font = QFont(self.font())
+        font.setBold(True)
+        return font
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        metrics = QFontMetrics(self._font())
+        height = metrics.height() + 2 * FOLD_PADDING
+        return QSize(height + metrics.horizontalAdvance(self.title), height)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return self.sizeHint()
+
+    def isChecked(self) -> bool:  # noqa: N802 - as QAbstractButton's
+        return self._opened
+
+    def setChecked(self, opened: bool) -> None:  # noqa: N802 - as QAbstractButton's
+        if opened != self._opened:
+            self._opened = opened
+            self.update()
+            self.toggled.emit(opened)
+
+    def toggle(self) -> None:
+        self.setChecked(not self._opened)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.toggle()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.toggle()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        palette = self.palette()
+        painter.fillRect(
+            self.rect(),
+            _mixed(
+                palette.color(QPalette.ColorRole.Window),
+                palette.color(QPalette.ColorRole.WindowText),
+                FOLD_BAND,
+            ),
+        )
+        side = self.height() - 2 * FOLD_PADDING
+        option = QStyleOption()
+        option.initFrom(self)
+        option.rect = QRect(FOLD_PADDING, FOLD_PADDING, side, side)
+        arrow = (
+            QStyle.PrimitiveElement.PE_IndicatorArrowDown
+            if self._opened
+            else QStyle.PrimitiveElement.PE_IndicatorArrowRight
+        )
+        self.style().drawPrimitive(arrow, option, painter, self)
+        painter.setFont(self._font())
+        painter.setPen(palette.color(QPalette.ColorRole.WindowText))
+        text = self.rect().adjusted(side + 2 * FOLD_PADDING, 0, -FOLD_PADDING, 0)
+        painter.drawText(
+            text, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.title
+        )
+        if self.hasFocus():
+            focus = QStyleOptionFocusRect()
+            focus.initFrom(self)
+            focus.rect = self.rect().adjusted(1, 1, -1, -1)
+            self.style().drawPrimitive(
+                QStyle.PrimitiveElement.PE_FrameFocusRect, focus, painter, self
+            )
+        painter.end()
+
+
+class Fold(QWidget):
+    """A section that opens and closes: a header band (:class:`FoldHeader`)
+    over :attr:`body`, :data:`SECTION_GAP` above it unless ``gap`` is off.
+    Open or closed is remembered under ``key``, open at first."""
+
+    def __init__(self, title: str, key: str, *, gap: bool = True) -> None:
+        super().__init__()
+        self._key = key
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, SECTION_GAP if gap else 0, 0, 0)
+        layout.setSpacing(4)
+        self.toggle = FoldHeader(title)
+        self.body = QWidget()
+        layout.addWidget(self.toggle)
+        layout.addWidget(self.body)
+        opened = load_bool_setting(key, True)
+        self.toggle.setChecked(opened)
+        self.body.setVisible(opened)
+        self.toggle.toggled.connect(self._toggled)
+
+    @property
+    def opened(self) -> bool:
+        return self.toggle.isChecked()
+
+    def _toggled(self, opened: bool) -> None:
+        save_bool_setting(self._key, opened)
+        self.body.setVisible(opened)
 
 
 def section(column: QVBoxLayout, title: str) -> QFormLayout:

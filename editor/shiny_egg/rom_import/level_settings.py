@@ -1,8 +1,8 @@
 """The Level settings kind of the ROM import: the list of Advanced level
 settings, ``YI_AdvancedLevelSettings_Records``, as
 :func:`yi_tools.advanced_level_settings.decode` reads it: each level's
-graphics setting, map arrival and tilemaps, all in the one records file
-(:mod:`shiny_egg.level_settings`).
+graphics setting, map arrival, tilemaps and middle rings' checkpoints, all
+in the one records file (:mod:`shiny_egg.level_settings`).
 
 **Only an image built by this editor with the feature on holds a list**
 (``docs/yi/advanced-level-settings.md``). Whether it does the feature tells
@@ -10,26 +10,35 @@ graphics setting, map arrival and tilemaps, all in the one records file
 :mod:`shiny_egg.rom_import.identify`): an image that does not hold it has no
 list, and its content is no settings; one that holds part of it is
 :class:`~yi_tools.foreign.CannotLocate`. The list is at the place the
-identification gives. An image built before the tilemap setting holds the
-feature without its hooks
-(:func:`~yi_tools.advanced_level_settings.carries_tilemaps`): a tilemaps
+identification gives. An image built before the tilemap setting, or the
+checkpoints, holds the feature without its hooks
+(:func:`~yi_tools.advanced_level_settings.carries_tilemaps`,
+:func:`~yi_tools.advanced_level_settings.carries_checkpoints`): such an
 entry in its list is one its code never reads, and is skipped.
 
 **The list is read** entry by entry to its ``$FF`` within its bank, which
 its readers do not leave; the room the build gives it ends at a label the
 image does not say. An entry the model cannot hold (another tag, a graphics
 setting of another length, an arrival past ``$09``, tilemaps of another
-length or naming a file past the table, a level and tag given again, which
-Find never reaches) is skipped by name; a list that does not
-parse is :class:`~yi_tools.foreign.CannotLocate`.
+length or naming a file past the table, checkpoints that are not one to
+:data:`~yi_tools.advanced_level_settings.MAX_RINGS` rings of six bytes or
+that :func:`~yi_tools.advanced_level_settings.checked` refuses, a level and
+tag given again, which Find never reaches) is skipped by name; a list that
+does not parse is :class:`~yi_tools.foreign.CannotLocate`.
 
 **The plan** makes the project's settings the image's: a level the image has
 no entry for loses the project's, the cartridge having none. A graphics
 setting naming an added file the project, as the kinds planned before leave
 it, does not declare is skipped for that level by the build's own rule
 (:func:`yi_tools.advanced_level_settings.check_declared`). Any setting
-landing asks for Advanced level settings. It writes through
-:func:`shiny_egg.level_settings.set_settings`.
+landing asks for Advanced level settings, and one of a level Expandable
+levels adds, or a checkpoint restarting in one, for that feature too
+(:func:`yi_tools.advanced_level_settings.check_built`). It writes through
+:func:`shiny_egg.level_settings.set_settings`. An image whose code reads no
+checkpoints restarts every ring as the stock game does: with the feature
+on, once every kind is applied, the rings are given that
+(:func:`shiny_egg.rom_import.importer.apply_import`), and its checkpoints
+are not compared.
 
 Qt-free.
 """
@@ -56,23 +65,28 @@ from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.advanced_level_settings import (
     ARRIVALS,
+    CHECKPOINT_LENGTH,
+    CHECKPOINTS_TAG,
     END,
     GRAPHICS_SLOTS,
     GRAPHICS_TAG,
-    LEVELS,
     LIST,
     MAP_ARRIVAL_TAG,
     TILEMAP_FILES,
     TILEMAP_LAYERS,
     TILEMAPS_TAG,
     TILESET_FILE,
+    Checkpoint,
     LevelSettings,
     SettingsError,
+    carries_checkpoints,
     carries_tilemaps,
     check_declared,
+    checked,
 )
-from yi_tools.features import ADVANCED_LEVEL_SETTINGS
+from yi_tools.features import ADVANCED_LEVEL_SETTINGS, EXPANDABLE_LEVELS
 from yi_tools.foreign import CannotLocate, Rom
+from yi_tools.level_data import ADDED_LEVELS, ANY_LEVEL
 
 #: An entry's head: its level, its tag, its payload's length.
 HEAD = 3
@@ -80,8 +94,11 @@ HEAD = 3
 GRAPHICS = "graphics"
 MAP_ARRIVAL = "map arrival"
 TILEMAPS = "tilemaps"
+CHECKPOINTS = "checkpoints"
 #: Why a tilemaps entry of an image built before the setting is skipped.
 NOT_READ = "tilemaps, which the cartridge's code does not read"
+#: Why a checkpoints entry of an image built before the setting is skipped.
+CHECKPOINTS_NOT_READ = "checkpoints, which the cartridge's code does not read"
 THE_TILESETS = "the tileset's"
 
 
@@ -92,6 +109,9 @@ class Settings:
 
     levels: Mapping[int, LevelSettings]
     refused: tuple[tuple[int, str], ...] = ()
+    #: Whether the image's code reads checkpoints: one that does not
+    #: restarts every ring as the stock game does.
+    carried: bool = True
 
 
 def _tilemaps(payload: bytes) -> tuple[int | None, ...] | None:
@@ -105,6 +125,23 @@ def _tilemaps(payload: bytes) -> tuple[int | None, ...] | None:
     return tuple(None if word == TILESET_FILE else word for word in words)
 
 
+def _checkpoints(level: int, payload: bytes) -> tuple[Checkpoint, ...] | None:
+    """A checkpoints payload's rings; ``None`` for one that is not one to
+    :data:`~yi_tools.advanced_level_settings.MAX_RINGS` rings of six bytes,
+    or that the model refuses."""
+    if not payload or len(payload) % CHECKPOINT_LENGTH:
+        return None
+    rings = tuple(
+        Checkpoint(*payload[at : at + CHECKPOINT_LENGTH])
+        for at in range(0, len(payload), CHECKPOINT_LENGTH)
+    )
+    try:
+        checked((LevelSettings(level, checkpoints=rings),))
+    except SettingsError:
+        return None
+    return rings
+
+
 def _words(payload: bytes) -> str:
     return ", ".join(
         f"${int.from_bytes(payload[at : at + 2], 'little'):04X}"
@@ -112,12 +149,14 @@ def _words(payload: bytes) -> str:
     )
 
 
-def parse(data: bytes, tilemaps: bool = True) -> tuple[Settings, int]:
+def parse(
+    data: bytes, tilemaps: bool = True, checkpoints: bool = True
+) -> tuple[Settings, int]:
     """The settings of the list at the start of ``data``, all it may reach,
     and the bytes it takes, its ``$FF`` included; a tilemaps entry is
-    skipped unless the image's code reads ``tilemaps``. ``ValueError`` for
-    a list that does not parse: it runs past ``data``, or an entry names no
-    level."""
+    skipped unless the image's code reads ``tilemaps``, a checkpoints entry
+    unless it reads ``checkpoints``. ``ValueError`` for a list that does not
+    parse: it runs past ``data``, or an entry names no level."""
     levels: dict[int, dict[str, object]] = {}
     refused: list[tuple[int, str]] = []
     at = 0
@@ -129,7 +168,7 @@ def parse(data: bytes, tilemaps: bool = True) -> tuple[Settings, int]:
         if at + HEAD > len(data):
             raise ValueError(f"its entry at byte {at} runs past its bank's end")
         level, tag, length = data[at : at + HEAD]
-        if level not in LEVELS:
+        if level not in ANY_LEVEL:
             raise ValueError(f"its entry at byte {at} names level ${level:02X}")
         payload = data[at + HEAD : at + HEAD + length]
         if len(payload) < length:
@@ -148,6 +187,14 @@ def parse(data: bytes, tilemaps: bool = True) -> tuple[Settings, int]:
             continue
         elif tag == TILEMAPS_TAG and (files := _tilemaps(payload)) is not None:
             field, value = "tilemaps", files
+        elif tag == CHECKPOINTS_TAG and not checkpoints:
+            refused.append((level, CHECKPOINTS_NOT_READ))
+            continue
+        elif (
+            tag == CHECKPOINTS_TAG
+            and (rings := _checkpoints(level, payload)) is not None
+        ):
+            field, value = "checkpoints", rings
         elif tag == GRAPHICS_TAG:
             refused.append(
                 (level, f"a {GRAPHICS} setting of {quantity(length, 'byte')}")
@@ -161,6 +208,9 @@ def parse(data: bytes, tilemaps: bool = True) -> tuple[Settings, int]:
             whole = length == 2 * TILEMAP_LAYERS
             said = _words(payload) if whole else quantity(length, "byte")
             refused.append((level, f"{TILEMAPS} of {said}"))
+            continue
+        elif tag == CHECKPOINTS_TAG:
+            refused.append((level, f"{CHECKPOINTS} of {quantity(length, 'byte')}"))
             continue
         else:
             refused.append((level, f"a setting of tag ${tag:02X}"))
@@ -179,11 +229,13 @@ def parse(data: bytes, tilemaps: bool = True) -> tuple[Settings, int]:
 
 @dataclass(frozen=True)
 class _Payload:
-    """The settings the plan leaves the project with, by level, and whether
-    they differ from the project's."""
+    """The settings the plan leaves the project with, by level, whether
+    they differ from the project's, and whether the image's code reads
+    checkpoints."""
 
     target: Mapping[int, LevelSettings]
     changed: bool
+    carried: bool = True
 
 
 def _parts(one: LevelSettings | None) -> dict[str, object]:
@@ -196,6 +248,8 @@ def _parts(one: LevelSettings | None) -> dict[str, object]:
         parts[MAP_ARRIVAL] = one.map_arrival
     if one.tilemaps is not None:
         parts[TILEMAPS] = one.tilemaps
+    if one.checkpoints is not None:
+        parts[CHECKPOINTS] = one.checkpoints
     return parts
 
 
@@ -203,7 +257,7 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
     """What changes of a level's settings, by part."""
     before, after = _parts(have), _parts(want)
     said = []
-    for part in (GRAPHICS, MAP_ARRIVAL, TILEMAPS):
+    for part in (GRAPHICS, MAP_ARRIVAL, TILEMAPS, CHECKPOINTS):
         if before.get(part) == after.get(part):
             continue
         if part not in after:
@@ -213,6 +267,9 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
             said.append(f"{GRAPHICS} of {quantity(slots, 'slot')}")
         elif part == TILEMAPS:
             said.append(f"{TILEMAPS} {_tilemap_files(after[part])}")  # type: ignore[arg-type]
+        elif part == CHECKPOINTS:
+            rings = quantity(len(after[part]), "middle ring")  # type: ignore[arg-type]
+            said.append(f"{CHECKPOINTS} of {rings}")
         else:
             said.append(f"{MAP_ARRIVAL} {MAP_ARRIVALS[after[part]]}")  # type: ignore[index]
     return "; ".join(said)
@@ -239,15 +296,18 @@ class LevelSettingsKind:
 
     def read(self, rom: Rom) -> Reading:
         if not held(rom, ADVANCED_LEVEL_SETTINGS):
-            return Reading(Settings({}))
+            return Reading(Settings({}, carried=False))
         address = identity(rom, ADVANCED_LEVEL_SETTINGS).place(LIST)
         at, data = rom.stream(address, carries=False)
         try:
-            settings, length = parse(data, carries_tilemaps(rom))
+            settings, length = parse(
+                data, carries_tilemaps(rom), carries_checkpoints(rom)
+            )
         except ValueError as error:
             raise CannotLocate(
                 f"{LIST} at ${address:06X} does not parse: {error}"
             ) from None
+        settings = replace(settings, carried=carries_checkpoints(rom))
         return Reading(settings, ((at, at + length),))
 
     def plan(self, theirs: Reading, stock: Reading, view: WorkspaceView) -> KindPlan:
@@ -280,14 +340,24 @@ class LevelSettingsKind:
         ]
         changed = bool(lands)
         replaces = (RECORDS,) if changed and have and view.holds(RECORDS) else ()
-        on = ADVANCED_LEVEL_SETTINGS.id in view.project.feature_state
-        features = (ADVANCED_LEVEL_SETTINGS.id,) if target and not on else ()
+        state = view.project.feature_state
+        features = (
+            (ADVANCED_LEVEL_SETTINGS.id,)
+            if target and ADVANCED_LEVEL_SETTINGS.id not in state
+            else ()
+        )
+        if EXPANDABLE_LEVELS.id not in state and any(
+            {one.level, *(ring.level for ring in one.checkpoints or ())}
+            & set(ADDED_LEVELS)
+            for one in target.values()
+        ):
+            features += (EXPANDABLE_LEVELS.id,)
         return KindPlan(
             lands=tuple(lands),
             skipped=tuple(skipped),
             replaces=replaces,
             features=features,
-            payload=_Payload(target, changed),
+            payload=_Payload(target, changed, mine.carried),
         )
 
     def apply(self, plan: KindPlan, workspace: Workspace) -> None:
@@ -298,14 +368,27 @@ class LevelSettingsKind:
     def compare(
         self, theirs: object, stock: object, built: object, plan: KindPlan
     ) -> tuple[str, ...]:
-        target = plan.payload.target  # type: ignore[attr-defined]
-        found = built.levels  # type: ignore[attr-defined]
+        payload: _Payload = plan.payload  # type: ignore[assignment]
+        target, found = payload.target, built.levels  # type: ignore[attr-defined]
+        if not payload.carried:
+            # The rings were given the stock game's checkpoints after the
+            # kinds were applied: no part of the image's list.
+            target, found = _without_checkpoints(target), _without_checkpoints(found)
         return tuple(
             f"{_subject(level)}: the build has "
             + _detail(target.get(level), found.get(level))
             for level in sorted(target.keys() | found.keys())
             if target.get(level) != found.get(level)
         )
+
+
+def _without_checkpoints(
+    settings: Mapping[int, LevelSettings],
+) -> dict[int, LevelSettings]:
+    """``settings`` with no checkpoints, a level left with no setting
+    dropped."""
+    kept = {level: replace(one, checkpoints=None) for level, one in settings.items()}
+    return {level: one for level, one in kept.items() if one != LevelSettings(level)}
 
 
 LEVEL_SETTINGS = LevelSettingsKind()

@@ -53,6 +53,7 @@ from shiny_egg.graphics_catalog import (
     FOLDER,
     MODE7_FOLDER,
     GraphicsFile,
+    added_records,
     by_relative,
     catalogue,
     not_deletable,
@@ -81,6 +82,7 @@ from shiny_egg.project import (
 )
 from shiny_egg.raster import Raster
 from shiny_egg.workspace import Reads, Workspace, saved
+from yi_tools.added_graphics import in_file, part
 from yi_tools.features import EXPANDABLE_GRAPHICS
 from yi_tools.level_data import LEVEL_FOLDER
 from yi_tools.level_layout import AfterGraphics
@@ -99,6 +101,7 @@ __all__ = [
     "export_png",
     "grey_ramp",
     "import_png",
+    "in_data_file",
     "make_blank",
     "needs_expandable",
     "picture",
@@ -529,6 +532,19 @@ def room(project: Project) -> Room:
     refused."""
     with hold_priced(project, project.feature_state) as (_, compiled):
         return compiled.room
+
+
+def in_data_file(project: Project) -> int | None:
+    """The bytes the project's added files, as saved, take in its next
+    build's MSU-1 data file, each its part
+    (:func:`yi_tools.added_graphics.part`); ``None`` where that build keeps
+    them in the run of streams instead, as :func:`room` counts them: without
+    both Expandable graphics and MSU-1 data
+    (:func:`yi_tools.added_graphics.in_file`)."""
+    if not in_file(project.feature_state):
+        return None
+    text = project.read(ADDED_RECORDS).decode("utf-8")
+    return sum(len(part(one, bytes(one.length)).data) for one in added_records(text))
 
 
 def compiled_with(

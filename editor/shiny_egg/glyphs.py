@@ -260,15 +260,24 @@ ENTRANCES: dict[int, StandIn] = {
 }
 
 
-@cache
 def sprite_glyph(id: int, digits: bool = True) -> Raster:
     """What stands in for sprite ``id`` where it has no art: its
-    :data:`ENTRANCES` stand-in, else its kind's :func:`glyph`. Shared: it is
-    never written to."""
-    found = ENTRANCES.get(id)
+    :data:`ENTRANCES` stand-in, a clone its base's
+    (:func:`shiny_egg.sprite_catalog.stock`), else its kind's :func:`glyph`.
+    Shared: it is never written to."""
+    found = ENTRANCES.get(sprite_catalog.stock(id))
     if found is None:
-        kind = sprite_catalog.info(id).kind
-        return glyph(kind, id, digits)
+        return _kind_glyph(sprite_catalog.info(id).kind, id, digits)
+    return _stand_in(found)
+
+
+@cache
+def _kind_glyph(kind: SpriteKind, id: int, digits: bool) -> Raster:
+    return glyph(kind, id, digits)
+
+
+@cache
+def _stand_in(found: StandIn) -> Raster:
     colors = {
         OUTSIDE: bytes(BYTES_PER_PIXEL),
         OUTLINE: faded(OUTLINE_COLOR, found.alpha),

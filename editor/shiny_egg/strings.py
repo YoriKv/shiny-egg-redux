@@ -27,12 +27,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from shiny_egg.level_budget import TEXT_BANK_FILE, TEXT_DOCUMENT
+from shiny_egg.project import STRINGS_TABLE
 from shiny_egg.project_history import record_files
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster
 from shiny_egg.stages import FONT_TABLE, slot_label
 from shiny_egg.strings_font import (
     GLYPH_ROWS,
-    GLYPH_TOKENS,
     GLYPHS,
     HEX_CONTROL,
     HEX_GLYPH,
@@ -44,14 +44,12 @@ from shiny_egg.strings_font import (
     RULE,
     TOKEN,
     WIDTHS_FILE,
+    Codec,
     Font,
     MarkupError,
     Token,
     bits,
     fill,
-    glyph_token_at,
-    spell,
-    table_codes,
 )
 from shiny_egg.workspace import Workspace
 from yi_tools import asm_lex, asm_text
@@ -70,8 +68,9 @@ from yi_tools.level_data import SLOTS_PER_WORLD
 #: tail.
 DOCUMENT = TEXT_DOCUMENT
 BANK = TEXT_BANK_FILE
-#: What the window reads, besides the document.
-SOURCES = (FONT_TABLE, WIDTHS_FILE, GLYPHS, PICTURES)
+#: What the window reads, besides the document: the font and the
+#: project's character table.
+SOURCES = (FONT_TABLE, WIDTHS_FILE, GLYPHS, PICTURES, STRINGS_TABLE)
 
 #: The column the message renderer wraps at: after a glyph that ends there or
 #: past it, the next goes to the next row (``CODE_09B534``'s ``$82``).
@@ -153,8 +152,9 @@ PICTURE_TOKEN = Token(
     label="A picture: source x, y (two bytes), width, height, x, y",
     group=OTHERS_GROUP,
 )
-TOKENS = (*GLYPH_TOKENS, *CONTROL_TOKENS, PICTURE_TOKEN)
-_BY_NAME = {token.name.lower(): token for token in TOKENS}
+#: The tokens a message has besides the character table's glyph tokens.
+CONTROLS = (*CONTROL_TOKENS, PICTURE_TOKEN)
+_BY_NAME = {token.name.lower(): token for token in CONTROLS}
 _BY_COMMAND = {token.command: token for token in CONTROL_TOKENS}
 #: The waits: a message stops there for a button.
 WAITS = frozenset({0x0A, 0x0F, 0x50, 0x51, 0x52})
@@ -172,45 +172,43 @@ def _default_line(last: int | None) -> int:
     return 0x0E
 
 
-def _item_text(item: Item, names: Mapping[int, str]) -> str:
+def _item_text(item: Control | Picture) -> str:
     match item:
         case Control(command):
             token = _BY_COMMAND.get(command)
             return f"[{token.name}]" if token else f"[${command:02X}FF]"
         case Picture(parameters):
             return f"[picture {' '.join(f'{byte:02X}' for byte in parameters)}]"
-        case Glyph(code):
-            return names.get(code, f"[${code:02X}]")
     raise TypeError(item)
 
 
-def _spelled(items: Sequence[Item], names: Mapping[int, str]) -> str:
-    """``items`` as markup on one line: named glyph runs as their tokens, a
-    run of one control word as ``[name*N]``."""
+def _spelled(items: Sequence[Item], codec: Codec) -> str:
+    """``items`` as markup on one line: each run of glyphs as ``codec``
+    spells it, a run of one control word as ``[name*N]``."""
     pieces: list[str] = []
-    glyph_codes = [item.code if isinstance(item, Glyph) else -1 for item in items]
     at = 0
     while at < len(items):
         item = items[at]
-        token = glyph_token_at(glyph_codes, at)
-        if token is not None:
-            pieces.append(f"[{token.name}]")
-            at += len(token.glyphs)
+        if isinstance(item, Picture):
+            pieces.append(_item_text(item))
+            at += 1
             continue
-        if isinstance(item, Control):
-            count = 1
-            while at + count < len(items) and items[at + count] == item:
-                count += 1
-            text = _item_text(item, names)
-            pieces.append(text if count == 1 else f"{text[:-1]}*{count}]")
-            at += count
-            continue
-        pieces.append(_item_text(item, names))
-        at += 1
+        end = at + 1
+        while end < len(items) and (
+            (isinstance(item, Glyph) and isinstance(items[end], Glyph))
+            or items[end] == item
+        ):
+            end += 1
+        if isinstance(item, Glyph):
+            pieces.append(codec.spell([one.code for one in items[at:end]]))
+        else:
+            text = _item_text(item)
+            pieces.append(text if end == at + 1 else f"{text[:-1]}*{end - at}]")
+        at = end
     return "".join(pieces)
 
 
-def markup(items: Sequence[Item], names: Mapping[int, str]) -> str:
+def markup(items: Sequence[Item], codec: Codec) -> str:
     """``items`` as a person types them: a line of text for each line the
     message starts, its line control left out where it is the one a line in
     that place takes (rows 1 to 4, then new lines), written first where it is
@@ -230,17 +228,17 @@ def markup(items: Sequence[Item], names: Mapping[int, str]) -> str:
     for index, at in enumerate(starts):
         end = starts[index + 1] if index + 1 < len(starts) else len(items)
         command = items[at].command
-        prefix = _spelled(items[:at], names) if index == 0 else ""
+        prefix = _spelled(items[:at], codec) if index == 0 else ""
         explicit = bool(prefix) or command != _default_line(last)
-        line = prefix + (_item_text(items[at], names) if explicit else "")
-        lines.append(line + _spelled(items[at + 1 : end], names))
+        line = prefix + (_item_text(items[at]) if explicit else "")
+        lines.append(line + _spelled(items[at + 1 : end], codec))
         last = command
     if lines == [""]:
-        lines = [_item_text(items[starts[0]], names)]
+        lines = [_item_text(items[starts[0]])]
     return "\n".join(lines)
 
 
-def _token(name: str) -> list[Item]:
+def _token(name: str, codec: Codec) -> list[Item]:
     """The items a token's text between its brackets spells."""
     words = name.split()
     if not words:
@@ -260,7 +258,7 @@ def _token(name: str) -> list[Item]:
         count = int(repeat[2])
         if count < 1:
             raise MarkupError(f"[{name}]: a repeat is once or more")
-        return _token(repeat[1]) * count
+        return _token(repeat[1], codec) * count
     if hexed := HEX_CONTROL.fullmatch(name):
         command = int(hexed[1], 16)
         if command in (asm_text.END, asm_text.PICTURE):
@@ -271,37 +269,48 @@ def _token(name: str) -> list[Item]:
         if code == asm_text.CONTROL:
             raise MarkupError(f"[{name}]: $FF starts a control word")
         return [Glyph(code)]
+    if (glyphs := codec.glyphs_named(name)) is not None:
+        return [Glyph(code) for code in glyphs]
     token = _BY_NAME.get(name.lower())
     if token is None:
         raise MarkupError(f"[{name}] is no token")
-    if token.command is not None:
-        return [Control(token.command)]
-    return [Glyph(code) for code in token.glyphs]
+    return [Control(token.command)]
 
 
-def _line_items(line: str, table: Mapping[str, int], number: int) -> list[Item]:
+def _line_items(
+    line: str, codec: Codec, number: int, reserved: frozenset[int] = frozenset()
+) -> list[Item]:
     items: list[Item] = []
     at = 0
     for found in TOKEN.finditer(line):
-        items += _characters(line[at : found.start()], table, number)
-        items += _token(found[1])
+        items += _characters(line[at : found.start()], codec, number, reserved)
+        items += _token(found[1], codec)
         at = found.end()
-    items += _characters(line[at:], table, number)
+    items += _characters(line[at:], codec, number, reserved)
     return items
 
 
-def _characters(text: str, table: Mapping[str, int], number: int) -> list[Item]:
+def _characters(
+    text: str, codec: Codec, number: int, reserved: frozenset[int]
+) -> list[Item]:
+    """The glyphs of ``text``; ``reserved`` is what a level name keeps for
+    its codes, empty for a message."""
     for bracket in "[]":
         if bracket in text:
             raise MarkupError(f"line {number}: a {bracket} with no token")
-    return [Glyph(code) for code in table_codes(text, table, number)]
+    codes = codec.encode(text, number, reserved, "a level name's code, not a glyph")
+    return [Glyph(code) for code in codes]
 
 
-def name_glyphs(text: str, table: Mapping[str, int], number: int) -> bytes:
+#: The bytes a level name reads as its codes, not glyphs.
+NAME_CODES = frozenset({asm_text.FIRST_LINE, asm_text.NEXT_LINE, asm_text.NAME_END})
+
+
+def name_glyphs(text: str, codec: Codec, number: int) -> bytes:
     """The glyphs a level name's line ``number`` of ``text`` spells:
     characters and glyph tokens, no controls."""
     glyphs = bytearray()
-    for item in _line_items(text, table, number):
+    for item in _line_items(text, codec, number, NAME_CODES):
         if not isinstance(item, Glyph):
             raise MarkupError(f"line {number}: a level name holds only glyphs")
         glyphs.append(item.code)
@@ -312,8 +321,8 @@ def _is_line(item: Item) -> bool:
     return isinstance(item, Control) and item.command in LINE_COMMANDS
 
 
-def parse_markup(text: str, table: Mapping[str, int]) -> tuple[Item, ...]:
-    """The message ``text`` spells, its characters through ``table``: each
+def parse_markup(text: str, codec: Codec) -> tuple[Item, ...]:
+    """The message ``text`` spells, its characters through ``codec``: each
     line of it starts with the line control it names first, or, naming none
     anywhere, the one a line in its place takes (:func:`markup`)."""
     if not text:
@@ -321,7 +330,7 @@ def parse_markup(text: str, table: Mapping[str, int]) -> tuple[Item, ...]:
     items: list[Item] = []
     last: int | None = None
     for number, line in enumerate(text.split("\n"), 1):
-        found = _line_items(line, table, number)
+        found = _line_items(line, codec, number)
         if not any(_is_line(item) for item in found):
             found.insert(0, Control(_default_line(last)))
         items += found
@@ -703,20 +712,20 @@ def read_text(text: str, table: Mapping[str, int]) -> Text:
     return Text(tuple(messages), slots, tuple(named), asm_text.block_size(text))
 
 
-def first_line(items: Sequence[Item], names: Mapping[int, str]) -> str:
+def first_line(items: Sequence[Item], codec: Codec) -> str:
     """The text of the first line ``items`` draws, glyphs it cannot spell
-    left out."""
+    as plain text left out."""
     lines = message_lines(items)
     if not lines:
         return ""
-    return "".join(names.get(code, "") for code, *_ in lines[0].glyphs).strip()
+    return codec.plain([code for code, *_ in lines[0].glyphs]).strip()
 
 
-def plain_lines(items: Sequence[Item], names: Mapping[int, str]) -> list[str]:
+def plain_lines(items: Sequence[Item], codec: Codec) -> list[str]:
     """The text of each line ``items`` draws, its glyphs as the markup
     spells them, its controls left out; a picture's line is empty."""
     return [
-        spell([code for code, *_ in line.glyphs], names).strip()
+        codec.spell([code for code, *_ in line.glyphs]).strip()
         for line in message_lines(items)
     ]
 

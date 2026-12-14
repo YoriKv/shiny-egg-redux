@@ -84,7 +84,8 @@ macro YIBank00Macros(StartBank, EndBank)
 ;   2. Mask off NMI/IRQ/auto-joypad, force PPU forced-blank, clear APU ports, latch counters.
 ;   3. Enable backup-RAM writes, clear DMA/HDMA enables.
 ;   4. Set up OAM, stack.
-;   5. JSL CODE_0082D0 (zero out WRAM and most of SRAM).
+;   5. JSL CODE_0082D0 (zero out WRAM and most of SRAM). With MSU-1 data, CODE_MSU1_BootCheck checks the
+;      data file first, and stops on a screen of its own without it.
 ;   6. JSL CODE_set_level_music with X=$10 to upload the SPC engine.
 ;   7. DMA the 16-byte ROM-header vector block ($00:813F-$00:814E) into $7E:0101-$7E:010F so
 ;      the JML trampolines for NMI/IRQ are reachable from any bank.
@@ -137,7 +138,11 @@ endif
 	LDA.w #$01FF
 	TCS
 	SEP.b #$20
+if !Define_YI_Feature_MSU1 == !TRUE
+	JSL.l CODE_MSU1_BootCheck			; checks the MSU-1 data file, then runs CODE_0082D0 in this call's place
+else
 	JSL.l CODE_0082D0
+endif
 	LDX.b #$10
 	JSL.l CODE_set_level_music
 	REP.b #$20
@@ -267,7 +272,11 @@ CODE_008130:                                  ; (one-frame tick: shared by debug
 	REP.b #$20
 	INC.b $30                                 ; bump !r_frame_counter_global_dp (direct-page frame counter)
 	SEP.b #$20
+if !PatchHooks_GameMode == !TRUE
+	JSL.l CODE_PatchHooks_GameMode			; the game-mode patches around CODE_run_current_gamemode
+else
 	JSL.l CODE_run_current_gamemode                         ; CODE_run_current_gamemode -- dispatch to current game mode
+endif
 CODE_00813A:
 	DEC.w $011B                               ; \ end this frame; -1 means "waiting for next interrupt"
 	BRA.b CODE_0080F1                         ; / back to CODE_GameLoop spin
@@ -623,7 +632,7 @@ CODE_dma_init_gen_purpose:                         ; Raidenthequick: CODE_dma_in
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; init_ram_sram (CODE_0082D0) -- Init RAM/SRAM at boot. Called once from CODE_yi_reset.
+; init_ram_sram (CODE_0082D0) -- Init RAM/SRAM: at boot, and at the logo and the intro load.
 ; Sequence: $7E:0000-$7E:00FF (DP), $7E:0200-$7E:BFFF (WRAM body), $7F:0000-$7F:FFFF
 ; (ExRAM), $70:0000-$70:7BFF (SRAM minus save-file area + checksums + backups).
 ; Then writes two SuperFX-control sentinels at $7E:4002 / $7E:4800.
@@ -633,7 +642,7 @@ CODE_dma_init_gen_purpose:                         ; Raidenthequick: CODE_dma_in
 ;           $7E:4800 = $4802 (tilemap DMA queue end-sentinel).
 ; MODIFIES: $20/$22 (dest pointer scratch); A, X, Y; M7A/M7B (via
 ;           CODE_dma_init_gen_purpose). M-width left 8-bit on exit.
-; CALLERS:  CODE_yi_reset only.
+; CALLERS:  CODE_yi_reset, CODE_gm00_ninpresents_prep, CODE_gm05_load_cutscene.
 ;-------------------------------------------------------------------------
 CODE_0082D0:                                  ; Raidenthequick: CODE_0082D0 (init_ram_sram)
 	JSL.l CODE_disable_nmi                         ; CODE_disable_nmi (keep PPU clean during fill)
@@ -946,20 +955,27 @@ CODE_random_number_gen:                            ; Raidenthequick: CODE_random
 ; See also: ys_init.asm (the parallel boot-time SPC bring-up path).
 ; Implements the standard "IPL-style" handshake the SPC engine speaks once it
 ; is resident:
-;   * wait for $2140 == $BBAA (ready)
-;   * send $CC + first block address+size, then validate per-byte via $2140
-;   * for each block, transfer 2 bytes/iter (interleaved low+high in A), confirm
-;     validation byte advance, repeat
-;   * end-of-list (zero-address word) tells the SPC to start executing
-; Block list comes from $0000-$0010 in DP (set up by CODE_upload_music_data).
+;   * wait for $2140 == $BBAA (ready), then send $CC as the first counter
+;   * per chunk: its ARAM address on ports 2/3, 1 on port 1 (0 for the end),
+;     the counter on port 0; wait for the echo
+;   * then one data byte per handshake: the counter on port 0, the byte on
+;     port 1, wait for port 0 to echo the counter, add 1
+;   * a stream's zero size chains to the next stream without sending
+;     anything; only the last stream's end sends its address with port 1 = 0,
+;     and the SPC jumps there
+; The chunk size stays on the 65816 side as the loop count in X.
+; With custom-audio and MSU-1 data both on, four hooks take every read of a
+; stream from Features/CustomAudioMSU1.asm, which reads a file row's stream
+; (bit 23 of its pointer) from the MSU-1 data file.
 ;
-; INPUTS:   DP $00..$01 = pointer to first block source; $0003-$000B =
-;           array of up to 3 follow-on (24-bit ptr) blocks; $000C = count
-;           of follow-on blocks remaining. (All laid out by CODE_upload_music_data.)
-; OUTPUTS:  SPC700 receives all blocks then begins executing the SPC engine.
+; INPUTS:   DP $00-$02 = the first stream's long pointer; $03-$0B = the
+;           others' ($03 the second, $06 the third, $09 the fourth); $0C =
+;           the stream count less 1. Streams go in the order $00, then the
+;           last down to $03. (All laid out by CODE_upload_music_data.)
+; OUTPUTS:  SPC700 receives all streams then begins executing the engine.
 ;           APU ports $2140-$2143 cleared on exit.
 ; MODIFIES: A, X, Y; APU ports. Processor flags preserved (PHP/PLP wrap).
-;           Runs under SEI established by caller (CODE_set_level_music).
+;           Runs under the caller's SEI, with NMI already off (CODE_disable_nmi).
 ; CALLERS:  CODE_upload_music_data via JSR (CODE_SPC700Upload is RTS, not RTL).
 ;-------------------------------------------------------------------------
 CODE_00841F:
@@ -976,6 +992,11 @@ CODE_008428:
 	BRA.b CODE_008459                         ; / -> .send_SPC_block
 
 CODE_008433:
+%HOOK_START(29)
+if !Define_YI_Feature_CustomAudio == !TRUE && !Define_YI_Feature_MSU1 == !TRUE
+	JSL.l CODE_CustomAudio_StreamData		; the loop below, from the ROM or the data file
+	%HOOK_PAD()
+else
 	LDA.b [$00],y
 	INY
 	XBA
@@ -997,6 +1018,8 @@ CODE_008446:
 	SEP.b #$20
 	DEX
 	BNE.b CODE_00843B
+endif
+%HOOK_END()
 CODE_008450:
 	CMP.w !REGISTER_APUPort0
 	BNE.b CODE_008450
@@ -1005,8 +1028,14 @@ CODE_008455:
 	BEQ.b CODE_008455
 CODE_008459:
 	PHA
+%HOOK_START(4)
+if !Define_YI_Feature_CustomAudio == !TRUE && !Define_YI_Feature_MSU1 == !TRUE
+	JSL.l CODE_CustomAudio_StreamSize		; REP #$20 : LDA [$00],y, from the ROM or the data file
+else
 	REP.b #$20
 	LDA.b [$00],y
+endif
+%HOOK_END()
 	BNE.b CODE_00847C
 	DEC.w $000C
 	BMI.b CODE_00847C
@@ -1018,15 +1047,28 @@ CODE_008459:
 	STA.b $00
 	LDA.w $0004,y
 	STA.b $01
+%HOOK_START(5)
+if !Define_YI_Feature_CustomAudio == !TRUE && !Define_YI_Feature_MSU1 == !TRUE
+	JSL.l CODE_CustomAudio_StreamNext		; LDY #$0000 : LDA [$00],y, from the ROM or the data file
+	%HOOK_PAD()
+else
 	LDY.w #$0000
 	LDA.b [$00],y
+endif
+%HOOK_END()
 CODE_00847C:
 	INY
 	INY
 	TAX
+%HOOK_START(4)
+if !Define_YI_Feature_CustomAudio == !TRUE && !Define_YI_Feature_MSU1 == !TRUE
+	JSL.l CODE_CustomAudio_StreamAddress		; LDA [$00],y : INY : INY, from the ROM or the data file
+else
 	LDA.b [$00],y
 	INY
 	INY
+endif
+%HOOK_END()
 	STA.w !REGISTER_APUPort2
 	SEP.b #$20
 	CPX.w #$0001
@@ -1080,8 +1122,9 @@ DATA_SPC_ptr:                                      ; Raidenthequick: DATA_SPC_pt
 	dl DATA_4EBBEC                            ; $3A ending music block, setting $13
 
 ;-------------------------------------------------------------------------
-; DATA_spc_data_blocks -- 4-byte rows; each row = a "block set" (3 block indexes
-; into DATA_SPC_ptr followed by $FF terminator).
+; DATA_spc_data_blocks -- 4-byte rows; each row = a "block set", four slots of
+; block IDs into DATA_SPC_ptr, $FF an empty slot. CODE_upload_music_data
+; compares each slot with the same slot of !RAM_YI_Global_LoadedSPCBlocks.
 ; Raidenthequick: DATA_spc_data_blocks.
 ;-------------------------------------------------------------------------
 DATA_0084E8:
@@ -1094,6 +1137,9 @@ DATA_spc_data_blocks:                              ; Raidenthequick: DATA_spc_da
 ;-------------------------------------------------------------------------
 ; DATA_item_denial_table -- per-music-track pause-menu item disable flag.
 ; $00 = items enabled, $01 = disabled, $FF = inherit (no change).
+; Indexed by setting $00-$13, but it has entries for $00-$11 only: settings
+; $12 and $13 read DATA_spc_block_set_indexes' first two bytes, $FF (no
+; change) and $0C (stored as the flag).
 ; Raidenthequick: DATA_item_denial_table.
 ;-------------------------------------------------------------------------
 DATA_00851C:
@@ -1119,16 +1165,21 @@ DATA_spc_block_set_indexes:                        ; Raidenthequick: DATA_spc_bl
 ; header value (or arg X), look up its DATA_spc_block_set_indexes row, diff
 ; against the currently-resident SPC block set, upload any new blocks, then
 ; reset SPC port state. Used by reset (X=$10 -> "engine only").
+; The tables are read through !AudioTable_* defines: the cartridge's above, or
+; a custom-audio build's copies with its songs (Features/Defaults/CustomAudio/Songs.asm).
 ; Raidenthequick: CODE_set_level_music / CODE_upload_music_data.
 ;
 ; INPUTS:   X = music index (only at CODE_set_level_music entry); otherwise the
 ;           value already cached at !RAM_YI_Level_LevelHeaderMusicSettingLo.
-;           $0203 = previous SPC block-set index (for diffing).
+;           $0203 = the last setting + 1 (an equal setting uploads nothing).
 ; OUTPUTS:  !RAM_YI_Level_CantUseItemsFlagLo set per DATA_item_denial_table;
-;           up to 3 new blocks uploaded via CODE_SPC700Upload; APU mirrors and
-;           sound queue cleared (PlayMusicLo, PreviousMusicLo, etc).
-; MODIFIES: A, X, Y; SEI/CLI bracket the SPC upload critical section so
-;           NMI doesn't preempt the handshake.
+;           each slot's block that differs from the same slot of the last row
+;           uploaded via CODE_SPC700Upload; APU mirrors and sound queue
+;           cleared (PlayMusicLo, PreviousMusicLo, etc).
+; MODIFIES: A, X, Y. SEI/CLI bracket the upload, which masks IRQ only; no NMI
+;           runs during it because every caller has run CODE_disable_nmi first
+;           (directly or through CODE_init_oam_and_bg3_tilemap), and at reset
+;           NMI is not enabled yet.
 ; CALLERS:  CODE_yi_reset (X=$10 = SPC-engine-only); per-level music-change
 ;           routines in Bank10 (UnpackLevelHeader chain).
 ; NOTE:     The diff means $0207..$020A (and $0203) track only the LAST upload's
@@ -1146,7 +1197,7 @@ CODE_set_level_music:                              ; Raidenthequick: CODE_set_le
 CODE_008546:
 CODE_upload_music_data:                            ; Raidenthequick: CODE_upload_music_data
 	LDX.w !RAM_YI_Level_LevelHeaderMusicSettingLo
-	LDA.l DATA_item_denial_table,x
+	LDA.l !AudioTable_ItemDenial,x
 	BMI.b CODE_008552
 	STA.w !RAM_YI_Level_CantUseItemsFlagLo
 CODE_008552:
@@ -1158,14 +1209,14 @@ CODE_008552:
 CODE_008559:
 	STX.w $0203
 	STZ.w $0205
-	LDA.l DATA_spc_block_set_indexes,x
+	LDA.l !AudioTable_BlockSetIndexes,x
 	TAX
 	STZ.b $0C
 	STZ.b $0D
 	STZ.b $0E
 	LDY.b #$00
 CODE_00856C:
-	LDA.l DATA_spc_data_blocks,x
+	LDA.l !AudioTable_BlockSets,x
 	CMP.w $0207,y
 	BEQ.b CODE_00859F
 	STA.w $0207,y
@@ -1176,11 +1227,11 @@ CODE_00856C:
 	PHY
 	TAX
 	LDY.b $0E
-	LDA.l DATA_0084AC-$01,x
+	LDA.l !AudioTable_StreamPointers-$01,x
 	STA.w $0000,y
-	LDA.l DATA_0084AC,x
+	LDA.l !AudioTable_StreamPointers,x
 	STA.w $0001,y
-	LDA.l DATA_0084AC+$01,x
+	LDA.l !AudioTable_StreamPointers+$01,x
 	STA.w $0002,y
 	INY
 	INY
@@ -1206,8 +1257,15 @@ CODE_0085B5:
 	STZ.w !REGISTER_APUPort0,x
 	DEX
 	BPL.b CODE_0085B5
+%HOOK_START(5)
+if !Define_YI_Feature_MSU1Music == !TRUE
+	JSL.l CODE_MSU1Music_Upload			; stops the MSU-1 track; then REP #$20 : STZ.w !RAM_YI_Global_PlayMusicLo
+	%HOOK_PAD()
+else
 	REP.b #$20
 	STZ.w !RAM_YI_Global_PlayMusicLo
+endif
+%HOOK_END()
 	STZ.w !RAM_YI_Global_PreviousMusicLo
 	STZ.w !RAM_YI_Global_PlaySoundHighPriorityLo
 	STZ.w !RAM_YI_Global_PreviousHighPrioritySoundLo
@@ -1258,7 +1316,7 @@ endif
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; DATA_ambient_sprite_routines -- 120-entry dispatch table for the ambient-sprite
+; DATA_ambient_sprite_routines -- 117-entry dispatch table ($1BA-$22E) for the ambient-sprite
 ; system (water splashes, smoke puffs, sparkles, ground-pound dust, minigame
 ; effects, etc).  Each entry is a 16-bit RTL-style address-1 pointing at one
 ; of the ambient_* routines defined further below in this bank.
@@ -4957,13 +5015,15 @@ CODE_00B364:
 	LDA.w DATA_spriteset_files+$04,y
 	STA.w $6EBA
 	STA.b $1B
+%HOOK_START(5)
 if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
 	JSL.l CODE_AdvancedLevelSettings_LoadGraphics	; in place of SEP.b #$20 : LDY.w #$0000, which it ends with
-	NOP
+	%HOOK_PAD()
 else
 	SEP.b #$20
 	LDY.w #$0000
 endif
+%HOOK_END()
 ;-------------------------------------------------------------------------
 ; CODE_load_compressed_gfx_files -- inner loop of the gfx pipeline.
 ; Walks DATA_scene_gfx_layout starting at Y, calling CODE_decompress_gfx_file
@@ -5224,6 +5284,9 @@ CODE_load_levelmode_0A_gfx:                        ; Raidenthequick: CODE_load_l
 ;     (dest = SRAM $70:5800), runs decompressor; result size = R10 - $5800.
 ; In either case the decompressed bytes are then DMA'd from SRAM into VRAM
 ; at the destination given by the DATA_scene_gfx_layout entry (CODE_00B582).
+; With Expandable graphics and MSU-1 data on, an added file's file row goes
+; from the MSU-1 data file straight to VRAM instead, through the hook
+; CODE_AddedGraphics_FileRow (docs/yi/added-graphics.md).
 ;
 ; INPUTS:   A = compressed-file index (low byte); X = VRAM destination
 ;           address (word, with bit 15 acting as format flag); Y points
@@ -5237,12 +5300,20 @@ CODE_00B507:
 CODE_decompress_gfx_file:                          ; Raidenthequick: CODE_decompress_gfx_file
 	STX.b $0E
 CODE_00B509:
+%HOOK_START(11)
+if !Define_YI_Feature_ExpandableGraphics == !TRUE && !Define_YI_Feature_MSU1 == !TRUE
+	JML.l CODE_AddedGraphics_FileRow		; in place of the six instructions below, which it runs first
+	%HOOK_PAD()
+else
 	REP.b #$20
 	AND.w #$00FF
 	STA.b $0C
 	ASL
 	ADC.b $0C
 	TAX
+endif
+%HOOK_END()
+CODE_decompress_gfx_file_format:				; the format: LZ16 or LZ2, by bit 15 of the VRAM address
 	LDA.b $0E
 	BPL.b CODE_decompress_lc_lz2
 	LDA.w DATA_scene_gfx_layout+$03,y
@@ -5281,9 +5352,10 @@ CODE_00B509:
 CODE_00B54D:
 CODE_decompress_lc_lz2:                            ; was Raidenthequick: CODE_decompress_lc_lz1
 	PHY
+%HOOK_START(17)
 if !Define_YI_Feature_ExpandableGraphics == !TRUE
 	JSL.l CODE_AddedGraphics_LZ2Source		; in place of the loads of R9 and R4 below, which it runs for a stock number
-	NOP #13
+	%HOOK_PAD()
 else
 	LDA.l DATA_06F95E,x
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
@@ -5291,6 +5363,7 @@ else
 	AND.w #$00FF
 	STA.w !REGISTER_SuperFX_R4_LMULTResultLo
 endif
+%HOOK_END()
 	LDA.w #$705800
 	STA.w !REGISTER_SuperFX_R10_GeneralPurpose4Lo
 	SEP.b #$10
@@ -5387,6 +5460,7 @@ CODE_00B5C4:
 	STA.w !REGISTER_DMAEnable
 CODE_00B5FF:
 	PLY
+CODE_decompress_gfx_file_return:
 	RTS
 
 DATA_00B601:
@@ -6522,16 +6596,19 @@ YI_MainRAMCodeBlock:
 ;      scene mode. There are 8 handlers (DATA_interrupt_mode_nmi_handlers), index $00..$0E
 ;      stride 2. Handlers do all per-frame DMAs (OAM, palette, tilemap)
 ;      and update PPU register mirrors.
-;   4. CODE_play_music_track: if $51 (PlayMusic) is non-zero AND the SPC is
-;      "ready" (CMP $2140 == previous music ID), write to APU port 0 to
-;      start the new track; cache it as previous.
-;   5. CODE_handle_sound: process the sound queue and post one sound to APU
-;      port 3 per frame. Implements a "shuffle-down" queue (max 6 entries)
+;   4. CODE_play_music_track: a nonzero PlayMusicLo goes to APU port 0 and
+;      becomes PreviousMusicLo, and PlayMusicLo is cleared. With none, once
+;      port 0 reads back PreviousMusicLo (CODE_spc_port_read_stable writes the
+;      driver's $04 there), port 0 and PreviousMusicLo are cleared: the driver acts on a change of port 0,
+;      so the same ID may be sent again.
+;   5. CODE_handle_sound: $51 goes to APU port 1; then the sound queue posts
+;      one sound to APU port 3 per frame. Implements a "shuffle-down" queue (max 6 entries)
 ;      so multiple simultaneous calls to CODE_push_sound_queue serialise across
 ;      consecutive frames.
 ;   6. Pop regs and RTI.
 ;
-; INPUTS:   $011C = interrupt_mode (set by CODE_init_scene_regs); $51 = PlayMusic;
+; INPUTS:   $011C = interrupt_mode (set by CODE_init_scene_regs); PlayMusicLo;
+;           $51, for port 1;
 ;           !RAM_YI_Global_PreviousMusicLo, PlaySoundHighPriorityLo, etc;
 ;           SoundQueue (up to 7 bytes at $RAM_YI_Global_SoundQueue).
 ; OUTPUTS:  $2100-$2140 PPU regs updated by handler; APU ports 0/1/3 may
@@ -6571,14 +6648,29 @@ endif
 	BNE.b CODE_handle_sound
 CODE_00C024:
 CODE_play_music_track:                             ; Raidenthequick: CODE_play_music_track
+%HOOK_START(7)
+if !Define_YI_Feature_MSU1Music == !TRUE
+	JMP.w CODE_MSU1Music_Play			; MSU-1 music: the stores below, a mapped song's track in its place
+	%HOOK_PAD()
+else
 	STA.w !REGISTER_APUPort0
 	STA.b !RAM_YI_Global_PreviousMusicLo
 	STZ.b !RAM_YI_Global_PlayMusicLo
+endif
+%HOOK_END()
 CODE_00C02B:
 CODE_handle_sound:                                 ; Raidenthequick: CODE_handle_sound
+%HOOK_START(7)
+if !Define_YI_Feature_MSU1Music == !TRUE
+	JMP.w CODE_MSU1Music_Frame			; MSU-1 music: the port 1 write below, then the track's frame
+	%HOOK_PAD()
+else
 	LDA.b $51
 	STA.w !REGISTER_APUPort1
 	STZ.b $51
+endif
+%HOOK_END()
+CODE_00C032:
 	LDA.w !REGISTER_APUPort3
 	CMP.b !RAM_YI_Global_PreviousHighPrioritySoundLo
 	BNE.b CODE_00C06C
@@ -6614,8 +6706,15 @@ CODE_00C05E:
 	CPX.b !RAM_YI_Global_SoundQueueSizeLo
 	BCC.b CODE_00C05E
 CODE_00C067:
+%HOOK_START(5)
+if !Define_YI_Feature_MSU1Music == !TRUE
+	JMP.w CODE_MSU1Music_Sound			; MSU-1 music: pause, unpause and the duck, then the stores below
+	%HOOK_PAD()
+else
 	STY.w !REGISTER_APUPort3
 	STY.b !RAM_YI_Global_PreviousHighPrioritySoundLo
+endif
+%HOOK_END()
 CODE_00C06C:
 	REP.b #$30
 	PLB
@@ -10947,10 +11046,19 @@ DATA_sine_lut_8bit_radians:
 	%LEVEL_DATA_POOL(Bank00)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
+	if !Define_YI_Feature_MSU1Music == !TRUE
+		%FEATURE_USA_V10_ONLY("MSU-1 music")
+	endif
 	%InsertGarbageData($00F7A7, incbin, DATA_00F7A7_YI_U2.bin)
 else
 	%MOVED_TEXT(Bank00)
-	%FREE_BYTES($00F7A7, 2041, $FF)
+	if !Define_YI_Feature_MSU1Music == !TRUE
+		; MSU-1 music's code, table and state take the last of the free bytes, inside the block copied to work RAM.
+		%FREE_BYTES($00F7A7, 2041-!MSU1Music_ReservedBytes, $FF)
+		incsrc "Features/MSU1Music.asm"
+	else
+		%FREE_BYTES($00F7A7, 2041, $FF)
+	endif
 	%LEVEL_DATA_POOL_END(Bank00)
 endif
 

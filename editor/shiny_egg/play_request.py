@@ -70,8 +70,10 @@ class Run:
     #: The exit cell the run enters at; ``None`` enters where the canvas's
     #: load does.
     start: tuple[int, int] | None
-    #: The patch set the run plays the built ROM with: headerless ROM offset
-    #: to the bytes shown there. Empty plays the built ROM.
+    #: The patch set the run plays the built ROM with: headerless ROM offset,
+    #: or an offset into the MSU-1 data file
+    #: (:data:`~shiny_egg.preview.DATA_FILE`), to the bytes shown there.
+    #: Empty plays the built ROM.
     patches: Mapping[int, bytes] = field(default_factory=dict)
     #: Entered as the cartridge enters it, without the entry's short cuts
     #: (Test > Clean Test Level).
@@ -109,9 +111,11 @@ class MapRun:
 
 @dataclass(frozen=True)
 class RomRun:
-    """What Test > Test ROM asks: the built ROM from power-on, nothing laid
-    out or entered."""
+    """What Test > Test ROM asks: the built ROM from power-on, nothing
+    entered, every level it carries as held, so a level played loads as
+    held."""
 
+    levels: tuple[HeldLevel, ...] = ()
     #: The patch set shown over the built ROM, as :attr:`Run.patches`.
     patches: Mapping[int, bytes] = field(default_factory=dict)
 

@@ -9,6 +9,14 @@ Each row's two pointers then lead to the streams, and
 ``DATA_object_property_table``, found the same way, says how long each object
 record is.
 
+**The rows are** ``$00``-``$DD``, and ``$EA``-``$FF``, the levels
+Expandable levels adds (:data:`~yi_tools.level_data.ADDED_LEVELS`), in an
+image that holds that feature (:func:`yi_tools.level_data.identify`, asked
+through :mod:`shiny_egg.rom_import.identify`); rows ``$DE``-``$E9`` are
+never read. In an image that does not hold it the added levels are blank, as
+the stock cartridge's are; in one that holds part of it each cannot be read,
+said why.
+
 **Measured by parsing, never by the next stream's start**: the object
 stream's header, its records up to ``$FF`` and its screen exits as the
 loader reads them (:func:`shiny_egg.objects.read_exits`), the sprite stream's
@@ -31,15 +39,17 @@ their pointers are the cartridge's (into free bytes, the object pointer one
 byte before the mini-battle arena, which it then reads), lead to nothing
 that parses, or to streams of no object, exit or sprite (a build with
 Expandable levels points them at the blank stream). Their streams are then
-not claimed.
+not claimed. An added level is read as any other.
 
 **The plan** makes every level the image's: one equal to the stock
 cartridge's, or one the image's streams do not parse for, puts back a
 project's edit of it; a changed one lands unless the project already holds
 it. A level of a blank object and sprite stream is written as
 a deleted level, files of no bytes. Expandable levels is asked for when a
-derived file or a deleted level is written, or the level data would not fit
-the cartridge's runs, by the build's own pricing
+derived file (an added level's among them) or a deleted level is written, a
+level landing has a screen exit to an added level (:func:`_leads`; one in an
+image without them imports as it stands, its line saying so), or the level
+data would not fit the cartridge's runs, by the build's own pricing
 (:func:`shiny_egg.level_budget.totals`); Expandable graphics too when it fits
 only in the room the compressed graphics leave, as the Graphics and Tilemaps
 kinds, planned before this one, leave them. A level landing that holds a
@@ -68,6 +78,7 @@ from shiny_egg.levels import (
 from shiny_egg.levels import label as level_name
 from shiny_egg.objects import EXIT_LENGTH, MINI_BATTLES, NO_EXITS
 from shiny_egg.rom_import.graphics import after_graphics
+from shiny_egg.rom_import.identify import identity
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.wording import plural
 from shiny_egg.workspace import Workspace, WorkspaceView
@@ -76,11 +87,13 @@ from yi_tools.foreign import (
     LEVEL_LOADER,
     LEVEL_TABLE_READS,
     CannotLocate,
+    Holding,
     Range,
     Rom,
     Site,
 )
 from yi_tools.level_data import (
+    ADDED_LEVELS,
     BLANK_OBJECTS,
     BLANK_SPRITES,
     HEADER_LENGTH,
@@ -98,8 +111,11 @@ from yi_tools.level_data import (
 )
 from yi_tools.level_layout import DERIVED
 
-#: The rows of the pointer table: the level-data IDs below the mini-battles.
+#: The rows of the cartridge's pointer table: the level-data IDs below the
+#: mini-battles.
 ROWS = MINI_BATTLES.start
+#: The rows of an image's that holds the levels Expandable levels adds.
+ADDED_ROWS = ADDED_LEVELS.stop
 
 #: Each ``LDA.l`` that reads the level pointer table, and the byte of a row
 #: its operand names.
@@ -132,6 +148,13 @@ class Level:
     #: Whether a record places a cell word: a direct tile or a tile pattern,
     #: which only a build with Custom tiles reads.
     places_words: bool = field(default=False, compare=False)
+    #: The added levels (:data:`~yi_tools.level_data.ADDED_LEVELS`) its
+    #: screen exits lead to, a warp's destination or a mini-battle's return,
+    #: which only a build with Expandable levels has.
+    leads: frozenset[int] = field(default=frozenset(), compare=False)
+    #: Whether the image has no added level, its code sending an exit to
+    #: one past the mini-battles' rows.
+    rowless: bool = field(default=False, compare=False)
 
     @property
     def blank(self) -> bool:
@@ -157,10 +180,11 @@ def table_offset(rom: Rom) -> int:
 
 def _objects(
     rom: Rom, address: int, properties: bytes
-) -> tuple[bytes, int, Range, bool]:
+) -> tuple[bytes, int, Range, bool, frozenset[int]]:
     """The object stream at bus ``address`` as the project stores it, the
-    screen exits it drops (:func:`_exits`), the range the loader reads, and
-    whether a record carries a cell word or a tile pattern."""
+    screen exits it drops (:func:`_exits`), the range the loader reads,
+    whether a record carries a cell word or a tile pattern, and the added
+    levels its exits lead to (:func:`_leads`)."""
     at, data = rom.stream(address)
     if len(data) < HEADER_LENGTH:
         raise _Unreadable(
@@ -185,7 +209,19 @@ def _objects(
         )
         for one in starts
     )
-    return stream, dropped, (at, at + end + 1 + read), words
+    return stream, dropped, (at, at + end + 1 + read), words, _leads(exits)
+
+
+def _leads(exits: bytes) -> frozenset[int]:
+    """The added levels the screen exit records ``exits`` lead to: a warp's
+    destination, a mini-battle's return. A byte past the mini-battles is a
+    warp's destination in any image, as the editor reads exits
+    (:class:`shiny_egg.objects.ScreenExit`)."""
+    found = set()
+    for at in range(0, len(exits), EXIT_LENGTH):
+        _, b1, _, _, b4 = exits[at : at + EXIT_LENGTH]
+        found.add(b4 if b1 in MINI_BATTLES else b1)
+    return frozenset(found & set(ADDED_LEVELS))
 
 
 def _exits(tail: bytes) -> tuple[bytes, int, int]:
@@ -282,15 +318,23 @@ class Levels:
 
     def _read(self, rom: Rom) -> Reading:
         table = table_offset(rom)
-        if table + ROWS * POINTER_ROW > rom.size:
+        added = identity(rom, EXPANDABLE_LEVELS)
+        held = added.state is Holding.HELD
+        rows = ADDED_ROWS if held else ROWS
+        if table + rows * POINTER_ROW > rom.size:
             raise CannotLocate("the level pointer table runs past the image's end")
         properties = rom.read(rom.operand(PROPERTIES_READER), PROPERTIES_LENGTH)
-        claims: list[Range] = [(table, table + ROWS * POINTER_ROW)]
+        claims: list[Range] = [(table, table + rows * POINTER_ROW)]
         claims += [rom.operand_span(site) for site, _ in TABLE_READERS]
         stock = Rom.stock(rom.stock_image, rom.labels)
         stock_table = table_offset(stock)
         content: dict[int, Level | str] = {}
-        for level in range(ROWS):
+        if added.state is Holding.NONE:
+            content.update(dict.fromkeys(ADDED_LEVELS, BLANK))
+        elif added.state is Holding.PARTLY:
+            content.update(dict.fromkeys(ADDED_LEVELS, added.why))
+        levels = (*range(ROWS), *(ADDED_LEVELS if held else ()))
+        for level in levels:
             pointers = _pointers(rom.image, table, level)
             if level in EMPTY_SLOTS and pointers == _pointers(
                 stock.image, stock_table, level
@@ -298,7 +342,7 @@ class Levels:
                 content[level] = BLANK
                 continue
             try:
-                objects, dropped, reached, words = _objects(
+                objects, dropped, reached, words, leads = _objects(
                     rom, pointers[0], properties
                 )
                 sprites, reached_sprites = _sprites(rom, pointers[1])
@@ -306,7 +350,14 @@ class Levels:
                 content[level] = BLANK if level in EMPTY_SLOTS else str(error)
                 continue
             claims += [reached, reached_sprites]
-            found = Level(objects, sprites, dropped, words)
+            found = Level(
+                objects,
+                sprites,
+                dropped,
+                words,
+                leads,
+                not held,
+            )
             content[level] = BLANK if level in EMPTY_SLOTS and _empty(found) else found
         return Reading(content, tuple(claims))
 
@@ -316,7 +367,7 @@ class Levels:
         skipped: list[Item] = []
         replaces: list[Path] = []
         staged: dict[Path, bytes | None] = {}
-        derived = False
+        expands = False
         words = False
         for level, found in sorted(theirs.content.items()):
             subject = f"Level {level_name(level)}"
@@ -349,11 +400,18 @@ class Levels:
                     continue
                 staged[path] = data
                 changed.append("objects" if kind == "obj" else "sprites")
-                derived |= (level, kind) in _DERIVED_FILES or not data
+                expands |= (level, kind) in _DERIVED_FILES or not data
                 if path in held:
                     replaces.append(path)
             words |= found.places_words
+            expands |= bool(found.leads)
             detail = "deleted" if found.blank else " and ".join(changed) + " changed"
+            if found.leads and found.rowless:
+                ids = ", ".join(f"${one:02X}" for one in sorted(found.leads))
+                detail += (
+                    f"; its exits to {ids} lead to levels Expandable levels adds, "
+                    f"which the image has none of"
+                )
             if found.dropped:
                 detail += (
                     f"; {found.dropped} screen {plural(found.dropped, 'exit')} on a "
@@ -361,7 +419,7 @@ class Levels:
                     f"{'it' if found.dropped == 1 else 'them'}"
                 )
             lands.append(Item(subject, detail))
-        features, problems = self._room(view, staged, derived)
+        features, problems = self._room(view, staged, expands)
         if words and CUSTOM_TILES.id not in view.project.feature_state:
             features += (CUSTOM_TILES.id,)
         return KindPlan(
@@ -375,12 +433,12 @@ class Levels:
 
     @staticmethod
     def _room(
-        view: WorkspaceView, staged: Mapping[Path, bytes | None], derived: bool
+        view: WorkspaceView, staged: Mapping[Path, bytes | None], expands: bool
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """The features the staged level data needs that the project has
         off, and why it would not build even with them: Expandable levels
-        when it outgrows the cartridge's runs or holds a file only that
-        build reads, and Expandable graphics too when it fits only with the
+        when it outgrows the cartridge's runs or ``expands``, holding what
+        only that build reads, and Expandable graphics too when it fits only with the
         room the compressed graphics leave (:func:`~shiny_egg.rom_import.
         graphics.after_graphics`, which the Graphics and Tilemaps kinds
         planned before this one shape)."""
@@ -389,7 +447,7 @@ class Levels:
         project = view.project
         data = read_level_data(project, fill_cold=True)
         pending = {**view.changes, **staged}
-        need = derived or bool(
+        need = expands or bool(
             totals(replace(data, expandable=False), pending).plan.over
         )
         features: tuple[str, ...] = ()

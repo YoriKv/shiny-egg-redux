@@ -240,6 +240,8 @@ class PlanDialog(QDialog):
                 f"Not imported: {report.beyond_summary(unclaimed)}",
                 report.beyond(unclaimed),
             )
+        if tracks := report.tracks_left(plan):
+            self._add_row("tracks", tracks, ())
         if opened is not None:
             self._reopen(opened)
         self._filling = False

@@ -13,7 +13,8 @@ does every sentence and label that names an exit's destination or a warp's sourc
 (:class:`LevelNames`): the canvas's exit labels, arrival markers and status
 bar, the Exits Map's hover, Properties' exit, arrival and landmark rows, and
 an undo step's landing; the level picker's rows and search
-(:func:`id_label`, :func:`nicknamed`) and the World Map window's level combos
+(:func:`id_label`, :func:`nicknamed`), Project > Patches' level targets
+(:func:`id_label`) and the World Map window's level combos
 (:func:`with_nickname`), and Level > Statistics' rooms of a stage
 (:func:`room_name`). Everything else names a level as the stage map does: the
 Levels window's Stage column, beside its own Nickname column, among them.

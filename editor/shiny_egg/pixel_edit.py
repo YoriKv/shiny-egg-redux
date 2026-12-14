@@ -525,13 +525,26 @@ class TiledSurface:
     def paletted(self) -> bytes:
         """The picture as ``row * colors + index`` a pixel: an indexed image
         over every row's colors in order."""
-        tables = {
-            row: bytes((row * self.colors + i) & 0xFF for i in range(256))
-            for row in {cell.row for cell in self.cells}
-        }
-        return self._composed(
-            lambda cell: self._drawn(cell).translate(tables[cell.row])
-        )
+        return self._composed(self._paletted_drawer())
+
+    def paletted_region(self, x: int, y: int, width: int, height: int) -> bytes:
+        """The rectangle at ``(x, y)`` as :meth:`paletted` draws it, read
+        from the cells under it alone; what falls outside the surface is
+        0."""
+        return self._cropped(x, y, width, height, self._paletted_drawer())
+
+    def _paletted_drawer(self) -> Callable[[Cell], bytes]:
+        """A cell's pixels as drawn, each ``row * colors + index``."""
+        tables: dict[int, bytes] = {}
+
+        def drawn(cell: Cell) -> bytes:
+            table = tables.get(cell.row)
+            if table is None:
+                base = cell.row * self.colors
+                table = tables[cell.row] = bytes((base + i) & 0xFF for i in range(256))
+            return self._drawn(cell).translate(table)
+
+        return drawn
 
     def _composed(self, drawn: Callable[[Cell], bytes]) -> bytes:
         """The cells' ``drawn`` pixels laid out, a scanline at a time; a cell
@@ -555,15 +568,22 @@ class TiledSurface:
     def region(self, x: int, y: int, width: int, height: int) -> Region:
         """The rectangle at ``(x, y)`` as its own picture, a cell row at a
         time; what falls outside the surface is index 0."""
+        return Region(width, height, self._cropped(x, y, width, height, self._drawn))
+
+    def _cropped(
+        self, x: int, y: int, width: int, height: int, drawn: Callable[[Cell], bytes]
+    ) -> bytes:
+        """The rectangle at ``(x, y)`` of the cells' ``drawn`` pixels, 0
+        off the surface."""
         out = bytearray(width * height)
         for n, left, top, right, bottom in self._cells_under(x, y, width, height):
-            pixels = self.cell_pixels(n)
+            pixels = drawn(self.cells[n])
             cx, cy = n % self.columns * TILE_SIDE, n // self.columns * TILE_SIDE
             for py in range(top, bottom):
                 at = (py - cy) * TILE_SIDE
                 to = (py - y) * width + left - x
                 out[to : to + right - left] = pixels[at + left - cx : at + right - cx]
-        return Region(width, height, bytes(out))
+        return bytes(out)
 
     def _cells_under(
         self, x: int, y: int, width: int, height: int

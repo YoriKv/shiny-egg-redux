@@ -169,7 +169,7 @@ class ControlsDialog(SettingsDialog):
             if self._source
             else "The editor's own layout: nothing has been imported."
         )
-        reader = pads.open_pads()
+        reader = pads.open_pads(int(self.winId()))
         try:
             self._where.setText(f"{came} {reader.describe()}")
         finally:

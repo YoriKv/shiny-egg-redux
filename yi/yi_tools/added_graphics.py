@@ -15,6 +15,12 @@ share the patch freespace after the LZ16 table, :data:`ROWS_ROOM` rows. The
 compile step encodes each file from its raw file (:mod:`yi_tools.packed`).
 ``docs/yi/added-graphics.md`` has the format.
 
+**With MSU-1 data on too** (:func:`in_file`) the files are parts of the data
+file instead (:mod:`yi_tools.msu`), stored decoded (:func:`parts`), and no
+stream is compiled or placed: each file's row is a file row,
+:data:`FILE_ROW` over the part's offset, which the build hands the assembler
+as :data:`OFFSETS` (:func:`write_offsets`).
+
 A file's name, paths and label follow from its kind and number
 (:class:`AddedFile`); its description, the project's words for it, is the
 line's comment, which the assembler skips (:func:`description_refusal`).
@@ -29,15 +35,18 @@ Stdlib-only and Qt-free.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from yi_tools import lz16
-from yi_tools.assets import Sizes
-from yi_tools.paths import DEFAULTS, GAME_FOLDER
+from yi_tools.assets import AssetError, Sizes
+from yi_tools.features import EXPANDABLE_GRAPHICS, MSU1
+from yi_tools.msu import FILE_ROW, MsuFile, Part, lay_out
+from yi_tools.paths import DEFAULTS, GAME_FOLDER, write_overlay
 from yi_tools.sites import (
+    JML,
     JSL,
     LDA_LONG_X,
     CannotLocate,
@@ -67,6 +76,15 @@ STREAMS_MACRO = "%ADDED_GRAPHICS_STREAMS()"
 
 #: The bytes a row takes, a ``dl``.
 ROW_BYTES = 3
+#: A row is a file row by :data:`yi_tools.msu.FILE_ROW`: the run of
+#: compressed streams is in banks ``$40``-``$5F``.
+
+#: Each file's offset in the MSU-1 data file, as the include path names it
+#: and as a source tree holds it, none; and a build's include root for its
+#: own (:func:`write_offsets`).
+OFFSETS = PurePosixPath("AddedGraphics/Offsets.asm")
+DEFAULT_OFFSETS = PurePosixPath(GAME_FOLDER, DEFAULTS) / OFFSETS
+OFFSETS_DIR = ".added-graphics"
 #: The rows both kinds together may take: the patch freespace after the LZ16
 #: table, 342 bytes (``%PATCH_FREESPACE($06FEAA, 342, $FF)`` in
 #: ``Banks/Bank06.asm``), which gives way to them.
@@ -318,16 +336,146 @@ def checked(files: Iterable[AddedFile]) -> tuple[AddedFile, ...]:
     return tuple(seen[order] for order in sorted(seen))
 
 
-def rows(files: Iterable[AddedFile], kind: AddedKind) -> tuple[str, ...]:
-    """The labels of ``kind``'s rows the build writes, ``kind.first`` up to
-    the highest number of ``kind`` in ``files``: each file's own, and the
-    kind's gap for a number between that none takes."""
-    given = {one.number: one.label for one in checked(files) if one.kind == kind}
+def rows(
+    files: Iterable[AddedFile],
+    kind: AddedKind,
+    offsets: Mapping[str, int] | None = None,
+) -> tuple[str | int, ...]:
+    """``kind``'s rows the build writes, ``kind.first`` up to the highest
+    number of ``kind`` in ``files``: each file's own, and the label of the
+    kind's gap for a number between that none takes. A file's own is its
+    stream's label, or with ``offsets``, the parts' offsets in the MSU-1 data
+    file by :func:`part_name`, the file row as a number: :data:`FILE_ROW`
+    over its offset."""
+    given: dict[int, str | int] = {
+        one.number: one.label if offsets is None else FILE_ROW | offsets[part_name(one)]
+        for one in checked(files)
+        if one.kind == kind
+    }
     if not given:
         return ()
     return tuple(
         given.get(number, kind.gap) for number in range(kind.first, max(given) + 1)
     )
+
+
+def in_file(features: Iterable[str]) -> bool:
+    """Whether a build with ``features`` keeps the added files in the MSU-1
+    data file: Expandable graphics and MSU-1 data both on."""
+    features = tuple(features)
+    return EXPANDABLE_GRAPHICS.on(features) and MSU1.on(features)
+
+
+def part_name(one: AddedFile) -> str:
+    """The name of ``one``'s part of the MSU-1 data file: its raw file's
+    path."""
+    return one.raw_relative.as_posix()
+
+
+#: What the parts of added files hold, as :func:`yi_tools.msu.owner` says it.
+PART_OWNER = "added graphics"
+
+
+def is_part(name: str) -> bool:
+    """Whether ``name`` is the name of an added file's part of the MSU-1
+    data file (:func:`part_name`)."""
+    return name in _PART_NAMES
+
+
+#: Every name :func:`part_name` gives, for every number of each kind.
+_PART_NAMES = frozenset(
+    part_name(kind.file(number, kind.lengths[0]))
+    for kind in KINDS
+    for number in kind.numbers
+)
+
+
+def missing_text(one: AddedFile, path: Path) -> str:
+    """Why a build stops when ``one``'s raw file, at ``path``, is missing."""
+    return f"{path} is missing: {INCLUDED} declares {one.name}"
+
+
+def length_text(one: AddedFile, path: Path, length: int) -> str:
+    """Why a build stops when ``one``'s raw file, at ``path``, is ``length``
+    bytes, which is not what the records file declares."""
+    return (
+        f"{path} is {length:,} bytes; {INCLUDED} declares {one.name} as {one.length:,}"
+    )
+
+
+def part(one: AddedFile, raw: bytes) -> Part:
+    """``one``'s part of the MSU-1 data file: its raw length, a
+    little-endian word, then its raw bytes, stored decoded."""
+    return Part(part_name(one), len(raw).to_bytes(2, "little") + raw)
+
+
+def parts(files: Iterable[AddedFile], assets_dir: Path) -> tuple[Part, ...]:
+    """The parts of ``files``, read from ``assets_dir``, in the records
+    file's order: the LZ16 files, then the LZ2 files. A raw file missing, or
+    of another length than its line declares, is refused by name
+    (:class:`~yi_tools.assets.AssetError`)."""
+    found = []
+    for one in checked(files):
+        path = assets_dir / one.raw_relative
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            raise AssetError(missing_text(one, path)) from None
+        if len(raw) != one.length:
+            raise AssetError(length_text(one, path, len(raw)))
+        found.append(part(one, raw))
+    return tuple(found)
+
+
+def in_part(data: bytes, row: int) -> bytes:
+    """The raw bytes of the file a file row ``row`` names, read from the
+    MSU-1 data file's bytes ``data``: its part's length word, then that many
+    bytes. :class:`ValueError` for a ROM row, or a part past the file's end,
+    which is not that row's file."""
+    if not row & FILE_ROW:
+        raise ValueError(f"${row:06X} is a ROM address, not a file row")
+    at = row & (FILE_ROW - 1)
+    length = int.from_bytes(data[at : at + 2], "little")
+    if at + 2 + length > len(data):
+        raise ValueError(
+            f"the file row ${row:06X} names {length:,} bytes past the "
+            f"{len(data):,}-byte MSU-1 data file's end"
+        )
+    return data[at + 2 : at + 2 + length]
+
+
+def offsets(files: Iterable[AddedFile]) -> dict[str, int]:
+    """Each part's offset in the MSU-1 data file of ``files`` alone, by
+    :func:`part_name`, which their lengths decide: what :func:`parts` laid
+    out answers, without reading a raw file."""
+    return dict(lay_out(part(one, bytes(one.length)) for one in checked(files)).offsets)
+
+
+def offsets_fragment(files: Iterable[AddedFile], laid: MsuFile) -> str:
+    """:data:`OFFSETS` for ``files`` in ``laid``: a define a file, its
+    part's offset."""
+    lines = [
+        "; Written by yi_tools.added_graphics: each added graphics file's offset",
+        "; in the MSU-1 data file (docs/yi/added-graphics.md).",
+    ]
+    for one in checked(files):
+        lines.append(
+            f"!AddedGraphics_Offset_{one.kind.stem[4:]}{one.number:02X} = "
+            f"${laid.offsets[part_name(one)]:06X}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def write_offsets(
+    output_dir: Path, files: Iterable[AddedFile], laid: MsuFile | None
+) -> Path | None:
+    """Write :data:`OFFSETS` for ``files`` in ``laid`` into
+    ``output_dir``/:data:`OFFSETS_DIR` and return that root for the include
+    path, ahead of the source's; with no file or no ``laid``, clear the
+    folder and return ``None``."""
+    files = tuple(files)
+    text = None if laid is None or not files else offsets_fragment(files, laid)
+    return write_overlay(output_dir, OFFSETS_DIR, OFFSETS, text)
 
 
 def fragment(files: Iterable[AddedFile]) -> str:
@@ -424,11 +572,21 @@ ADDED_READS: tuple[tuple[Step, int], ...] = (
 )
 
 
+#: The file rows' hook, with MSU-1 data on too (``docs/yi/added-graphics.md``):
+#: a ``JML`` to :data:`FILE_ROW_CODE` in place of the six instructions
+#: ``CODE_decompress_gfx_file`` opens with after its ``STX``, and the
+#: routine's bytes.
+FILE_ROW_HOOK = Hook(Site("CODE_decompress_gfx_file", 0x02), 11, JML)
+FILE_ROW_CODE = "CODE_AddedGraphics_FileRow"
+FILE_ROW_LENGTH = 112
+
+
 def identify(rom: Rom) -> Identified:
     """Whether ``rom`` holds the feature: a ``JSL`` at the LZ2 hook to a
     routine whose two reads of the added LZ2 rows agree. Its own: the hook
-    and the routine. Its place: :data:`LZ2`'s rows table, whose rows the
-    reader of the added files claims."""
+    and the routine, and with MSU-1 data the file rows' hook and its routine
+    where :data:`FILE_ROW_HOOK` holds a ``JML``. Its place: :data:`LZ2`'s
+    rows table, whose rows the reader of the added files claims."""
     found = hooked(rom, (LZ2_HOOK,), _NAME)
     if found is not None:
         return found
@@ -445,6 +603,12 @@ def identify(rom: Rom) -> Identified:
     except CannotLocate as error:
         return Identified(Holding.PARTLY, str(error), sites, sites)
     ranges = (*sites, (start, start + LZ2_SOURCE_LENGTH))
+    file_hook = rom.site_offset(FILE_ROW_HOOK.site)
+    if rom.image[file_hook] == FILE_ROW_HOOK.opcode:
+        file_site = (file_hook, file_hook + FILE_ROW_HOOK.displaced)
+        file_code = rom.offset(rom.hook(FILE_ROW_HOOK.site, FILE_ROW_HOOK.opcode))
+        sites = (*sites, file_site)
+        ranges = (*ranges, file_site, (file_code, file_code + FILE_ROW_LENGTH))
     return Identified(Holding.HELD, "", sites, ranges, {LZ2.rows_table: rows})
 
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
-from shiny_egg import sprite_variants
+from shiny_egg import sprite_catalog, sprite_variants
 from shiny_egg.objects import LevelObject
 from shiny_egg.sprites import LevelSprite
 
@@ -187,7 +187,7 @@ EXTENDED_OBJECTS: dict[int, Role] = {
 
 def sprite_role(record: LevelSprite) -> Role:
     """What ``record`` is to the statistics."""
-    held = SPRITES.get(record.id, NOTHING)
+    held = SPRITES.get(sprite_catalog.stock(record.id), NOTHING)
     if isinstance(held, tuple):
         return held[sprite_variants.variant(record).index]
     return held

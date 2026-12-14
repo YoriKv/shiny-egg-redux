@@ -17,15 +17,17 @@ the ROM is known to be current, so the press is a kept state's restore.
 nothing is prepared, and closing the window ends the session.
 
 **A run carries what the editor holds** (:meth:`Testing.run_of`): the tested
-level and every other open level with unsaved edits, the level's world and
-seed, its test start, the canvas's patch set, and the eggs, keys, tutorials
-and egg throwing of Test > Test Options. It plays the project's built ROM,
-built first when the canvas's own load would build it. Test World Map
-(:meth:`Testing.map_run`) carries the open levels with unsaved edits, the
-patch set and the egg throwing to the world map, the options' worlds
-unlocked. Test ROM is the same window and session on the built ROM from
-power-on, the patch set shown. With the debug free movement on, every run's
-patch set carries its patch (:meth:`Testing.patches`).
+level, every other open level with unsaved edits and every level saved since
+the build, the level's world and seed, its test start, the canvas's patch
+set, and the eggs, keys, tutorials and egg throwing of Test > Test Options.
+It plays the project's built ROM, built first when the canvas's own load
+would build it, or when the levels saved since the build do not fit the free
+room beside the others. Test World Map (:meth:`Testing.map_run`) carries the
+same levels, the patch set and the egg throwing to the world map, the
+options' worlds unlocked. Test ROM is the same window and session on the
+built ROM from power-on, the same levels held and the patch set shown. With
+the debug free movement on, every run's patch set carries its patch
+(:meth:`Testing.patches`).
 
 **The external runs** open the external emulator, chosen with Test >
 External Emulator and kept with the person's preferences. Test ROM
@@ -53,12 +55,12 @@ from PySide6.QtWidgets import QFileDialog, QWidget
 from shiny_egg import APP_NAME
 from shiny_egg.build import needs_build_to_show
 from shiny_egg.external_emulator import Kind, LaunchError, kind_of, launch
-from shiny_egg.external_run import ExternalError, forget, play_level
+from shiny_egg.external_run import ExternalError, forget, free_room, play_level
 from shiny_egg.nicknames import long_name
 from shiny_egg.play_request import HeldLevel, MapRun, RomRun, Run
 from shiny_egg.preview import layer
 from shiny_egg.project import OUTPUT_DIR, Project
-from shiny_egg.run_layout import Refused, free_movement
+from shiny_egg.run_layout import PAD, Refused, free_movement
 from shiny_egg.ui.controls_dialog import ControlsDialog
 from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.level_pane import LevelPane
@@ -172,6 +174,11 @@ class Testing(QObject):
         #: The debug free movement's patch for the built ROM, made at the
         #: first run that asks for it after :meth:`end`.
         self._free_movement: dict[int, bytes] | None = None
+        #: The bytes of free room the built ROM holds a run's levels in,
+        #: read at the first run that asks for it after :meth:`end`; ``-1``
+        #: for a ROM the play worker refuses by name at its open, where no
+        #: build makes room.
+        self._room: int | None = None
         self._later = QTimer(self)
         self._later.setSingleShot(True)
         self._later.setInterval(PREPARE_DELAY_MS)
@@ -245,17 +252,17 @@ class Testing(QObject):
 
     def run_of(self, level: int) -> Run:
         """A run of ``level`` as the editor holds it: the level first, then
-        every other open level with unsaved edits, so an exit to one loads it
-        as held; its world, its seed, its test start, the run's patch set
-        (:meth:`patches`), and the eggs, keys, tutorials and egg throwing of
-        the test options."""
+        every other level it carries (:meth:`_carried`), so an exit to one
+        loads it as held; its world, its seed, its test start, the run's
+        patch set (:meth:`patches`), and the eggs, keys, tutorials and egg
+        throwing of the test options."""
         pane = self._pane
         start = pane.test_start(level)
         chosen = options()
         return Run(
             pane.stage_map.world_of(level),
             pane.seed(level),
-            (pane.held(level), *self._unsaved(level)),
+            (pane.held(level), *self._carried(level)),
             None if start is None else start.cell,
             self.patches(),
             eggs=chosen.eggs,
@@ -267,9 +274,9 @@ class Testing(QObject):
     def map_run(self) -> MapRun:
         """The world map's run as the editor holds it: the test options'
         worlds unlocked, opened on the current tab's level's world when that
-        is one of them, else on the highest; every open level with unsaved
-        edits held, so one chosen on the map loads as held; the run's patch
-        set (:meth:`patches`) and the options' egg throwing."""
+        is one of them, else on the highest; every level a run carries
+        (:meth:`_carried`), so one chosen on the map loads as held; the run's
+        patch set (:meth:`patches`) and the options' egg throwing."""
         pane = self._pane
         chosen = options()
         level = pane.level
@@ -277,7 +284,7 @@ class Testing(QObject):
         return MapRun(
             chosen.world_for(world),
             chosen.worlds,
-            self._unsaved(),
+            self._carried(),
             self.patches(),
             chosen.hasty,
         )
@@ -308,14 +315,55 @@ class Testing(QObject):
                 self._free_movement = {}
         return self._free_movement
 
-    def _unsaved(self, but: int | None = None) -> tuple[HeldLevel, ...]:
-        """Every open level with unsaved edits but ``but``, as held."""
+    def rom_run(self) -> RomRun:
+        """Test ROM's run as the editor holds it: every level a run carries
+        (:meth:`_carried`) and the run's patch set (:meth:`patches`)."""
+        return RomRun(self._carried(), self.patches())
+
+    def _carried(self, but: int | None = None) -> tuple[HeldLevel, ...]:
+        """Every level but ``but`` a run carries as held: each open level
+        with unsaved edits, then each level saved since the build not among
+        them (:meth:`LevelPane.saved_since_build`)."""
         pane = self._pane
-        return tuple(
+        unsaved = tuple(
             pane.held(other)
             for other in pane.open_levels
             if other != but and pane.unsaved(other)
         )
+        have = {but, *(held.level for held in unsaved)}
+        return unsaved + tuple(
+            held for held in pane.saved_since_build() if held.level not in have
+        )
+
+    def _needs_room(self, run: Run | MapRun | RomRun) -> bool:
+        """Whether ``run``'s held levels pass the built ROM's free room
+        while one of them is held only for being saved since the build: a
+        build puts it in the ROM, and the run gathered again holds it no
+        more. Unsaved levels alone passing the room are the run's to
+        refuse."""
+        pane = self._pane
+        saved = {held.level for held in pane.saved_since_build()}
+        if not saved:
+            return False
+        tested = run.level if isinstance(run, Run) else None
+        unsaved = {other for other in pane.open_levels if pane.unsaved(other)}
+        if not (saved - unsaved - {tested}) & {held.level for held in run.levels}:
+            return False
+        room = self._free_room()
+        needed = sum(
+            len(held.objects) + len(PAD) + len(held.sprites) for held in run.levels
+        )
+        return room >= 0 and needed > room
+
+    def _free_room(self) -> int:
+        """The built ROM's free room (:attr:`_room`), read once until
+        :meth:`end`, which a build replacing the ROM calls."""
+        if self._room is None:
+            try:
+                self._room = free_room(self._project().rom)
+            except Refused:
+                self._room = -1
+        return self._room
 
     def end(self) -> None:
         """The window closed and the session shut down, the next level to
@@ -327,6 +375,7 @@ class Testing(QObject):
         self._drop()
         self._waiting = True
         self._free_movement = None
+        self._room = None
         if self._external_folder is not None:
             forget(self._external_folder)
             self._external_folder = None
@@ -402,9 +451,10 @@ class Testing(QObject):
             name = long_name(self._pane.stage_map, self._pane.nicknames, level)
         folder = project.root / OUTPUT_DIR / EXTERNAL_FOLDER
         self._external_folder = folder
+        short = self._needs_room(run)
 
         def work() -> bool:
-            if check and needs_build_to_show(project):
+            if short or (check and needs_build_to_show(project)):
                 return False
             play_level(emulator, project.rom, run, folder)
             return True
@@ -477,9 +527,13 @@ class Testing(QObject):
         if self.play.world_map:
             run = self.map_run()
         elif level is None:
-            run = RomRun(self.patches())
+            run = self.rom_run()
         else:
             run = replace(self.run_of(level), clean=self.play.clean)
+        if self._needs_room(run):
+            # As the session's stale answer arrives: after this call.
+            QTimer.singleShot(0, self._stale)
+            return
         self.session.enter(run, None if self._pane.rom_current else self._project())
 
     def _forget_play(self) -> None:
@@ -492,8 +546,9 @@ class Testing(QObject):
 
     def _prepare(self) -> None:
         """Prepare the run Test Level would ask for now, when there is a
-        session and no window, and the ROM is known to be current: one not
-        known is asked ``needs_build_to_show`` by the run alone."""
+        session and no window, the ROM is known to be current and the run
+        needs no build to make room: one not known is asked
+        ``needs_build_to_show`` by the run alone."""
         pane = self._pane
         tab = pane.tab
         if (
@@ -504,7 +559,9 @@ class Testing(QObject):
             or tab.snapshot is None
         ):
             return
-        self.session.prepare(self.run_of(tab.level))
+        run = self.run_of(tab.level)
+        if not self._needs_room(run):
+            self.session.prepare(run)
 
     # -- the session -----------------------------------------------------------
 
@@ -531,7 +588,8 @@ class Testing(QObject):
 
     @Slot()
     def _stale(self) -> None:
-        """The ROM is not built from what is on disk: the window closes, the
+        """The ROM is not built from what is on disk, or the levels saved
+        since it do not fit beside the others: the window closes, the
         project is built as a load would build it, and the run is asked
         again of what the build left. A window closed meanwhile asked for
         nothing more."""

@@ -18,8 +18,10 @@ eight, a map Yoshi color past ``DATA_map_active_yoshi_color_ptr``'s ten.
 
 **The plan** makes the project's tables the image's, the cartridge's where
 a table or a value is skipped: an entry that ends up stock's puts back a
-project's edit of it. It names each slot that changes by its parts, and
-writes through the model (:func:`world_map.written` and
+project's edit of it. It names each slot that changes by its parts, asks
+for Expandable levels when an entrance or a midway entrance plays a level
+that feature adds (:data:`yi_tools.level_data.ADDED_LEVELS`), and writes
+through the model (:func:`world_map.written` and
 :func:`world_map.edit`).
 
 Qt-free.
@@ -34,6 +36,7 @@ from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.stages import ENTRANCE_LENGTH, entrance_offset, slot_label
 from shiny_egg.wording import plural
 from shiny_egg.workspace import Workspace, WorkspaceView
+from yi_tools.features import EXPANDABLE_LEVELS
 from yi_tools.foreign import CannotLocate, Range, Rom, Site
 
 #: The bank the midway reader puts in the data bank before its 16-bit reads.
@@ -268,10 +271,17 @@ class WorldMapKind:
         replaces = tuple(
             path for path in world_map.DOCUMENTS if path in own and view.holds(path)
         )
+        features = (
+            (EXPANDABLE_LEVELS.id,)
+            if world_map.added_played(after)
+            and EXPANDABLE_LEVELS.id not in view.project.feature_state
+            else ()
+        )
         return KindPlan(
             lands=tuple(lands),
             skipped=tuple(skipped),
             replaces=replaces,
+            features=features,
             payload=writes,
         )
 

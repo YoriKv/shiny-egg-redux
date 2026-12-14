@@ -226,7 +226,7 @@ _TABLES = {
     "title": (BANK00, "DATA_00BAE2", "DATA_00BAE6"),
     "title_tail": (BANK00, "DATA_00BAE6", "CODE_00BAEA"),
     "map_backdrops": (BANK00, "DATA_00BB0B", "DATA_00BB17"),
-    "map_rows": (BANK00, "DATA_00BB17", "CODE_00BB47"),
+    "map_rows": (BANK00, "DATA_00BB17", "CODE_load_world_map_palettes"),
     "bonus_0": (BANK10, "DATA_109A88", "DATA_109A94"),
     "bonus_1": (BANK10, "DATA_109A94", "DATA_109AA0"),
     "bonus_2": (BANK10, "DATA_109AA0", "DATA_109AAC"),

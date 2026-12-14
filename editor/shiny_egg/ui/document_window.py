@@ -7,9 +7,9 @@ own Save.
 buttons and the Save button left of Close, keeps them with the title's
 modified marker as the history stands, writes through
 :meth:`~shiny_egg.workspace.Workspace.save_staged` saying a failure in a box,
-shows the level pane's standing asset refusal above the foot
-(:meth:`DocumentWindow._refusal_line`), so a save past the streams' room is
-said where it was made, and reads the workspace through the subclass's
+shows the level pane's standing asset refusal above the foot while it follows
+a workspace (:meth:`DocumentWindow._refusal_line`), so a save past the
+streams' room is said where it was made, and reads the workspace through the subclass's
 :class:`~shiny_egg.ui.level_current.ColorFollower` (``self._follower``).
 Everything else -- opening, saving's staging, settling, the workspace
 followed -- is the editor window's own. ``docs/editor/tilemap-editor.md`` is
@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QMetaObject, QObject, Qt
 from PySide6.QtGui import QAction, QPalette
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QWidget
 
@@ -97,16 +97,29 @@ class DocumentWindow(QDialog):
 
     def _refusal_line(self, previews: PreviewSet) -> QLabel:
         """The line above the foot saying ``previews``' asset refusal in the
-        error's ink, shown while it stands."""
+        error's ink, shown while it stands; heard from
+        :meth:`_hear_refusal` to :meth:`_stop_refusal`."""
+        self._previews = previews
+        self._refusal: QMetaObject.Connection | None = None
         self.refusal_line = note()
         # Parented before it is shown, which would make it a window.
         self.refusal_line.setParent(self)
         self.refusal_line.setForegroundRole(QPalette.ColorRole.WindowText)
         follow_theme(self, lambda: paint_error(self.refusal_line, True))
         paint_error(self.refusal_line, True)
-        previews.refusal_changed.connect(self._show_refusal)
         self._show_refusal(previews.asset_refusal)
         return self.refusal_line
+
+    def _hear_refusal(self) -> None:
+        """Show the refusal standing now, and follow it."""
+        self._refusal = self._previews.refusal_changed.connect(self._show_refusal)
+        self._show_refusal(self._previews.asset_refusal)
+
+    def _stop_refusal(self) -> None:
+        """Stop following the refusal: a closed window hears nothing."""
+        if self._refusal is not None:
+            QObject.disconnect(self._refusal)
+            self._refusal = None
 
     def _show_refusal(self, reason: str) -> None:
         self.refusal_line.setText(REFUSED.format(reason=reason) if reason else "")

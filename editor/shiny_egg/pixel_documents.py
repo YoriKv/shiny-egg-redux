@@ -125,6 +125,13 @@ class PixelDocument(Protocol):
         ``rows``."""
         ...
 
+    def picture(
+        self, surface: PixelSurface, rect: Rect, rows: Sequence[PaletteRow]
+    ) -> tuple[bytes, list[Color]]:
+        """The rectangle ``rect`` of ``surface`` as :meth:`image` draws it,
+        over its color table: what a copy shows any other program."""
+        ...
+
     def row_at(self, surface: PixelSurface, x: int, y: int) -> int:
         """Which of the rows drawn pixel ``(x, y)`` is drawn in."""
         ...
@@ -199,6 +206,12 @@ class FileDocument:
         (row,) = rows
         return surface.pixels, palette_for(self.file, row.colors)
 
+    def picture(
+        self, surface: Surface, rect: Rect, rows: Sequence[PaletteRow]
+    ) -> tuple[bytes, list[Color]]:
+        (row,) = rows
+        return surface.region(*rect).pixels, list(cut(row.colors, self.colors))
+
     def row_at(self, surface: Surface, x: int, y: int) -> int:
         return 0
 
@@ -226,8 +239,16 @@ class _TiledDocument:
     def image(
         self, surface: TiledSurface, rows: Sequence[PaletteRow]
     ) -> tuple[bytes, list[Color]]:
-        size = self.colors
-        return surface.paletted(), [c for row in rows for c in cut(row.colors, size)]
+        return surface.paletted(), self._table(rows)
+
+    def picture(
+        self, surface: TiledSurface, rect: Rect, rows: Sequence[PaletteRow]
+    ) -> tuple[bytes, list[Color]]:
+        return surface.paletted_region(*rect), self._table(rows)
+
+    def _table(self, rows: Sequence[PaletteRow]) -> list[Color]:
+        """Every row's colors in order, as many a row as a pixel holds."""
+        return [c for row in rows for c in cut(row.colors, self.colors)]
 
     def row_at(self, surface: TiledSurface, x: int, y: int) -> int:
         return surface.cell_at(x, y).row

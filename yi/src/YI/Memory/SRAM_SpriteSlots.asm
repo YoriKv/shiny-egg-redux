@@ -172,10 +172,13 @@
 ; Page 9 ($13C0 / $1400) -- Facing + animation frame
 ;-------------------------------------------------------------------------
 ; Word 1: facing/direction bitfield 00000yx0  y=Y flip (usually set by OAM mirror)  x=X flip
-; Word 2: current animation frame (high byte = special flag for shyguys spat upward)
+; Word 2: current animation frame. Regular byte 4 (DynTileSize): the size of the dynamic slot a
+;         spit-out picture holds (DynTileIdxLo), 1 = 16x16, 2 = 32x32, 0 = none; set by
+;         CODE_spit_out_reserve_picture_slot, cleared by a 16-bit write of the animation frame.
 !EXRAM_YI_Level_AmbSpr_AnimFrame #= $0013C0|!SRAMBankBaseAddress
 !EXRAM_YI_Level_NorSpr_FacingFlags #= $001400|!SRAMBankBaseAddress
 !EXRAM_YI_Level_NorSpr_AnimFrame = !EXRAM_YI_Level_NorSpr_FacingFlags+$02
+!EXRAM_YI_Level_NorSpr_DynTileSize = !EXRAM_YI_Level_NorSpr_AnimFrame+$01
 
 ;-------------------------------------------------------------------------
 ; Page 10 ($1460 / $14A0) -- Stage-wide ID + layer + priority
@@ -238,11 +241,19 @@
 ; Page 14 ($16E0 / $1720) -- Vertical terrain collision offset + dynamic tile index
 ;-------------------------------------------------------------------------
 ; Word 1: vertical terrain collision offset in pixels (signed)
-; Word 2: index into reserved dynamic tiles table (often SuperFX gfx; $FFFF = disabled)
+; Word 2: the sprite's dynamic slot index, a word offset into the slot tables (DATA_03A9CE,
+;         DATA_03A9EE, DATA_03AA0E); $FFFF = none. Set by the Bank03 allocators (CODE_03AD24,
+;         CODE_03AD74, CODE_03AE60 and their kin) or copied from a sprite that shares its slot;
+;         a sprite drawing two slots swaps it in and out around CODE_03AA60. The intro
+;         cutscene's sprites reuse it (IntroCutscene_ActorIndex).
 !EXRAM_YI_Level_NorSpr_VertCollOffsetLo #= $001720|!SRAMBankBaseAddress
 !EXRAM_YI_Level_NorSpr_VertCollOffsetHi = !EXRAM_YI_Level_NorSpr_VertCollOffsetLo+$01
 !EXRAM_YI_Level_NorSpr_DynTileIdxLo = !EXRAM_YI_Level_NorSpr_VertCollOffsetLo+$02
 !EXRAM_YI_Level_NorSpr_DynTileIdxHi = !EXRAM_YI_Level_NorSpr_DynTileIdxLo+$01
+; The intro cutscene's sprites $241 and $244 (CODE_0FDBFD, CODE_0FDFA4): the actor's number
+; in its group, 2/4/6/8, set at spawn; picks its plot column (DATA_0FDD4D), X speed
+; (DATA_0FDDAB) and the first/last actor tests.
+!EXRAM_YI_NorSprXXX_IntroCutscene_ActorIndex = !EXRAM_YI_Level_NorSpr_DynTileIdxLo
 
 ;-------------------------------------------------------------------------
 ; Page 15 ($1780 / $17C0) -- Ambient: pause-active timer / Regular: Yoshi collision info

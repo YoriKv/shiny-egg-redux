@@ -3457,7 +3457,7 @@ CODE_11A108:
 CODE_11A10B:
 	STA.b $78,x
 CODE_11A10D:
-	STZ.w $7722,x
+	STZ.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	RTL
 
 ;---------------------------------------------------------------------------
@@ -4185,7 +4185,7 @@ CODE_11A66D:
 	STA.w $7ECE
 	STA.w $7ECC
 	LDA.w #$0008
-	STA.w $7722,x
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	LDA.w #$0100
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
@@ -4585,7 +4585,7 @@ CODE_11A9D4:
 	STA.w $7ECE
 	STA.w $7ECC
 	LDA.w #$0010
-	STA.w $7722,y
+	STA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,y
 	LDA.w #$0100
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,y
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,y
@@ -5410,7 +5410,7 @@ YI_NorSpr1B1_CoinCannon_Init:
 	LDA.w #$0100
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
 	STZ.b $16,x
-	STZ.w $7722,x
+	STZ.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 CODE_11B0BC:
 	LDA.w #FXDATA_550000+$0080
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
@@ -5422,7 +5422,7 @@ CODE_11B0BC:
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
 	STA.w !REGISTER_SuperFX_R11_LINKDestinationLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo
@@ -8352,7 +8352,7 @@ CODE_11C91A:
 	STA.w !REGISTER_SuperFX_R14_GETGamePakROMAddressPtrLo
 	LDA.w #(FXDATA_538000+$0070)>>16
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R0_DefaultSourceOrDestinationLo
@@ -8386,7 +8386,7 @@ if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	LDA.w #(FXDATA_538000+$0070)>>16
 endif
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
-	LDY.w $7722,x
+	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	TYX
 	LDA.l DATA_03A9CE,x
 	STA.w !REGISTER_SuperFX_R3_GeneralPurposeLo

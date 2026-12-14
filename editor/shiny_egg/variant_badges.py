@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from shiny_egg import sprite_catalog
 from shiny_egg.badges import Badge, Corner, Face, Role, spelled
 from shiny_egg.marks import Box
 from shiny_egg.sprite_spawns import PRIZES
@@ -28,7 +29,7 @@ def badges(outlined: Iterable[tuple[LevelSprite, Box]]) -> tuple[Badge, ...]:
     found = []
     for record, box in outlined:
         kind = variant(record)
-        prize = PRIZES.get(record.id)
+        prize = PRIZES.get(sprite_catalog.stock(record.id))
         if kind is not None:
             found.append(Badge(box, Corner.BOTTOM_RIGHT, _face(kind.badge)))
         if prize is not None:

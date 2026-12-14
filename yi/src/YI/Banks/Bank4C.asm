@@ -49,9 +49,7 @@ macro YIBank4CMacros(StartBank, EndBank)
 ;---- assembled in bank $01's patch freespace (%YI_InsertFeatureCode()).
 DATA_4CD61A:
 if !Define_YI_Feature_CustomTiles == !TRUE
-	if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
-		error "Custom tiles builds USA V1.0 only."
-	endif
+	%FEATURE_USA_V10_ONLY("Custom tiles")
 	incsrc "Features/CustomTiles.asm"
 	%CUSTOM_TILES_REGION()
 else

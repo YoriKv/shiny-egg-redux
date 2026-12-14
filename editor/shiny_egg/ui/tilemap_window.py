@@ -690,7 +690,7 @@ class TilemapWindow(FilesWindow):
         """Graphics were written to the project's files, by an import or a
         revert in another window: where they moved, the file selected is
         drawn again over them, every drawing kept being over those before."""
-        if self._workspace is None or not self.files or self.reading:
+        if not self.files or self.reading:
             return
         pictures = graphics.stamps(self.project)
         if pictures != self._graphics:

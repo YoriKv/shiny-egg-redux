@@ -1,13 +1,13 @@
 """The coverage sweep: which bytes of the ROM, or of RAM, the game touches.
 
-The sweep plays a fixed list of *units* (the front end, the maps, each
-level-data ID, the bonus games, the mini-battles, the scenes reached by game
-mode), each in a worker process with its own core, and keeps per unit a
-*coverage map* of one :class:`Recording`: a byte per ROM image byte
-(:data:`ROM`), or per byte of work RAM then SuperFX RAM (:data:`MEMORY`),
-holding :data:`READ` where any processor or DMA read it, :data:`EXECUTED`
-where one executed it, and in a memory map :data:`WRITTEN` where one wrote
-it. The merge is their OR.
+The sweep plays a fixed list of *units* (the front end, the maps, each of
+the cartridge's level-data IDs, the bonus games, the mini-battles, the
+scenes reached by game mode), each in a worker process with its own core,
+and keeps per unit a *coverage map* of one :class:`Recording`: a byte per
+ROM image byte (:data:`ROM`), or per byte of work RAM then SuperFX RAM
+(:data:`MEMORY`), holding :data:`READ` where any processor or DMA read it,
+:data:`EXECUTED` where one executed it, and in a memory map :data:`WRITTEN`
+where one wrote it. The merge is their OR.
 ``docs/yi/investigating.md`` has what a unit plays and what the result means:
 a byte read refutes "nothing uses it"; a byte never read only fails to refute
 it.
@@ -24,7 +24,7 @@ import os
 import time
 import zlib
 from bisect import bisect_right
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from multiprocessing import get_context
@@ -33,6 +33,8 @@ from pathlib import Path
 from yi_tools.build import symbol_files
 from yi_tools.level_data import (
     LEVEL_POINTERS,
+    LEVELS,
+    MINI_BATTLES,
     SLOTS,
     SLOTS_PER_WORLD,
     SPRITE_RECORD_LENGTH,
@@ -59,9 +61,6 @@ WRITTEN = 4
 #: address of its first byte, and its size.
 MEMORIES = (("wram", 0x7E0000, 0x20000), ("gsuram", 0x700000, 0x8000))
 
-#: The level-data IDs; ``$DE`` up name the mini-battles.
-LEVELS = range(0x00, 0xDE)
-MINI_BATTLES = range(0xDE, 0xEA)
 #: The bonus games, by the world whose map's bonus place plays each.
 BONUS_GAMES = range(1, 7)
 #: Game modes entered by writing the mode from a running level, with the
@@ -263,12 +262,23 @@ def _stream(image: bytes, names: Mapping[str, int], level: int, kind: str) -> by
     return image[at:]
 
 
-def _exits(stream: bytes, properties: bytes) -> Iterator[tuple[int, int, int, int]]:
-    """``(destination, x, y, state)`` per screen exit of an object stream."""
+#: The last entrance type ``DATA_04DB52`` has a player state for.
+LAST_ENTRANCE_TYPE = 0x0A
+
+
+def _exits(stream: bytes, properties: bytes) -> list[tuple[int, int, int, int]]:
+    """``(destination, x, y, state)`` per screen exit of an object stream;
+    none for a stream whose exits are junk, one of them entering a level by
+    an entrance type the game has no player state for
+    (``docs/yi/level-data-engine.md``)."""
+    exits = []
     at = record_offsets(stream, properties)[1] + 1
     while stream[at] != 0xFF:
-        yield tuple(stream[at + 1 : at + 5])  # type: ignore[misc]
+        exits.append(tuple(stream[at + 1 : at + 5]))
         at += 5
+    if any(to in LEVELS and state > LAST_ENTRANCE_TYPE for to, _, _, state in exits):
+        return []
+    return exits  # type: ignore[return-value]
 
 
 def sprite_cells(image: bytes, names: Mapping[str, int], level: int) -> list[Arrival]:

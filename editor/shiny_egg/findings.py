@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import IntEnum
 
-from shiny_egg import header, sprite_caps
+from shiny_egg import header, sprite_caps, sprite_catalog
 from shiny_egg.asset_loading import SPRITE_SLOTS
 from shiny_egg.level_budget import Budget, over_text
 from shiny_egg.level_stats import SPRITE_LIMIT, Remembered, RoomStats, value_name
@@ -172,7 +172,7 @@ def room_findings(room: RoomStats, name: Callable[[int], str]) -> list[Finding]:
         unmet.setdefault((room.placed[index].id, need.missing), []).append(index)
     for (id, missing), indexes in unmet.items():
         # A generator's stop with no generator to stop does nothing.
-        stop = id in STOPS
+        stop = sprite_catalog.stock(id) in STOPS
         said.append(
             Finding(
                 Severity.NOTE if stop else Severity.WARNING,

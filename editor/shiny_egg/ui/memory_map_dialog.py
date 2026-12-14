@@ -7,6 +7,10 @@ data, graphics and free runs laid over it (:class:`~shiny_egg.ui.scale_bar.
 ScaleBar`). Hovering names what is under the cursor and a click keeps it
 named, both off the offset the point stands for.
 
+A build with MSU-1 data has its data file drawn under the banks as a bar
+of its own (:class:`DataFileBar`), across the window's width: the file has
+no capacity, so its bar is its size, its parts colored by kind.
+
 The map is read off the UI thread through a :class:`~shiny_egg.ui.reader.
 Reader`: the symbol files and the check that the build is current
 (:func:`shiny_egg.build.needs_build`) take long enough to be felt. The newest
@@ -17,6 +21,8 @@ one; everything else is derived from the palette when it is painted.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPalette
@@ -39,6 +45,7 @@ from shiny_egg.memory_map import (
     OTHER,
     TEXT,
     Bank,
+    DataFile,
     MemoryMap,
     Reading,
     Segment,
@@ -49,6 +56,7 @@ from shiny_egg.ui.messages import close_box, failure_text
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.scale_bar import ScaleBar, ground
 from shiny_egg.ui.theme import follow_theme
+from shiny_egg.wording import DATA_FILE
 from yi_tools.rom_map import WIDE_BANK
 from yi_tools.symbols import format_address
 
@@ -81,6 +89,15 @@ KIND_COLORS = {
     FREE: QColor(0x46, 0x9E, 0x5E),
     TEXT: QColor(0xC8, 0x8A, 0x3D),
 }
+
+#: The hues of the data file's kinds, given in the order the file first
+#: holds each: the stamp's, then each part kind's.
+DATA_HUES = (
+    QColor(0x7A, 0x86, 0x96),
+    QColor(0x8E, 0x5B, 0xC4),
+    QColor(0xC8, 0x5A, 0x7A),
+    QColor(0x3D, 0xA0, 0xA8),
+)
 
 KIND_NAMES = {
     LEVEL_DATA: "level data",
@@ -117,15 +134,39 @@ def _run_text(run: Segment) -> str:
 
 
 def summary(laid_out: MemoryMap) -> str:
-    """The cartridge in one line."""
+    """The cartridge in one line, and its data file's size."""
+    found = [
+        f"{laid_out.size // 0x100000} MB cartridge",
+        f"{laid_out.free:,} bytes free",
+        f"{laid_out.level_data:,} bytes of level data",
+        f"{laid_out.graphics:,} bytes of graphics",
+    ]
+    if laid_out.data_file is not None:
+        found.append(f"{laid_out.data_file.size:,}-byte {DATA_FILE}")
+    return "   ·   ".join(found)
+
+
+def data_colors(data: DataFile) -> dict[str, QColor]:
+    """Each kind of ``data``'s parts and its hue, in the order the file
+    first holds it."""
+    return {
+        kind: DATA_HUES[index % len(DATA_HUES)] for index, kind in enumerate(data.kinds)
+    }
+
+
+def describe_data(data: DataFile, offset: int) -> str:
+    """The byte at ``offset`` in the data file: the part it is in, its kind
+    and its bytes."""
+    part = data.segment_at(offset)
     return "   ·   ".join(
-        (
-            f"{laid_out.size // 0x100000} MB cartridge",
-            f"{laid_out.free:,} bytes free",
-            f"{laid_out.level_data:,} bytes of level data",
-            f"{laid_out.graphics:,} bytes of graphics",
-        )
+        (f"{DATA_FILE}  {offset:,}", f"{part.kind} · {part.name}, {part.size:,} bytes")
     )
+
+
+def data_heading(data: DataFile) -> str:
+    """The data file's size, and each kind's bytes."""
+    kinds = ", ".join(f"{kind} {size:,}" for kind, size in data.kinds.items())
+    return f"<b>{DATA_FILE}</b>   {data.size:,} bytes: {kinds}"
 
 
 class BankBar(ScaleBar):
@@ -170,6 +211,29 @@ class BankBar(ScaleBar):
                 painter.drawRect(box.adjusted(0, 0, -1, -1))
 
 
+class DataFileBar(ScaleBar):
+    """The MSU-1 data file, to its own size, each part in its kind's hue."""
+
+    def __init__(self, data: DataFile, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.data = data
+        self._colors = data_colors(data)
+
+    def _extent(self) -> int:
+        return self.data.size
+
+    def _spans(self) -> list[tuple[Segment, int, int]]:
+        return [(one, one.offset, one.end) for one in self.data.segments]
+
+    def _describe(self, at: int) -> str:
+        return describe_data(self.data, at)
+
+    def _paint_run(
+        self, painter: QPainter, run: Segment, box: QRect, palette: QPalette
+    ) -> None:
+        painter.fillRect(box, self._colors[run.kind])
+
+
 class MemoryMapDialog(QDialog):
     """The open project's last build, bank by bank. Kept by the window and
     re-read by :meth:`show_project`; closing it ends its thread."""
@@ -181,6 +245,7 @@ class MemoryMapDialog(QDialog):
         self._reader = Reader(self)
         self._map: MemoryMap | None = None
         self._bars: list[BankBar] = []
+        self._data_bar: DataFileBar | None = None
         self._pinned: int | None = None
 
         layout = QVBoxLayout(self)
@@ -256,6 +321,7 @@ class MemoryMapDialog(QDialog):
             if (widget := taken.widget()) is not None:
                 widget.deleteLater()
         self._bars = []
+        self._data_bar = None
         if reading.map is None:
             self._status.setText(NO_BUILD)
             self._summary.clear()
@@ -264,6 +330,8 @@ class MemoryMapDialog(QDialog):
             self._summary.setText(summary(reading.map))
             for bank in reading.map.banks:
                 self._bank_layout.addWidget(self._bank_row(reading.map, bank))
+            if reading.map.data_file is not None:
+                self._bank_layout.addWidget(self._data_row(reading.map.data_file))
         self._status.setVisible(bool(self._status.text()))
         self._summary.setVisible(reading.map is not None)
         self._bank_layout.addStretch(1)
@@ -298,6 +366,36 @@ class MemoryMapDialog(QDialog):
         stacked.addLayout(scaled)
         return row
 
+    def _data_row(self, data: DataFile) -> QWidget:
+        """The data file: its size and kinds, a legend and its bar."""
+        row = QWidget()
+        stacked = QVBoxLayout(row)
+        stacked.setContentsMargins(0, 8, 0, 0)
+        stacked.setSpacing(3)
+        stacked.addWidget(QLabel(data_heading(data)))
+        legend = QHBoxLayout()
+        for kind, color in data_colors(data).items():
+            legend.addWidget(_Swatch(lambda _palette, color=color: color, row))
+            legend.addWidget(QLabel(kind))
+            legend.addSpacing(12)
+        legend.addStretch(1)
+        stacked.addLayout(legend)
+        bar = DataFileBar(data, row)
+        bar.hovered.connect(
+            lambda at: self._readout.setText(
+                self._said(None) if at is None else describe_data(data, at)
+            )
+        )
+        self._data_bar = bar
+        stacked.addWidget(bar)
+        return row
+
+    def _said(self, offset: int | None) -> str:
+        """What the readout says of ``offset``, or of the pinned one."""
+        if offset is None:
+            offset = self._pinned
+        return UNPICKED if offset is None else describe(self._map, offset)
+
     def _pin(self, offset: int) -> None:
         self._pinned = offset
         run = self._map.bank_at(offset).segment_at(offset)
@@ -307,11 +405,7 @@ class MemoryMapDialog(QDialog):
 
     def _show(self, offset: int | None) -> None:
         """Name ``offset``, or the pinned one when the cursor has left."""
-        if offset is None:
-            offset = self._pinned
-        self._readout.setText(
-            UNPICKED if offset is None else describe(self._map, offset)
-        )
+        self._readout.setText(self._said(offset))
 
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
         self._reader.close()
@@ -319,19 +413,21 @@ class MemoryMapDialog(QDialog):
 
 
 class _Swatch(QWidget):
-    """A block of one kind's color, for the legend."""
+    """A block of one kind's color, for a legend."""
 
     SIDE = 12
 
-    def __init__(self, kind: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, color: Callable[[QPalette], QColor], parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
-        self._kind = kind
+        self._color = color
         self.setFixedSize(self.SIDE, self.SIDE)
         # The color is derived, so nothing Qt could notice goes stale.
         follow_theme(self, self.update)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
-        QPainter(self).fillRect(self.rect(), kind_color(self._kind, self.palette()))
+        QPainter(self).fillRect(self.rect(), self._color(self.palette()))
 
 
 def _legend() -> QWidget:
@@ -339,7 +435,9 @@ def _legend() -> QWidget:
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
     for kind in (LEVEL_DATA, GRAPHICS, FREE, TEXT, OTHER):
-        layout.addWidget(_Swatch(kind, row))
+        layout.addWidget(
+            _Swatch(lambda palette, kind=kind: kind_color(kind, palette), row)
+        )
         layout.addWidget(QLabel(KIND_NAMES[kind]))
         layout.addSpacing(12)
     layout.addStretch(1)

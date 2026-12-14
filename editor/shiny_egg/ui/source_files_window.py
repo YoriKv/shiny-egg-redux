@@ -328,8 +328,6 @@ class SourceFilesWindow(ProjectWindow):
 
     def _reread(self) -> None:
         """Read the source files and the overlay again, off the UI thread."""
-        if self._workspace is None:
-            return
         self.note.setText(READING)
         view = self._workspace.view()
         self._reader.ask(lambda: read(view), self._read, self._unread)
@@ -338,10 +336,12 @@ class SourceFilesWindow(ProjectWindow):
         """Coming back to the window reads again where the overlay's files
         moved: an edit made outside, a file added by hand."""
         super().changeEvent(event)
+        # Not once hidden: the activation its showing queued can arrive
+        # after a close.
         if (
             event.type() == QEvent.Type.ActivationChange
+            and self.isVisible()
             and self.isActiveWindow()
-            and self._workspace is not None
             and self.listing is not None
             and not self.reading
             and stamps(self._workspace.project) != self.listing.stamps

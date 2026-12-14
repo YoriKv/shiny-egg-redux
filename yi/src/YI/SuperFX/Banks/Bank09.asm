@@ -36,12 +36,16 @@
 %SuperFXBankStart(!FXBank09)
 
 ;---------------------------------------------------------------------------
-; CODE_pixel_to_tile_coord -- Convert 4 register coords from pixel-space (1 px = 1)
-; to tile-space (1 tile = 8 px) via 4 ASR (round-toward-negative-infinity
-; shift). Prefaces enemy-data lookups that index by tile coordinate: R1..R4
-; each get ASR ASR ASR ASR (=arithmetic shift by 4 - but the 4th ASR is via
-; TO followed by ASR, which means "shift via output", so effective shift is 3
-; with the 4th lopped into the destination half).
+; CODE_pixel_to_tile_coord -- finds the level's sprite records that come into
+; view. R1..R4, pixel coordinates from CODE_check_newspr_xoffset, are shifted
+; right by 4 into 16-px cells. It then walks the level's sprite data (ROM,
+; !EXRAM_YI_Level_SpriteDataPtrLo/Bank; 3 bytes a record, a word of ID | row
+; << 9 and a column byte, $FFFF ending it), skipping records whose
+; !EXRAM_YI_Level_StageSpriteSpawnFlags byte is set. A record in the column
+; R1 with its row in R2..R2+$13, or in the row R3 with its column in
+; R4..R4+$15, has its flag set to $FF and an entry written to
+; !EXRAM_YI_Level_NewlySpawnedSpritesTable: ID, column, row, record index.
+; The table ends with $FFFF. CODE_check_new_sprites spawns from it.
 ;---------------------------------------------------------------------------
 
 CODE_098000:
@@ -2801,6 +2805,13 @@ CODE_099070:
 	LOOP : FROM R14
 	STOP : NOP
 
+;-------------------------------------------------------------------------
+; CODE_09907C (FXCODE_09907C to the 65816): the autoscroll's velocities, for
+; CODE_03D942. In: R1, R2 the target; R3, R4 the camera's pixel; R6 the
+; speed times 16. Out: R1, R2 the X and Y velocities: R6 on the axis with
+; the longer distance (Y when they are equal), the other R6 * shorter /
+; longer by a 32-step long division, each signed as its distance.
+;-------------------------------------------------------------------------
 CODE_09907C:
 	FROM R1
 	SUB R3

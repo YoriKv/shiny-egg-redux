@@ -18,18 +18,32 @@ from yi_tools.added_graphics import AddedGraphicsError
 from yi_tools.asar import AsarError
 from yi_tools.audio import AudioError
 from yi_tools.audio_commands import add_audio_commands
+from yi_tools.audio_plan import PlanError
+from yi_tools.bases_command import add_bases_command
 from yi_tools.build import build_rom
 from yi_tools.check import check
 from yi_tools.codegraph_commands import add_analysis_commands
+from yi_tools.custom_songs import CustomSongError
+from yi_tools.custom_sprites import CustomSpriteError, read_folder
 from yi_tools.custom_tiles import CustomTilesError
 from yi_tools.emu.commands import add_emu_commands
 from yi_tools.extract import ExtractError, extract
-from yi_tools.features import FEATURES, FeatureError, build_defines, checked
+from yi_tools.features import (
+    FEATURES,
+    FeatureError,
+    add_feature_argument,
+    build_defines,
+    checked,
+)
 from yi_tools.includes import STEPS, DiskSource, Graph, IncludeError, steps
 from yi_tools.loaders import add_loaders_command
+from yi_tools.mml import MmlError
+from yi_tools.msu import MsuError
 from yi_tools.patches import PatchError
 from yi_tools.paths import SRC_DIR, add_tree_arguments, relative_or_absolute
 from yi_tools.rom_versions import DEFAULT_VERSION, ROM_VERSIONS
+from yi_tools.spc import SpcError
+from yi_tools.spc_import import SpcImportError
 
 #: What ``build`` and ``check`` do with the assets root and the output.
 _ASSETS = "extracted assets root"
@@ -41,6 +55,10 @@ def _progress(message: str) -> None:
 
 
 def run_build(args: argparse.Namespace) -> int:
+    if args.sprites and not args.sprites.is_dir():
+        raise FileNotFoundError(f"no custom sprites folder at {args.sprites}")
+    if args.music and not args.music.is_dir():
+        raise FileNotFoundError(f"no music folder at {args.music}")
     built = build_rom(
         DEFAULT_VERSION,
         args.src,
@@ -50,12 +68,33 @@ def run_build(args: argparse.Namespace) -> int:
         symbols=args.symbols,
         features=args.feature,
         patches=args.patch,
+        sprites=read_folder(args.sprites) if args.sprites else (),
+        music=args.music,
     )
     print(f"  {relative_or_absolute(built.output_path)}")
+    if built.msu_path is not None:
+        print(f"  {relative_or_absolute(built.msu_path)}")
+    for track in built.tracks:
+        print(
+            f"  {relative_or_absolute(track.path)}: {track.song.filename} "
+            f"for setting ${track.setting:02X}"
+        )
     if built.features:
         print(f"  with {', '.join(built.features)}")
     if built.patches:
         print(f"  patched with {', '.join(built.patches)}")
+    if built.sprites:
+        print(f"  with custom sprites {', '.join(s.filename for s in built.sprites)}")
+    for song in built.songs:
+        for line in song.report:
+            print(f"  {line}")
+    if built.song_room:
+        used, free = built.song_room
+        line = f"  songs: {used:,} of the {free:,} free bytes of bank $50's tail"
+        if built.msu is not None:
+            streams = sum(len(song.stream) for song in built.songs)
+            line += f"; their streams, {streams:,} bytes, in the MSU-1 data file"
+        print(line)
     return 0
 
 
@@ -141,13 +180,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     build = commands.add_parser("build", help="assemble the ROM")
     add_tree_arguments(build, _ASSETS, _OUTPUT)
-    build.add_argument(
-        "--feature",
-        action="append",
-        default=[],
-        metavar="ID",
-        help="build a feature in (repeatable; `yi features` lists them)",
-    )
+    add_feature_argument(build, "build a feature in")
     build.add_argument(
         "--patch",
         action="append",
@@ -155,6 +188,19 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="FILE",
         help="assemble a patch in, after the game (repeatable, applied in order)",
+    )
+    build.add_argument(
+        "--sprites",
+        type=Path,
+        metavar="FOLDER",
+        help="build in the custom sprites of a folder of <ID>.json files",
+    )
+    build.add_argument(
+        "--music",
+        type=Path,
+        metavar="FOLDER",
+        help="build in the songs of a music folder of <id>.json files and "
+        "their packages (with --feature custom-audio), and report each",
     )
     build.add_argument(
         "--symbols",
@@ -197,16 +243,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[step.id for step in STEPS],
         help="list this step alone",
     )
-    graph.add_argument(
-        "--feature",
-        action="append",
-        default=[],
-        metavar="ID",
-        help="as a build with this feature on (repeatable; `yi features` lists them)",
-    )
+    add_feature_argument(graph, "as a build with this feature on")
     graph.set_defaults(run=run_includes)
 
     add_analysis_commands(commands)
+    add_bases_command(commands)
     add_loaders_command(commands)
     add_emu_commands(commands)
     add_audio_commands(commands)
@@ -225,11 +266,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         AddedGraphicsError,
         AsarError,
         AudioError,
+        CustomSongError,
+        CustomSpriteError,
         CustomTilesError,
         ExtractError,
         FeatureError,
         IncludeError,
+        MmlError,
+        MsuError,
         PatchError,
+        PlanError,
+        SpcError,
+        SpcImportError,
         FileNotFoundError,
     ) as error:
         print(f"error: {error}", file=sys.stderr)

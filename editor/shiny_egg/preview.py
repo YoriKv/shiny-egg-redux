@@ -1,7 +1,10 @@
 """Data edited in ASM source shown before a build puts it in the ROM.
 
 A **patch set** is a plain mapping of headerless ROM offset to the bytes to
-write there. :func:`source_patches` makes one from :data:`TABLES`: each is a
+write there; a key with :data:`DATA_FILE` set is instead an offset into the
+MSU-1 data file beside the ROM (:func:`in_data_file`), so a set carries both
+wherever it travels, and only what writes it splits them. :func:`patched`
+writes the ROM's alone. :func:`source_patches` makes one from :data:`TABLES`: each is a
 run of literal data in a source file, read as the workspace would save it and
 compared with what the built ROM holds at the run's labels, so after a build
 the set is empty by construction. A build records beside the ROM the bytes
@@ -9,8 +12,10 @@ of the tables its patches wrote (:func:`held_by_build`), and the gather
 leaves them out, so a patch's bytes are shown as built. :class:`Gather`
 keeps one project's set between gathers. :func:`layer` merges two sets. The
 tables are the palette blob, the world map's Yoshi colors, map positions,
-walk points, and entrance and midway tables, and the sprites' property
-tables.
+walk points, and entrance and midway tables, the sprites' property
+tables, and the autoscroll tracks, the tail's only in a ROM built with
+Expandable levels (:func:`tables`). A change only to tables no level's
+picture depends on (:data:`UNDRAWN`) loads no level again.
 ``docs/editor/preview.md`` is the design.
 
 Qt-free.
@@ -24,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from yi_tools import asm_data
+from yi_tools.features import EXPANDABLE_LEVELS
 from yi_tools.rom_map import labels_beside, rom_offset
 
 
@@ -200,7 +206,33 @@ SPRITE_TABLES = (
     SPRITE_SPIT_GRAPHIC,
 )
 
-#: The source data the layer previews.
+# The autoscrollers' tables of ``YI/Tables/Autoscroll/``, which bank $03
+# includes (``docs/editor/autoscroll.md``): the starts and the checkpoints'
+# home, each up to the label after its include, and the tail, assembled only
+# with Expandable levels on, so a row only for a ROM built with it.
+_BANK03 = _BANKS / "Bank03.asm"
+AUTOSCROLL_STARTS = _table_file(
+    "Autoscroll/Starts.asm", _BANK03, "DATA_autoscroller_indices", "DATA_03D6C5"
+)
+AUTOSCROLL_CHECKPOINTS = _table_file(
+    "Autoscroll/Checkpoints.asm",
+    _BANK03,
+    "DATA_autoscroller_values",
+    "CODE_init_autoscroller",
+)
+AUTOSCROLL_TAIL = _table_file(
+    "Autoscroll/Tail.asm",
+    _BANK03,
+    "DATA_autoscroller_tail",
+    "DATA_autoscroller_tail_end",
+)
+#: The tables a level's picture does not depend on: a set that moves only
+#: their bytes is carried by a test run and loads no level again.
+UNDRAWN: frozenset[SourceTable] = frozenset(
+    (AUTOSCROLL_STARTS, AUTOSCROLL_CHECKPOINTS, AUTOSCROLL_TAIL)
+)
+
+#: The source data the layer previews in every ROM.
 TABLES: tuple[SourceTable, ...] = (
     PALETTE_BLOB,
     YOSHI_COLORS,
@@ -214,7 +246,19 @@ TABLES: tuple[SourceTable, ...] = (
     MIDWAY_INDEXES,
     MIDWAYS,
     *SPRITE_TABLES,
+    AUTOSCROLL_STARTS,
+    AUTOSCROLL_CHECKPOINTS,
 )
+#: Every table some ROM holds: :data:`TABLES`, and those of a feature.
+EVERY_TABLE: tuple[SourceTable, ...] = (*TABLES, AUTOSCROLL_TAIL)
+
+
+def tables(features: Iterable[str]) -> tuple[SourceTable, ...]:
+    """The tables a ROM built with ``features``, ids, holds the labels of:
+    :data:`TABLES`, and the autoscroll tail with Expandable levels."""
+    if EXPANDABLE_LEVELS.id in features:
+        return EVERY_TABLE
+    return TABLES
 
 
 def labels(tables: Iterable[SourceTable] = TABLES) -> set[str]:
@@ -235,35 +279,40 @@ def names_beside(rom: Path, tables: Iterable[SourceTable] = TABLES) -> dict[str,
 
 
 def constants(path: Path) -> set[Path]:
-    """The constants files :data:`TABLES`' runs in the file at ``path`` read
-    their ``!Name`` values from: what :func:`masked` reads beside it."""
+    """The constants files :data:`EVERY_TABLE`'s runs in the file at
+    ``path`` read their ``!Name`` values from: what :func:`masked` reads
+    beside it."""
     return {
         table.constants
-        for table in TABLES
+        for table in EVERY_TABLE
         if table.path == path and table.constants is not None
     }
 
 
 def masked(read: Callable[[Path], bytes], path: Path) -> str:
-    """The file at ``path`` as ``read`` gives it, with every value of each
-    of :data:`TABLES`' runs in it, a number or a define, written as ``#``:
-    two texts that mask alike differ only in values the layer shows, so
-    neither needs a build to be seen. A run that cannot be read, under its
-    constants file as ``read`` gives it, leaves the text whole, since its
-    change is layout the layer does not show."""
+    """The file at ``path`` as ``read`` gives it, with the lines of each of
+    :data:`EVERY_TABLE`'s runs in it written as what the run emits: its
+    length and each label inside it at its byte. Two texts that mask alike
+    differ only in values the layer shows, whatever their lines and
+    comments, so neither needs a build to be seen. A run that cannot be
+    read, under its constants file as ``read`` gives it, leaves the text
+    whole, since its change is layout the layer does not show."""
     text = read(path).decode("utf-8", errors="replace")
-    spans: list[tuple[int, int]] = []
-    for table in TABLES:
+    spans: list[tuple[int, int, str]] = []
+    for table in EVERY_TABLE:
         if table.path != path:
             continue
         try:
             found = table.run(text, table.defines(read))
         except asm_data.AsmDataError:
             return text
-        spans += [(value.start, value.end) for value in found.values]
+        labels = "".join(
+            f" {name}@{at}" for name, at in found.labels.items() if name != table.start
+        )
+        spans.append((*found.lines, f"# {len(found.data)} bytes{labels}\n"))
     pieces, at = [], 0
-    for start, end in sorted(spans):
-        pieces += [text[at:start], "#"]
+    for start, end, shape in sorted(spans):
+        pieces += [text[at:start], shape]
         at = end
     return "".join([*pieces, text[at:]])
 
@@ -375,9 +424,30 @@ def differing(rom: bytes, at: int, data: bytes) -> dict[int, bytes]:
     return patches
 
 
+#: The bit of a set's key that makes it an offset into the MSU-1 data file
+#: beside the ROM, in its other bits, rather than a ROM offset. Both stay
+#: below it: a file row's bits reach :data:`yi_tools.msu.LIMIT`.
+DATA_FILE = 1 << 31
+
+
+def to_data_file(patches: Mapping[int, bytes]) -> dict[int, bytes]:
+    """``patches`` by offset into the data file, keyed as a set holds them."""
+    return {DATA_FILE | offset: data for offset, data in patches.items()}
+
+
+def in_data_file(patches: Mapping[int, bytes]) -> dict[int, bytes]:
+    """The data file's patches of the set ``patches``, by offset into it."""
+    return {key ^ DATA_FILE: data for key, data in patches.items() if key & DATA_FILE}
+
+
+def in_rom(patches: Mapping[int, bytes]) -> dict[int, bytes]:
+    """The ROM's patches of the set ``patches``."""
+    return {key: data for key, data in patches.items() if not key & DATA_FILE}
+
+
 class Gather:
     """One project's patch set, :attr:`patches`, kept between gathers: the
-    built ROM's bytes and labels are read once per build (:meth:`forget`),
+    built ROM's bytes and labels are read once, so a build makes a new one,
     and a file's tables again only when it, or a constants file they read,
     reads otherwise than at the last gather, so a change to anything else
     costs a read and no parse."""
@@ -396,12 +466,6 @@ class Gather:
         #: tables' patches; ``None`` for tables that could not be previewed.
         self._files: dict[Path, tuple[tuple[bytes, ...], dict[int, bytes] | None]] = {}
         self.patches: dict[int, bytes] = {}
-
-    def forget(self) -> None:
-        """The built ROM was replaced, or is another project's: the next
-        gather reads it and the tables again."""
-        self._built = None
-        self._files = {}
 
     def gather(self, read: Callable[[Path], bytes], rom: Path | None) -> None:
         """Make :attr:`patches` the tables as ``read`` gives their files
@@ -446,6 +510,20 @@ class Gather:
         if refused is not None:
             raise refused
 
+    @property
+    def drawn(self) -> dict[int, bytes]:
+        """:attr:`patches` less the :data:`UNDRAWN` tables': the part a
+        level's picture depends on."""
+        if not self.patches:
+            return {}
+        undrawn = {table.path for table in UNDRAWN}
+        return {
+            at: run
+            for path, (_, found) in self._files.items()
+            if path not in undrawn
+            for at, run in found.items()
+        }
+
     def shown(self, table: SourceTable, patches: Mapping[int, bytes]) -> bytes | None:
         """``table``'s bytes as a load that carried ``patches`` read them:
         the built ROM's with ``patches`` written over; ``None`` while no
@@ -471,7 +549,8 @@ class Gather:
 def patched(window: bytes, at: int, patches: Mapping[int, bytes]) -> bytes:
     """``window``, the ROM's bytes from offset ``at``, with each run of
     ``patches`` (by ROM offset) written over the part of it that falls
-    inside."""
+    inside. A data file's patch (:data:`DATA_FILE`) falls inside no ROM
+    window."""
     end = at + len(window)
     data = bytearray(window)
     for offset, run in patches.items():
