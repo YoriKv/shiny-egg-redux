@@ -1469,8 +1469,8 @@ DATA_5F80B8:
 DATA_5F8589:
 	incbin "Graphics/GFX_5F8589.lz16"
 
-; With Expandable graphics, the streams of the added graphics files, DATA_added_lz16_<number> and
-; DATA_added_lz2_<number> (Features/AddedGraphics.asm).
+; With Expandable graphics, the streams of the added files, DATA_added_lz16_<number>,
+; DATA_added_lz2_<number> and DATA_added_tilemap_<number> (Features/AddedGraphics.asm).
 	%ADDED_GRAPHICS_STREAMS()
 
 ; ---- End of bank-crossing compressed blobs. The remaining tail of bank $5F

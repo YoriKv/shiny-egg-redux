@@ -59,6 +59,7 @@ from yi_tools.sites import (  # noqa: F401 - re-exported: readers name them here
     Step,
     agreed,
     hooked,
+    listed,
 )
 
 #: What an expanded image fills its unused bytes with: a run of other bytes
@@ -203,10 +204,9 @@ class Rom:
         ``readers``, a site and the byte of the table its operand names,
         reads it, less that byte. :class:`CannotLocate` when a site's code is
         not stock's or they disagree."""
-        found: dict[int, list[str]] = {}
-        for site, byte in readers:
-            at = self.offset(self.target(site) - byte)
-            found.setdefault(at, []).append(str(site))
+        found = listed(
+            (self.offset(self.target(site) - byte), str(site)) for site, byte in readers
+        )
         if len(found) > 1:
             said = "; ".join(
                 f"{', '.join(sites)} at image offset ${at:X}"

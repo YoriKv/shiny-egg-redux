@@ -278,15 +278,15 @@ class IntroKind(FixedKind):
     """The intro story's bodies, by page."""
 
     name = "Intro Story"
-    noun = "intro story body"
+    noun = "intro story"
     what = "Intro story"
     home = strings_layout.INTRO
     encode = staticmethod(scene_text.intro_bytes)
     controls = (
         Token("clear", label="Clear line n (0-3)", group=LINES_GROUP),
-        Token("row", label="Draw from row n: 8 a line", group=LINES_GROUP),
+        Token("row", label="Draw from row n (0, 8, 16 or 24)", group=LINES_GROUP),
         Token("column", label="Draw from column n (0-127)", group=LINES_GROUP),
-        Token("big", label="The rest twice the size", group=OTHERS_GROUP),
+        Token("big", label="Draw the rest at twice the size", group=OTHERS_GROUP),
     )
     templates = {"clear": "[clear 0]", "row": "[row 0]", "column": "[column 0]"}
 
@@ -303,7 +303,9 @@ class IntroKind(FixedKind):
                 (where[label] for label in body.labels if label in where), None
             )
             shown = (
-                f"page {place[0]}, body {place[1]}" if place else "not in the timeline"
+                f"page {place[0]}, part {place[1]}"
+                if place
+                else "not shown in the intro"
             )
             words = " ".join(
                 font.codec.plain(run).strip()
@@ -343,8 +345,8 @@ class EndingKind(FixedKind):
     home = strings_layout.ENDING
     encode = staticmethod(scene_text.ending_bytes)
     controls = (
-        Token("line2", label="The page's second line", group=LINES_GROUP),
-        Token("page", label="The next page", group=LINES_GROUP),
+        Token("line2", label="Start the page's second line", group=LINES_GROUP),
+        Token("page", label="Start the next page", group=LINES_GROUP),
     )
     templates = {"line2": "\n[line2]", "page": "[page]\n"}
 
@@ -385,10 +387,10 @@ class CreditsKind(FixedKind):
     home = strings_layout.CREDITS
     encode = staticmethod(scene_text.credits_bytes)
     controls = (
-        Token("at", label="Where the line starts: x y", group=LINES_GROUP),
+        Token("at", label="Start the line at pixel x y", group=LINES_GROUP),
         Token(
             "gap",
-            label="Blank pixels after the letter before it",
+            label="Add n blank pixels after the previous letter",
             group=OTHERS_GROUP,
         ),
     )
@@ -405,7 +407,7 @@ class CreditsKind(FixedKind):
                 font.codec.plain([one.code for one in line.letters]) for line in lines
             )
             if len(shows) > 1:
-                detail = f"Shown by slots {_listed(shows)}: an edit changes each"
+                detail = f"Shown by slots {_listed(shows)}: an edit changes all of them"
             elif shows:
                 detail = f"Shown by slot {shows[0]}"
             else:

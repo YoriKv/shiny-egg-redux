@@ -117,7 +117,7 @@ def check_data_file(rom: Rom, path: Path) -> bytes | None:
     except OSError as error:
         raise ForeignError(f"{said} cannot be read: {error.strerror}") from None
     if held[:STAMP_BYTES] != rom.read(found.place(STAMP), STAMP_BYTES):
-        raise ForeignError(f"{said} is another build's")
+        raise ForeignError(f"{said} was made for another ROM")
     return held
 
 
@@ -289,7 +289,7 @@ def read_import(
     stock_rom = Rom.stock(stock.image, rom.labels)
     reads: list[KindRead] = []
     if on_progress:
-        on_progress("telling the features the image was built with")
+        on_progress("finding which Shiny Egg features the ROM uses")
     found = tuple(
         one for one in identify.identities(rom) if one.state is not Holding.NONE
     )

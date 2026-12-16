@@ -98,26 +98,22 @@ from yi_tools.features import EXPANDABLE_LEVELS
 
 TITLE = "Levels"
 HINT = (
-    "Every level of the project as Save would leave it, and the ROM it takes. "
-    "Double-click a level to open it, or its nickname to name its tab. A "
-    "deleted level takes no room; Save writes what is changed here."
+    "Every level in the project and the ROM space it uses, unsaved changes "
+    "included. Double-click a level to open it, or its nickname to rename its "
+    "tab. A deleted level takes no space; Save writes the changes made here."
 )
 #: Asked when Delete or Delete All finds Expandable levels off.
-FEATURE_NEEDED = (
-    f"Deleting a level needs {EXPANDABLE_LEVELS.name}, which this project "
-    f"does not have on."
-)
+FEATURE_NEEDED = f"Deleting a level needs {EXPANDABLE_LEVELS.name} turned on."
 FEATURE_DETAIL = (
-    "Switch it on in Project > Features, then delete the level. A deleted "
-    "level is files of no bytes, which only a build with "
-    f"{EXPANDABLE_LEVELS.name} places."
+    "Turn it on in Project > Features, then delete the level. A deleted level "
+    f"is left empty, which works only with {EXPANDABLE_LEVELS.name} on."
 )
 READING = "Reading the levels..."
-UNREAD = "The levels could not be read: {reason}"
+UNREAD = "Could not read the levels: {reason}"
 #: Said while the room the compressed graphics leave waits on a build.
 UNBUILT = (
-    "The levels are listed after the next build, which measures the room the "
-    "compressed graphics leave the level data: File > Build."
+    "Build the project (File > Build) to list the levels: the build measures "
+    "how much space the graphics leave for level data."
 )
 COLUMNS = (
     "Level",
@@ -150,7 +146,10 @@ def named(levels: Sequence[int]) -> str:
 
 def level_name(stage_map: StageMap, nicknames: Nicknames, level: int) -> str:
     """``level`` as a question names it: its ID, then its nickname or its
-    name in ``stage_map``."""
+    name in ``stage_map``; the ID alone for a level with no nickname that no
+    stage reaches, whose name is its ID."""
+    if not nicknames.get(level) and not stage_map.stages_of(level):
+        return label(level)
     return f"{label(level)} {short_name(stage_map, nicknames, level)}"
 
 
@@ -238,13 +237,12 @@ def duplicate_asking(
         lost = (
             "and its edits, saved and unsaved, are lost"
             if has_edits(workspace, target)
-            else "as the cartridge has them"
+            else "as the original game has them"
         )
         if not ask(
             f"Duplicate level {source_name} into level {target_name}?",
             f"Level {target_name}'s objects, sprites and Level Graphics are "
-            f"replaced by level {source_name}'s, {lost}. Undo takes the "
-            "duplicate back.",
+            f"replaced by level {source_name}'s, {lost}. Undo reverses it.",
             "Duplicate",
         ):
             return None
@@ -626,7 +624,7 @@ class LevelsDialog(ProjectWindow):
         except OSError as error:
             warn(
                 self,
-                f"The nickname of level {label(level)} could not be kept.",
+                f"Could not save the nickname of level {label(level)}.",
                 failure_text(error, OSError),
             )
             name = self._nicknames().get(level, "")
@@ -670,7 +668,7 @@ class LevelsDialog(ProjectWindow):
                 if edited
                 else "None of them has edits of its own."
             )
-            + " Restore puts a level back to the cartridge's.",
+            + " Restore puts a level back as it is in the original game.",
             "Delete All",
         ):
             return

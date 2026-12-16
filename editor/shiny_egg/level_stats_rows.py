@@ -11,7 +11,7 @@ import html
 from collections.abc import Mapping, Sequence
 
 from shiny_egg import header
-from shiny_egg.level_stats import SPRITE_LIMIT, RoomStats, value_name
+from shiny_egg.level_stats import SPRITE_LIMIT, LevelStats, value_name
 
 COUNTING = "counting..."
 #: A count that failed; a finding gives the reason.
@@ -25,40 +25,40 @@ COLUMN_GAP = 2.5
 NOWRAP = "white-space:nowrap;"
 
 
-def coins_text(room: RoomStats, failed: str | None) -> str:
-    if room.coins is not None:
-        return f"{room.coins:,}"
+def coins_text(stats: LevelStats, failed: str | None) -> str:
+    if stats.coins is not None:
+        return f"{stats.coins:,}"
     return UNCOUNTED if failed is not None else COUNTING
 
 
-def room_rows(room: RoomStats, failed: str | None = None) -> list[tuple[str, str]]:
+def stats_rows(stats: LevelStats, failed: str | None = None) -> list[tuple[str, str]]:
     """The level's own counts, in order: what is counted, and its count."""
-    measured = room.measured
+    measured = stats.measured
     screens = COUNTING if measured is None else f"{measured.used_screens:,}"
     if measured is None and failed is not None:
         screens = UNCOUNTED
     rows = [
-        ("Red coins", f"{room.red_coins:,}"),
-        ("Flowers", f"{room.flowers:,}"),
-        ("Stars", f"{room.stars:,}"),
-        ("Coins", coins_text(room, failed)),
+        ("Red coins", f"{stats.red_coins:,}"),
+        ("Flowers", f"{stats.flowers:,}"),
+        ("Stars", f"{stats.stars:,}"),
+        ("Coins", coins_text(stats, failed)),
     ]
     if measured is not None and measured.switch_coins:
         rows.append(("Coins a !-switch shows", f"{measured.switch_coins:,}"))
     rows += [
-        ("Objects", f"{room.objects:,}"),
-        ("Extended objects", f"{room.extended:,}"),
-        ("Sprites", f"{room.sprites:,} of {SPRITE_LIMIT}"),
-        ("Screen exits", f"{room.exits:,}"),
+        ("Objects", f"{stats.objects:,}"),
+        ("Extended objects", f"{stats.extended:,}"),
+        ("Sprites", f"{stats.sprites:,} of {SPRITE_LIMIT}"),
+        ("Screen exits", f"{stats.exits:,}"),
         ("Screens used", screens),
-        ("Middle rings", f"{room.middle_rings:,}"),
-        ("Keys", f"{room.keys:,}"),
-        ("Locked doors", f"{room.locked_doors:,}"),
-        ("Winged clouds", f"{room.winged_clouds:,}"),
-        ("Egg sources", f"{room.egg_sources:,}"),
-        ("Object data bytes", f"{room.object_bytes:,}"),
-        ("Sprite data bytes", f"{room.sprite_bytes:,}"),
-        ("Total bytes", f"{room.total_bytes:,}"),
+        ("Middle rings", f"{stats.middle_rings:,}"),
+        ("Keys", f"{stats.keys:,}"),
+        ("Locked doors", f"{stats.locked_doors:,}"),
+        ("Winged clouds", f"{stats.winged_clouds:,}"),
+        ("Egg sources", f"{stats.egg_sources:,}"),
+        ("Object data bytes", f"{stats.object_bytes:,}"),
+        ("Sprite data bytes", f"{stats.sprite_bytes:,}"),
+        ("Total bytes", f"{stats.total_bytes:,}"),
     ]
     return rows
 
@@ -96,14 +96,14 @@ def counts_text(rows: Sequence[Sequence[str]], em: int) -> str:
     return f'<table border="0" cellspacing="0" cellpadding="0">{"".join(lines)}</table>'
 
 
-def header_lines(room: RoomStats, music: Mapping[int, str]) -> str:
-    """``room``'s Item Memory, music and level mode as rich text, a line
+def header_lines(stats: LevelStats, music: Mapping[int, str]) -> str:
+    """``stats``' Item Memory, music and level mode as rich text, a line
     each, its value bold beside its label; ``music`` names each music
     setting."""
     fields = (
-        ("Item Memory", value_name(header.ITEM_MEMORY, room.item_memory)),
-        ("Music", music[room.music]),
-        ("Level mode", value_name(header.MODE_FIELD, room.mode)),
+        ("Item Memory", value_name(header.ITEM_MEMORY, stats.item_memory)),
+        ("Music", music[stats.music]),
+        ("Level mode", value_name(header.MODE_FIELD, stats.mode)),
     )
     return "<br>".join(
         f"{html.escape(label)}: <b>{html.escape(value)}</b>" for label, value in fields

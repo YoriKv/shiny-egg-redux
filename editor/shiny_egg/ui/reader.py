@@ -4,7 +4,8 @@ A window that reads the disk for long enough to be felt (the memory map, the
 Levels window's rows, the saved headers, the stages, a feature's price) asks
 its :class:`Reader`: the reader runs a plain callable on a thread of its own
 and hands the answer back on the UI thread. Only the newest asking is
-answered: one superseded, or forgotten, is dropped when it lands. A raised
+answered: one superseded, or forgotten, is skipped when its turn on the
+thread comes, or dropped when it lands if it was already running. A raised
 exception is handed back too, to the failure callback the asker must give: a
 thread has no caller to raise to.
 
@@ -22,13 +23,24 @@ from PySide6.QtCore import QEventLoop, QObject, QThread, Signal, Slot
 
 
 class _Worker(QObject):
-    """Runs each job on the thread. Every exception is reported."""
+    """Runs each job on the thread that is still wanted when its turn comes.
+    Every exception is reported."""
 
     answered = Signal(int, object)
     failed = Signal(int, object)
 
+    def __init__(self) -> None:
+        super().__init__()
+        #: The serial of the asking still wanted, ``0`` for none. Written on
+        #: the UI thread and read on this one with no lock: one attribute's
+        #: store and load are each atomic, and a job read as wanted just
+        #: before it stops being so only runs to an answer dropped on landing.
+        self.wanted = 0
+
     @Slot(int, object)
     def run(self, serial: int, job: Callable[[], object]) -> None:
+        if serial != self.wanted:
+            return
         try:
             result = job()
         except Exception as error:  # noqa: BLE001 - a thread reports everything
@@ -85,6 +97,7 @@ class Reader(QObject):
             self._loop.quit()
         self._serial += 1
         self._waiting = (self._serial, done, failed)
+        self._worker.wanted = self._serial
         self._ask.emit(self._serial, job)
 
     def wait_for[T](self, job: Callable[[], T]) -> T:
@@ -120,8 +133,10 @@ class Reader(QObject):
         return value
 
     def forget(self) -> None:
-        """Answer nothing asked so far."""
+        """Answer nothing asked so far, and run none of it not yet begun."""
         self._waiting = None
+        if self._worker is not None:
+            self._worker.wanted = 0
         if self._loop is not None:
             self._loop.quit()
 

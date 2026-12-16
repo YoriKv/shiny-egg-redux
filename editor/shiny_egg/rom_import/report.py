@@ -84,7 +84,7 @@ def tracks_left(plan: ImportPlan) -> str:
         return ""
     return (
         f"Not imported: {MSU1_MUSIC.name}'s tracks, the .pcm files beside the "
-        "image; import each recording in Project > Audio"
+        "ROM; import each recording in Project > Audio"
     )
 
 
@@ -95,7 +95,7 @@ LEFT_AS_IT_IS = "Nothing of this kind is imported: the project's own is left as 
 def skipped_title(count: int) -> str:
     """The title over what a plan skips, which the project holds as the
     cartridge has it."""
-    return f"Not imported, the cartridge's kept: {count}"
+    return f"Not imported, kept as in the original game: {count}"
 
 
 def blocked(result: KindResult) -> str:
@@ -203,7 +203,7 @@ def beyond_summary(unclaimed: Unclaimed) -> str:
     runs = len(unclaimed.beyond)
     return (
         f"{size:,} {plural(size, 'byte')} in {runs:,} {plural(runs, 'run')} "
-        f"past the stock cartridge's size"
+        f"past the original game's size"
     )
 
 
@@ -229,7 +229,7 @@ def verdict(found: Verified) -> Section:
         )
     if found.failure:
         return Section(
-            f"{title}: the build could not be read",
+            f"{title}: the built cartridge could not be read",
             (Entry(found.failure), *skipped),
             True,
         )

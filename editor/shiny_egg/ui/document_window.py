@@ -45,8 +45,8 @@ from shiny_egg.workspace import Workspace
 #: The refusal line: the level pane's asset set refused, by a save in this
 #: window or in any other.
 REFUSED = (
-    "The project's edited graphics and tilemaps are not shown on the level or "
-    "in a test run, and a build refuses them: {reason}"
+    "The edited graphics and tilemaps cannot be built, so the level and test "
+    "runs do not show them: {reason}"
 )
 
 

@@ -23,15 +23,18 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from shiny_egg.build import GRAPHICS_FOLDER, TILEMAPS_FOLDER
-from shiny_egg.project import ASSETS_NAME, Project, Stamp, file_stamps
+from shiny_egg.project import (
+    ASSETS_NAME,
+    SOURCE_ROOTS,
+    Project,
+    Stamp,
+    file_stamps,
+)
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.features import build_defines
 from yi_tools.includes import Graph, Step, steps
 from yi_tools.level_data import LEVEL_FOLDER
-from yi_tools.paths import GAME_FOLDER, GLOBAL_FOLDER
 
-#: The source roots, as the overlay names them.
-SOURCE_ROOTS = (GAME_FOLDER, GLOBAL_FOLDER)
 #: What the overlay holds a graphics file's picture as, beside its raw form.
 _PICTURE = ".png"
 _RAW = ".bin"

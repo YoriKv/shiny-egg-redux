@@ -2,14 +2,15 @@
 ;# CustomSpriteInit.asm -- the Init a custom sprite gets where code spawns its ID and calls the stock Init by
 ;# name (docs/yi/custom-sprites.md#what-refers-to-a-stock-id).
 ;#
-;# Each such site is %CUSTOM_SPRITE_INIT(<ID>, <Init>) (Features_YI.asm), a JSL here in a build with a custom
-;# sprite in <ID>. Assembled by %YI_InsertFeatureCode() into the default patch freespace when a site uses it.
+;# Each such site is %CUSTOM_SPRITE_INIT(<ID>, <Init>) (Features_YI.asm), a JSL here in a build with Custom
+;# sprites on, or with a sprite patch's stand-in in <ID>. Assembled by %YI_InsertFeatureCode() into the
+;# default patch freespace when a site calls it, as every one does with the feature on.
 ;#
 ;# A site calls with M 16-bit, X 8-bit, X the new slot's index, D = $7960 and a data bank in $00-$3F. The
 ;# Init row is entered as CODE_spr_state_init enters it: the data bank and Y the routine's bank, X the slot,
 ;# also in direct page $12. The slot's status is left as the site has it. On return the site has its data
-;# bank, direct page $00-$03 and $12 as it called, and X the slot; A, Y, the carry and the overflow are the
-;# Init's, and N and Z are the restore's.
+;# bank, direct page $00-$03 and $12 as it called, and X the slot; Y, the carry and the overflow are the
+;# Init's, A is the site's $12-$13 and N and Z are the restore's.
 ;#############################################################################################################
 
 %patchcode()

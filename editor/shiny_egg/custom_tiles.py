@@ -85,7 +85,7 @@ SHEET = CUSTOM_TILES_SHEET
 ADD_LABEL = "Add Custom Tile"
 WORDS_LABEL = "Paint Custom Tile"
 DELETE_LABEL = "Delete Custom Tile"
-BEHAVIOUR_LABEL = "Change Tile Behaviour"
+BEHAVIOUR_LABEL = "Change Tile Behavior"
 MOVE_LABEL = "Move Custom Tiles"
 IMPORT_LABEL = "Import Custom Tiles"
 
@@ -308,9 +308,9 @@ def _with_tile(declared: CustomTiles, entry: Entry, words: Words) -> tuple:
     number = next((n for n in range(FIRST_PAGE, LAST_PAGE + 1) if n not in used), None)
     if number is None:
         raise CustomTilesError(
-            f"No page is left for another behaviour: the "
-            f"{LAST_PAGE - FIRST_PAGE + 1} custom pages each have one. Delete "
-            f"the tiles of a behaviour no longer used first."
+            f"No room for another behavior: custom tiles can have at most "
+            f"{LAST_PAGE - FIRST_PAGE + 1} behaviors. First delete the tiles of "
+            f"one you no longer use."
         )
     pages.append(Page(number, entry))
     return pages, Tile(number, 0, words)
@@ -330,9 +330,8 @@ def add(
     used = CustomTiles(tuple(sorted(pages)), tuple(sorted(tiles))).used
     if used > ROOM:
         raise CustomTilesError(
-            f"No room for another tile: the custom tiles have {ROOM:,} bytes, "
-            f"{ROOM // TILE_BYTES} tiles, and every one is taken. Delete a tile "
-            f"first."
+            f"No room for another tile: all {ROOM // TILE_BYTES} custom tiles are "
+            f"taken. Delete a tile first."
         )
     return checked(pages, tiles), made.cell_word
 
@@ -781,7 +780,7 @@ def apply(
         return Applied(result)
     moved = result.moved
     if moved and levels is None:
-        raise ValueError("a behaviour changed moves records, and no levels are given")
+        raise ValueError("a behavior changed moves records, and no levels are given")
     found = [one for one in placements(levels) if one.word in moved] if moved else []
     touched = tuple(sorted({one.level for one in found}))
     properties = None if levels is None else levels.properties()

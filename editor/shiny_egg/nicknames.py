@@ -15,8 +15,8 @@ bar, the Exits Map's hover, Properties' exit, arrival and landmark rows, and
 an undo step's landing; the level picker's rows and search
 (:func:`id_label`, :func:`nicknamed`), Project > Patches' level targets
 (:func:`id_label`) and the World Map window's level combos
-(:func:`with_nickname`), and Level > Statistics' rooms of a stage
-(:func:`room_name`). Everything else names a level as the stage map does: the
+(:func:`with_nickname`), and Level > Statistics' levels of a stage
+(:func:`level_name`). Everything else names a level as the stage map does: the
 Levels window's Stage column, beside its own Nickname column, among them.
 Qt-free.
 """
@@ -39,17 +39,27 @@ def short_name(stage_map: StageMap, nicknames: Nicknames, level: int) -> str:
     return nicknames.get(level) or stage_map.short_name(level)
 
 
-def room_name(stage: Stage, nicknames: Nicknames, level: int) -> str:
-    """``level``'s nickname, or its name as a room of ``stage``
-    (:meth:`Stage.room_name`): Level > Statistics' name for a room in a
+def level_name(stage: Stage, nicknames: Nicknames, level: int) -> str:
+    """``level``'s nickname, or its name as a level of ``stage``
+    (:meth:`Stage.level_name`): Level > Statistics' name for a level in a
     stage's section."""
-    return nicknames.get(level) or stage.room_name(level)
+    return nicknames.get(level) or stage.level_name(level)
 
 
 def long_name(stage_map: StageMap, nicknames: Nicknames, level: int) -> str:
     """``level``'s long name in ``stage_map``, its nickname before it when
     it has one."""
-    name = stage_map.long_name(level)
+    return _before(nicknames, level, stage_map.long_name(level))
+
+
+def heading(stage_map: StageMap, nicknames: Nicknames, level: int) -> str:
+    """A window's heading for ``level`` (:meth:`StageMap.heading`), its
+    nickname before it when it has one."""
+    return _before(nicknames, level, stage_map.heading(level))
+
+
+def _before(nicknames: Nicknames, level: int, name: str) -> str:
+    """``name`` with ``level``'s nickname before it, when it has one."""
     held = nicknames.get(level)
     return f"{held} - {name}" if held else name
 

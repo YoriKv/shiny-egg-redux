@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 from shiny_egg import catalog, sprite_catalog
 from shiny_egg.edit import Item
+from shiny_egg.level import PAGE_MASK
 from shiny_egg.sprites import LevelSprite
 
 #: What is said of a sprite whose art is :attr:`SpriteArt.hidden`.
@@ -23,6 +24,13 @@ def plural(count: int, word: str) -> str:
 def quantity(count: int, word: str) -> str:
     """``count`` and ``word``: ``1 level``, ``3 uses``."""
     return f"{count} {plural(count, word)}"
+
+
+def page_text(byte: int) -> str:
+    """The page of a screen whose screen-table byte is ``byte``, for the
+    status bar: ``Page $05``, or ``No page``."""
+    page = byte & PAGE_MASK
+    return f"Page ${page:02X}" if page else "No page"
 
 
 def bytes_used(used: int, room: int) -> str:

@@ -1,27 +1,28 @@
-"""Automatic project backups in the window: the timer, the backup taken off
-the UI thread, and File > Backup Settings.
+"""Automatic project backups in the window: the short-term ones on a timer,
+the long-term ones when the project is saved or opened, both taken off the UI
+thread, and File > Backup Settings.
 
-The model, which files and when one is kept, is :mod:`shiny_egg.backup`.
-The preferences are the person's, so they live in the preference store;
-:func:`preferences` is how they are read. ``docs/editor/backups.md`` is the
-design.
+The model, which files, when a backup is due and which are kept, is
+:mod:`shiny_egg.backup`. The preferences are the person's, so they live in
+the preference store; :func:`preferences` is how they are read.
+``docs/editor/backups.md`` is the design.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from datetime import datetime
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
-    QFormLayout,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from shiny_egg import APP_NAME, backup
-from shiny_egg.backup import Preferences, Taken
+from shiny_egg.backup import Preferences, Term
 from shiny_egg.project import Project
 from shiny_egg.ui.messages import (
     SettingsDialog,
@@ -29,6 +30,7 @@ from shiny_egg.ui.messages import (
     failure_text,
     note,
     push_button,
+    section,
     settings_box,
     show_folder,
     warn,
@@ -40,13 +42,22 @@ from shiny_egg.ui.settings import (
     save_bool_setting,
     save_int_setting,
 )
-from shiny_egg.workspace import Workspace
+from shiny_egg.workspace import Workspace, WorkspaceView, saved
 
 TITLE = "Backup Settings"
 
 ENABLED_KEY = "backups/enabled"
-INTERVAL_KEY = "backups/interval"
-KEEP_KEY = "backups/keep"
+SHORT_INTERVAL_KEY = "backups/short_interval"
+SHORT_COUNT_KEY = "backups/short_count"
+LONG_INTERVAL_KEY = "backups/long_interval"
+LONG_COUNT_KEY = "backups/long_count"
+
+NOTE = (
+    "A short-term backup is made on a timer and includes unsaved changes. A "
+    "long-term backup is made from the saved project, when it is saved or "
+    "opened. Each is made only if the project has changed since that kind's "
+    "last backup."
+)
 
 
 def preferences() -> Preferences:
@@ -54,22 +65,28 @@ def preferences() -> Preferences:
     shipped = Preferences()
     return Preferences.read(
         load_bool_setting(ENABLED_KEY, shipped.enabled),
-        load_int_setting(INTERVAL_KEY, shipped.interval),
-        load_int_setting(KEEP_KEY, shipped.keep),
+        load_int_setting(SHORT_INTERVAL_KEY, shipped.short_interval),
+        load_int_setting(SHORT_COUNT_KEY, shipped.short_count),
+        load_int_setting(LONG_INTERVAL_KEY, shipped.long_interval),
+        load_int_setting(LONG_COUNT_KEY, shipped.long_count),
     )
 
 
 def save(chosen: Preferences) -> None:
     save_bool_setting(ENABLED_KEY, chosen.enabled)
-    save_int_setting(INTERVAL_KEY, chosen.interval)
-    save_int_setting(KEEP_KEY, chosen.keep)
+    save_int_setting(SHORT_INTERVAL_KEY, chosen.short_interval)
+    save_int_setting(SHORT_COUNT_KEY, chosen.short_count)
+    save_int_setting(LONG_INTERVAL_KEY, chosen.long_interval)
+    save_int_setting(LONG_COUNT_KEY, chosen.long_count)
 
 
 class Backups(QObject):
-    """Backs up the workspace followed every interval while backups are on,
-    on a reader's thread. A tick whose content is the last backup's writes
-    nothing. A backup that fails is said through :attr:`warned` and the next
-    tick tries again."""
+    """Backs up the workspace followed, on a reader's thread, as the stored
+    preferences say: in the short term every interval, unsaved changes
+    included, and in the long term after each save and when it is followed,
+    as saved. An asking that comes while a backup is on its way is skipped.
+    A backup that fails is said through :attr:`warned`; the next asking
+    tries again."""
 
     #: A backup failed, in words for the status bar.
     warned = Signal(str)
@@ -80,13 +97,12 @@ class Backups(QObject):
         self._timer.timeout.connect(self.tick)
         self._reader = Reader(self)
         self._workspace: Workspace | None = None
-        #: The digest of the last backup's content; ``None`` until a tick
-        #: has read or written one for this workspace.
-        self._digest: str | None = None
+        #: Ends the hearing of the followed workspace's saves.
+        self._unfollow: Callable[[], None] | None = None
 
     @property
     def running(self) -> bool:
-        """The timer runs."""
+        """The short term's timer runs."""
         return self._timer.isActive()
 
     @property
@@ -95,74 +111,106 @@ class Backups(QObject):
         return self._reader.reading
 
     def follow(self, workspace: Workspace) -> None:
-        """Back up ``workspace``, as the preferences say."""
+        """Back up ``workspace`` from now on, and in the long term now."""
+        self.close()
         self._workspace = workspace
-        self._digest = None
+        self._unfollow = workspace.on_saved(self._check_long_term)
         self.restart()
+        self._check_long_term()
+
+    def keep_before_writing(self, project: Project) -> None:
+        """Follow no workspace, and take a long-term backup of ``project`` as
+        saved, here and now, its interval not waited for: the editor is about
+        to write to it as it opens, and the project as it was must be in a
+        backup. The :meth:`follow` that comes next finds its interval not
+        passed."""
+        self.close()
+        chosen = preferences()
+        if not chosen.enabled:
+            return
+        try:
+            backup.take(saved(project), datetime.now(), chosen.long_term, waits=False)
+        except OSError as error:
+            self._warn(project.name, error)
 
     def restart(self) -> None:
-        """Run the timer afresh at the stored interval, or stop it when
-        backups are off or no workspace is followed."""
+        """Run the timer afresh at the stored short-term interval, or stop it
+        when backups are off or no workspace is followed."""
         self._timer.stop()
         chosen = preferences()
         if self._workspace is not None and chosen.enabled:
-            self._timer.start(chosen.interval * 60_000)
+            self._timer.start(chosen.short_interval * 60_000)
 
     def close(self) -> None:
         """Follow no workspace: the timer stopped, and a backup on its way
         waited for and not heard."""
         self._timer.stop()
+        if self._unfollow is not None:
+            self._unfollow()
+            self._unfollow = None
         self._workspace = None
-        self._digest = None
         self._reader.close()
 
     def tick(self) -> None:
-        """Take a backup now, unless one is still on its way."""
-        if self._workspace is None or self._reader.reading:
+        """Take a short-term backup of the workspace as Save would leave it,
+        now: the timer is its interval."""
+        self._take(self._workspace.view(), preferences().short_term, waits=False)
+
+    def _check_long_term(self) -> None:
+        """Take a long-term backup of the saved project, once its interval
+        has passed."""
+        chosen = preferences()
+        if chosen.enabled:
+            project = self._workspace.project
+            self._take(saved(project), chosen.long_term, waits=True)
+
+    def _take(self, view: WorkspaceView, term: Term, *, waits: bool) -> None:
+        """Back ``view`` up in ``term``, unless one is still on its way."""
+        if self._reader.reading:
             return
-        view = self._workspace.view()
         now = datetime.now()
-        keep = timedelta(minutes=preferences().keep)
-        last = self._digest
         name = view.project.name
         self._reader.ask(
-            lambda: backup.take(view, now, keep, last),
-            self._taken,
-            lambda error: self.warned.emit(
-                f"{name} could not be backed up: {failure_text(error, OSError)}"
-            ),
+            lambda: backup.take(view, now, term, waits=waits),
+            lambda _taken: None,
+            lambda error: self._warn(name, error),
         )
 
-    def _taken(self, taken: Taken) -> None:
-        self._digest = taken.digest
+    def _warn(self, name: str, error: Exception) -> None:
+        self.warned.emit(
+            f"{name} could not be backed up: {failure_text(error, OSError)}"
+        )
 
 
 class BackupDialog(SettingsDialog):
-    """Backups on or off, how often and how long they are kept, stored on
-    OK; and a way to ``project``'s folder of them."""
+    """Backups on or off, and each term's interval and count, stored on OK;
+    and a way to ``project``'s folder of them."""
 
     def __init__(self, project: Project | None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} - {TITLE}")
         layout = QVBoxLayout(self)
-        form = QFormLayout()
         self.enabled = QCheckBox("&Back up the open project automatically")
-        self.interval = QSpinBox()
-        self.interval.setRange(*backup.INTERVAL_RANGE)
-        self.interval.setSuffix(" min")
-        self.keep = QSpinBox()
-        self.keep.setRange(*backup.KEEP_RANGE)
-        self.keep.setSuffix(" min")
-        form.addRow(self.enabled)
-        form.addRow("&Every:", self.interval)
-        form.addRow("&Keep for:", self.keep)
-        layout.addLayout(form)
-        layout.addWidget(
-            note(
-                "A backup is taken only when the project changed since the last "
-                "one, unsaved changes included; the newest is always kept."
-            )
+        layout.addWidget(self.enabled)
+        self.short_interval, self.short_count = self._term(
+            layout,
+            "Short term",
+            backup.SHORT_INTERVAL_RANGE,
+            " min",
+            "&Every:",
+            backup.SHORT_COUNT_RANGE,
+            "&Keep:",
         )
+        self.long_interval, self.long_count = self._term(
+            layout,
+            "Long term",
+            backup.LONG_INTERVAL_RANGE,
+            " h",
+            "E&very:",
+            backup.LONG_COUNT_RANGE,
+            "Kee&p:",
+        )
+        layout.addWidget(note(NOTE))
         if project is None:
             self.reveal = None
         else:
@@ -178,17 +226,50 @@ class BackupDialog(SettingsDialog):
             layout.addLayout(button_row(None, [self.reveal]))
         layout.addWidget(settings_box(self))
 
-        self.enabled.toggled.connect(self.interval.setEnabled)
-        self.enabled.toggled.connect(self.keep.setEnabled)
+        for spin in self._spins:
+            self.enabled.toggled.connect(spin.setEnabled)
         self._show(preferences())
 
+    @staticmethod
+    def _term(
+        layout: QVBoxLayout,
+        title: str,
+        interval_range: tuple[int, int],
+        unit: str,
+        interval_label: str,
+        count_range: tuple[int, int],
+        count_label: str,
+    ) -> tuple[QSpinBox, QSpinBox]:
+        """A headed section of one term's interval and count."""
+        form = section(layout, title)
+        interval = QSpinBox()
+        interval.setRange(*interval_range)
+        interval.setSuffix(unit)
+        count = QSpinBox()
+        count.setRange(*count_range)
+        count.setSuffix(" newest")
+        form.addRow(interval_label, interval)
+        form.addRow(count_label, count)
+        return interval, count
+
+    @property
+    def _spins(self) -> tuple[QSpinBox, ...]:
+        return (
+            self.short_interval,
+            self.short_count,
+            self.long_interval,
+            self.long_count,
+        )
+
     def _show(self, chosen: Preferences) -> None:
-        """Put ``chosen`` on screen, the minutes enabled with backups."""
+        """Put ``chosen`` on screen, the numbers enabled with backups."""
         self.enabled.setChecked(chosen.enabled)
-        self.interval.setEnabled(chosen.enabled)
-        self.keep.setEnabled(chosen.enabled)
-        self.interval.setValue(chosen.interval)
-        self.keep.setValue(chosen.keep)
+        for spin in self._spins:
+            spin.setEnabled(chosen.enabled)
+        self.short_interval.setValue(chosen.short_interval)
+        self.short_count.setValue(chosen.short_count)
+        self.long_interval.setValue(chosen.long_interval)
+        self.long_count.setValue(chosen.long_count)
 
     def _reset(self) -> None:
         self._show(Preferences())
@@ -197,7 +278,11 @@ class BackupDialog(SettingsDialog):
     def shown(self) -> Preferences:
         """The preferences on screen, which OK stores."""
         return Preferences(
-            self.enabled.isChecked(), self.interval.value(), self.keep.value()
+            self.enabled.isChecked(),
+            self.short_interval.value(),
+            self.short_count.value(),
+            self.long_interval.value(),
+            self.long_count.value(),
         )
 
     def accept(self) -> None:

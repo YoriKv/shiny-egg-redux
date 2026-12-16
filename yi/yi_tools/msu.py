@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from yi_tools.features import MSU1
 from yi_tools.paths import DEFAULTS, GAME_FOLDER, replace_file, write_overlay
 from yi_tools.sites import (
     JSL,
@@ -204,7 +205,7 @@ ID_COMPARE = Step(BOOT_CHECK, 0x09, CMP_LONG_X)
 STAMP_COMPARE = Step(BOOT_CHECK, 0x24, CMP_LONG_X)
 STAMP = "DATA_MSU1_Stamp"
 
-_NAME = "MSU-1 data"
+_NAME = MSU1.name
 
 
 def identify(rom: Rom) -> Identified:

@@ -36,7 +36,7 @@ from shiny_egg.wording import DATA_FILE, bytes_used, plural
 from yi_tools.packed import Room
 
 #: The heading of the grey ramp, and its row's name.
-GREY = "Grey ramp"
+GREY = "Gray ramp"
 #: The catalogue's families that are no CGRAM rows a tile is drawn under: a
 #: color each, and a gradient's keyframes.
 NOT_ROWS = frozenset({palettes.BACKDROP_FAMILY, palettes.GRADIENT_FAMILY})
@@ -446,7 +446,7 @@ def room_text(room: Room, in_file: int | None = None) -> str:
     (:func:`shiny_egg.graphics.in_data_file`)."""
     line = f"{ROOM}: {bytes_used(room.used, room.room)}"
     if room.over > 0:
-        line = f"{line}: build refused"
+        line = f"{line}: too big to build"
     if in_file is not None:
         held = f"{in_file:,} {plural(in_file, 'byte')}"
         line = f"{line}; added files: {held} in the {DATA_FILE}"
@@ -464,4 +464,4 @@ def room_tip(room: Room) -> str:
         else "switch on Expandable graphics in Project > Features, or shrink "
         "or revert an edit"
     )
-    return f"The build is refused. To fit, {hint}."
+    return f"Too big to build. To make them fit, {hint}."

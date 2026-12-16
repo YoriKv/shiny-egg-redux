@@ -7,7 +7,7 @@ a staged change shows at once. A level's bytes are its own two files'; its
 home is the run its files are in (:func:`yi_tools.level_layout.home_runs`),
 and with Expandable levels on the build's own planner says whether it moves
 to another run or a tail. The sizes and the totals are
-:mod:`shiny_egg.level_budget`'s, which the status bar's budget reads too.
+:mod:`shiny_egg.level_budget`'s, which a level's budget reads too.
 
 **Deleting a level stages its two files as no bytes**, a blank level
 (:func:`shiny_egg.levels.blank_level`), which only a build with Expandable
@@ -35,11 +35,12 @@ from shiny_egg.level_settings import RECORDS, level_graphics, with_graphics
 from shiny_egg.levels import (
     LEVEL_FOLDER,
     blank_level,
-    derived_names,
     expandable,
     label,
     level_files,
     level_ids,
+    reading_feature,
+    unread_names,
 )
 from shiny_egg.project_history import FileContent, FilesChange, record_files, stock
 from shiny_egg.stages import StageMap
@@ -241,28 +242,26 @@ def revert(workspace: Workspace, level: int) -> None:
 def duplicate_refusal(workspace: Workspace, source: int, target: int | None) -> str:
     """Why ``source`` cannot be duplicated onto ``target``, or at all with
     ``target`` ``None``; ``""`` when it can. A blank source has nothing to
-    copy. With Expandable levels off the stock build reads a derived file
-    (:func:`shiny_egg.levels.derived_names`) of no level, but another
-    level's bytes or free ones in its place, so the target's derived file
-    takes only what it already holds as extracted: its stock file."""
+    copy. A build without the feature that reads a derived file
+    (:func:`shiny_egg.levels.unread_names`) reads another level's bytes or
+    free ones in its place, or none, so the target's unread file takes only
+    what it already holds as extracted: its stock file."""
     if blank_level(workspace.read_file, source):
-        return f"Level {label(source)} is blank: there is nothing to duplicate."
+        return f"Level {label(source)} is empty: there is nothing to duplicate."
     if target is None:
         return ""
     if target == source:
-        return f"Level {label(source)} cannot be duplicated onto itself."
+        return f"Level {label(source)} cannot be duplicated into itself."
     project = workspace.project
-    if expandable(project):
-        return ""
-    unread = derived_names()
+    unread = unread_names(project.feature_state)
     for copied, path, noun in zip(
         level_files(source), level_files(target), ("objects", "sprites"), strict=True
     ):
         if path.name in unread and workspace.read_file(copied) != stock(project, path):
             return (
-                f"Without {EXPANDABLE_LEVELS.name} the build does not read level "
-                f"{label(target)}'s {noun} file, so the copy's {noun} would not "
-                "reach the cartridge: switch it on in Project > Features."
+                f"Without {reading_feature(target).name}, the copied {noun} "
+                f"would not reach the game in level {label(target)}: switch it "
+                "on in Project > Features."
             )
     return ""
 
@@ -304,7 +303,7 @@ def _put_back(workspace: Workspace, levels: tuple[int, ...], verb: str) -> None:
             raise ValueError(f"{path.as_posix()} has no stock file to restore")
         if not data and not expandable(project):
             raise LevelsLocked(
-                f"{path.name} is blank in the cartridge: putting it back "
+                f"{path.name} is empty in the original game: restoring it "
                 "needs Expandable levels on"
             )
     before = _contents(workspace, levels)

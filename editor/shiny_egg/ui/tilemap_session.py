@@ -74,27 +74,27 @@ if TYPE_CHECKING:
 #: Said when a file edited here changed elsewhere and was read again, so its
 #: steps no longer hold.
 STARTED_OVER = (
-    "A tilemap edited here changed outside this window: read again, and its "
-    "undo started over."
+    "A tilemap open here changed outside this window: it was read again, and "
+    "its undo history cleared."
 )
 #: Said when a file the window's undo held steps of left the slots.
-CLOSED_OVER = "A tilemap edited here left the layers: its undo started over."
+CLOSED_OVER = "A tilemap was taken off the layers: its undo history was cleared."
 #: Said when files with unsaved edits here changed elsewhere.
 CHANGED_KEPT = (
-    "{names} changed outside this window: the edits here are kept, and saving "
-    "replaces it."
+    "{names} changed outside this window: your edits here are kept, and saving "
+    "overwrites the outside change."
 )
 #: Said on BG2's and BG3's boxes while a Mode 7 map is on BG1.
 MODE7_ALONE = (
-    "Mode 7 has one layer: its map fills BG1 alone. Pick None or another "
-    "tilemap on BG1 to fill this layer."
+    "Mode 7 has only one layer, BG1. Pick None or another tilemap on BG1 to "
+    "use this layer."
 )
 #: Said where the layer's graphics files cannot be read.
 PIXELS_UNREAD = "BG{layer}'s graphics cannot be read: {reason}"
 #: Said in Pixels mode for a press on the layers together.
 NO_PAINT_TOGETHER = (
-    "The layers together are a view only: press Ctrl+1, Ctrl+2 or Ctrl+3 to paint "
-    "a layer."
+    "All layers together are for viewing only: press Ctrl+1, Ctrl+2 or Ctrl+3 "
+    "to paint one."
 )
 #: The view of the three layers together.
 TOGETHER = 4
@@ -105,7 +105,7 @@ NOTHING = "No tilemap is on any layer: pick one in a box above."
 DRAWING = "Drawing the layers..."
 UNDRAWN = "The layers cannot be drawn: {reason}"
 UNOFFERED = "The tilemaps each layer can show could not be found: {reason}"
-TOGETHER_LINE = "The layers together, BG1 over BG2 over BG3 by priority: a view only."
+TOGETHER_LINE = "All layers, BG1 over BG2 over BG3 by priority, for viewing only."
 
 
 def _slot_text(slot: Slot) -> str:

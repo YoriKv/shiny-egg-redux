@@ -214,7 +214,7 @@ def level_arrivals(image: bytes, names: Mapping[str, int]) -> dict[int, list[Arr
 
 def level_worlds(image: bytes, names: Mapping[str, int]) -> dict[int, int]:
     """The world (1 to 6) each level is played in: its map slot's, or that of
-    the first slot whose rooms reach it by exits. World 6's levels load the
+    the first slot whose levels reach it by exits. World 6's levels load the
     dark BG1 tilesets and palettes, so a level is entered in its own world."""
     indexes = rom_offset(names[ENTRANCE_INDEXES])
     records = rom_offset(names[MAP_ENTRANCES])
@@ -301,9 +301,9 @@ GOAL_RING = 0x00D
 def goal_ring(
     image: bytes, names: Mapping[str, int], slot: int
 ) -> tuple[int, Arrival] | None:
-    """The room and cell of the first goal ring reached from map slot
-    ``slot``: its level, then the rooms its screen exits lead to, breadth
-    first. ``None`` for a slot whose rooms hold none (a castle, a fort)."""
+    """The level and cell of the first goal ring reached from map slot
+    ``slot``: its level, then the levels its screen exits lead to, breadth
+    first. ``None`` for a slot whose levels hold none (a castle, a fort)."""
     indexes = rom_offset(names[ENTRANCE_INDEXES])
     at = int.from_bytes(image[indexes + 2 * slot : indexes + 2 * slot + 2], "little")
     first = image[rom_offset(names[MAP_ENTRANCES]) + at]
@@ -671,14 +671,14 @@ def _play_progress(unit: _Unit, name: str) -> None:
         game.enter_level(core, GOAL_SLOT)
         if name == "goal:score":
             progress.cleared(core, GOAL_SLOT, 0)
-        room, ring = goal_ring(machine.image, symbols.names, GOAL_SLOT)
-        progress.touch_goal(core, room, ring.x, ring.y)
+        level, ring = goal_ring(machine.image, symbols.names, GOAL_SLOT)
+        progress.touch_goal(core, level, ring.x, ring.y)
         unit.modes.update(dict.fromkeys(progress.play_clear(core)))
         unit.run(PROGRESS_FRAMES)
     elif name == "saved-file":
         game.enter_level(core, SAVE_SLOT)
-        room, ring = goal_ring(machine.image, symbols.names, SAVE_SLOT)
-        progress.touch_goal(core, room, ring.x, ring.y)
+        level, ring = goal_ring(machine.image, symbols.names, SAVE_SLOT)
+        progress.touch_goal(core, level, ring.x, ring.y)
         progress.play_clear(core)
         saved = progress.save_data(core)
         unit.start(None)

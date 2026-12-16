@@ -1,17 +1,20 @@
-"""Automatic backups of the open project: each one zip of the project as Save
-would leave it.
+"""Automatic backups of the open project: each one zip of a workspace view,
+the project as Save would leave it or, with nothing pending, as it is saved.
 
 A backup holds every file of the project folder but the disposable
-``build/`` and ``build-tree/``, with the workspace's pending changes laid
-over them, each under ``<project name>/``: unzipped into the projects folder
-it is a project that opens. Backups are kept in :func:`backups_root`, a
-folder per project, each named by the local time it was taken
-(:data:`STAMP_FORMAT`), so their names sort by age. A backup is taken only
-when its content differs from the last one's, told by a digest kept in the
-zip's comment; after each, those older than the time kept are deleted, the
-newest never.
+``build/`` and ``build-tree/``, with the view's pending changes laid over
+them, each under ``<project name>/``: unzipped into the projects folder it
+is a project that opens. Backups are kept in :func:`backups_root`, a folder
+per project, each named by the local time it was taken
+(:data:`STAMP_FORMAT`), a count from 2 when that name is taken, and its
+:class:`Term`'s suffix, so a term's names sort by age. A term takes a
+backup when the content differs from its newest one's, told by a digest
+kept in the zip's comment, and, when it waits, once its interval has passed
+since that one; after each, all but its newest few are deleted, never the
+one just written.
 
-The timer, the reading off the UI thread and the dialog are
+When backups are asked for (the short term on a timer, the long term on
+save and on opening), the reading off the UI thread and the dialog are
 :mod:`shiny_egg.ui.backup_dialog`'s. ``docs/editor/backups.md`` is the
 design.
 
@@ -25,7 +28,7 @@ import json
 import os
 import re
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -38,35 +41,78 @@ from shiny_egg.workspace import WorkspaceView
 #: made again by the next build.
 EXCLUDED = frozenset({OUTPUT_DIR, TREE_DIR})
 
-#: A backup's name without ``.zip``: the local time it was taken.
+#: A backup's name without its term's suffix and ``.zip``: the local time it
+#: was taken.
 STAMP_FORMAT = "%Y-%m-%d_%H-%M-%S"
-_BACKUP_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zip$")
+_STAMP = r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}"
 #: What a backup's comment starts with, the content's digest after it.
 COMMENT_PREFIX = b"shiny-egg-redux backup sha256="
 
-#: The preferences' defaults and ranges, in minutes.
-INTERVAL_DEFAULT = 5
-INTERVAL_RANGE = (1, 60)
-KEEP_DEFAULT = 60
-KEEP_RANGE = (5, 1440)
+#: The suffixes of the two terms' names. A name with none is a short-term
+#: backup's.
+SHORT_SUFFIX = ""
+LONG_SUFFIX = "_long"
+
+#: The preferences' defaults and ranges: the intervals in minutes (short
+#: term) and hours (long term), the counts in backups.
+SHORT_INTERVAL_DEFAULT = 10
+SHORT_INTERVAL_RANGE = (1, 1440)
+SHORT_COUNT_DEFAULT = 3
+SHORT_COUNT_RANGE = (1, 99)
+LONG_INTERVAL_DEFAULT = 24
+LONG_INTERVAL_RANGE = (1, 720)
+LONG_COUNT_DEFAULT = 3
+LONG_COUNT_RANGE = (1, 99)
+
+
+@dataclass(frozen=True)
+class Term:
+    """One kind of backup: the suffix of its names, how long between one
+    and the next, and how many are kept."""
+
+    suffix: str
+    interval: timedelta
+    count: int
 
 
 @dataclass(frozen=True)
 class Preferences:
-    """Whether backups are taken, every how many minutes, and how many
-    minutes one is kept."""
+    """Whether backups are taken, and each term's interval and count."""
 
     enabled: bool = True
-    interval: int = INTERVAL_DEFAULT
-    keep: int = KEEP_DEFAULT
+    short_interval: int = SHORT_INTERVAL_DEFAULT
+    short_count: int = SHORT_COUNT_DEFAULT
+    long_interval: int = LONG_INTERVAL_DEFAULT
+    long_count: int = LONG_COUNT_DEFAULT
 
     @classmethod
-    def read(cls, enabled: bool, interval: int, keep: int) -> Preferences:
+    def read(
+        cls,
+        enabled: bool,
+        short_interval: int,
+        short_count: int,
+        long_interval: int,
+        long_count: int,
+    ) -> Preferences:
         """The preferences from stored values, each number brought into its
         range: a store edited by hand may hold anything."""
         return cls(
-            enabled, _within(interval, INTERVAL_RANGE), _within(keep, KEEP_RANGE)
+            enabled,
+            _within(short_interval, SHORT_INTERVAL_RANGE),
+            _within(short_count, SHORT_COUNT_RANGE),
+            _within(long_interval, LONG_INTERVAL_RANGE),
+            _within(long_count, LONG_COUNT_RANGE),
         )
+
+    @property
+    def short_term(self) -> Term:
+        return Term(
+            SHORT_SUFFIX, timedelta(minutes=self.short_interval), self.short_count
+        )
+
+    @property
+    def long_term(self) -> Term:
+        return Term(LONG_SUFFIX, timedelta(hours=self.long_interval), self.long_count)
 
 
 def _within(value: int, bounds: tuple[int, int]) -> int:
@@ -98,7 +144,7 @@ def backup_folder(name: str) -> Path:
 
 
 def stamp(now: datetime) -> str:
-    """A backup's name, without ``.zip``, for one taken at ``now``."""
+    """The time part of a backup's name, for one taken at ``now``."""
     return now.strftime(STAMP_FORMAT)
 
 
@@ -108,24 +154,29 @@ class Backup:
     taken: datetime
 
 
-def backups(folder: Path) -> list[Backup]:
-    """The backups in ``folder``, oldest first; none when it is not there. A
-    file not named as a backup, a half-written one among them, is not one."""
+def backups(folder: Path, suffix: str) -> list[Backup]:
+    """The backups in ``folder`` of the term whose names end in ``suffix``,
+    oldest first, by the time in the name and then its count; none when it
+    is not there. A file not named as one, a half-written one among them, is
+    not one."""
     if not folder.is_dir():
         return []
+    named = re.compile(f"^({_STAMP})(?:_(\\d+))?{re.escape(suffix)}\\.zip$")
     found = [
-        Backup(entry, datetime.strptime(entry.stem, STAMP_FORMAT))
+        (Backup(entry, datetime.strptime(matched[1], STAMP_FORMAT)), matched[2])
         for entry in folder.iterdir()
-        if _BACKUP_NAME.match(entry.name) and entry.is_file()
+        if (matched := named.match(entry.name)) and entry.is_file()
     ]
-    return sorted(found, key=lambda backup: backup.taken)
+    found.sort(key=lambda one: (one[0].taken, int(one[1] or 1)))
+    return [backup for backup, _ in found]
 
 
 def contents(view: WorkspaceView) -> dict[str, bytes]:
     """What a backup of ``view`` holds, by its name in the zip: every file of
     the project folder but :data:`EXCLUDED`'s, then each pending change laid
     over, where the project keeps that file, new bytes replacing it and a
-    ``None`` taking it away."""
+    ``None`` taking it away, and the bases as that save would leave them
+    (:meth:`~shiny_egg.project.Project.base_changes`)."""
     project = view.project
     root = project.root
     found: dict[Path, bytes] = {}
@@ -142,6 +193,11 @@ def contents(view: WorkspaceView) -> dict[str, bytes]:
             found.pop(kept, None)
         else:
             found[kept] = data
+    for where, data in project.base_changes(view.changes).items():
+        if data is None:
+            found.pop(where, None)
+        else:
+            found[where] = data
     return {
         f"{project.name}/{relative.as_posix()}": found[relative]
         for relative in sorted(found)
@@ -180,12 +236,20 @@ def digest_of(backup: Path) -> str | None:
     return comment[len(COMMENT_PREFIX) :].decode("ascii", "replace")
 
 
-def write(folder: Path, now: datetime, held: Mapping[str, bytes], hashed: str) -> Path:
-    """Write ``held`` as the backup taken at ``now`` in ``folder``, its
-    digest ``hashed`` in its comment: to a temporary name, then renamed, so a
-    half-written zip is never listed."""
+def write(
+    folder: Path, now: datetime, suffix: str, held: Mapping[str, bytes], hashed: str
+) -> Path:
+    """Write ``held`` as the backup of the term ``suffix`` names taken at
+    ``now`` in ``folder``, its digest ``hashed`` in its comment: to a
+    temporary name, then renamed, so a half-written zip is never listed. A
+    backup already of that name (the clock went back, or two in a second)
+    is kept, and this one is named with the first count from 2 untaken."""
     folder.mkdir(parents=True, exist_ok=True)
-    name = f"{stamp(now)}.zip"
+    name = f"{stamp(now)}{suffix}.zip"
+    count = 1
+    while (folder / name).exists():
+        count += 1
+        name = f"{stamp(now)}_{count}{suffix}.zip"
     temporary = folder / f".{name}.partial"
     with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as made:
         for entry, data in held.items():
@@ -194,46 +258,40 @@ def write(folder: Path, now: datetime, held: Mapping[str, bytes], hashed: str) -
     return temporary.replace(folder / name)
 
 
-def to_prune(held: list[Backup], now: datetime, keep: timedelta) -> list[Path]:
-    """Those of ``held``, oldest first, taken longer than ``keep`` before
-    ``now``; never the newest."""
-    if not held:
-        return []
-    newest = max(held, key=lambda backup: backup.taken)
-    return [
-        backup.path
-        for backup in held
-        if backup is not newest and backup.taken < now - keep
-    ]
+def to_prune(held: Sequence[Backup], count: int) -> list[Path]:
+    """Those of ``held``, oldest first, but the newest ``count``."""
+    return [backup.path for backup in held[: max(len(held) - count, 0)]]
 
 
 @dataclass(frozen=True)
 class Taken:
-    """What one tick did: the digest of the project's content, the backup
-    written, ``None`` when the content was the last backup's, and how many
-    old ones were deleted."""
+    """What one asking did: the backup written, ``None`` when none was due,
+    and how many old ones were deleted."""
 
-    digest: str
     written: Path | None
     pruned: int
 
 
-def take(
-    view: WorkspaceView, now: datetime, keep: timedelta, last: str | None
-) -> Taken:
-    """Back ``view`` up at ``now`` unless its content's digest is ``last``,
-    or with ``last`` unknown the newest backup's; then delete those older
-    than ``keep``. An ``OSError`` is the disk's, raised."""
+def take(view: WorkspaceView, now: datetime, term: Term, *, waits: bool) -> Taken:
+    """Back ``view`` up at ``now`` in ``term`` unless its content's digest is
+    that of the term's newest backup or, when ``term`` ``waits``, its
+    interval has not passed since that one; after a backup written, delete
+    all but the term's newest ``count``, the one written always kept: after
+    the clock goes back its name sorts before older ones. The project is
+    read only once the interval has passed. An ``OSError`` is the disk's,
+    raised."""
     folder = backup_folder(view.project.name)
+    found = backups(folder, term.suffix)
+    newest = found[-1] if found else None
+    if waits and newest is not None and now - newest.taken < term.interval:
+        return Taken(None, 0)
     held = contents(view)
     hashed = digest(held, view.project.name)
-    if last is None:
-        found = backups(folder)
-        last = digest_of(found[-1].path) if found else None
-    if hashed == last:
-        return Taken(hashed, None, 0)
-    written = write(folder, now, held, hashed)
-    pruned = to_prune(backups(folder), now, keep)
-    for path in pruned:
+    if newest is not None and digest_of(newest.path) == hashed:
+        return Taken(None, 0)
+    written = write(folder, now, term.suffix, held, hashed)
+    others = [one for one in backups(folder, term.suffix) if one.path != written]
+    old = to_prune(others, term.count - 1)
+    for path in old:
         path.unlink()
-    return Taken(hashed, written, len(pruned))
+    return Taken(written, len(old))

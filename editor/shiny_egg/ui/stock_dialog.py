@@ -27,7 +27,8 @@ class StockDialog(JobDialog):
         super().__init__(
             QDialogButtonBox.StandardButton.Close,
             "Stock Cartridge",
-            "Reading the stock cartridge, built the first time.",
+            "Getting the original game ready. The first time, it is built first, "
+            "which takes longer.",
             parent,
         )
         self._project = project
@@ -38,7 +39,7 @@ class StockDialog(JobDialog):
         return stock(self._project, on_progress, self._workers).image
 
     def show_failure(self, message: str, error: Exception) -> None:
-        self._say(f"The stock cartridge could not be built.\n\n{message}")
+        self._say(f"The original game could not be built.\n\n{message}")
 
     @classmethod
     def run(cls, project: Project, parent: QWidget | None = None) -> bytes | None:

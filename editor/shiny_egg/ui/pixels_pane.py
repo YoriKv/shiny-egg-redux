@@ -95,24 +95,24 @@ if TYPE_CHECKING:
 type Usage = Callable[[GraphicsFile, int], Mapping[int, int]]
 
 HINT = (
-    "Paint with the tools on the left, 1 to 9; right-click takes the color "
-    "under the pointer. The pens are the palette row's colors, which are not "
-    "saved with the file; double-click one to change that color in the game, "
-    "a step of the project's Undo. Edits stay in this window until its Save "
-    "(Ctrl+S) writes them to the project; undo here is this window's own. In "
-    "a layer, painting a tile paints it everywhere the layer draws it, in the "
-    "palette the tile is drawn in whichever row the pen was picked from, and "
-    "a hatched tile is in no graphics file and takes no paint."
+    "Paint with the tools on the left (keys 1 to 9); right-click picks the "
+    "color under the pointer. The pens are the palette row's colors, which "
+    "are not saved with the file; double-click one to change that color in "
+    "the game, which the project's Undo can take back. Edits stay in this "
+    "window until Save (Ctrl+S) writes them to the project, and Undo here "
+    "covers only this window. In a layer, painting a tile paints it "
+    "everywhere the layer shows it, always in that tile's own palette, and "
+    "hatched tiles are in no graphics file and cannot be painted."
 )
 #: Said for paint on a tile drawn in another palette than the pen's.
 OTHER_ROW = (
-    "Painted color {index} of {tile}, the palette this tile is drawn in, not "
-    "of {picked}, where the pen was picked."
+    "Painted with color {index} of {tile}, this tile's palette, not of "
+    "{picked}, where the pen came from."
 )
 #: Said for a pen double-clicked whose color the blob does not hold.
 NO_SOURCE = (
-    "Color {index} of {row} is not loaded from the palette blob as modelled, "
-    "so it cannot be changed here."
+    "Color {index} of {row} cannot be changed here: where the game loads it "
+    "from is not known."
 )
 TOOL_KEY = "pixel-editor/tool"
 GRID_KEY = "pixel-editor/grid"
@@ -123,10 +123,10 @@ GRID_LABELS = {
     GridMode.PIXELS: "Pixels",
 }
 CHANGED_READ = (
-    "{name} changed underneath the editor: read again, and its undo started over."
+    "{name} changed outside the editor: it was reloaded, and its undo history cleared."
 )
 CHANGED_UNREADABLE = (
-    "{name} changed underneath the editor and cannot be read ({reason}); the "
+    "{name} changed outside the editor and cannot be read ({reason}); the "
     "picture here is kept, and saving an edit replaces it."
 )
 CHANGED_KEPT = (
@@ -135,8 +135,8 @@ CHANGED_KEPT = (
 )
 EMPTY_CLIPBOARD = "The clipboard holds no picture to paste."
 TOO_MANY_COLORS = (
-    "The pixels on the clipboard use color {index}; {name} holds {colors}, "
-    "so they are not pasted."
+    "The pixels on the clipboard use color {index}, but {name} has only "
+    "{colors} colors, so they were not pasted."
 )
 
 
@@ -705,7 +705,7 @@ class PixelsPane(QWidget):
             return True
         answer = self._window.ask_to_save(
             f"{self.document.name} has unsaved edits.",
-            "Discarding them keeps the picture as the project reads it.",
+            "Discarding them keeps the picture as saved in the project.",
         )
         if answer is Choice.CANCEL:
             return False

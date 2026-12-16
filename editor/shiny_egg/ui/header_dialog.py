@@ -49,7 +49,7 @@ from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.workspace import Workspace
 
 TITLE = "Level Header"
-PLAY_HINT = "The canvas does not show these: they change how the level plays."
+PLAY_HINT = "These change how the level plays, not how it looks."
 #: The question's button that makes the change.
 CHANGE = "Change"
 #: The most of the screen's height the window starts out at, and the most
@@ -59,7 +59,7 @@ MAX_HEIGHT = 620
 #: A backdrop swatch's side, in logical pixels: small, as the swatches are
 #: there to recognize the colors, not to pick one.
 SWATCH = 12
-COLORS_UNREAD = "The colors cannot be read, so none is shown: {reason}"
+COLORS_UNREAD = "Cannot show the colors: {reason}"
 
 
 class HeaderDialog(LevelWindow):
@@ -134,7 +134,7 @@ class HeaderDialog(LevelWindow):
         self.fields.rows[BACKGROUND_COLOR].combo.currentIndexChanged.connect(
             lambda _row: self._show_swatches()
         )
-        self.raw = raw_bytes("The header's ten bytes, as the level's file holds them.")
+        self.raw = raw_bytes("The header's ten bytes, as the level file stores them.")
         bytes_form = QFormLayout()
         bytes_form.addRow("Bytes", self.raw)
         column.addWidget(play)

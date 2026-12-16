@@ -46,7 +46,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from yi_tools.asm_lex import unquoted
-from yi_tools.features import ID_PATTERN
+from yi_tools.features import ADDITIONAL_LEVEL_IDS, ID_PATTERN
 from yi_tools.level_data import ANY_LEVEL, FIRST_SPECIAL_SPRITE, built_levels
 
 #: A patch's extension; the file's stem is its id.
@@ -85,7 +85,7 @@ class PatchError(Exception):
 
 #: The kinds of patch the game calls, by their header key: what a target is,
 #: and the targets there are. A level patch may name a level only a build
-#: with Expandable levels has, which the build refuses without it
+#: with Additional level IDs has, which the build refuses without it
 #: (:func:`check_built`).
 LEVEL = "level"
 GAMEMODE = "gamemode"
@@ -445,7 +445,7 @@ def check_built(patches: Iterable[Patch], features: Iterable[str]) -> None:
             raise PatchError(
                 f"patch {patch.id} is for levels "
                 f"{', '.join(f'${level:02X}' for level in missing)}, which only a "
-                f"build with Expandable levels has"
+                f"build with {ADDITIONAL_LEVEL_IDS.name} has"
             )
 
 

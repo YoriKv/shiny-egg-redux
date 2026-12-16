@@ -1,4 +1,5 @@
-"""What is selected in the current tab, and its fields to edit.
+"""What is in the current tab's hand, else what is selected, and its fields
+to edit.
 
 Nothing, a count of each kind of record when several are selected, or the
 one object's catalog entry, cell, sizes, the cell word a direct tile places,
@@ -16,7 +17,11 @@ edit is the gesture's own operation on the tab's
 :class:`~shiny_egg.ui.level_editing.LevelEditor`, so it is bounded as the
 gesture is and is one undo step: a cell is a move, a size a pull of its far
 end, a tile a change of the word, the place a reorder, a sprite's ID or a
-setting a change of the ID, an exit's field a change of its record.
+setting a change of the ID, an exit's field a change of its record. Records
+in hand are shown under :data:`UNPLACED`, without what needs a cell or a
+place in the level; an edit of the one in hand replaces it there
+(:meth:`~shiny_egg.ui.level_editing.LevelEditor.change_in_hand`), outside
+the level and its history.
 ``docs/editor/editing.md`` and ``docs/editor/exits.md`` are the design, and
 ``docs/editor/world-map.md`` for a landmark, ``docs/editor/autoscroll.md``
 for a track.
@@ -58,6 +63,7 @@ from shiny_egg.level_settings import INTRO, MAP_ARRIVALS
 from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE
 from shiny_egg.objects import (
     MINI_BATTLES,
+    LevelObject,
     ScreenExit,
     size_range,
 )
@@ -92,6 +98,8 @@ from yi_tools.features import ADVANCED_LEVEL_SETTINGS
 from yi_tools.level_data import built_levels
 
 NOTHING = "Nothing selected."
+#: Over what is in hand.
+UNPLACED = "Not placed yet: click in the level to place it."
 #: Under the kinds of several records.
 SEVERAL_HINT = "Select one object or sprite to edit its fields."
 #: What a size box shows for a record that carries no such size.
@@ -128,7 +136,7 @@ LEVEL_DIGITS = 2
 
 class LevelBox(HexBox):
     """A level-data ID. A step passes over the mini-battles' IDs, which are
-    no level, between the cartridge's levels and those Expandable levels
+    no level, between the cartridge's levels and those Additional level IDs
     adds; a typed one is refused where it is committed."""
 
     def __init__(self) -> None:
@@ -239,13 +247,15 @@ class PropertiesPanel(QScrollArea):
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.unplaced = WrappedLabel(UNPLACED)
         self.nothing = WrappedLabel(NOTHING)
         self.several = QWidget()
         self.count = WrappedLabel()
         self.kinds = WrappedLabel()
+        self.several_hint = WrappedLabel(SEVERAL_HINT)
         several = QVBoxLayout(self.several)
         several.setContentsMargins(0, 0, 0, 0)
-        for label in (self.count, self.kinds, WrappedLabel(SEVERAL_HINT)):
+        for label in (self.count, self.kinds, self.several_hint):
             several.addWidget(label)
 
         self.one = QWidget()
@@ -260,45 +270,45 @@ class PropertiesPanel(QScrollArea):
         self.width_box = spin_box("", self._resized, SizeBox)
         self.height_box = spin_box("", self._resized, SizeBox)
         self.index_box = spin_box(
-            "The record's place in the stream: a later one is drawn over an"
-            " earlier one.",
+            "The drawing order: a higher index is drawn over a lower one.",
             self._reindexed,
         )
-        self.raw = _raw_bytes("The record's bytes, as the level's file holds them.")
+        self.raw = _raw_bytes("The object's bytes, as the level file stores them.")
         #: The cell word a record that carries one places: the direct
         #: tile's.
         self.tile_box = HexBox(TILE_DIGITS)
         self.tile_box.setRange(0, 0xFFFF)
         self.tile_box.setKeyboardTracking(False)
         self.tile_box.setToolTip(
-            "The Map16 tile the object places on every cell, as its cell"
-            " word: the page, then the tile. Custom tiles are pages $A8 and up."
+            "The tile this object fills every cell with: its page, then the"
+            " tile. Custom tiles are on pages $A8 and up."
         )
         self.tile_box.valueChanged.connect(lambda _value: self._retiled())
         #: The size of the pattern a record that carries one places: the tile
         #: pattern's. Its words are Raw's, and Level > Custom Tiles makes one.
         self.pattern = WrappedLabel()
         self.pattern.setToolTip(
-            "The tile pattern's size in cells, across by down: a larger"
-            " rectangle repeats it. Level > Custom Tiles makes one from the"
-            " tiles selected; Raw holds its words."
+            "The pattern's size in cells, width by height: a larger object"
+            " repeats it. Level > Custom Tiles makes one from selected tiles."
         )
         self.object_family = _family_combo(
-            "What this object's ID sets of it: another choice is another ID of"
-            " the same object."
+            "Which version of this object this is; another choice changes its ID."
         )
         self.object_family.activated.connect(lambda _row: self._object_family_changed())
         self.id.setToolTip(
-            "The object's ID. Another object is added from the object list."
+            "Which object this is. To place another, pick it in the object list."
         )
         self.type.setToolTip(
-            "A standard object's record carries its sizes; an extended one has none."
+            "Standard objects have a width and height; extended objects have a"
+            " fixed size."
         )
         self._build_sprite()
         self._build_exit()
         self._build_arrival()
         self._build_landmark()
         self.checkpoint_page = CheckpointPage(editors)
+        #: The cell's row, which a record in hand has not.
+        self.object_cell = pair(self.x_box, self.y_box)
         form = form_layout()
         for text, field in (
             ("Name", self.name),
@@ -306,7 +316,7 @@ class PropertiesPanel(QScrollArea):
             ("Type", self.type),
             ("ID", self.id),
             (SETTING, self.object_family),
-            ("X", pair(self.x_box, self.y_box)),
+            ("X", self.object_cell),
             ("Width", self.width_box),
             ("Height", self.height_box),
             ("Tile", self.tile_box),
@@ -319,8 +329,8 @@ class PropertiesPanel(QScrollArea):
         #: What the object's cells are to the player, on the last picture.
         self.object_collision = WrappedLabel()
         self.object_collision.setToolTip(
-            "What the object's cells are to the player, as View > Collision"
-            " draws them: the cells it stamped that no later object stamps over."
+            "How this object's tiles act for the player, as View > Collision"
+            " shows them; tiles a later object covers are left out."
         )
         self.one.setLayout(column(form, self.object_collision, self.description))
 
@@ -328,6 +338,7 @@ class PropertiesPanel(QScrollArea):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(6, 6, 6, 6)
         for part in (
+            self.unplaced,
             self.nothing,
             self.several,
             self.one,
@@ -357,19 +368,18 @@ class PropertiesPanel(QScrollArea):
         self.sprite_notes.setAutoRaise(True)
         self.sprite_notes.setArrowType(Qt.ArrowType.RightArrow)
         self.sprite_notes.setToolTip(
-            "What the disassembly notes of this sprite's routines."
+            "Show the disassembly's technical notes on this sprite."
         )
         self.sprite_notes.toggled.connect(self._notes_toggled)
         self.sprite_description = WrappedLabel()
         self.sprite_description.hide()
         self.sprite_id_box = spin_box(
-            "The sprite's ID: another one is the same record as another sprite.",
+            "Which sprite this is.",
             self._sprite_changed,
             lambda: HexBox(SPRITE_ID_DIGITS),
         )
         self.sprite_family = _family_combo(
-            "What this sprite's ID sets of it: another choice is another ID of"
-            " the same sprite."
+            "Which version of this sprite this is; another choice changes its ID."
         )
         self.sprite_family.activated.connect(lambda _row: self._sprite_family_changed())
         moved = lambda: self._moved(self.sprite_x_box, self.sprite_y_box)  # noqa: E731
@@ -379,35 +389,36 @@ class PropertiesPanel(QScrollArea):
         self.sprite_y_box = spin_box("Down, in cells from the level's top edge.", moved)
         self.sprite_index = WrappedLabel()
         self.sprite_index.setToolTip(
-            "The record's place in the sprite stream: the game remembers a"
-            " defeated sprite by it."
+            "The sprite's position in the level's sprite list: the game"
+            " remembers defeated sprites by it."
         )
         self.sprite_raw = _raw_bytes(
-            "The record's bytes, as the sprite file holds them."
+            "The sprite's bytes, as the level's sprite file stores them."
         )
         self.sprite_variant = WrappedLabel()
         self.sprite_variant.setToolTip(
-            "What this sprite does or carries by the parity of its cell: a"
-            " move of one cell across or down can change it."
+            "What this sprite does or carries depends on whether its X and Y are"
+            " even or odd: moving it one cell can change it."
         )
         self.sprite_does = WrappedLabel()
         self.sprite_does.setToolTip(
-            "What this sprite brings into the level or where it takes Yoshi,"
-            " read off its code: the canvas draws it so in place of its number."
+            "What this sprite brings into the level or where it takes Yoshi;"
+            " the level shows this in place of its number."
         )
         self.sprite_cap = WrappedLabel()
         self.sprite_cap.setToolTip(
-            "How many of this sprite's group the game handles: past a"
-            " placement cap the extras placed do not work; past an alive"
-            " limit a spawn waits until one is gone."
+            "How many sprites of this group the game allows: past a placement"
+            " cap the extras do not work; past an alive limit a new one waits"
+            " until another is gone."
         )
+        self.sprite_cell = pair(self.sprite_x_box, self.sprite_y_box)
         form = form_layout()
         for text, field in (
             ("Name", self.sprite_name),
             ("Kind", self.sprite_kind),
             ("ID", self.sprite_id_box),
             (SETTING, self.sprite_family),
-            ("X", pair(self.sprite_x_box, self.sprite_y_box)),
+            ("X", self.sprite_cell),
             ("Variant", self.sprite_variant),
             ("Does", self.sprite_does),
             ("Cap", self.sprite_cap),
@@ -419,22 +430,21 @@ class PropertiesPanel(QScrollArea):
         #: What the sprite does where it is, in words: its behaviour marks.
         self.sprite_behaviour = WrappedLabel()
         self.sprite_behaviour.setToolTip(
-            "What this sprite does where it is placed, read off its code: the"
-            " canvas draws it round the sprite while it is selected."
+            "What this sprite does where it is placed; the level shows it"
+            " around the sprite while it is selected."
         )
         #: What the sprite needs beside it, a line each, met or missing.
         self.sprite_needs = WrappedLabel()
         self.sprite_needs.setToolTip(
-            "What this sprite needs placed beside it, read off its code, and"
-            " whether the level has it: the canvas links it while the sprite is"
-            " selected."
+            "What this sprite needs placed near it, and whether the level has"
+            " it; lines link them while the sprite is selected."
         )
         #: What the sprite does that its bytes do not say, worked out from
         #: the level (:mod:`shiny_egg.sprite_facts`).
         self.sprite_facts = WrappedLabel()
         self.show_in_strings = QPushButton("Show in Strings")
         self.show_in_strings.setToolTip(
-            "Open Project > Strings on the message this Message Box shows."
+            "Open this Message Box's message in Project > Strings."
         )
         self.show_in_strings.clicked.connect(self._show_in_strings)
         #: The messages as last read, and the bytes they were read from.
@@ -443,8 +453,7 @@ class PropertiesPanel(QScrollArea):
         self._strings_slot: int | None = None
         self.show_in_sprites = QPushButton("Edit Sprite...")
         self.show_in_sprites.setToolTip(
-            "Open Project > Sprites on this sprite's ID: what every sprite of"
-            " it is and does, in every level."
+            "Open this sprite in Project > Sprites, where changes apply in every level."
         )
         self.show_in_sprites.clicked.connect(self._show_in_sprites)
         #: The sprite ID Edit Sprite shows.
@@ -492,7 +501,7 @@ class PropertiesPanel(QScrollArea):
             "Across, in cells, where the player lands.", self._landing_changed
         )
         self.landing_y = spin_box(
-            "Down, in cells, the top of the two the player lands in.",
+            "Down, in cells, where the top of the player lands.",
             self._landing_changed,
         )
         self.arrival = NarrowCombo()
@@ -500,8 +509,8 @@ class PropertiesPanel(QScrollArea):
         self.arrival.activated.connect(lambda _row: self._arrival_changed())
         self.go_to_destination = QPushButton("Go to Destination")
         self.go_to_destination.setToolTip(
-            "Open the level the warp leads to, at the cell it lands on;"
-            " a double-click on its label does the same."
+            "Open the level the warp leads to, at the landing spot."
+            " Double-clicking the exit's label does the same."
         )
         self.go_to_destination.clicked.connect(self._go_to_destination)
         form = form_layout()
@@ -528,7 +537,7 @@ class PropertiesPanel(QScrollArea):
             "Across, in cells, where the player returns.", self._return_changed
         )
         self.return_y = spin_box(
-            "Down, in cells, the top of the two the player returns in.",
+            "Down, in cells, where the top of the player returns.",
             self._return_changed,
         )
         form = form_layout()
@@ -551,24 +560,24 @@ class PropertiesPanel(QScrollArea):
         self.source_screen = WrappedLabel()
         self.source_screen.setToolTip("The screen of that level the warp's exit is on.")
         self.arrival_x = spin_box(
-            "Across, in cells, where the player lands: an edit of the warp, in"
-            " its own level.",
+            "Across, in cells, where the player lands. Changes the warp in its"
+            " own level.",
             self._arrival_moved,
         )
         self.arrival_y = spin_box(
-            "Down, in cells, the top of the two the player lands in: an edit of"
-            " the warp, in its own level.",
+            "Down, in cells, where the top of the player lands. Changes the"
+            " warp in its own level.",
             self._arrival_moved,
         )
         self.arrival_state = NarrowCombo()
         self.arrival_state.setToolTip(
-            "How the player arrives: an edit of the warp, in its own level."
+            "How the player arrives. Changes the warp in its own level."
         )
         self.arrival_state.activated.connect(lambda _row: self._arrival_state_changed())
         self.go_to_source = QPushButton("Go to Source")
         self.go_to_source.setToolTip(
-            "Open the level the warp is in, with its exit selected; a"
-            " double-click on the marker does the same."
+            "Open the level the warp is in, with its exit selected."
+            " Double-clicking the marker does the same."
         )
         self.go_to_source.clicked.connect(self._go_to_source)
         form = form_layout()
@@ -586,21 +595,21 @@ class PropertiesPanel(QScrollArea):
         and its cell and a checkpoint's arrival, which edit its record."""
         self.landmark_page = QWidget()
         self.landmark_stage = WrappedLabel()
-        self.landmark_stage.setToolTip("The world map's slot.")
+        self.landmark_stage.setToolTip("The world map stage.")
         self.landmark_kind = WrappedLabel()
         self.landmark_kind.setToolTip(
-            "The slot's entrance, or one of its checkpoint pages."
+            "Whether this is the stage's entrance or one of its checkpoints."
         )
         self.landmark_level = WrappedLabel()
         self.landmark_level.setToolTip("The level it puts the player into.")
         self.landmark_x = spin_box(
-            "Across, in cells, where the player enters: an edit of the world"
-            " map's record.",
+            "Across, in cells, where the player enters. Changes the stage on"
+            " the world map.",
             self._landmark_moved,
         )
         self.landmark_y = spin_box(
-            "Down, in cells, the top of the two the player enters in: an edit"
-            " of the world map's record.",
+            "Down, in cells, where the top of the player enters. Changes the"
+            " stage on the world map.",
             self._landmark_moved,
         )
         # Its tooltip is the landmark's kind's (_show_landmark).
@@ -663,14 +672,17 @@ class PropertiesPanel(QScrollArea):
     # -- showing -------------------------------------------------------------
 
     def _follow(self) -> None:
-        """Show the current tab's selection as its document has it."""
+        """Show the records in the current tab's hand, else its selection,
+        as its document has it."""
         editor = self._editors.editor
         document = None if editor is None else editor.document
-        held = () if document is None else editor.held()
-        exit_uid = None if document is None else editor.selected_exit
-        warp = None if document is None else editor.selected_arrival
-        mark = None if document is None else editor.selected_landmark
-        checkpoint = None if document is None else editor.selected_checkpoint
+        in_hand = () if document is None else editor.armed
+        self.unplaced.setVisible(bool(in_hand))
+        marked = document is not None and not in_hand
+        exit_uid = editor.selected_exit if marked else None
+        warp = editor.selected_arrival if marked else None
+        mark = editor.selected_landmark if marked else None
+        checkpoint = editor.selected_checkpoint if marked else None
         self.exit.setVisible(exit_uid is not None)
         self.arrival_page.setVisible(warp is not None)
         self.landmark_page.setVisible(mark is not None)
@@ -692,19 +704,26 @@ class PropertiesPanel(QScrollArea):
             else:
                 self._show_arrival(warp)
             return
+        held = in_hand or (() if document is None else editor.held())
         one_sprite = len(held) == 1 and isinstance(held[0], LevelSprite)
         self.nothing.setVisible(not held)
         self.several.setVisible(len(held) > 1)
+        self.several_hint.setVisible(not in_hand)
         self.one.setVisible(len(held) == 1 and not one_sprite)
         self.sprite.setVisible(one_sprite)
         if len(held) > 1:
             self._show_several(held)
-        elif one_sprite:
+            return
+        if not held:
+            return
+        # A record in hand has no uid: no cell, place or bytes in the level.
+        uid = None
+        if not in_hand:
             (uid,) = editor.selection
-            self._show_sprite(document, uid)
-        elif held:
-            (uid,) = editor.selection
-            self._show_one(document, uid)
+        if one_sprite:
+            self._show_sprite(document, held[0], uid)
+        else:
+            self._show_one(document, held[0], uid)
 
     def _show_several(self, held: tuple[Item, ...]) -> None:
         self.count.setText(counted(held))
@@ -721,13 +740,17 @@ class PropertiesPanel(QScrollArea):
             )
         )
 
-    def _show_sprite(self, document: Level, uid: int) -> None:
-        sprite = document.sprite(uid)
+    def _show_sprite(
+        self, document: Level, sprite: LevelSprite, uid: int | None
+    ) -> None:
+        """Sprite ``uid``, ``sprite`` in the level, or ``sprite`` in hand for
+        ``None``: what needs a cell or a uid is shown only for a placed one."""
         info = sprite_catalog.info(sprite.id)
         self.sprite_name.setText(info.name)
         kind = info.kind.value.capitalize()
         editor = self._editors.editor
-        self.sprite_kind.setText(f"{kind}, {HIDDEN}" if editor.hidden(uid) else kind)
+        hidden = uid is not None and editor.hidden(uid)
+        self.sprite_kind.setText(f"{kind}, {HIDDEN}" if hidden else kind)
         self.sprite_description.setText(info.description)
         self._sprite_id = sprite.id
         # A record of an ID no longer offered, a new command sprite whose
@@ -737,19 +760,33 @@ class PropertiesPanel(QScrollArea):
         _show_family(
             self.sprite_form, self.sprite_family, sprite_families.family(sprite)
         )
-        show_value(self.sprite_x_box, sprite.x, 0, CELLS_WIDE - 1)
-        show_value(self.sprite_y_box, sprite.y, 0, CELLS_TALL - 1)
-        self.sprite_index.setText(str(document.index(uid)))
-        self.sprite_raw.setText(sprite.record().hex(" ").upper())
-        found = variant(sprite)
-        self.sprite_variant.setText("" if found is None else found.described())
-        self.sprite_form.setRowVisible(self.sprite_variant, found is not None)
         count = sprite_caps.caps(document).get(sprite.id)
         does = sprite_spawns.said(sprite.id)
         self.sprite_does.setText(does)
         self.sprite_form.setRowVisible(self.sprite_does, bool(does))
         self.sprite_cap.setText("" if count is None else count.line)
         self.sprite_form.setRowVisible(self.sprite_cap, count is not None)
+        placed = uid is not None
+        found = variant(sprite) if placed else None
+        for row in (self.sprite_cell, self.sprite_index, self.sprite_raw):
+            self.sprite_form.setRowVisible(row, placed)
+        self.sprite_form.setRowVisible(self.sprite_variant, found is not None)
+        track = placed and is_autoscroller(sprite.id) and editor.autoscroll is not None
+        self.track_rows.setVisible(track)
+        if not placed:
+            for part in (
+                self.sprite_facts,
+                self.show_in_strings,
+                self.sprite_behaviour,
+                self.sprite_needs,
+            ):
+                part.hide()
+            return
+        show_value(self.sprite_x_box, sprite.x, 0, CELLS_WIDE - 1)
+        show_value(self.sprite_y_box, sprite.y, 0, CELLS_TALL - 1)
+        self.sprite_index.setText(str(document.index(uid)))
+        self.sprite_raw.setText(sprite.record().hex(" ").upper())
+        self.sprite_variant.setText("" if found is None else found.described())
         self._show_facts(document, sprite)
         behaviour = "\n".join(mark.words for mark in editor.behaviour(sprite))
         self.sprite_behaviour.setText(behaviour)
@@ -757,8 +794,6 @@ class PropertiesPanel(QScrollArea):
         needs = "\n".join(need.line for need in editor.needs(uid))
         self.sprite_needs.setText(needs)
         self.sprite_needs.setVisible(bool(needs))
-        track = is_autoscroller(sprite.id) and editor.autoscroll is not None
-        self.track_rows.setVisible(track)
         if track:
             self.track_rows.show_track(sprite.id, document.level)
 
@@ -844,7 +879,7 @@ class PropertiesPanel(QScrollArea):
         self.landmark_stage.setToolTip(
             "The middle ring whose checkpoint it is."
             if ring
-            else "The world map's slot."
+            else "The world map stage."
         )
         self.landmark_kind.setText(mark.kind)
         self.landmark_level.setText(self._editors.editor.names.short(mark.level))
@@ -852,22 +887,21 @@ class PropertiesPanel(QScrollArea):
         show_value(self.landmark_y, mark.y, 0, mark.row_max)
         self.show_in_world_map.setText(SELECT_RING if ring else SHOW_IN_WORLD_MAP)
         self.show_in_world_map.setToolTip(
-            "Select the ring, when it is in this level; a double-click on the"
-            " marker does the same."
+            "Select the ring if it is in this level. Double-clicking the marker"
+            " does the same."
             if ring
-            else "Open Project > World Map on the slot; a double-click on the"
+            else "Open this stage in Project > World Map. Double-clicking the"
             " marker does the same."
         )
         self.landmark_state.setEnabled(not mark.is_entrance or mark.arrival_set)
         if mark.is_entrance:
             _fill_map_arrivals(self.landmark_state, mark.map_arrival)
             self.landmark_state.setToolTip(
-                "How the player arrives when the level is entered from the"
-                " world map, for every entrance into it: an Advanced level"
-                " setting."
+                "How the player arrives when entering the level from the world"
+                " map, at every entrance: an Advanced level setting."
                 if mark.arrival_set
-                else "How the player arrives from the world map can be chosen"
-                f" with {ADVANCED_LEVEL_SETTINGS.name} on, in Project > Features."
+                else f"Turn on {ADVANCED_LEVEL_SETTINGS.name} in Project > Features"
+                " to choose how the player arrives from the world map."
             )
         else:
             _fill_arrivals(self.landmark_state, mark.state)
@@ -875,12 +909,14 @@ class PropertiesPanel(QScrollArea):
                 "How the player arrives at the ring's checkpoint: an Advanced"
                 " level setting."
                 if ring
-                else "How the player arrives at the checkpoint: an edit of the"
-                " world map's record."
+                else "How the player arrives at the checkpoint. Changes the stage"
+                " on the world map."
             )
 
-    def _show_one(self, document: Level, uid: int) -> None:
-        item = document.object(uid)
+    def _show_one(self, document: Level, item: LevelObject, uid: int | None) -> None:
+        """Object ``uid``, ``item`` in the level, or ``item`` in hand for
+        ``None``: its cell, place, bytes and collision only for a placed
+        one."""
         info = catalog.info(item.extended, item.id)
         self.name.setText(info.name)
         self.category.setText(info.category.capitalize())
@@ -888,9 +924,6 @@ class PropertiesPanel(QScrollArea):
         self.type.setText("Extended" if item.extended else "Standard")
         self.id.setText(f"${item.id:02X}")
         _show_family(self.object_form, self.object_family, object_families.family(item))
-        show_value(self.x_box, item.x, 0, CELLS_WIDE - 1)
-        # A record off the grid shows the row it names.
-        show_value(self.y_box, item.y, 0, max(CELLS_TALL - 1, item.y))
         unsigned = document.unsigned_widths
         self._set_size(self.width_box, "width", "right", "left", item.width, unsigned)
         self._set_size(self.height_box, "height", "down", "up", item.height, False)
@@ -899,11 +932,19 @@ class PropertiesPanel(QScrollArea):
             show_value(self.tile_box, item.word, 0, 0xFFFF)
         self.object_form.setRowVisible(self.pattern, item.pattern is not None)
         self.pattern.setText("" if item.pattern is None else str(item.pattern))
-        show_value(self.index_box, document.index(uid), 0, len(document.placed) - 1)
-        self.raw.setText(item.record(unsigned).hex(" ").upper())
-        summary = self._editors.editor.collision(uid)
+        placed = uid is not None
+        for row in (self.object_cell, self.index_box, self.raw):
+            self.object_form.setRowVisible(row, placed)
+        summary = self._editors.editor.collision(uid) if placed else None
         self.object_collision.setText("" if summary is None else summary.words())
         self.object_collision.setVisible(summary is not None)
+        if not placed:
+            return
+        show_value(self.x_box, item.x, 0, CELLS_WIDE - 1)
+        # A record off the grid shows the row it names.
+        show_value(self.y_box, item.y, 0, max(CELLS_TALL - 1, item.y))
+        show_value(self.index_box, document.index(uid), 0, len(document.placed) - 1)
+        self.raw.setText(item.record(unsigned).hex(" ").upper())
 
     def _set_size(
         self,
@@ -920,18 +961,18 @@ class PropertiesPanel(QScrollArea):
             box.setSpecialValueText(special)
         if size is None:
             show_value(box, 0, 0, 0)
-            box.setToolTip(f"This object's record carries no {name}.")
+            box.setToolTip(f"This object has a fixed {name}.")
         elif unsigned:
             show_value(box, size, *size_range(unsigned=True))
             box.setToolTip(
-                f"The {name} in cells, {onward} from the object's cell. Under BG1"
-                " tileset 2 a width does not turn."
+                f"The {name} in cells, {onward} from the object's position. Under"
+                " BG1 tileset $02 a width never reaches left."
             )
         else:
             show_value(box, size, *size_range())
             box.setToolTip(
                 f"The {name} in cells: 1 and up reach {onward} from the object's"
-                f" cell, -2 and down reach {back}."
+                f" position, -2 and below reach {back}."
             )
 
     # -- editing -------------------------------------------------------------
@@ -943,40 +984,52 @@ class PropertiesPanel(QScrollArea):
         editor.move(x_box.value() - item.x, y_box.value() - item.y)
         self._follow()
 
-    def _resized(self) -> None:
+    def _shown(self) -> Item:
+        """The one record shown: the one in hand, else the one selected."""
         editor = self._editors.editor
-        item = editor.held()[0]
-        editor.resize(
+        (item,) = editor.armed or editor.held()
+        return item
+
+    def _changed(self, item: Item, placed: Callable[[Item], None]) -> None:
+        """Make the record shown ``item``: in hand, outside the level and its
+        history; selected, by ``placed``, one undo step."""
+        editor = self._editors.editor
+        if editor.armed:
+            editor.change_in_hand(item)
+        else:
+            placed(item)
+        self._follow()
+
+    def _resized(self) -> None:
+        """A pull of the far ends, of the object in hand as of a placed one
+        (:meth:`~shiny_egg.ui.level_editing.LevelEditor.pull`)."""
+        item = self._shown()
+        self._editors.editor.pull(
             _pull(item.width, self.width_box.value()),
             _pull(item.height, self.height_box.value()),
         )
         self._follow()
 
     def _retiled(self) -> None:
-        self._editors.editor.retile(self.tile_box.value())
-        self._follow()
+        word = self.tile_box.value()
+        editor = self._editors.editor
+        self._changed(self._shown().retiled(word), lambda _item: editor.retile(word))
 
     def _sprite_changed(self) -> None:
-        editor = self._editors.editor
-        (sprite,) = editor.held()
-        editor.replace_sprite(replace(sprite, id=self.sprite_id_box.value()))
-        self._follow()
+        sprite = replace(self._shown(), id=self.sprite_id_box.value())
+        self._changed(sprite, self._editors.editor.replace_sprite)
 
     def _sprite_family_changed(self) -> None:
         """Rewrite the sprite's ID to the member chosen."""
-        editor = self._editors.editor
-        (sprite,) = editor.held()
         index = self.sprite_family.currentIndex()
-        editor.replace_sprite(sprite_families.switched(sprite, index))
-        self._follow()
+        sprite = sprite_families.switched(self._shown(), index)
+        self._changed(sprite, self._editors.editor.replace_sprite)
 
     def _object_family_changed(self) -> None:
         """Rewrite the object's ID to the member chosen."""
-        editor = self._editors.editor
-        (item,) = editor.held()
         index = self.object_family.currentIndex()
-        editor.change_object(object_families.switched(item, index))
-        self._follow()
+        item = object_families.switched(self._shown(), index)
+        self._changed(item, self._editors.editor.change_object)
 
     def _reindexed(self) -> None:
         self._editors.editor.reindex(self.index_box.value())

@@ -17,7 +17,7 @@ design.
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import replace
 from pathlib import Path
 
@@ -83,9 +83,12 @@ from yi_tools.custom_songs import (
     AS_WRITTEN,
     NO_ECHO,
     OWN_SETTINGS,
+    SETTINGS,
+    STOCK_SETTINGS,
     VOLUMES,
     CustomSong,
     CustomSongError,
+    set_for,
     spelled,
 )
 from yi_tools.features import CUSTOM_AUDIO, MSU1, MSU1_MUSIC
@@ -107,11 +110,12 @@ MUSIC_FILTER = ";;".join(
 #: What the In set column says of a track.
 TRACK_KIND = "MSU-1 track"
 SAMPLE_FILTER = "Samples (*.brr *.wav)"
-#: The settings a level's header offers: a project song plays on one of them.
-LEVEL_SETTINGS = tuple(range(0x10))
-#: The stock settings a song may replace: those that start a song of their
-#: own set.
-STOCK_SETTINGS = tuple(s for s in LEVEL_SETTINGS if s not in OWN_SETTINGS)
+#: On a song's Sound set, in the window and the import dialog.
+SET_TIP = (
+    "The level sounds and samples loaded with this song: those of the setting "
+    "chosen here. Only a song on a new setting chooses; a song that replaces "
+    "a stock song uses that setting's."
+)
 #: Echo choices: as written, none, or a cap on the delay.
 ECHO_CHOICES = (AS_WRITTEN, NO_ECHO, *range(16))
 #: How far a sample's pitch goes from its own rate, in semitones.
@@ -132,7 +136,7 @@ def echo_text(echo: str | int) -> str:
         return "As written"
     if echo == NO_ECHO:
         return "None"
-    return f"At most delay {echo}"
+    return f"Delay {echo} at most"
 
 
 def trial_text(trial: Trial | None, built: dict | None) -> str:
@@ -140,7 +144,9 @@ def trial_text(trial: Trial | None, built: dict | None) -> str:
     if built is not None:
         echo_asked, echo_got = built["echo"]
         echo = (
-            "" if echo_asked is None else f", echo {echo_asked} asked, {echo_got} got"
+            ""
+            if echo_asked is None
+            else f", echo delay {echo_asked} requested, {echo_got} used"
         )
         return f"Built: {built['used']:,} of {built['room']:,} bytes{echo}"
     if trial is None:
@@ -148,7 +154,7 @@ def trial_text(trial: Trial | None, built: dict | None) -> str:
     if trial.refused is not None:
         return f"Refused: {trial.refused}"
     if not trial.measured:
-        return "Compiles; placed by a build with custom audio on"
+        return "Compiles; placed when you build with Custom audio on"
     layout = trial.placed.layout
     return f"Fits: {layout.used:,} of {layout.room:,} bytes (not built yet)"
 
@@ -165,6 +171,14 @@ def report_lines(trial: Trial | None, built: dict | None) -> list[str]:
     if trial.refused is not None:
         lines.insert(0, trial.refused)
     return lines
+
+
+def _allow(combo: QComboBox, allowed: Container[int]) -> None:
+    """Enable the items of ``combo`` whose data is in ``allowed``, and no
+    other."""
+    model = combo.model()
+    for index in range(combo.count()):
+        model.item(index).setEnabled(combo.itemData(index) in allowed)
 
 
 def _pair(*widgets: QWidget) -> QWidget:
@@ -264,7 +278,7 @@ class AudioWindow(ProjectWindow):
         self.tabs.addTab(self._songs_tab(), "Songs")
         self.tabs.addTab(self._sounds_tab(), "Sound Effects")
         self.tabs.addTab(self._samples_tab(), "Samples")
-        self.tabs.addTab(self._room_tab(), "Room")
+        self.tabs.addTab(self._room_tab(), "Audio Memory")
         self.playing = note(audition.text)
         self._listen(audition.changed, self._show_playing)
         stop = push_button("Stop", self.stop, "Stop what is playing.")
@@ -305,14 +319,18 @@ class AudioWindow(ProjectWindow):
         self.song_setting = QComboBox()
         for setting in (*OWN_SETTINGS, *STOCK_SETTINGS):
             own = (
-                "of its own"
-                if setting in OWN_SETTINGS
-                else "in place of the stock song"
+                "new setting" if setting in OWN_SETTINGS else "replaces the stock song"
             )
             self.song_setting.addItem(f"{spelled(setting)} ({own})", setting)
         self.song_base = QComboBox()
         for setting in STOCK_SETTINGS:
             self.song_base.addItem(f"{spelled(setting)}'s set", setting)
+        self.song_base.setToolTip(SET_TIP)
+        self.song_setting.currentIndexChanged.connect(
+            lambda: self.song_base.setEnabled(
+                self.song_setting.currentData() in OWN_SETTINGS
+            )
+        )
         self.song_echo = QComboBox()
         for echo in ECHO_CHOICES:
             self.song_echo.addItem(echo_text(echo), echo)
@@ -321,6 +339,9 @@ class AudioWindow(ProjectWindow):
         self.song_loop = QSpinBox()
         self.song_loop.setRange(0, 2**31 - 1)
         self.song_loop.setGroupSeparatorShown(True)
+        self.song_loop.setToolTip(
+            "Where the track loops back to, counted in samples at 44,100 Hz."
+        )
         self.song_once = QCheckBox("No loop")
         self.song_once.toggled.connect(
             lambda once: self.song_loop.setEnabled(not once and self._is_track())
@@ -330,20 +351,21 @@ class AudioWindow(ProjectWindow):
         form = QFormLayout()
         form.addRow("Name", self.song_name)
         form.addRow("Setting", self.song_setting)
-        form.addRow("Set (setting of its own)", self.song_base)
+        form.addRow("Sound set", self.song_base)
         form.addRow("Echo", self.song_echo)
         form.addRow("Shared samples folder", self.song_samples)
-        form.addRow("Loop (sample at 44,100 Hz)", _pair(self.song_loop, self.song_once))
+        form.addRow("Loop point (samples)", _pair(self.song_loop, self.song_once))
         form.addRow("Volume (0-255)", self.song_volume)
         self.song_buttons = [
             push_button(
                 "Play",
                 self.play_project_song,
-                "Play the song as its set's level starts it, or a track's recording.",
+                "Play the song as a level of its set starts it, or the track's "
+                "recording.",
             ),
-            push_button("Apply", self.apply_song, "Write the song's settings."),
+            push_button("Apply", self.apply_song, "Save the song's settings."),
             push_button(
-                "Remove...", self.remove_song, "Take the song out of the project."
+                "Remove...", self.remove_song, "Remove the song from the project."
             ),
         ]
         editor = QWidget()
@@ -372,7 +394,7 @@ class AudioWindow(ProjectWindow):
         lower.addWidget(editor)
         stock = QWidget()
         stock_column = QVBoxLayout(stock)
-        stock_column.addWidget(QLabel("The cartridge's songs, by block set"))
+        stock_column.addWidget(QLabel("The original game's songs, by block set"))
         stock_column.addWidget(self.stock_songs, 1)
         stock_column.addLayout(
             button_row(
@@ -399,7 +421,7 @@ class AudioWindow(ProjectWindow):
         page = QWidget()
         column = QVBoxLayout(page)
         column.addWidget(
-            note("Every sound effect a level's audio RAM holds. Read only.")
+            note("Every sound effect a level's audio memory holds. Read-only.")
         )
         column.addWidget(self.sounds, 1)
         column.addLayout(
@@ -424,8 +446,8 @@ class AudioWindow(ProjectWindow):
         column = QVBoxLayout(page)
         column.addWidget(
             note(
-                "Every sample of every pack. A replacement keeps the stock "
-                "sample's size or less, and loops where its pack says."
+                "Every sample in the game. A replacement can be no larger than "
+                "the stock sample, and loops where the stock one does."
             )
         )
         column.addWidget(self.samples, 1)
@@ -435,9 +457,13 @@ class AudioWindow(ProjectWindow):
         row.addWidget(self.pitch)
         row.addStretch(1)
         for button in (
-            push_button("Play", self.play_sample, "Play the sample at the pitch."),
             push_button(
-                "Replace...", self.replace_sample, "Replace it with a .brr or a .wav."
+                "Play", self.play_sample, "Play the sample at the chosen pitch."
+            ),
+            push_button(
+                "Replace...",
+                self.replace_sample,
+                "Replace the sample with a .brr or .wav file.",
             ),
             push_button("Revert", self.revert_sample, "Put the stock sample back."),
         ):
@@ -500,7 +526,7 @@ class AudioWindow(ProjectWindow):
         built = (
             "with custom audio"
             if reading.map.built.custom
-            else "in the cartridge's layout"
+            else "in the original game's layout"
         )
         return f"The last build's audio, {built}."
 
@@ -566,10 +592,7 @@ class AudioWindow(ProjectWindow):
         if not reading.songs:
             self.project_songs.addTopLevelItem(
                 QTreeWidgetItem(
-                    [
-                        "No songs yet: Import... brings an AddmusicK song or a "
-                        "recording in."
-                    ]
+                    ["No songs yet. Import... adds an AddmusicK song or a recording."]
                 )
             )
         self._show_song()
@@ -626,7 +649,9 @@ class AudioWindow(ProjectWindow):
         if reading.map is None:
             return
         planned = reading.map.built.custom
-        title = "Planned layout (custom audio)" if planned else "The cartridge's layout"
+        title = (
+            "Planned layout (custom audio)" if planned else "The original game's layout"
+        )
         self._room_rows(title, reading.map.room)
         for id, built in reading.built.items():
             self.room_column.addWidget(note(project_audio.built_line(id, built)))
@@ -642,7 +667,7 @@ class AudioWindow(ProjectWindow):
             if row.song_room is not None:
                 free = (
                     f": {row.song_room:,} bytes free for a song, the largest "
-                    f"run {row.largest:,}"
+                    f"free block {row.largest:,}"
                 )
             self.room_column.addWidget(QLabel(row.set.name + free))
             self.room_column.addWidget(RoomBar(row))
@@ -674,7 +699,7 @@ class AudioWindow(ProjectWindow):
         self.song_name.setText(song.name)
         self.song_setting.setCurrentIndex(self.song_setting.findData(song.setting))
         self.song_base.setCurrentIndex(self.song_base.findData(song.set))
-        self.song_base.setEnabled(song.setting in OWN_SETTINGS and not track)
+        self.song_base.setEnabled(song.setting in OWN_SETTINGS)
         self.song_echo.setCurrentIndex(self.song_echo.findData(song.echo))
         self.song_samples.setText(song.samples or "")
         for package in (self.song_echo, self.song_samples):
@@ -700,16 +725,18 @@ class AudioWindow(ProjectWindow):
         self.song_report.setPlainText("\n".join(lines))
 
     def _offer_settings(self, track: bool) -> None:
-        """Let the Setting combo offer what a track, or a package, may take:
-        a track, a stock setting that starts a song."""
-        allowed = (
-            project_tracks.track_settings(self._workspace.project)
-            if track
-            else LEVEL_SETTINGS
+        """Let the Setting and Sound set combos offer what a track, or a
+        package, may take: a track, a setting of its own or a stock setting
+        that starts a song, and a set that starts one."""
+        project = self._workspace.project
+        _allow(
+            self.song_setting,
+            project_tracks.track_settings(project) if track else SETTINGS,
         )
-        model = self.song_setting.model()
-        for index in range(self.song_setting.count()):
-            model.item(index).setEnabled(self.song_setting.itemData(index) in allowed)
+        _allow(
+            self.song_base,
+            project_tracks.track_sets(project) if track else STOCK_SETTINGS,
+        )
 
     def _show_sample(self) -> None:
         file = self._current_sample()
@@ -736,7 +763,7 @@ class AudioWindow(ProjectWindow):
                 song,
                 name=self.song_name.text().strip() or song.name,
                 setting=setting,
-                set=setting,
+                set=set_for(setting, self.song_base.currentData()),
                 loop=None if self.song_once.isChecked() else self.song_loop.value(),
                 volume=self.song_volume.value(),
             )
@@ -747,7 +774,7 @@ class AudioWindow(ProjectWindow):
             self.song_name.text().strip() or song.name,
             song.source,
             setting,
-            self.song_base.currentData() if setting in OWN_SETTINGS else setting,
+            set_for(setting, self.song_base.currentData()),
             self.song_echo.currentData(),
             self.song_samples.text().strip() or None,
         )
@@ -766,14 +793,14 @@ class AudioWindow(ProjectWindow):
         if taken is not None:
             warn(
                 self,
-                "That setting has a song.",
+                "Another song already uses that setting.",
                 f"{taken.name} plays for {spelled(setting)}.",
             )
             return
         try:
             project_audio.save(self._workspace.project, changed)
         except (CustomSongError, OSError) as error:
-            warn(self, "The song's settings were not written.", str(error))
+            warn(self, "The song's settings were not saved.", str(error))
             return
         self._workspace.inputs_changed()
         self.refresh()
@@ -783,7 +810,7 @@ class AudioWindow(ProjectWindow):
         if song is None or not confirm(
             self,
             f"Remove {song.name}?",
-            f"Its settings file and its package in music/{song.id}/ are deleted.",
+            f"Its settings and files in music/{song.id}/ are deleted.",
             "Remove",
         ):
             return
@@ -823,12 +850,15 @@ class AudioWindow(ProjectWindow):
         if track:
             held = project.feature_state
             wanted = [one for one in (MSU1, MSU1_MUSIC) if one.id not in held]
-            asked, why = MSU1_MUSIC, "A project's tracks are built only with it on"
+            asked, why = MSU1_MUSIC, "Tracks are built into the game only with it on"
             if MSU1 in wanted:
-                why += f", and it is built on {MSU1.name}, which is switched on too"
+                why += f", and it needs {MSU1.name}, which is switched on too"
         else:
             wanted = [] if project_audio.custom_audio(project) else [CUSTOM_AUDIO]
-            asked, why = CUSTOM_AUDIO, "A project's songs are built only with it on"
+            asked, why = (
+                CUSTOM_AUDIO,
+                "Project songs are built into the game only with it on",
+            )
         if not wanted or not confirm(
             self, f"Switch {asked.name} on?", f"{why}.", "Switch On"
         ):
@@ -873,7 +903,7 @@ class AudioWindow(ProjectWindow):
                 [file.relative], lambda: workspace.put(file.relative, data)
             )
         except OSError as error:
-            warn(self, f"{file.title} was not written.", str(error))
+            warn(self, f"{file.title} was not saved.", str(error))
             return
         self.refresh()
 
@@ -964,7 +994,7 @@ class AudioWindow(ProjectWindow):
     def _audition_failed(self, error: Exception) -> None:
         warn(
             self,
-            "The audition stopped.",
+            "Playback stopped.",
             failure_text(error, (EmulatorError, PlaybackError)),
         )
 
@@ -1018,10 +1048,12 @@ class ImportMusicDialog(QDialog):
         for setting in STOCK_SETTINGS:
             self.base.addItem(f"{spelled(setting)}'s set", setting)
         self.setting.currentIndexChanged.connect(self._check)
+        self.base.setToolTip(SET_TIP)
         self.base.currentIndexChanged.connect(self._check)
         self.about = QLabel()
         self.loop = QSpinBox()
         self.loop.setGroupSeparatorShown(True)
+        self.loop.setToolTip("Where the track loops back to, counted in samples.")
         self.once = QCheckBox("No loop")
         self.once.toggled.connect(lambda once: self.loop.setEnabled(not once))
         self.loop_note = QLabel()
@@ -1037,16 +1069,16 @@ class ImportMusicDialog(QDialog):
         form.addRow("Recording", self.about)
         form.addRow("Name", self.name)
         form.addRow("Setting", self.setting)
-        form.addRow("Set (setting of its own)", self.base)
+        form.addRow("Sound set", self.base)
         loop = _pair(self.loop, self.once)
-        form.addRow("Loop from sample", loop)
+        form.addRow("Loop point (samples)", loop)
         form.addRow("", self.loop_note)
         form.addRow("Volume (0-255)", self.volume)
         #: The form's fields shown for a package, and for a recording.
-        self.package_fields = (library, self.base)
+        self.package_fields = (library,)
         self.track_fields = (self.about, loop, self.loop_note, self.volume)
         self.play_button = push_button(
-            "Play", self.play, "Play it as the build would place it."
+            "Play", self.play, "Play the song as it would sound in the game."
         )
         self.buttons = ok_cancel_box(self, "Import")
         column = QVBoxLayout(self)
@@ -1064,9 +1096,9 @@ class ImportMusicDialog(QDialog):
         for setting in settings:
             if setting not in self._taken:
                 own = (
-                    "of its own"
+                    "new setting"
                     if setting in OWN_SETTINGS
-                    else "in place of the stock song"
+                    else "replaces the stock song"
                 )
                 self.setting.addItem(f"{spelled(setting)} ({own})", setting)
         self.setting.blockSignals(False)
@@ -1135,6 +1167,7 @@ class ImportMusicDialog(QDialog):
             self._read_recording(path)
             return
         self._offer(OWN_SETTINGS + STOCK_SETTINGS)
+        _allow(self.base, STOCK_SETTINGS)
         self._show_kind()
         library = Path(self.library.text()) if self.library.text() else None
         try:
@@ -1153,12 +1186,16 @@ class ImportMusicDialog(QDialog):
             found = probe(path)
             package = project_tracks.recording(path)
         except (DecodeError, OSError) as error:
-            self.report.setPlainText(f"{path.name} cannot be decoded: {error}")
+            self.report.setPlainText(f"{path.name} cannot be read: {error}")
             self._show_kind()
             self._enable()
             return
         self.recording, self.package = found, package
         self._offer(project_tracks.track_settings(self._project))
+        sets = project_tracks.track_sets(self._project)
+        _allow(self.base, sets)
+        if self.base.currentData() not in sets:
+            self.base.setCurrentIndex(self.base.findData(sets[0]))
         self._show_kind()
         channels = {1: "mono", 2: "stereo"}.get(
             found.channels, f"{found.channels} channels"
@@ -1173,8 +1210,8 @@ class ImportMusicDialog(QDialog):
         self.loop_note.setText(
             ""
             if found.rate == RATE
-            else f"In the recording's own samples at {found.rate:,} Hz; stored "
-            f"at {RATE:,} Hz."
+            else f"Counted in the recording's own samples at {found.rate:,} Hz; "
+            f"it is stored at {RATE:,} Hz."
         )
         self.name.setText(package.title)
         self._check()
@@ -1196,6 +1233,7 @@ class ImportMusicDialog(QDialog):
                 self.setting.currentData(),
                 loop,
                 self.volume.value(),
+                self.base.currentData(),
             )
         song = project_audio.song_for(
             package, id, self.setting.currentData(), self.base.currentData()
@@ -1216,12 +1254,18 @@ class ImportMusicDialog(QDialog):
             self._enable()
             return
         if self.recording is not None:
-            setting = spelled(self.setting.currentData())
+            chosen = self.setting.currentData()
+            place = (
+                f"setting {spelled(chosen)}'s song"
+                if chosen not in OWN_SETTINGS
+                else f"the song of {spelled(self.base.currentData())}'s set, on "
+                f"setting {spelled(chosen)}"
+            )
             self.report.setPlainText(
-                f"A track: the MSU-1 plays it in place of setting {setting}'s "
-                f"song, in a build with {MSU1_MUSIC.name} on. The recording is "
-                f"kept as it is; a build decodes it to a .pcm file beside the "
-                f"ROM, about {self.recording.seconds * RATE * 4 / 1e6:,.1f} MB."
+                f"A track: with {MSU1_MUSIC.name} on, it plays in place of "
+                f"{place}. The recording is kept as it is; "
+                f"building writes it as a .pcm file beside the ROM, about "
+                f"{self.recording.seconds * RATE * 4 / 1e6:,.1f} MB."
             )
             self._enable()
             return

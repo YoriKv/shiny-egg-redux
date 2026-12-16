@@ -72,10 +72,8 @@ if TYPE_CHECKING:
 #: An unnamed value's name while the levels' headers are read, and once
 #: they could not be.
 READING = "(reading the levels)"
-UNREAD_NAME = "(levels unread)"
-UNREAD = (
-    "The levels' headers could not be read, so no value is named after them: {reason}"
-)
+UNREAD_NAME = "(levels not read)"
+UNREAD = "Could not read the other levels' headers to name these values: {reason}"
 #: Each combo is as wide as this needs, whatever it holds.
 COMBO_SAMPLE = "$00  Castle, Watercourse and Candles"
 #: The tooltip of a field's reference button.
@@ -87,8 +85,8 @@ MATCHING_PALETTES = "Matching Palettes"
 MATCHES_TIP = (
     "Matching palettes: set the {label} to one that other levels with this tileset use."
 )
-MATCHES_READING = "Matching palettes: the levels' headers are being read."
-MATCHES_UNREAD = "Matching palettes: the levels' headers could not be read."
+MATCHES_READING = "Matching palettes: reading the other levels."
+MATCHES_UNREAD = "Matching palettes: could not read the other levels."
 MATCHES_NONE = "Matching palettes: no other level uses this tileset."
 
 

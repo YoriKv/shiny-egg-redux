@@ -31,8 +31,8 @@ from shiny_egg.ram_places import ROW_BYTES, ROWS, NotAPlace, Place, place, rows,
 COLUMNS = ("Place", "Address", "Value")
 #: Under the SuperFX's registers.
 SUPERFX_NOTE = (
-    "Read as each frame ends, or where the run is paused: where the last "
-    "job left the SuperFX, not a job in motion."
+    "Read at the end of each frame, or where the game is paused: where the "
+    "SuperFX last stopped, not work in progress."
 )
 
 

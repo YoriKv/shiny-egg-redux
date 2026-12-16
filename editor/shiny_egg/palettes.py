@@ -212,7 +212,7 @@ def family(families: Iterable[Family], title: str) -> Family:
     for one in families:
         if one.title == title:
             return one
-    raise ValueError(f"the palette catalogue has no family {title!r}")
+    raise ValueError(f"the palette catalog has no family {title!r}")
 
 
 def catalogue(tables: PaletteTables) -> tuple[Family, ...]:
@@ -703,7 +703,7 @@ def hex_rgb(word: int) -> str:
 def tip(swatch: Swatch) -> str:
     """A swatch's tooltip: where it is, its blob offset, its color."""
     source = (
-        "No source: not loaded from the blob as modelled, so not editable"
+        "Cannot be changed here: where the game loads it from is not known"
         if swatch.offset is None
         else f"Blob offset ${swatch.offset:04X}{', edited' if swatch.edited else ''}"
     )

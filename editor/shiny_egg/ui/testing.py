@@ -437,7 +437,7 @@ class Testing(QObject):
         ``None``, unless one is still being started."""
         emulator = external_emulator()
         if self._external is not None:
-            self._say(f"{emulator.name} is still being started")
+            self._say(f"{emulator.name} is still starting")
             return
         self._start_external(emulator, level, not self._pane.rom_current)
 

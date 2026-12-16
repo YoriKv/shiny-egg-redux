@@ -14,7 +14,8 @@
 ;# CustomSpriteSpecial, which YI_InsertFeatureCode runs, places the special sprite patches' tables and
 ;# bridge and points the three special dispatches at it.
 ;#
-;# A build's own also defines, per ID it writes pointer rows of, the switch %CUSTOM_SPRITE_INIT reads:
+;# A build's own also defines, per ID it writes pointer rows of, the switch %CUSTOM_SPRITE_INIT reads with
+;# Custom sprites off (with it on, every site calls the wrapper):
 ;#
 ;#	!CustomSprite_04D = 1
 ;#############################################################################################################

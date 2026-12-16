@@ -25,14 +25,16 @@ screen's skies, logo and islands are found through the operands of the code
 that loads them (:data:`TITLE`); the rest are read where the stock cartridge
 has them, the fixed addresses the build also places them at (:data:`AT_HOME`).
 
-**Added files** (``docs/yi/added-graphics.md``) are the Graphics kind's, read
-only from an image that holds Expandable graphics, as the feature tells
-(:func:`yi_tools.added_graphics.identify`), at the rows table it names
-(:func:`read_added`); with MSU-1 data their rows may name parts of the
-image's data file instead (:attr:`yi_tools.foreign.Rom.data`). The plan
-makes the project's set the image's
-(:func:`shiny_egg.graphics_added.replacing`), keeping a file of the
-project's the image does not hold only while a level's setting names it. An
+**Added files** (``docs/yi/added-graphics.md``), the added tilemaps among
+them, are the Graphics kind's, read only from an image that holds
+Expandable graphics, as the feature tells
+(:func:`yi_tools.added_graphics.identify`), at the rows tables it names
+(:func:`read_added`); with MSU-1 data an added graphics file's row may name
+a part of the image's data file instead (:attr:`yi_tools.foreign.Rom.data`).
+An image built before the added tilemaps holds none. The plan makes the
+project's set the image's (:func:`shiny_egg.graphics_added.replacing`, one
+records file for every kind), keeping a file of the project's the image
+does not hold only while a level's setting names it. An
 image holding part of the feature (a hack's own hook at its site) skips the
 added files as one and leaves the project's as they are; the cartridge's
 files import all the same.
@@ -61,10 +63,10 @@ from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path, PurePosixPath
 
-from shiny_egg import graphics
+from shiny_egg import graphics, tilemap_added, tilemap_rows
+from shiny_egg.added_files import declared_in
 from shiny_egg.asset_preview import incbin_labels
 from shiny_egg.graphics_added import (
-    declared_in,
     naming,
     replacing,
     said_sprites,
@@ -85,7 +87,7 @@ from shiny_egg.level_settings import LevelSettingsError
 from shiny_egg.project import ASSETS_NAME, TARGET, Project
 from shiny_egg.rom_import.identify import identity
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
-from shiny_egg.tilemap_catalog import RAW
+from shiny_egg.tilemap_catalog import RAW, added_tilemap
 from shiny_egg.wording import plural, quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools import lz2, lz16
@@ -95,8 +97,10 @@ from yi_tools.added_graphics import (
     LZ2,
     LZ16,
     ROWS_ROOM,
+    TILEMAP,
     AddedFile,
     AddedKind,
+    carries_added_tilemaps,
     in_file,
     in_part,
 )
@@ -122,7 +126,7 @@ LZ2_TABLE, LZ16_TABLE = POINTER_TABLES
 #: A pointer table's row: a ``dl``.
 POINTER = 3
 #: What a plan says of a changed file the project's build leaves out.
-LEFT_OUT = f"{REMOVE_UNUSED_ASSETS.name} leaves it out of the build"
+LEFT_OUT = f"{REMOVE_UNUSED_ASSETS.name} leaves it out"
 
 #: Each ``LDA.l`` that reads a pointer table, the table, and the byte of a
 #: row its operand names.
@@ -373,16 +377,16 @@ def added_lz16(rom: Rom, address: int) -> tuple[bytes, Range]:
     )
 
 
-def added_lz2(rom: Rom, address: int) -> tuple[bytes, Range] | None:
-    """The added LZ2 file whose stream is at bus ``address`` and the image
-    range of its stream, or ``None`` where no stream there decodes to a
-    length an added LZ2 file has."""
+def added_lz2(rom: Rom, address: int, kind: AddedKind) -> tuple[bytes, Range] | None:
+    """The added LZ2 file or tilemap (``kind``) whose stream is at bus
+    ``address`` and the image range of its stream, or ``None`` where no
+    stream there decodes to a length one of ``kind`` has."""
     try:
         at, data = rom.stream(address)
         raw, end = lz2.decode(data, LZ2_LIMIT)
     except (CannotLocate, ValueError):
         return None
-    if not LZ2.legal_length(len(raw)):
+    if not kind.legal_length(len(raw)):
         return None
     return raw, (at, at + end)
 
@@ -428,12 +432,18 @@ def read_added(
     run from the LZ16
     table's last row to it, from ``$BB``: a whole number of rows within
     :data:`~yi_tools.added_graphics.ROWS_ROOM`, else
-    :class:`CannotLocate`. The image holds no count of the LZ2 rows: they
-    are read from ``$BE`` while a row's stream decodes to a length an added
-    LZ2 file has and the rows of both kinds stay within the room. In a build
-    the rows are followed by the patch freespace's ``$FF`` fill, or by a
-    patch's own code or data, whose bytes lead to no such stream. A row
-    naming its table's row ``$00``'s stream is a gap, no file."""
+    :class:`CannotLocate`. An image that carries the added tilemaps
+    (:func:`~yi_tools.added_graphics.carries_added_tilemaps`) names
+    ``DATA_added_tilemap_ptrs`` too, so the LZ2 rows run from ``$BE`` to it,
+    likewise a whole number within the room, and one whose stream does not
+    decode to an added LZ2 file's length is that file's reason. The image
+    holds no count of the last kind's rows, the LZ2 rows or the tilemaps':
+    they are read from the kind's first number while a row's stream decodes
+    to a length the kind has and the rows of every kind stay within the
+    room. In a build the rows are followed by the patch freespace's ``$FF``
+    fill, or by a patch's own code or data, whose bytes lead to no such
+    stream. A row naming its table's row ``$00``'s stream is a gap, no
+    file."""
     claims: list[Range] = []
     lz2_rows = rom.offset(identity(rom, EXPANDABLE_GRAPHICS).place(LZ2.rows_table))
     lz16_rows = at[LZ16_TABLE] + _rows(LZ16_TABLE) * POINTER
@@ -470,25 +480,71 @@ def read_added(
             continue
         claims.append(reached)
     gap = _pointer(rom.image, at[LZ2_TABLE])
-    for index in range(min(ROWS_ROOM - count, len(LZ2.numbers))):
-        row = lz2_rows + index * POINTER
+    room = ROWS_ROOM - count
+    if not carries_added_tilemaps(rom):
+        _read_rows(rom, LZ2, lz2_rows, min(room, len(LZ2.numbers)), gap, files, claims)
+        return files, tuple(claims)
+    tilemap_rows = rom.offset(
+        identity(rom, EXPANDABLE_GRAPHICS).place(TILEMAP.rows_table)
+    )
+    between = tilemap_rows - lz2_rows
+    lz2_count = between // POINTER
+    if between < 0 or between % POINTER or lz2_count > min(room, len(LZ2.numbers)):
+        raise CannotLocate(
+            f"{TILEMAP.rows_table} is {between:+,} bytes from "
+            f"{LZ2.rows_table}, which is no whole number of added LZ2 rows "
+            f"within the {ROWS_ROOM} the build has"
+        )
+    _read_rows(rom, LZ2, lz2_rows, lz2_count, gap, files, claims, every=True)
+    room -= lz2_count
+    _read_rows(
+        rom, TILEMAP, tilemap_rows, min(room, len(TILEMAP.numbers)), gap, files, claims
+    )
+    return files, tuple(claims)
+
+
+def _read_rows(
+    rom: Rom,
+    kind: AddedKind,
+    start: int,
+    most: int,
+    gap: int,
+    files: dict[AddedKey, bytes | str],
+    claims: list[Range],
+    every: bool = False,
+) -> None:
+    """Read ``kind``'s rows, LZ2 streams, from the image offset ``start``
+    into ``files`` and ``claims``: up to ``most`` of them, stopping at the
+    first whose stream decodes to no length of ``kind``, unless ``every``
+    row is the kind's, when such a row is its file's reason. A row naming
+    ``gap`` is no file; with MSU-1 data an LZ2 file's row may be a file
+    row."""
+    for index in range(most):
+        row = start + index * POINTER
         if row + POINTER > rom.size:
             break
         address = _pointer(rom.image, row)
-        key = (LZ2, LZ2.first + index)
-        if _file_row(rom, address):
+        key = (kind, kind.first + index)
+        if _file_row(rom, address) and not kind.streamed:
             try:
-                files[key] = added_part(rom, LZ2, address)
-            except ValueError:
-                break
+                files[key] = added_part(rom, kind, address)
+            except ValueError as error:
+                if not every:
+                    break
+                files[key] = str(error)
         elif address != gap:
-            found = added_lz2(rom, address)
+            found = added_lz2(rom, address, kind)
             if found is None:
-                break
-            files[key], reached = found
-            claims.append(reached)
+                if not every:
+                    break
+                files[key] = (
+                    f"its stream at ${address:06X} decodes to no length an added "
+                    f"{kind.format} file has"
+                )
+            else:
+                files[key], reached = found
+                claims.append(reached)
         claims.append((row, row + POINTER))
-    return files, tuple(claims)
 
 
 @dataclass(frozen=True)
@@ -775,7 +831,9 @@ class _Kind:
             if held:
                 staged.update(dict.fromkeys(held))
                 replaces += held
-                lands.append(Item(named[relative], f"{PUT_BACK}: no loader reads it"))
+                lands.append(
+                    Item(named[relative], f"{PUT_BACK}: the game never loads it")
+                )
         for relative, data in sorted(mine.files.items()):
             subject = named[relative]
             if relative in gone:
@@ -848,7 +906,9 @@ class _Kind:
                 data = stock.files[relative]  # type: ignore[attr-defined]
             other = built.files.get(relative)  # type: ignore[attr-defined]
             if isinstance(other, str):
-                out.append(f"{named[relative]}: the build's cannot be read: {other}")
+                out.append(
+                    f"{named[relative]}: the built cartridge's cannot be read: {other}"
+                )
             elif other != data:
                 out.append(f"{named[relative]}: differs")
         kept = plan.payload.added  # type: ignore[attr-defined]
@@ -861,11 +921,13 @@ class _Kind:
             name = kind.file_name(number)
             other = found.get((kind, number))
             if (kind, number) not in kept:
-                out.append(f"{name}: the build has it and the project does not")
+                out.append(
+                    f"{name}: the built cartridge has it and the project does not"
+                )
             elif other is None:
-                out.append(f"{name}: the build has none")
+                out.append(f"{name}: the built cartridge has none")
             elif isinstance(other, str):
-                out.append(f"{name}: the build's cannot be read: {other}")
+                out.append(f"{name}: the built cartridge's cannot be read: {other}")
             elif other != kept[(kind, number)]:
                 out.append(f"{name}: differs")
         return tuple(out)
@@ -982,18 +1044,22 @@ class Graphics(_Kind):
             lands.append(Item(name, f"{len(data):,} bytes, replacing the project's"))
             replaces += _added_held(view, mine)
         for mine in held.values():
+            tilemap = mine.kind is TILEMAP
             try:
-                levels = naming(view, added_file(mine))
+                if tilemap:
+                    levels = tilemap_added.naming(view, added_tilemap(mine))
+                else:
+                    levels = naming(view, added_file(mine))
             except LevelSettingsError as error:
                 problems.append(str(error))
                 continue
-            sprites = sprites_naming(view.project, added_file(mine))
+            sprites = () if tilemap else sprites_naming(view.project, added_file(mine))
             if not levels and not sprites:
-                lands.append(Item(mine.name, "deleted: the cartridge has none"))
+                lands.append(Item(mine.name, "deleted: the original game has none"))
                 replaces += _added_held(view, mine)
                 continue
             try:
-                kept[(mine.kind, mine.number)] = graphics.raw(view, added_file(mine))
+                kept[(mine.kind, mine.number)] = _read_added(view, mine)
             except GraphicsError as error:
                 problems.append(str(error))
                 continue
@@ -1039,18 +1105,36 @@ def _added_order(item: tuple[AddedKey, object]) -> tuple[int, int]:
 
 
 def _added_raw(view: WorkspaceView, one: AddedFile) -> bytes:
-    """The project's added file ``one`` as a build reads it; an unreadable
-    picture is replaced."""
+    """The project's added file ``one`` as a build reads it, ``b""`` for one
+    that cannot be read (:func:`_read_added`), which is replaced."""
     try:
-        return graphics.raw(view, added_file(one))
+        return _read_added(view, one)
     except GraphicsError:
         return b""
 
 
+def _read_added(view: WorkspaceView, one: AddedFile) -> bytes:
+    """The project's added file ``one`` as a build reads it. A
+    :class:`GraphicsError` naming the file says why it cannot be read: an
+    unreadable picture, or a tilemap's raw form missing or of another
+    length."""
+    if one.kind is not TILEMAP:
+        return graphics.raw(view, added_file(one))
+    file = added_tilemap(one)
+    held = tilemap_rows.status(view, file)
+    if held.state is graphics.State.UNREADABLE:
+        raise GraphicsError(f"{file.name} cannot be read: {held.reason}")
+    return view.read_file(file.relative)
+
+
 def _added_held(view: WorkspaceView, one: AddedFile) -> list[Path]:
     """The overlay files of the project's added file ``one``."""
-    file = added_file(one)
-    return [path for path in (file.picture_relative, file.relative) if view.holds(path)]
+    if one.kind is TILEMAP:
+        paths: tuple[Path, ...] = (added_tilemap(one).relative,)
+    else:
+        file = added_file(one)
+        paths = (file.picture_relative, file.relative)
+    return [path for path in paths if view.holds(path)]
 
 
 def _palette(view: WorkspaceView, file: GraphicsFile) -> list[Color]:

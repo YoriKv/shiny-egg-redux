@@ -55,7 +55,8 @@ Every modal goes through a method -- :meth:`_alert`, :meth:`_ask_to_save`,
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -67,7 +68,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import APP_NAME, custom_sprites, level_settings, patches, ring_population
+from shiny_egg import (
+    APP_NAME,
+    custom_sprites,
+    level_settings,
+    overlay_base,
+    patches,
+    ring_population,
+)
 from shiny_egg.build import Build, built_features, disown
 from shiny_egg.built_symbols import lacking
 from shiny_egg.crash import CrashReport
@@ -142,6 +150,7 @@ from shiny_egg.ui.project_windows import ProjectWindows, W
 from shiny_egg.ui.properties_panel import PropertiesPanel
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.render import png_bytes
+from shiny_egg.ui.report_source import ReportSource
 from shiny_egg.ui.rom_import_dialog import (
     PlanDialog,
     ResultDialog,
@@ -169,11 +178,12 @@ from shiny_egg.ui.strings_window import StringsWindow
 from shiny_egg.ui.testing import Testing, external_emulator
 from shiny_egg.ui.theme import THEME_KEY, Theme, apply_theme
 from shiny_egg.ui.tilemap_window import TilemapWindow
+from shiny_egg.ui.validation_panel import ValidationPanel
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.ui.world_map_window import WorldMapWindow
 from shiny_egg.uses import Target, target_of
 from shiny_egg.wording import quantity
-from shiny_egg.workspace import Workspace
+from shiny_egg.workspace import Workspace, saved
 from yi_tools.patches import PatchError
 
 #: The project last worked in, preselected the next time.
@@ -189,25 +199,23 @@ GEOMETRY_KEY = "window/geometry"
 STATE_KEY = "window/state"
 #: The docks' arrangement :data:`STATE_KEY` holds: a state saved under another
 #: is not restored, so a change of docks starts from the default layout.
-LAYOUT_VERSION = 3
+LAYOUT_VERSION = 4
 
 #: What Discard means before the work is replaced or closed: the changes are
 #: lost.
-REPLACING = "Discarding them keeps what was last saved."
+REPLACING = "Discarded changes are lost."
 #: Said when an area pick is let go and Project > Graphics cannot read it:
 #: the window closed, or reading its catalogue again.
 AREA_UNREAD = (
-    "The level area was not opened: Project > Graphics is not open on this "
-    "level's picture with its catalogue read. Pick the area again."
+    "The level area was not opened: Project > Graphics no longer shows this "
+    "level. Pick the area again."
 )
 #: What Discard means before a build, which reads the overlay off disk: the
 #: changes are left out of this build and kept.
-BUILDING = "They are not on disk yet, so the build leaves them out."
+BUILDING = "If you discard them, the build leaves them out; they stay unsaved."
 #: What Discard means before an import, which writes into the project as
 #: saved and opens it again: the changes are lost once it imports.
-IMPORTING = (
-    "The import writes into the project as saved, so discarded changes are lost."
-)
+IMPORTING = "The import starts from the saved project, so discarded changes are lost."
 
 #: Milliseconds a status-bar line shows: a pane's passing sentence, and the
 #: outcome of a project flow (open, close, save, build, export).
@@ -227,6 +235,14 @@ def exported_text(written: Exported) -> str:
         size = sum(path.stat().st_size for path in written.tracks)
         files.append(f"{quantity(len(written.tracks), 'track')} - {size:,} bytes")
     return f"Exported {', '.join(files)}"
+
+
+def file_names(paths: Sequence[Path]) -> str:
+    """``paths``, overlay-relative, by name, or by path where two share one."""
+    shared = Counter(path.name for path in paths)
+    return ", ".join(
+        path.name if shared[path.name] == 1 else path.as_posix() for path in paths
+    )
 
 
 class MainWindow(QMainWindow):
@@ -282,6 +298,20 @@ class MainWindow(QMainWindow):
         )
         self.minimap = Minimap()
         self.minimap_dock = self._dock("Minimap", "minimap-dock", self.minimap, left)
+        #: The current level's statistics and findings, which Level >
+        #: Statistics and the Validation dock show, read while either shows.
+        self.report_source = ReportSource(self.level_pane, self)
+        # A tab of the minimap's dock, behind it.
+        self.validation_panel = ValidationPanel(self.level_pane, self.report_source)
+        self.validation_dock = self._dock(
+            "Validation", "validation-dock", self.validation_panel, left
+        )
+        self.validation_dock.visibilityChanged.connect(
+            self.validation_panel.set_in_view
+        )
+        self.tabifyDockWidget(self.minimap_dock, self.validation_dock)
+        # Saved with the default layout, so Reset Layout puts it in front too.
+        self.minimap_dock.raise_()
         self.properties_panel = PropertiesPanel(self.level_pane)
         self.properties_panel.strings_asked.connect(self.show_in_strings)
         self.properties_panel.sprite_asked.connect(self.show_in_sprites)
@@ -296,7 +326,6 @@ class MainWindow(QMainWindow):
         self._size_thumbnails()
         self.level_pane.catalog_previews.serve(Listing.OBJECTS, self.object_panel)
         self.level_pane.catalog_previews.serve(Listing.SPRITES, self.sprite_panel)
-        self.statusBar().addPermanentWidget(self.level_pane.budget)
         self.statusBar().addPermanentWidget(self.level_pane.position)
         # What the status bar said this session, and its window and button.
         self.status_log = StatusLog()
@@ -386,7 +415,7 @@ class MainWindow(QMainWindow):
         # after.
         self.level_pane.loader.broke.connect(self._crash_found)
         self.level_pane.loader.broke_again.connect(
-            lambda report: self._warn(f"The cartridge reached {report.headline} again")
+            lambda report: self._warn(f"The game stopped again: {report.headline}")
         )
         SideButtons(self, self.level_pane.go_back, self.level_pane.go_forward)
         # Taken before a saved layout is restored: Panels > Reset Layout.
@@ -420,6 +449,16 @@ class MainWindow(QMainWindow):
         disowned = bool(lacking(project))
         if disowned:
             disown(project)
+        # Before anything reads the overlay: its copies of source files take
+        # in what this version changed in the stock ones.
+        try:
+            updated = overlay_base.update(project)
+        except OSError as error:
+            self._alert(
+                f"The project {project.name} could not be opened.",
+                failure_text(error, OSError),
+            )
+            return
         self._opening = True
         self.setEnabled(False)
         try:
@@ -443,13 +482,36 @@ class MainWindow(QMainWindow):
         self._say(f"Opened project {project.name}", DONE_MS)
         if disowned:
             self._say(
-                f"{project.rom.name} was built by another version of Shiny Egg:"
-                " it is built again when a level opens"
+                f"{project.rom.name} was built by another version of Shiny Egg"
+                " and is rebuilt when a level opens"
             )
         if populated:
             self._say(ring_population.POPULATED)
+        self._said_updated(project, updated)
         self._hand_workspace(workspace)
         self.level_pane.set_workspace(workspace, stage_map)
+
+    def _said_updated(self, project: Project, updated: overlay_base.Updated) -> None:
+        """Say which of ``project``'s source files took in this version's
+        changes, and alert those that could not."""
+        if updated.files:
+            self._say(
+                f"Updated {quantity(len(updated.files), 'project file')} to this "
+                f"version of the game's source: {file_names(updated.files)}"
+            )
+        if updated.conflicts:
+            lines = "\n".join(
+                f"{relative.as_posix()}: {conflict.value}"
+                for relative, conflict in updated.conflicts
+            )
+            self._alert(
+                f"{project.name} keeps its own copy of "
+                f"{quantity(len(updated.conflicts), 'source file')} this version "
+                "of Shiny Egg changed, and may not build.",
+                f"{lines}\n\nProject > Files > Revert puts the stock file back, "
+                "losing the project's changes to it. Making the copy's lines "
+                "match the game's also settles it.",
+            )
 
     def _populate_checkpoints(self, project: Project, stage_map: StageMap) -> bool:
         """Give each middle ring of ``project`` the stock game's checkpoint
@@ -457,13 +519,14 @@ class MainWindow(QMainWindow):
         settings are on and its rings were not yet given theirs
         (:func:`shiny_egg.ring_population.populate_on_open`). Whether it
         did; a file that could not be written is said, and the project
-        opens as it is."""
+        opens as it is. The project as it was is backed up first."""
+        if ring_population.owed(saved(project)):
+            self.backups.keep_before_writing(project)
         try:
             return ring_population.populate_on_open(project, stage_map)
         except (ProjectError, OSError) as error:
             self._alert(
-                f"The middle rings of {project.name} could not be given their "
-                "checkpoints.",
+                f"The middle ring checkpoints of {project.name} could not be set up.",
                 str(error),
             )
             return False
@@ -476,6 +539,7 @@ class MainWindow(QMainWindow):
         for window in (self._level_header, self._level_graphics, self._custom_tiles):
             window.set_workspace(workspace)
         self.search_panel.set_workspace(workspace)
+        self.report_source.set_workspace(workspace)
         self._exit_map.set_project(None if workspace is None else workspace.project)
 
     def _follow(self, workspace: Workspace | None) -> None:
@@ -716,7 +780,7 @@ class MainWindow(QMainWindow):
         tab."""
         answer = self._ask_to_save(
             f"Level {label(level)} has unsaved changes.",
-            "Discarding them keeps the level as it was last saved.",
+            REPLACING,
         )
         if answer is Choice.CANCEL:
             return False
@@ -734,7 +798,7 @@ class MainWindow(QMainWindow):
             level_settings.save_checkpoints(self._workspace, level)
         except (ProjectError, OSError) as error:
             self._alert(
-                f"The checkpoints of level {label(level)}'s middle rings could not "
+                f"The middle ring checkpoints of level {label(level)} could not "
                 "be saved.",
                 str(error),
             )
@@ -778,6 +842,7 @@ class MainWindow(QMainWindow):
                 pane.rom_built(result.rebuilt)
         if result is not None:
             self.project_windows.built()
+            self.report_source.built()
             shown = self.project_windows.shown(MemoryMapDialog)
             if shown is not None:
                 shown.show_project(project)
@@ -930,7 +995,8 @@ class MainWindow(QMainWindow):
         reveal_projects(self)
 
     def backup_settings(self) -> None:
-        """File > Backup Settings: OK restarts the backups' timer."""
+        """File > Backup Settings: OK restarts the short-term backups'
+        timer; the long term reads them at its next check."""
         if BackupDialog(self.project, self).exec():
             self.backups.restart()
 
@@ -973,7 +1039,8 @@ class MainWindow(QMainWindow):
             if levels is not None:
                 levels.refresh()
             self._say(
-                f"{project.name}'s features changed: the next build has them", DONE_MS
+                f"{project.name}'s features changed: the next build includes them",
+                DONE_MS,
             )
             if project.feature_state != built_features(project):
                 self.build_project()
@@ -1012,7 +1079,8 @@ class MainWindow(QMainWindow):
         catalog, the sprite list and the properties panel read them again.
         No count or reading off the UI thread spans the catalog's swap
         (:func:`shiny_egg.sprite_catalog.use_custom`): the loader's counts
-        are dropped and Statistics reads again. Opening a project closes the
+        are dropped and the statistics are counted again
+        (:meth:`ReportSource.recount`). Opening a project closes the
         project's windows first, so only the catalog and the list follow
         there (:meth:`_hand_workspace`)."""
         custom_sprites.refresh_catalog(self.project)
@@ -1020,11 +1088,7 @@ class MainWindow(QMainWindow):
         self.level_pane.sprite_portraits.follow()
         self.sprite_panel.refill()
         self.properties_panel.names_changed()
-        self.level_pane.loader.forget_counts()
-        stats = self.project_windows.shown(LevelStatsWindow)
-        if stats is not None:
-            # Asked again now, so a reading in flight is dropped.
-            stats.refresh()
+        self.report_source.recount()
 
     def _sprites_closed(self) -> None:
         """Project > Sprites was closed or hidden: a file may have been
@@ -1068,9 +1132,9 @@ class MainWindow(QMainWindow):
         more = len(report.conflicts) - 1
         self._say(
             f"Built {project.name}, but the patches "
-            f"{' and '.join(names.get(i, i) for i in first.patches)} write the same "
+            f"{' and '.join(names.get(i, i) for i in first.patches)} change the same "
             f"bytes at {first.place}{f' (and {more} more)' if more else ''}: "
-            f"Project > Patches marks them",
+            f"see Project > Patches",
             DONE_MS,
         )
 
@@ -1078,12 +1142,14 @@ class MainWindow(QMainWindow):
         """Put the kept windows away with the project they were read from:
         every modeless window the window keeps is closed here, the test
         session with its window, and the audition child. A reading of patch
-        conflicts is forgotten. The editors' documents are settled first
-        (:meth:`_settle_editors`), so closing them asks nothing."""
+        conflicts is forgotten, and the statistics' reader ends. The
+        editors' documents are settled first (:meth:`_settle_editors`), so
+        closing them asks nothing."""
         self._closing_windows = True
         try:
             for kept in (
                 self._conflicts,
+                self.report_source,
                 self.project_windows,
                 self._level_header,
                 self._level_graphics,
@@ -1124,7 +1190,8 @@ class MainWindow(QMainWindow):
         self._workspace.inputs_changed()
         self.level_pane.levels_changed()
         self._say(
-            f"{self.project.name}'s features changed: the next build has them", DONE_MS
+            f"{self.project.name}'s features changed: the next build includes them",
+            DONE_MS,
         )
 
     def import_music(self) -> None:
@@ -1228,7 +1295,14 @@ class MainWindow(QMainWindow):
         tilemaps = TilemapWindow(self.level_pane, self)
         tilemaps.edit_requested.connect(self.edit_tilemap)
         tilemaps.features_requested.connect(self.edit_features)
+        tilemaps.editing = self._tilemaps_editing
         return tilemaps
+
+    def _tilemaps_editing(self) -> frozenset[Path]:
+        """The overlay paths the editor window's tilemap session holds: what
+        Project > Tilemaps' Delete refuses to take away."""
+        editor = self.project_windows.get(EditorWindow)
+        return frozenset() if editor is None else editor.tilemap_paths()
 
     def view_world_map(self) -> None:
         """Open what the world map says about each level, or bring it
@@ -1426,7 +1500,8 @@ class MainWindow(QMainWindow):
         while the project is open, as the Levels window is."""
         bring_forward(
             self.project_windows.show(
-                LevelStatsWindow, lambda: LevelStatsWindow(self.level_pane, self)
+                LevelStatsWindow,
+                lambda: LevelStatsWindow(self.level_pane, self.report_source, self),
             )
         )
 
@@ -1441,7 +1516,7 @@ class MainWindow(QMainWindow):
         if not self._confirm(
             f"Revert level {name}?",
             "Its edits, saved and unsaved, are lost: its objects and sprites "
-            "go back to the cartridge's. Undo takes the revert back.",
+            "go back to the original game's. You can undo this.",
             "Revert",
         ):
             return
@@ -1619,7 +1694,7 @@ class MainWindow(QMainWindow):
 
     def _crash_found(self, report: CrashReport) -> None:
         """Said, and shown in a window of its own that does not wait."""
-        self._warn(f"The cartridge reached {report.headline}")
+        self._warn(f"The game stopped: {report.headline}")
         dialog = CrashDialog(report, None, self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.show()

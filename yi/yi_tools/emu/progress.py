@@ -45,8 +45,8 @@ _PRESS_EVERY = 60
 _PRESS = 3
 
 
-def touch_goal(core: MesenCore, room: int, x: int, y: int) -> int:
-    """From a running level, enter level-data ID ``room``
+def touch_goal(core: MesenCore, level: int, x: int, y: int) -> int:
+    """From a running level, enter level-data ID ``level``
     :data:`GOAL_RUN_UP` cells left of the goal ring whose sprite record is at
     cell ``(x, y)``, and walk right into it, Yoshi held unhurt, until the
     ring's watch (``CODE_goal_ring_state_00_spin_watch``) asks for the score
@@ -55,17 +55,17 @@ def touch_goal(core: MesenCore, room: int, x: int, y: int) -> int:
     The clear is the current map slot's: enter the slot first
     (:func:`game.enter_level`). A walk that dies or does not reach the ring
     within :data:`GOAL_FRAMES` raises."""
-    game.enter_through_exit(core, room, x - GOAL_RUN_UP, y)
+    game.enter_through_exit(core, level, x - GOAL_RUN_UP, y)
     first = core.frame
     while game.game_mode(core) != MODE_VICTORY:
         if game.game_mode(core) != game.MODE_RUN_LEVEL:
             raise RuntimeError(
-                f"the walk to the goal ring at ({x}, {y}) in ${room:02X} ended "
+                f"the walk to the goal ring at ({x}, {y}) in ${level:02X} ended "
                 f"in game mode ${game.game_mode(core):02X}"
             )
         if core.frame - first >= GOAL_FRAMES:
             raise TimeoutError(
-                f"the goal ring at ({x}, {y}) in ${room:02X} was not reached "
+                f"the goal ring at ({x}, {y}) in ${level:02X} was not reached "
                 f"within {GOAL_FRAMES} frames"
             )
         buttons = _WALK[(core.frame - first) // _STRIDE % len(_WALK)]
@@ -150,7 +150,7 @@ def keep_save_data(core: MesenCore, data: bytes) -> None:
 LIVES = ram.wram("RAM_YI_Level_CurrentLifeCountLo")
 #: Counted by each middle ring's touch, the restart's condition.
 RINGS_TOUCHED = ram.wram("RAM_YI_Level_MiddleRingsTouchedLo")
-#: The room's header field the middle-ring restart picks its record by.
+#: The level header field the middle-ring restart picks its record by.
 CHECKPOINT_PAGE = ram.wram("RAM_YI_Level_CheckpointReentryPageLo")
 #: The middle ring's touch: counts the ring, and keeps the level state from
 #: ``$03B2`` (the page among it) for the restart to put back.
@@ -168,18 +168,18 @@ RING_FRAMES = 900
 
 
 def touch_middle_ring(
-    core: MesenCore, room: int, x: int, y: int, from_right: bool = False
+    core: MesenCore, level: int, x: int, y: int, from_right: bool = False
 ) -> int:
-    """From a running level, enter level-data ID ``room`` :data:`RING_RUN_UP`
+    """From a running level, enter level-data ID ``level`` :data:`RING_RUN_UP`
     cells left of the middle ring whose sprite record is at cell ``(x, y)``,
     or right of it, a row above it, and walk into it
     (:func:`walk_into_middle_ring`). Returns the frame.
 
     A row above: a ring is placed a row above the ground, and a player
-    placed on the ring's row of 1-1's ring room stands in it and cannot
-    walk."""
+    placed on the ring's row in the 1-1 level holding the ring stands in it
+    and cannot walk."""
     side = RING_RUN_UP if from_right else -RING_RUN_UP
-    game.enter_through_exit(core, room, x + side, y - 1)
+    game.enter_through_exit(core, level, x + side, y - 1)
     return walk_into_middle_ring(core, "left" if from_right else "right")
 
 
@@ -223,12 +223,12 @@ def die_to_midring_prompt(core: MesenCore, symbols: SymbolTable) -> int:
 
 
 def to_midring_prompt(core: MesenCore, symbols: SymbolTable, page: int) -> int:
-    """From a running level, touch a middle ring in a room whose header
+    """From a running level, touch a middle ring in a level whose header
     names restart page ``page`` and die, with the lives a file starts with:
     run until the middle ring's prompt (game mode ``$35``). Returns the frame.
 
     The page is written as ``CODE_unpack_level_header`` copies it from the
-    room's header, then the ring's touch (:data:`MIDRING_TOUCH`) and the
+    level's header, then the ring's touch (:data:`MIDRING_TOUCH`) and the
     death (:func:`die_to_midring_prompt`) are called. The touch keeps the
     page with the rest of the level state, and the restart takes the kept
     one. :func:`touch_middle_ring` touches a ring of the level instead."""

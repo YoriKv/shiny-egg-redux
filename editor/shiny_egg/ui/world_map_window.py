@@ -83,12 +83,11 @@ from shiny_egg.marks import boxed
 from shiny_egg.nicknames import with_nickname
 from shiny_egg.play_start import arrival_point
 from shiny_egg.preview import PALETTE_BLOB
-from shiny_egg.project import Project
 from shiny_egg.raster import Raster
 from shiny_egg.stages import MIDWAY_PAGES, StageMap, slot_label
 from shiny_egg.tilemap_layers import EditRequest
 from shiny_egg.tilemap_rows import AUTOMATIC
-from shiny_egg.tilemaps import Sources, sources
+from shiny_egg.tilemaps import Sources, sources_in
 from shiny_egg.ui.canvas import (
     ZOOM_STEPS,
     CanvasView,
@@ -113,7 +112,7 @@ from shiny_egg.ui.walk_marks import (
     walk_line,
 )
 from shiny_egg.wording import quantity
-from shiny_egg.workspace import Workspace
+from shiny_egg.workspace import Workspace, WorkspaceView
 from shiny_egg.world_map import (
     BAND_HEIGHT,
     WALK_POINTS,
@@ -127,18 +126,18 @@ from yi_tools.level_data import WORLDS
 
 TITLE = "World Map"
 WARNING = (
-    "Entrance and midway edits are in the game after the next build; Yoshi "
-    "colors, map positions and walk points are in a test run before it."
+    "Entrance and checkpoint edits reach the game at the next build; Yoshi "
+    "colors, map positions and walk points reach a test run right away."
 )
 PAGES_NOTE = (
-    "A page is where a restart from a middle ring enters: page k when the "
-    "room the player is in has k in its header's item-memory field."
+    "Where a restart from a middle ring begins: page k when the player's "
+    "level has Item Memory k."
 )
 #: The pages' note while the rings have checkpoints of their own.
 RING_PAGES_NOTE = (
-    f"With {ADVANCED_LEVEL_SETTINGS.name} on, a restart enters at the "
-    "checkpoint of the last middle ring touched, set per ring on the level "
-    "canvas, and not at these pages."
+    f"With {ADVANCED_LEVEL_SETTINGS.name} on, a restart begins at the "
+    "checkpoint of the last middle ring touched, set for each ring in the "
+    "level, and not at these pages."
 )
 READING = "Reading the map's graphics..."
 #: The files the tables and the colors are read from.
@@ -151,7 +150,7 @@ LEVEL, NAME, PLAYS, UNLOCKS, YOSHI, MAP_YOSHI = range(len(COLUMNS))
 #: What each column is, as its title's tooltip says.
 COLUMN_TIPS = {
     PLAYS: "The level the slot plays",
-    UNLOCKS: "The slot a clear of this one unlocks on the map",
+    UNLOCKS: "The slot that clearing this one unlocks on the map",
     YOSHI: "The Yoshi color the level is played with",
     MAP_YOSHI: "The palette of the Yoshi standing on the map",
 }
@@ -186,20 +185,20 @@ STAGE_COLOR = QColor(0xFF, 0xFF, 0xFF)
 #: The slot's band's section of the Yoshi's map position and walk points.
 WALK_TITLE = "Yoshi Walk Positions"
 #: Why Edit Map Tilemap is not offered yet.
-EDIT_WAITS = "Waits for the map's graphics to be read"
+EDIT_WAITS = "Available once the map's graphics are loaded"
 #: Edit Level Icons' entries: the text, the tooltip and whether the stages
 #: are drawn in the grey look.
 ICONS_ENTRIES = (
-    ("&Cleared", "The pictures in color, as the map draws a cleared level", False),
+    ("&Cleared", "Edit the icons in color, as the map shows a cleared level", False),
     (
         "&Uncleared",
-        "The stages in the grey palette the map draws a level not yet cleared "
-        "in; the Extra and the bonus have no grey look",
+        "Edit the icons in the gray the map shows for a level not yet "
+        "cleared; Extra and bonus icons have no gray look",
         True,
     ),
 )
 #: Why Edit Level Icons is not offered yet.
-ICONS_WAIT = "Waits for the graphics catalogue and the map's colors to be read"
+ICONS_WAIT = "Available once the map's graphics and colors are loaded"
 #: The steps of an arrow, and of Shift and an arrow, in band pixels.
 STEP, BIG_STEP = 1, 8
 #: The words of a table point and a cell.
@@ -207,10 +206,10 @@ WORD_MAX = 0xFFFF
 BYTE_MAX = 0xFF
 
 
-def read_sources(project: Project) -> Sources:
-    """What drawing a map reads besides the files: run on the reader's
-    thread."""
-    return sources(project)
+def read_sources(view: WorkspaceView) -> Sources:
+    """What drawing a map reads besides the files, as ``view`` has them:
+    run on the reader's thread."""
+    return sources_in(view)
 
 
 def swatch_icon(words: Sequence[int]) -> QIcon:
@@ -232,8 +231,8 @@ class _PageRow:
         self.title = QLabel(f"Page {page}")
         self.level = StillComboBox("1-Extra #10 $FF")
         self.level.setToolTip("The level the restart loads")
-        self.x = StillSpinBox(BYTE_MAX, "The X cell the player enters at")
-        self.y = StillSpinBox(BYTE_MAX, "The Y cell, the top of the player's two")
+        self.x = StillSpinBox(BYTE_MAX, "The tile column the player enters at")
+        self.y = StillSpinBox(BYTE_MAX, "The tile row of the top of the player")
         self.arrival = QComboBox()
         for state, name in ARRIVALS.items():
             self.arrival.addItem(name, state)
@@ -244,7 +243,7 @@ class _PageRow:
         self.clear = QPushButton("Clear")
         self.unused = QLabel("Unused")
         self.use = QPushButton("Use")
-        self.use.setToolTip("Fill it with the slot's entrance")
+        self.use.setToolTip("Fill this page with the slot's entrance")
         self.used_widgets = (
             self.level,
             self.x,
@@ -554,9 +553,9 @@ class WorldMapWindow(ProjectWindow):
         entrance.setContentsMargins(0, 0, 0, 0)
         self.entrance_title = heading("Entrance")
         entrance.addWidget(self.entrance_title)
-        self.entrance_x = StillSpinBox(BYTE_MAX, "The X cell the player enters at")
+        self.entrance_x = StillSpinBox(BYTE_MAX, "The tile column the player enters at")
         self.entrance_y = StillSpinBox(
-            BYTE_MAX, "The Y cell, the top of the two the player stands in"
+            BYTE_MAX, "The tile row of the top of the player"
         )
         self.go_button = QPushButton("&Go to Entrance")
         self.go_button.setAutoDefault(False)
@@ -607,8 +606,12 @@ class WorldMapWindow(ProjectWindow):
         self.walk_row = QWidget()
         across = QHBoxLayout(self.walk_row)
         across.setContentsMargins(0, 0, 0, 0)
-        self.dot_x = StillSpinBox(WORD_MAX, "Where the stage's Yoshi stands: x")
-        self.dot_y = StillSpinBox(WORD_MAX, "Where the stage's Yoshi stands: y")
+        self.dot_x = StillSpinBox(
+            WORD_MAX, "Where Yoshi stands on the map at this level: x"
+        )
+        self.dot_y = StillSpinBox(
+            WORD_MAX, "Where Yoshi stands on the map at this level: y"
+        )
         self.dot_x.valueChanged.connect(lambda _value: self._dot_typed())
         self.dot_y.valueChanged.connect(lambda _value: self._dot_typed())
         self.dot_group = _point_group("Yoshi", self.dot_x, self.dot_y)
@@ -617,15 +620,15 @@ class WorldMapWindow(ProjectWindow):
         self.walk_boxes: list[tuple[StillSpinBox, StillSpinBox]] = []
         for point in range(WALK_POINTS):
             x = StillSpinBox(
-                WORD_MAX, f"Walk point {point + 1}, walked through after a clear: x"
+                WORD_MAX, f"Walk point {point + 1}, which Yoshi walks after a clear: x"
             )
             y = StillSpinBox(
-                WORD_MAX, f"Walk point {point + 1}, walked through after a clear: y"
+                WORD_MAX, f"Walk point {point + 1}, which Yoshi walks after a clear: y"
             )
             for box in (x, y):
                 box.valueChanged.connect(partial(self._walk_typed, point))
             group = _point_group(str(point + 1), x, y)
-            group.setToolTip(f"Walk point {point + 1}, walked through after a clear")
+            group.setToolTip(f"Walk point {point + 1}, which Yoshi walks after a clear")
             across.addWidget(group)
             self.walk_rows.append(group)
             self.walk_boxes.append((x, y))
@@ -665,8 +668,9 @@ class WorldMapWindow(ProjectWindow):
         self._known = None
         self._can_edit_tilemap()
         self._pictures = {}
+        view = workspace.view()
         self._sourcer.ask(
-            lambda: read_sources(project), self._sources_read, self._sources_failed
+            lambda: read_sources(view), self._sources_read, self._sources_failed
         )
 
     @property
@@ -719,14 +723,14 @@ class WorldMapWindow(ProjectWindow):
         ready = self._known is not None
         self.edit_tilemap_button.setEnabled(ready)
         self.edit_tilemap_button.setToolTip(
-            "Open the Tilemap Editor on this world's map: its BG1, BG2 and BG3"
+            "Open this world's map in the Tilemap Editor: BG1, BG2 and BG3"
             if ready
             else EDIT_WAITS
         )
         self.edit_icons_button.setEnabled(ready)
         self.edit_icons_button.setToolTip(
-            "Open the Pixel Editor on every world's level pictures, the boxes "
-            "above the map, under this world's colors"
+            "Open the level icons above the map, for every world, in the Pixel "
+            "Editor, in this world's colors"
             if ready
             else ICONS_WAIT
         )
@@ -961,23 +965,25 @@ class WorldMapWindow(ProjectWindow):
         self.pages_note.setText(RING_PAGES_NOTE if per_ring else PAGES_NOTE)
         self.pages_box.setEnabled(not per_ring)
         self.pages_box.setToolTip(RING_PAGES_NOTE if per_ring else "")
-        rooms = self._rooms(slot) if chosen else ()
+        stage_levels = self._stage_levels(slot) if chosen else ()
         for page, row in enumerate(self.pages):
             shown = page < len(pages)
             used = shown and pages[page].used
             row.set_visible(shown, used)
             if used:
-                self._fill_page(row, pages[page], rooms)
+                self._fill_page(row, pages[page], stage_levels)
             row.use.setEnabled(entrance is not None)
 
-    def _rooms(self, slot: int) -> tuple[int, ...]:
+    def _stage_levels(self, slot: int) -> tuple[int, ...]:
         stage = next(
             (one for one in self._stage_map().stages if one.slot == slot), None
         )
-        return () if stage is None else stage.rooms
+        return () if stage is None else stage.levels
 
-    def _fill_page(self, row: _PageRow, midway: Midway, rooms: Sequence[int]) -> None:
-        offered = rows.page_levels(rooms, self._levels)
+    def _fill_page(
+        self, row: _PageRow, midway: Midway, stage_levels: Sequence[int]
+    ) -> None:
+        offered = rows.page_levels(stage_levels, self._levels)
         if midway.plays not in offered:
             offered.append(midway.plays)
         combo = row.level
@@ -1355,7 +1361,7 @@ class WorldMapWindow(ProjectWindow):
         count = len(self.edited)
         if not self._confirm(
             f"Revert all {quantity(count, 'edited level')}?",
-            "Every table goes back to the cartridge's. Undo takes it back.",
+            "Each edited level goes back to the original game's. You can undo this.",
             "Revert All",
         ):
             return

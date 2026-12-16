@@ -62,8 +62,8 @@ class ImportDialog(JobDialog):
         super().__init__(
             QDialogButtonBox.StandardButton.Close,
             "Importing Patches",
-            f"Converting {quantity(len(paths), 'file')} against the "
-            f"stock cartridge, built the first time.",
+            f"Converting {quantity(len(paths), 'file')} against the original "
+            f"game. The first time, it is built first, which takes longer.",
             parent,
         )
         self._project = project
@@ -87,7 +87,7 @@ class ImportDialog(JobDialog):
         return outcome
 
     def show_failure(self, message: str, error: Exception) -> None:
-        self._say(f"The stock cartridge could not be built.\n\n{message}")
+        self._say(f"The original game could not be built.\n\n{message}")
 
     @classmethod
     def run(

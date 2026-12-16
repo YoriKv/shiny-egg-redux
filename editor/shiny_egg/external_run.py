@@ -320,8 +320,8 @@ def play_level(
     kind = kind_of(executable)
     if kind is Kind.OTHER:
         raise ExternalError(
-            f"{executable.name} is neither Mesen nor BizHawk, the emulators that "
-            f"run the harness a run is entered by."
+            f"{executable.name} is neither Mesen nor BizHawk. Testing a level or "
+            f"the world map externally needs one of those."
         )
     laid = lay_out(rom, run)
     folder.mkdir(parents=True, exist_ok=True)
@@ -448,17 +448,14 @@ def _accept(
             continue
         connection.settimeout(None)
         return connection
-    raise ExternalError(
-        f"{kind.value}'s harness did not connect within {deadline:g} seconds."
-    )
+    raise ExternalError(f"{kind.value} did not respond within {deadline:g} seconds.")
 
 
 def _exited(kind: Kind, code: int) -> str:
-    said = f"{kind.value} closed before its harness connected (exit code {code})."
+    said = f"{kind.value} closed before the test could start (exit code {code})."
     if kind is Kind.MESEN and code == 0:
         said += (
-            " Another Mesen window is usually open: a second Mesen hands its "
-            "ROM to the first and quits. Close the other Mesen and test again."
+            " This usually means another Mesen window is open. Close it and test again."
         )
     return said
 
@@ -472,7 +469,7 @@ def _converse(
     try:
         ready = read_frame(connection)
         if ready != b"RDY":
-            raise ExternalError(f"{kind.value}'s harness began with {ready!r}.")
+            raise ExternalError(f"{kind.value} sent an unexpected reply: {ready!r}.")
         connection.sendall(frame(b"PROGRAM\n" + lines.encode()))
         answer = read_frame(connection).decode(errors="replace")
         if answer != "OK":

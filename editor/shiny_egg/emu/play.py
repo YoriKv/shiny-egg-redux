@@ -73,8 +73,8 @@ HANG_FRAMES = 900
 SUPERFX_FRAMES = 60
 
 NOT_IN_LEVEL = "not in a level"
-TRAIL_FULL = "Yoshi's trail is full"
-NO_SPRITE_SLOT = "no sprite slot is free"
+TRAIL_FULL = "Yoshi cannot carry any more eggs or keys"
+NO_SPRITE_SLOT = "too many sprites are on screen"
 
 
 class PlaySession(Session):
@@ -114,12 +114,15 @@ class PlaySession(Session):
         self._latest: tuple[int, int, int, bytes] | None = None
         self._checksum = 0
         self._presented = 0
+        #: The frames presented and the loop counter as the last frame of
+        #: the run ended. Read together there, as the frame ends at one point
+        #: of the loop's turn and a pump arrives at any.
+        self._ended: tuple[int, int] | None = None
         #: The loop counter last seen, the frames presented then, and those
         #: when it last moved: the watchdog's and the lag count's marks.
         self._loop: tuple[int, int, int] | None = None
         #: Frames finished since the run began less the times the loop went
-        #: round: the frames it lagged. A balance, so a turn that reads the
-        #: counter a frame late is made up by the next.
+        #: round: the frames it lagged.
         self._lag = 0
         #: Frame boundaries in a row the SuperFX was running at: counted on
         #: Mesen's emulation thread.
@@ -273,7 +276,7 @@ class PlaySession(Session):
         core.set_sound(not self._muted)
         self._paused = False
         self._live = True
-        self._loop = None
+        self._ended = self._loop = None
         self._lag = 0
         self._superfx_streak = 0
         for cause in self._passed_guards:
@@ -669,12 +672,13 @@ class PlaySession(Session):
         loop did not go round, and halt the run as hung, raising
         :class:`Hung`, once it has not for :data:`HANG_FRAMES`, or once the
         SuperFX has been running at :data:`SUPERFX_FRAMES` frame boundaries
-        in a row. Read once a turn and once a frame, without the debugger
-        flag: free."""
+        in a row. Read once a frame, without the debugger flag: free."""
         core = self._core
         with self._frame_lock:
-            presented = self._presented
-        counter = core.read_word("wram", LOOP_COUNTER)
+            ended = self._ended
+        if ended is None:
+            return
+        presented, counter = ended
         if self._loop is None:
             self._loop = (counter, presented, presented)
             return
@@ -837,10 +841,13 @@ class PlaySession(Session):
 
     def _frame_done(self) -> None:
         """Count a finished frame and whether the SuperFX runs across it,
-        keep the SuperFX while a pump asks for it, and hold Yoshi unhurt for
-        the next when asked, on Mesen's emulation thread."""
+        keep the loop counter there, and the SuperFX while a pump asks for
+        it, and hold Yoshi unhurt for the next when asked, on Mesen's
+        emulation thread."""
+        counter = self._core.read_word("wram", LOOP_COUNTER)
         with self._frame_lock:
             self._presented += 1
+            self._ended = (self._presented, counter)
         gsu = self._core.gsu_state()
         if gsu.sfr.running:
             self._superfx_streak += 1

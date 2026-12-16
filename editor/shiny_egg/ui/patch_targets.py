@@ -42,9 +42,9 @@ _TARGET_ROLE = Qt.ItemDataRole.UserRole
 
 #: What the list says it holds, by kind.
 _PROMPTS = {
-    LEVEL: "Runs in the levels ticked:",
-    GAMEMODE: "Runs in the game modes ticked:",
-    SPRITE: "Is the code of the sprite chosen:",
+    LEVEL: "Runs in the checked levels:",
+    GAMEMODE: "Runs in the checked game modes:",
+    SPRITE: "Code for the selected sprite:",
 }
 #: The switch that keeps the sprite list to the project's custom sprites.
 CUSTOM_ONLY = "Custom sprites"

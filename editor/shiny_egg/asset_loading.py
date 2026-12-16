@@ -156,6 +156,33 @@ class Reading[T]:
         return found
 
 
+class Joined[S, T]:
+    """A catalogue's stock files (a :class:`Reading`'s value) joined with
+    the added files a records file's bytes declare: the last few joins kept
+    while the stock value is the same, so a saved project and its
+    workspace's view, which differ only in the records, share it."""
+
+    KEPT = 4
+
+    def __init__(self, join: Callable[[S, str], T]) -> None:
+        self._join = join
+        #: The stock value and the joins kept for it, by the records' bytes:
+        #: replaced whole, never changed in place, as readers on other
+        #: threads ask too.
+        self._last: tuple[S | None, dict[bytes, T]] = (None, {})
+
+    def __call__(self, stock: S, records: bytes) -> T:
+        held, found = self._last
+        if held is not stock:
+            found = {}
+        if records in found:
+            return found[records]
+        joined = self._join(stock, records.decode("utf-8", "replace"))
+        kept = list(found.items())[-(self.KEPT - 1) :]
+        self._last = (stock, {**dict(kept), records: joined})
+        return joined
+
+
 def listing(folder: Path) -> tuple[tuple[PurePosixPath, int], ...]:
     """Every raw file under ``folder``, within the assets root, with its
     length."""
@@ -389,7 +416,7 @@ def file_loaders(texts: Mapping[PurePosixPath, str]) -> tuple[loaders.Loader, ..
     for one in found:
         if not one.resolved and one.routine not in READ_ELSEWHERE:
             raise GraphicsError(
-                f"{one.routine} passes a file number from what the catalogues "
+                f"{one.routine} passes a file number from what the catalogs "
                 f"do not read: {one.reason} ({one.where})"
             )
     return found

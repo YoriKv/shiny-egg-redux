@@ -100,13 +100,13 @@ class Mode(Enum):
 #: The window's title in each mode.
 TITLES = {Mode.TILES: "Tilemap Editor", Mode.PIXELS: "Pixel Editor"}
 MODE_TIPS = {
-    Mode.TILES: "Place the tilemap's words on the layer on view (E)",
-    Mode.PIXELS: "Paint the graphics the layer on view draws (E)",
+    Mode.TILES: "Place tiles on the layer shown (E)",
+    Mode.PIXELS: "Paint the pixels of the layer shown (E)",
 }
 #: Said on the Tiles button, the slot boxes and the view buttons with a
 #: picture alone open.
 NO_TILEMAP = (
-    "This picture has no tilemap here: open one from Project > Tilemaps or "
+    "This picture has no tilemap: open one from Project > Tilemaps or "
     "Project > World Map to place tiles."
 )
 #: The Save button's tooltip, with a tilemap session open or not.
@@ -115,19 +115,20 @@ SAVE_TIPS = {
     False: "Save this picture to the project",
 }
 #: Said when edits the window's undo held steps of were discarded.
-DISCARDED_OVER = "Edits discarded here: this window's undo started over."
+DISCARDED_OVER = "Edits discarded. This window's undo history is cleared."
 #: Said when Undo or Redo crossed a step of the other mode, into it.
 CROSSED_BACK = "Undid {label}."
 CROSSED_ON = "Redid {label}."
 #: Said once an area is open.
 AREA_OPENED = (
-    "{tiles} tiles from {files}; {locked} hatched cells are in no graphics "
-    "file and take no paint."
+    "{tiles} tiles from {files}. {locked} hatched tiles are in no graphics "
+    "file and cannot be painted."
 )
 #: Said once the level pictures are open.
 ICONS_OPENED = (
-    "Every world's level pictures, under World {world}'s colors: {tiles} tiles "
-    "from {files}; {locked} hatched cells are in no file and take no paint."
+    "Every world's level pictures, in World {world}'s colors: {tiles} tiles "
+    "from {files}. {locked} hatched tiles are in no graphics file and cannot be "
+    "painted."
 )
 #: The zooms offered, and the one the window opens at the first time: a
 #: pixel is a unit here, so the ladder goes further than a sheet's.
@@ -375,6 +376,15 @@ class EditorWindow(DocumentWindow):
         document = self.pixels.document
         return frozenset() if document is None else frozenset(document.paths())
 
+    def tilemap_paths(self) -> frozenset[Path]:
+        """The overlay paths of the tilemaps a tilemap session holds in its
+        slots: what Project > Tilemaps' Delete refuses to take away."""
+        if not self.session.open:
+            return frozenset()
+        return frozenset(
+            slot.file.relative for slot in self.session.slots.values() if slot
+        )
+
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         """Coming back to the window reads the files and the graphics again,
         for an edit made outside."""
@@ -499,7 +509,7 @@ class EditorWindow(DocumentWindow):
             button.setToolTip(
                 why
                 or (
-                    f"The three layers together, a view only (Ctrl+{number})"
+                    f"All three layers, view only (Ctrl+{number})"
                     if number == TOGETHER
                     else f"Show BG{number} alone and edit it (Ctrl+{number})"
                 )
@@ -751,12 +761,12 @@ class EditorWindow(DocumentWindow):
         session, pixels = self.session, self.pixels
         names = [*session.names(paths), *(pixels.changed_names() if painted else ())]
         detail = (
-            "Discarding them keeps the tilemaps and the graphics as the project "
-            "reads them."
+            "Discarding them keeps the tilemaps and the graphics as saved in the "
+            "project."
             if paths and painted
             else "Discarding them keeps the "
             + ("tilemaps" if paths else "graphics")
-            + " as the project reads them."
+            + " as saved in the project."
         )
         answer = self._ask_to_save(
             f"{', '.join(names)} {'has' if len(names) == 1 else 'have'} unsaved edits.",

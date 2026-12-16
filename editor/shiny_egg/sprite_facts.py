@@ -3,9 +3,9 @@ level it is in: the Properties page's computed rows.
 
 - **A Message Box** (``$0AD``) shows message ``slot × 4 + index``, ``slot``
   the world-map slot of the stage the level is played in and ``index`` its
-  variant (:mod:`shiny_egg.sprite_variants`); a room of several stages shows
+  variant (:mod:`shiny_egg.sprite_variants`); a level of several stages shows
   each stage's (``docs/yi/sprites/pipes-signs.md`` §5.3).
-- **A Chomp Rock** (``$09E``) is drawn in OBJ palette 4, and its stage
+- **A Chomp Rock** (``$09E``) is drawn in palette row 4, and its stage
   keeps count of it, in 1-1 and 4-5 alone
   (``YI_NorSpr09E_ChompRock_Init``, ``docs/yi/sprites/misc.md`` §14.11).
 
@@ -37,7 +37,7 @@ CHOMP_ROCK = 0x09E
 HOLD_SLOT = 0x11C
 HOLD_REPLACES = 0x01
 #: The world-map slots whose Chomp Rocks ``YI_NorSpr09E_ChompRock_Init``
-#: treats apart: 1-1, by its room's item memory, and 4-5.
+#: treats apart: 1-1, by its level's item memory, and 4-5.
 FIRST_STAGE = 0x00
 CHOMP_ROCK_ZONE = 0x28
 #: The header's Item Memory value that draws 1-1's rocks in palette 4.
@@ -56,7 +56,7 @@ class Hint:
 
 def hints(sprite: LevelSprite, level: int, stages: StageMap) -> tuple[Hint, ...]:
     """The message Message Box ``sprite`` in ``level`` shows in each stage
-    the level is a room of; none for a level in no stage."""
+    the level is in; none for a level in no stage."""
     index = variant(sprite).index
     return tuple(
         Hint(stage.label, stage.slot * HINTS_PER_SLOT + index)
@@ -115,18 +115,18 @@ def chomp_rock(level: int, stages: StageMap, item_memory: int) -> str:
         if stage.slot == FIRST_STAGE:
             if item_memory == CHOMP_ITEM_MEMORY:
                 lines.append(
-                    f"In {stage.label}: drawn in OBJ palette 4, as this room's"
+                    f"In {stage.label}: drawn in palette row 4, as this level's"
                     f" Item Memory is {CHOMP_ITEM_MEMORY}."
                 )
             else:
                 lines.append(
                     f"In {stage.label}: its own palette; an Item Memory of"
-                    f" {CHOMP_ITEM_MEMORY} would draw it in OBJ palette 4."
+                    f" {CHOMP_ITEM_MEMORY} would draw it in palette row 4."
                 )
         elif stage.slot == CHOMP_ROCK_ZONE:
             lines.append(
                 f"In {stage.label}: the first Chomp Rock the stage"
-                " spawns is drawn in OBJ palette 4, and every later one is"
+                " spawns is drawn in palette row 4, and every later one is"
                 " removed as it spawns."
             )
     return "\n".join(lines)

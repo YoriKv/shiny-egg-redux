@@ -1,10 +1,10 @@
-"""A project's levels as stages and rooms.
+"""A project's levels sorted into stages.
 
-A **stage** is a used world-map slot. Its **rooms** are the levels its
-entrance record plays and every level reachable from that one, then from its
-middle-ring records, by screen exits; a level that holds the Rotating Doors
-leads on to the rooms the doors warp to as well. Stage names are labels, not
-boundaries: a room reached from two stages is in both. A level no stage
+A **stage** is a used world-map slot. Its levels (``Stage.levels``) are those
+its entrance record plays and every level reachable from that one, then from
+its middle-ring records, by screen exits; a level that holds the Rotating Doors
+leads on to the levels the doors warp to as well. Stage names are labels, not
+boundaries: a level reached from two stages is in both. A level no stage
 reaches is one of the **others**.
 ``docs/editor/canvas.md`` "The levels" has where each part is read from.
 
@@ -64,7 +64,7 @@ FONT_TABLE = Path(GAME_FOLDER) / FONT_FILE
 ENTRANCE_LENGTH = 4
 #: A ``DATA_map_level_midway_entrances`` record: a screen exit's four bytes.
 MIDWAY_LENGTH = 4
-#: A slot's midway records: the page, a room header's 2-bit field, picks one.
+#: A slot's midway records: the page, a level header's 2-bit field, picks one.
 MIDWAY_PAGES = 4
 #: Of a world's :data:`SLOTS_PER_WORLD` slots, places 0-7 are its stages 1-8,
 #: place 8 its Extra, place 9 its bonus tile, which plays no level.
@@ -79,13 +79,13 @@ class Stage:
     slot: int
     #: The entry first, then each level in the order first reached: breadth
     #: first, a level's exits in file order.
-    rooms: tuple[int, ...]
+    levels: tuple[int, ...]
     #: The cartridge's name for it; ``""`` for none.
     name: str = ""
 
     @property
     def entry(self) -> int:
-        return self.rooms[0]
+        return self.levels[0]
 
     @property
     def world(self) -> int:
@@ -101,17 +101,17 @@ class Stage:
     def label(self) -> str:
         return slot_label(self.slot)
 
-    def place(self, room: int) -> str:
-        """What ``room`` is in the stage: ``Entry``, or ``#1`` for the first
-        room after it."""
-        number = self.rooms.index(room)
+    def place(self, level: int) -> str:
+        """What ``level`` is in the stage: ``Entry``, or ``#1`` for the first
+        level after it."""
+        number = self.levels.index(level)
         return f"#{number}" if number else "Entry"
 
-    def room_name(self, room: int) -> str:
-        """``room`` named as the stage's: ``1-1 $00`` for its entry, ``1-1
-        #1 $3A`` for a room after it."""
-        place = "" if self.entry == room else f" {self.place(room)}"
-        return f"{self.label}{place} {label(room)}"
+    def level_name(self, level: int) -> str:
+        """``level`` named as the stage's: ``1-1 $00`` for its entry, ``1-1
+        #1 $3A`` for a level after it."""
+        place = "" if self.entry == level else f" {self.place(level)}"
+        return f"{self.label}{place} {label(level)}"
 
 
 @dataclass(frozen=True)
@@ -122,9 +122,9 @@ class StageMap:
     others: tuple[int, ...] = ()
 
     def stages_of(self, level: int) -> tuple[Stage, ...]:
-        """The stages ``level`` is a room of: those it is the entry of first,
+        """The stages ``level`` is a level of: those it is the entry of first,
         each part in slot order."""
-        holding = [stage for stage in self.stages if level in stage.rooms]
+        holding = [stage for stage in self.stages if level in stage.levels]
         return tuple(sorted(holding, key=lambda stage: stage.entry != level))
 
     def world_of(self, level: int) -> int:
@@ -136,11 +136,11 @@ class StageMap:
 
     def short_name(self, level: int) -> str:
         """A tab's name for ``level``: ``1-1 $00`` for a stage's entry,
-        ``1-1 #1 $3A`` for a room, ``Level $B8`` for a level no stage
+        ``1-1 #1 $3A`` for a level after an entry, ``Level $B8`` for a level no stage
         reaches. A level is named by the first of :meth:`stages_of`, the
         stage the picker shows it under."""
         held = self.stages_of(level)
-        return held[0].room_name(level) if held else f"Level {label(level)}"
+        return held[0].level_name(level) if held else f"Level {label(level)}"
 
     def brief_name(self, level: int) -> str:
         """The shortest name that still tells ``level`` apart, for a label
@@ -160,6 +160,13 @@ class StageMap:
         stage = held[0]
         title = f"{stage.label} {stage.name}" if stage.name else stage.label
         return f"{title} - {stage.place(level)} {label(level)}"
+
+    def heading(self, level: int) -> str:
+        """A window's heading for ``level``: :meth:`long_name` after
+        ``Level``, ``Level 1-1 Make Eggs, Throw Eggs - #1 $3A``; a level no
+        stage reaches is ``Level $B8`` already."""
+        name = self.long_name(level)
+        return f"Level {name}" if self.stages_of(level) else name
 
 
 def slot_label(slot: int) -> str:
@@ -252,32 +259,32 @@ def stage_map(
     """The stages of the entrance tables, over ``levels``; ``exits`` gives a
     level's exit destinations, ``names`` the name of each slot that has one,
     and the midway tables each slot's middle-ring records
-    (:func:`midway_levels`), whose levels are rooms after those its entry
-    reaches. A room is always one of ``levels``: a slot or an exit naming
-    anything else (a mini-battle, a level with no file) leads nowhere."""
+    (:func:`midway_levels`), whose levels come after those its entry
+    reaches. A stage's level is always one of ``levels``: a slot or an exit
+    naming anything else (a mini-battle, a level with no file) leads nowhere."""
     have = set(levels)
     known: dict[int, tuple[int, ...]] = {}
     stages = []
     for slot, record in slot_entrances(indexes, records):
         if record[0] not in have:
             continue
-        rooms: dict[int, None] = {}
+        found: dict[int, None] = {}
         waiting: deque[int] = deque()
         restarts = midway_levels(midway_indexes, midway_records, slot)
         for start in (record[0], *restarts):
-            if start in have and start not in rooms:
-                rooms[start] = None
+            if start in have and start not in found:
+                found[start] = None
                 waiting.append(start)
             while waiting:
                 level = waiting.popleft()
                 if level not in known:
                     known[level] = tuple(exits(level))
                 for destination in known[level]:
-                    if destination in have and destination not in rooms:
-                        rooms[destination] = None
+                    if destination in have and destination not in found:
+                        found[destination] = None
                         waiting.append(destination)
-        stages.append(Stage(slot, tuple(rooms), names.get(slot, "")))
-    reached = {room for stage in stages for room in stage.rooms}
+        stages.append(Stage(slot, tuple(found), names.get(slot, "")))
+    reached = {level for stage in stages for level in stage.levels}
     return StageMap(tuple(stages), tuple(sorted(have - reached)))
 
 

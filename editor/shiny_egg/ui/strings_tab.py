@@ -93,7 +93,7 @@ class TokenStrip(QWidget):
             combo = StillComboBox(name)
             combo.label = name
             combo.setObjectName(f"group_{name}")
-            combo.setToolTip(f"Put a token of {name} in at the cursor")
+            combo.setToolTip(f"Insert a token from {name} at the cursor")
             combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             for token, written, icon in tokens:
                 combo.addItem(icon, f"[{token.name}]  {token.label}", written)

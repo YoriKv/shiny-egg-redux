@@ -135,22 +135,20 @@ from yi_tools.level_data import pattern_carried, word_carried
 
 TITLE = "Custom Tiles"
 FEATURE_OFF = (
-    "Custom tiles need Custom tiles, which this project does not have on: its "
-    "cartridge has no pages for them."
+    "Custom tiles need the Custom tiles feature, which this project does not have on."
 )
 NO_PICTURE = (
-    "The canvas does not draw this level: the tiles are drawn in its "
-    "picture's graphics, and it has none."
+    "The canvas does not draw this level, and custom tiles are drawn in its graphics."
 )
 EMPTY = (
-    "No custom tiles yet: New makes one of the behaviour chosen on the right, "
-    "and a character laid on an empty place makes one there."
+    "No custom tiles yet: New makes one with the behavior chosen on the right, "
+    "and painting on an empty place makes one there."
 )
 NOTHING_SELECTED = "No tile selected"
 #: The dropdown's words while the selection holds several behaviours.
 MIXED = "Mixed"
 #: The filter's first row.
-ALL = "All behaviours"
+ALL = "All behaviors"
 #: A dropdown's width, by a typical behaviour.
 BEHAVIOUR_SAMPLE = "Slope, gentle, rising right, lower part, in water"
 #: The Editing box's rows and their keys: what a gesture on the sheet
@@ -160,41 +158,37 @@ CELLS = "Cells (8x8)"
 TILES_KEY = "1"
 CELLS_KEY = "2"
 EDITING_TIP = (
-    f"What a gesture on the sheet addresses: whole tiles ({TILES_KEY}) or the "
-    f"8x8 cells they are made of ({CELLS_KEY})"
+    f"Edit whole tiles ({TILES_KEY}) or the 8x8 cells they are made of ({CELLS_KEY})"
 )
-WORD_TIP = "The number a direct tile or a tile pattern places this tile by"
+WORD_TIP = "The number direct tiles and tile patterns use for this tile"
 NEW_TIP = (
-    "Add a blank tile of the behaviour chosen on the right, at the empty place "
-    "selected or the first empty one"
+    "Add a blank tile with the behavior chosen on the right, at the selected "
+    "empty place or the first empty one"
 )
 DUPLICATE_TIP = (
-    "Add a copy of the selected tile, of its behaviour, at the first empty place"
+    "Add a copy of the selected tile, with its behavior, at the first empty place"
 )
-DELETE_TIP = "Delete the selected tiles: the records placing them draw blank"
+DELETE_TIP = "Delete the selected tiles: where levels use them, they show blank"
 TAKE = "Take from Level"
 TAKE_TIP = (
-    "Click a cell of the current level: its four words and its behaviour "
-    "become a new tile, at the empty place selected or the first empty one"
+    "Click a cell of the current level to copy its picture and behavior into a "
+    "new tile, at the selected empty place or the first empty one"
 )
 #: Said on the canvas while the pick is in hand.
-TAKE_SAYING = (
-    "Click a cell of the level to take it as a new custom tile; Escape puts "
-    "the pick down."
-)
+TAKE_SAYING = "Click a cell of the level to make it a new custom tile; Escape cancels."
 PLACE = "Place in Level"
 PLACE_TIP = (
-    "Take the selection in hand on the level: one tile as a direct tile, "
-    "several as a tile pattern of their rectangle (or double-click a tile); "
-    "Shift+click keeps placing"
+    "Pick up the selection to place in the level: one tile as a direct tile, "
+    "several as a tile pattern (or double-click a tile); Shift+click keeps "
+    "placing"
 )
 NO_DIRECT_TILE = (
-    "The level was loaded from a cartridge without the direct tile and the "
-    "tile pattern: build the project with Custom tiles first"
+    "The level was loaded from a cartridge built without direct tiles and tile "
+    "patterns: build the project with Custom tiles on first"
 )
 #: What a mirrored slope is said to keep.
 MIRRORED_SLOPE = (
-    " A mirrored slope keeps its behaviour: its shape no longer matches its picture."
+    " A mirrored slope keeps its behavior, so its shape no longer matches its picture."
 )
 #: The questions' buttons.
 CHANGE = "Change"
@@ -291,7 +285,7 @@ class CustomTilesWindow(LevelWindow):
         top = QHBoxLayout()
         top.addWidget(QLabel("Show:"))
         self.filter = SearchableComboBox(BEHAVIOUR_SAMPLE)
-        self.filter.setToolTip("Dim every tile of another behaviour than this one")
+        self.filter.setToolTip("Dim the tiles of every other behavior")
         self.filter.activated.connect(self._filtered)
         top.addWidget(self.filter)
         self.collision = CollisionSwitch()
@@ -314,8 +308,8 @@ class CustomTilesWindow(LevelWindow):
         top.addStretch(1)
         self.room = QLabel()
         self.room.setToolTip(
-            "The tiles' room in the cartridge: a deleted tile's room is held "
-            "until a tile of its behaviour fills it"
+            "How many custom tiles fit in the cartridge: a deleted tile's room "
+            "is kept until a new tile of its behavior fills it"
         )
         top.addWidget(self.room)
         column.addLayout(top)
@@ -369,7 +363,7 @@ class CustomTilesWindow(LevelWindow):
         tile_row.addWidget(self.legend, 1)
         side.addLayout(tile_row)
         behaviour_row = QHBoxLayout()
-        behaviour_row.addWidget(QLabel("Behaviour:"))
+        behaviour_row.addWidget(QLabel("Behavior:"))
         self.behaviour = SearchableComboBox(BEHAVIOUR_SAMPLE)
         for index, one in enumerate(BEHAVIOURS):
             self.behaviour.addItem(one.name, index)
@@ -870,7 +864,7 @@ class CustomTilesWindow(LevelWindow):
             self.tools.put_down()
             return
         self._arm(tile_stamp(self.held, Box(*cell, 1, 1)))
-        self._say(f"In hand: place {place_of(cell)}, its four cells.")
+        self._say(f"Picked up the tile at place {place_of(cell)}.")
 
     def _sheet_grab_moved(self, start: Cell, reached: Cell) -> None:
         if self.cells:
@@ -886,7 +880,7 @@ class CustomTilesWindow(LevelWindow):
         self._band = None
         box = self._clamped_box(start, reached)
         self._arm(tile_stamp(self.held, box))
-        self._say(f"In hand: {box.width}\N{MULTIPLICATION SIGN}{box.height} tiles.")
+        self._say(f"Picked up {box.width}\N{MULTIPLICATION SIGN}{box.height} tiles.")
 
     def _clamped_box(self, start: Cell, reached: Cell) -> Box:
         def clamped(cell: Cell) -> Cell:
@@ -1047,16 +1041,16 @@ class CustomTilesWindow(LevelWindow):
         done = apply(self._workspace, self._pane.project_levels, batch, label)
         if done.records:
             said += (
-                f" {quantity(done.records, 'record')} in "
-                f"{quantity(len(done.levels), 'level')} retargeted."
+                f" {quantity(done.records, 'object')} in "
+                f"{quantity(len(done.levels), 'level')} updated."
             )
         if gone:
             left = placed(found, gone)[0]
             if left:
                 said += (
-                    f" {quantity(left, 'record')} still place "
+                    f" {quantity(left, 'object')} still use "
                     f"{_them(_placed_tiles(found, gone))} "
-                    f"and draw blank."
+                    f"and show blank."
                 )
         if said.strip():
             self._say(said.strip())
@@ -1079,17 +1073,16 @@ class CustomTilesWindow(LevelWindow):
         records, levels, tiles = deleting
         if records:
             lines.append(
-                f"{quantity(records, 'record')} in {quantity(levels, 'level')} "
-                f"place {_them(tiles)}. They stay, and draw blank."
+                f"{quantity(records, 'object')} in {quantity(levels, 'level')} "
+                f"use {_them(tiles)}. They stay, and show blank."
             )
         records, levels, tiles = retargeting
         if records:
             lines.append(
-                f"{quantity(records, 'record')} in {quantity(levels, 'level')} "
-                f"place {_them(tiles)}, and are retargeted to "
+                f"{quantity(records, 'object')} in {quantity(levels, 'level')} "
+                f"use {_them(tiles)}, and are updated to "
                 f"{'its new number' if tiles == 1 else 'their new numbers'}. Those "
-                f"levels' open tabs are made again from their files, and lose "
-                f"their own undo history."
+                f"levels' open tabs are reloaded, and lose their undo history."
             )
         return "\n\n".join(lines)
 
@@ -1111,7 +1104,7 @@ class CustomTilesWindow(LevelWindow):
         if moved:
             said += f", as {_word(next(iter(moved.values())))}"
         if not self._run(
-            batch, "Change Tile Behaviour", said + ".", f"Make {named} {chosen.name}?"
+            batch, "Change Tile Behavior", said + ".", f"Make {named} {chosen.name}?"
         ):
             self._fill_selected()
 
@@ -1279,17 +1272,16 @@ class CustomTilesWindow(LevelWindow):
         try:
             if box.count == 1:
                 record = direct_record(editor.document, self.held, place_of(box.corner))
-                what = f"A direct tile of {_word(record.word)}"
+                what = f"a direct tile of {_word(record.word)}"
             else:
                 record = pattern_record(editor.document, self.held, box)
-                what = f"A tile pattern of {record.pattern}"
+                what = f"a tile pattern of {record.pattern}"
         except CustomTilesError as error:
             self._refused(error)
             return
         editor.arm([record])
         self._say(
-            f"{what} is in hand on the level: click to place it, Shift+click "
-            f"to keep placing."
+            f"Placing {what}: click the level to place it, Shift+click to keep placing."
         )
         self.place_requested.emit()
 
@@ -1298,7 +1290,7 @@ class CustomTilesWindow(LevelWindow):
         words and its behaviour, a new tile; the dropdown's behaviour where
         its page's is none offered."""
         if (area.width, area.height) != (1, 1):
-            self._say("Take one cell: click it, rather than drag across several.")
+            self._say("Click a single cell rather than dragging across several.")
             return
         snapshot = self._pane.tab.snapshot
         words, found = level_cell(snapshot, (area.x, area.y))

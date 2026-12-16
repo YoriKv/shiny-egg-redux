@@ -159,8 +159,8 @@ PULL_LIMIT = 8
 
 #: Said when an area pick is taken in hand.
 PICK_AREA = (
-    "Drag across the level to pick the cells to paint, or click one cell; "
-    "Escape puts the pick down."
+    "Drag across the level to pick the area to paint, or click one cell. "
+    "Press Escape to cancel."
 )
 
 _CURSORS = {
@@ -1023,8 +1023,7 @@ class LevelEditor(QObject):
         self._history.amend(shifted)
         self._settle(before)
         self.warned.emit(
-            f"Shifted the {noun(len(self._edited)).lower()} to keep "
-            "the level's loader on its grid"
+            f"Moved the {noun(len(self._edited)).lower()} back so the level still loads"
         )
         return True
 
@@ -1046,8 +1045,8 @@ class LevelEditor(QObject):
         self._pulls = 0
         self._settle(before)
         self.warned.emit(
-            f"Level {level_label(before.level)}: {step} was refused: the level "
-            f"would use up its screen pages, and the loader would stop at "
+            f"Level {level_label(before.level)}: {step} was undone: the level "
+            f"would run out of screen pages, and the game would stop loading at "
             f"object {record}"
         )
         return True
@@ -1191,15 +1190,14 @@ class LevelEditor(QObject):
                 return
             item, reach = self.document.pulled_in_hand(self._armed[0], dx, dy)
             if reach != (0, 0):
-                self._armed = (item,)
-                self._redraw()
+                self.change_in_hand(item)
                 self.said.emit(describe(item))
         elif not self._armed:
             self.resize(dx, dy)
 
     def resize(self, dx: int, dy: int) -> None:
-        """Move the far ends of the sizes of the one selected object, whatever
-        is in hand: a Shift+click placement leaves both."""
+        """Move the far ends of the sizes of the one selected object, as one
+        undo step."""
         if len(self._selection) == 1 and self._selection <= set(self.document.uids):
             (uid,) = self._selection
             item, _ = self.document.pulled(uid, dx, dy)
@@ -1268,6 +1266,14 @@ class LevelEditor(QObject):
         self._marker = None
         self._view.setFocus(Qt.FocusReason.OtherFocusReason)
         self._canvas.setCursor(Qt.CursorShape.CrossCursor)
+        self._redraw()
+        self.changed.emit()
+
+    def change_in_hand(self, item: Item) -> None:
+        """Make the one record in hand ``item``: another size, ID or cell
+        word. The level and its history are not touched; what placing it is
+        called, the selection and the keys stay as they are."""
+        self._armed = (item,)
         self._redraw()
         self.changed.emit()
 
@@ -1592,9 +1598,7 @@ class LevelEditor(QObject):
         warp = self.selected_arrival
         moved = moved_landing(warp.exit, dx, dy)
         if moved is None:
-            self.warned.emit(
-                "The landing is at the edge of what an exit's X and Y hold"
-            )
+            self.warned.emit("The landing cannot go any farther")
             return
         self._edit_warp(warp, moved, "Move Landing")
 
@@ -1748,9 +1752,7 @@ class LevelEditor(QObject):
         if (moved.x - mark.x, moved.y - mark.y) != (dx, dy):
             what = "entrance" if mark.is_entrance else "checkpoint"
             whose = "The ring's" if mark.is_ring else f"{mark.stage}'s"
-            self.warned.emit(
-                f"{whose} {what} is at the edge of what its record's X and Y hold"
-            )
+            self.warned.emit(f"{whose} {what} cannot go any farther")
             return
         self._edit_landmark(moved)
 
@@ -2829,7 +2831,10 @@ def _screen_of_item(item: Item) -> int:
 def _kept(mark: Landmark) -> str:
     """Why Delete takes ``mark`` out of nothing: where it is changed."""
     if mark.is_ring:
-        return "A middle ring keeps its checkpoint: delete the ring to drop it"
+        return "A middle ring's checkpoint cannot be deleted alone: delete the ring"
     if mark.is_entrance:
-        return f"{mark.stage}'s entrance stays: Project > World Map changes it"
-    return f"Project > World Map clears {mark.stage}'s checkpoint pages"
+        return (
+            f"{mark.stage}'s entrance cannot be deleted: change it in "
+            "Project > World Map"
+        )
+    return f"Clear {mark.stage}'s checkpoint in Project > World Map"

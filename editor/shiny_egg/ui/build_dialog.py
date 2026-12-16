@@ -1,8 +1,9 @@
 """Building a project's cartridge on a thread, with its progress on screen.
 
 A :class:`~shiny_egg.ui.job_dialog.JobDialog`: the build cannot be dismissed
-while it runs. A failure stays on screen with the reason and, when the
-assembler left one, its log; a success closes the dialog and hands back the
+while it runs. A failure stays on screen with the reason, in a read-only box
+that scrolls and can be copied from, and, when the assembler left one, its
+log; a success closes the dialog and hands back the
 :class:`~shiny_egg.build.Build`. Every build the window runs comes here,
 and decodes the project's tracks whose file is not current first, with Qt's
 decoder (:mod:`shiny_egg.ui.track_decoder`), on the build's thread.
@@ -32,6 +33,9 @@ from shiny_egg.ui.job_dialog import JobDialog
 from shiny_egg.ui.messages import close_box
 from shiny_egg.ui.track_decoder import decode
 
+#: The least height of the box a failure's reason is shown in, in lines.
+REASON_LINES = 14
+
 
 class BuildDialog(JobDialog):
     refusal = BuildError
@@ -48,6 +52,14 @@ class BuildDialog(JobDialog):
         self._workers = editor_preferences().build_processes
         #: The assembler's log, once a build has failed and left one.
         self.log_path: Path | None = None
+
+        #: Why a build failed: an assembler's message runs to many lines.
+        self._reason = QPlainTextEdit()
+        self._reason.setReadOnly(True)
+        self._reason.setMinimumHeight(self.fontMetrics().lineSpacing() * REASON_LINES)
+        self._reason.setVisible(False)
+        layout = self.layout()
+        layout.insertWidget(layout.indexOf(self._buttons), self._reason, 1)
 
         self._log_button = QPushButton("Show Log")
         self._log_button.setAutoDefault(False)
@@ -67,7 +79,9 @@ class BuildDialog(JobDialog):
 
     def show_failure(self, message: str, error: Exception) -> None:
         self.log_path = error.log_path if isinstance(error, BuildError) else None
-        self._say(f"The cartridge could not be built.\n\n{message}")
+        self._reason.setPlainText(message)
+        self._reason.setVisible(True)
+        self._say("The cartridge could not be built.")
         self._log_button.setVisible(self.log_path is not None)
 
     def show_log(self, path: Path) -> None:

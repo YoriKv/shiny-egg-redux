@@ -46,11 +46,11 @@ from shiny_egg.workspace import Workspace
 SAMPLE = "Ext $00  A name of some length"
 PLACEHOLDER = "Find an object or sprite"
 FIELD_TIP = (
-    "Every use of an object or sprite in the project's levels, by name or ID."
-    " Shift+click a row of the object or sprite list to find it."
+    "Find every place an object or sprite is used in the project's levels, by"
+    " name or ID. Shift+click an object or sprite in the lists to find it."
 )
 NOT_USED = "Not used"
-UNBUILT = "Objects are found once the project is built."
+UNBUILT = "Objects can be found once the project is built."
 
 #: A row's level, and for a use the record's index in its stream.
 _LEVEL = Qt.ItemDataRole.UserRole
@@ -103,10 +103,10 @@ class SearchPanel(QWidget):
         layout.addWidget(self.tree)
         # Stepping through the uses, and which of them the current row is.
         self.previous = QPushButton("Previous")
-        self.previous.setToolTip("Go to the use before the current row's")
+        self.previous.setToolTip("Go to the previous use")
         self.previous.clicked.connect(lambda: self.step(-1))
         self.next = QPushButton("Next")
-        self.next.setToolTip("Go to the use after the current row's")
+        self.next.setToolTip("Go to the next use")
         self.next.clicked.connect(lambda: self.step(1))
         self.place = QLabel()
         self.place.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -222,7 +222,7 @@ class SearchPanel(QWidget):
                     font = row.font(0)
                     font.setBold(True)
                     row.setFont(0, font)
-                    tip += "\nThe current tab's level"
+                    tip += "\nThe level you are editing"
                 row.setToolTip(0, tip)
                 for use in uses:
                     child = QTreeWidgetItem(
@@ -231,7 +231,7 @@ class SearchPanel(QWidget):
                     child.setData(0, _LEVEL, level)
                     child.setData(0, _INDEX, use.index)
                     child.setToolTip(
-                        0, f"Record {use.index} of the level's {noun} stream"
+                        0, f"{noun.capitalize()} {use.index} of this level"
                     )
                     row.addChild(child)
                 tree.addTopLevelItem(row)

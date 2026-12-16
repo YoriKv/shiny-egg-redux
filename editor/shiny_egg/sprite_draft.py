@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from shiny_egg import custom_sprites, patches, sprite_catalog, sprite_properties
+from shiny_egg.custom_sprite_choices import OFF
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.project import ProjectError
 from shiny_egg.project import nickname as trimmed
@@ -40,6 +41,7 @@ from shiny_egg.sprite_properties import (
 )
 from yi_tools.custom_sprites import STOCK, CustomSprite, CustomSpriteError, spelled
 from yi_tools.custom_sprites import slot as slot_of
+from yi_tools.features import CUSTOM_SPRITES
 from yi_tools.patches import PatchError
 
 if TYPE_CHECKING:
@@ -333,8 +335,9 @@ def apply(
     """Write ``draft``, ``held`` and ``listed`` the project's state it was
     made over: the sprite file (new, saved, or deleted with its enabled
     sprite patches switched off), then ``changed`` so the catalog reads it,
-    the nickname and ``changed`` again, then the fields, in one step. A
-    refusal raises :class:`Refused`; what was written before it stays."""
+    the nickname and ``changed`` again, then the fields, in one step. A new
+    file is refused with Custom sprites off. A refusal raises
+    :class:`Refused`; what was written before it stays."""
     project = workspace.project
     id = draft.sprite
     done = Applied()
@@ -351,6 +354,9 @@ def apply(
                 held.found.path.unlink()
             elif held.found is None:
                 message = f"{spelled(id)} could not be made custom."
+                # A draft made custom before the feature was switched off.
+                if not CUSTOM_SPRITES.on(project.feature_state):
+                    raise CustomSpriteError(OFF)
                 custom_sprites.new(project, custom)
             else:
                 message = f"{custom.name} could not be saved."

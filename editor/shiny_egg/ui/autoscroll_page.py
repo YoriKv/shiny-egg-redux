@@ -40,10 +40,10 @@ REMOVE_POINT = "Remove Point"
 PLAY = "Play Autoscroll"
 STOP = "Stop Autoscroll"
 PLAY_TIP = (
-    "Play the camera's run in Camera Preview, at the game's frame rate,"
-    " until the track's end; a scroll, the wheel or Escape stops it."
+    "Play the camera's path in Camera Preview at game speed, to the track's"
+    " end. Scrolling or Escape stops it."
 )
-STOP_TIP = "Stop the camera's run and leave Camera Preview, as Escape does."
+STOP_TIP = "Stop the camera and leave Camera Preview, as Escape does."
 SELECT_AUTOSCROLLER = "Select Autoscroller"
 MAKE_OWN_COPY = "Make Own Copy"
 #: Said of an autoscroller that leaves Y to the player.
@@ -86,21 +86,22 @@ class CheckpointPage(QWidget):
         self._editors = editors
         self.track = WrappedLabel()
         self.track.setToolTip(
-            "The autoscroller whose track this is: a track is one for the whole game."
+            "The autoscroller this track belongs to. The track is the same in"
+            " every level."
         )
         self.number = WrappedLabel()
-        self.number.setToolTip("Its place in the track, counted from where it starts.")
+        self.number.setToolTip("Its position along the track, counted from the start.")
         self.x = spin_box(
             "Across, in cells: the camera's left edge on arriving.", self._moved
         )
         self.y = spin_box(
             "Down, in cells: the camera's top edge on arriving, 28 pixels below"
-            " the cell's.",
+            " the cell's top.",
             self._moved,
         )
         self.speed = spin_box(
-            "How fast the camera heads here from the checkpoint before, a"
-            " signed byte: 16 is a pixel a frame on the longer axis.",
+            "How fast the camera moves here from the previous checkpoint: 16 is"
+            " one pixel a frame along its main direction.",
             self._speed_changed,
         )
         self.pixels = QLabel()
@@ -112,19 +113,19 @@ class CheckpointPage(QWidget):
         self.add = push_button(
             ADD_POINT,
             lambda: editors.editor.add_checkpoint(),
-            "Add a checkpoint after this one: midway to the next, or a screen"
-            " further on after the last.",
+            "Add a checkpoint after this one: halfway to the next, or one screen"
+            " further after the last.",
         )
         self.remove = push_button(
             REMOVE_POINT,
             lambda: editors.editor.remove_checkpoint(),
-            "Take this checkpoint out of the track; Delete does the same.",
+            "Remove this checkpoint from the track. Delete does the same.",
         )
         self.owner = push_button(
             SELECT_AUTOSCROLLER,
             lambda: editors.editor.select_track_sprite(),
-            "Select the autoscroller this track was reached from, at the"
-            " dashed line's other end.",
+            "Select the autoscroller this track came from, at the other end of"
+            " the dashed line.",
         )
         self.play = PlayButton(editors)
         form = form_layout()
@@ -169,34 +170,32 @@ class TrackRows(QWidget):
         for end, text in ENDS:
             self.end.addItem(text, end)
         self.end.setToolTip(
-            "What the camera does once the track's last checkpoint is reached:"
-            " stays locked there, or is given back to the player. Every track"
-            " that shares the checkpoints ends so."
+            "What the camera does at the track's last checkpoint: stay locked"
+            " there, or follow the player again. Every track that shares these"
+            " checkpoints ends the same way."
         )
         self.end.activated.connect(lambda _row: self._end_changed())
         self.count = QLabel()
         self.count.setToolTip("How many checkpoints the track has.")
         self.free = WrappedLabel()
         self.free.setToolTip(
-            "What every track's checkpoints have left: a checkpoint costs 3"
-            " bytes, a track's end 1."
+            "Space left for the checkpoints of all tracks: each checkpoint takes"
+            " 3 bytes, each track end 1."
         )
         self.vertical = WrappedLabel(FREE_VERTICAL_LINE)
         self.placing = WrappedLabel()
-        self.placing.setToolTip(
-            "The levels that place this autoscroller, as Search finds them."
-        )
+        self.placing.setToolTip("The other levels that place this autoscroller.")
         self.sharing = WrappedLabel()
         self.copy = push_button(
             MAKE_OWN_COPY,
             lambda: editors.editor.own_copy(),
-            "Give this track a copy of the checkpoints it visits, so an edit"
-            " of them changes it alone.",
+            "Give this track its own copy of the checkpoints, so editing them"
+            " changes only this track.",
         )
         self.add = push_button(
             ADD_POINT,
             lambda: editors.editor.add_checkpoint(),
-            "Add a checkpoint after the track's last, a screen further on.",
+            "Add a checkpoint one screen past the track's last.",
         )
         self.play = PlayButton(editors)
         form = form_layout()
@@ -234,13 +233,13 @@ class TrackRows(QWidget):
         self.placing.setText(
             "Placed in no other level."
             if not others
-            else f"Also placed in {', '.join(others)}: the track is one for the"
-            " whole game, so an edit changes it there too."
+            else f"Also placed in {', '.join(others)}. The track is the same in"
+            " every level, so edits change it there too."
         )
         sharing = model.sharing(sprite)
         self.sharing.setText(
             f"Shares checkpoints with {', '.join(f'${one:03X}' for one in sharing)}:"
-            " an edit of one they share changes both."
+            " editing a shared checkpoint changes both."
         )
         self.sharing.setVisible(bool(sharing))
         self.copy.setVisible(bool(sharing))

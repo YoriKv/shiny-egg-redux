@@ -36,16 +36,16 @@ from yi_tools.audio import AudioError
 
 #: A setting's name while the build is read, when it could not be, and with
 #: no build.
-READING_BUILD = "(reading the build)"
-UNREAD_BUILD = "(build unread)"
+READING_BUILD = "(reading the cartridge)"
+UNREAD_BUILD = "(cartridge not read)"
 NOT_BUILT = "(not built)"
 #: The button's faces and tooltips.
 PLAY = "Play"
 STOP = "Stop"
-PLAY_TIP = "Play {title}, as a level of this setting starts it."
+PLAY_TIP = "Play {title}, as it starts in a level with this setting."
 STOP_TIP = "Stop {title}."
-READING_TIP = "The build's audio is being read."
-UNREAD_TIP = "The build's audio cannot be read: {reason}"
+READING_TIP = "Reading the music from the built cartridge."
+UNREAD_TIP = "Cannot read the music from the built cartridge: {reason}"
 
 #: The build stamp before anything was asked.
 _UNASKED = object()

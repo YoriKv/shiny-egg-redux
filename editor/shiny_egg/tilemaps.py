@@ -27,16 +27,27 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from shiny_egg import graphics, graphics_catalog, palette_map
-from shiny_egg.asset_loading import Loading, loading
+from shiny_egg.asset_loading import Loading, ProgramEntry, loading
 from shiny_egg.background import Layer, first_color
-from shiny_egg.graphics_catalog import GraphicsFile, scene_entries
+from shiny_egg.graphics_catalog import (
+    ADDED_RECORDS,
+    GraphicsFile,
+    file_name,
+    scene_entries,
+    table_of,
+)
 from shiny_egg.graphics_layouts import MODE7, MODE7_PIXELS, mode7_lane
 from shiny_egg.header import BG2_PALETTE, BG2_TILESET, BG3_PALETTE, BG3_TILESET
 from shiny_egg.header import fields as header_fields
 from shiny_egg.header_guide import saved_headers
-from shiny_egg.level_settings import LevelSettingsError, every_loaded_graphics
+from shiny_egg.level_settings import (
+    RECORDS,
+    LevelSettingsError,
+    every_loaded_graphics,
+    every_loaded_tilemaps,
+)
 from shiny_egg.mode7 import Mode7Layer, write_characters, write_map
-from shiny_egg.palette_map import PaletteTables
+from shiny_egg.palette_map import BG_MODE, ROW_BYTES, PaletteTables, row_offset
 from shiny_egg.ppu import DEPTHS, character_base, screen
 from shiny_egg.project import Project
 from shiny_egg.raster import Raster
@@ -50,13 +61,13 @@ from shiny_egg.tilemap_catalog import (
     Scene,
     TilemapFile,
     by_name,
-    catalogue,
+    catalogue_in,
     level_placements,
     level_scene,
     level_tables,
     level_tilemaps,
-    lz2_name,
     program_tilemaps,
+    tilemap_name,
 )
 from shiny_egg.tiles import (
     CHARACTER_SIDE,
@@ -69,15 +80,6 @@ from shiny_egg.tiles import (
 )
 from shiny_egg.workspace import Reads, saved
 
-#: A ``DATA_scene_register_layout`` row: its length, and where BGMODE and
-#: then BG1SC, BG2SC, BG3SC, BG12NBA and BG34NBA start
-#: (``CODE_init_scene_regs`` copies from byte 5 in ``DATA_reg_mirror_mapping``'s
-#: order).
-ROW_BYTES = 20
-BGMODE = 5
-#: The PPU registers a row sets from :data:`BGMODE` on, as far as they are
-#: read here, in ``DATA_reg_mirror_mapping``'s order.
-ROW_REGISTERS = (0x2105, 0x2107, 0x2108, 0x2109, 0x210B, 0x210C)
 #: Mode 7: its one layer's mode, and its bits a pixel.
 MODE7_MODE = 7
 MODE7_DEPTH = 8
@@ -90,6 +92,15 @@ WORLD = 1
 #: The header field that picks the palette a level's BG2 or BG3 file is
 #: drawn under.
 LEVEL_PALETTES = {Group.LEVEL_BG2: BG2_PALETTE, Group.LEVEL_BG3: BG3_PALETTE}
+#: Where in a level's tilemaps setting a level's BG2 or BG3 file is named.
+SETTING_INDEX = {Group.LEVEL_BG2: 0, Group.LEVEL_BG3: 1}
+
+#: A level as :func:`scenes` takes the current one: its number, header
+#: fields, world, graphics setting and tilemaps setting
+#: (:attr:`shiny_egg.level_colors.LevelCurrent.scene_key`).
+type LevelKey = tuple[
+    int, Sequence[int], int, Sequence[int | None] | None, Sequence[int | None] | None
+]
 
 
 @dataclass(frozen=True)
@@ -148,7 +159,7 @@ def register_rows(tables: PaletteTables, scene: Scene) -> list[bytes]:
     for band in scene.bands:
         changed = bytearray(row)
         for register, value in band:
-            changed[BGMODE + ROW_REGISTERS.index(register)] = value
+            changed[row_offset(register)] = value
         found.append(bytes(changed))
     return found
 
@@ -190,13 +201,14 @@ def placement(file: TilemapFile, scene: Scene, known: Sources) -> Shown | NotDra
     for address in found:
         for row in rows:
             for layer in (1, 2, 3):
-                base, wide, tall = screen(row[BGMODE + layer])
+                # BG1SC, BG2SC or BG3SC
+                base, wide, tall = screen(row[row_offset(0x2106 + layer)])
                 if base <= address < base + wide * tall * 2:
                     return _shown(file, scene, row, layer, address, wide, tall)
     where = ", ".join(f"${address // 2:04X}" for address in found)
     return NotDrawn(
-        f"no layer of {scene.screen} reads VRAM {where}, where its load writes "
-        f"this file: what moves a layer there after the load is not followed yet"
+        f"no layer of {scene.screen} shows VRAM {where}, where this file is "
+        f"loaded, and the editor cannot yet follow what moves a layer there"
     )
 
 
@@ -209,13 +221,15 @@ def _shown(
     wide: int,
     tall: int,
 ) -> Shown | NotDrawn:
-    mode = row[BGMODE] & 7
+    mode = row[BG_MODE] & 7
     depth = DEPTHS[mode][layer - 1]
     if depth not in DRAWN_DEPTHS:
         shown = "not shown" if depth is None else f"{depth} bits a pixel"
-        return NotDrawn(f"BG{layer} in mode {mode} is {shown}: not drawn yet")
-    nba = row[BGMODE + 4 + (layer == 3)]
-    large = bool(row[BGMODE] >> (3 + layer) & 1)
+        return NotDrawn(
+            f"BG{layer} in mode {mode} is {shown}: the editor does not draw it yet"
+        )
+    nba = row[row_offset(0x210C if layer == 3 else 0x210B)]
+    large = bool(row[BG_MODE] >> (3 + layer) & 1)
     return Shown(
         scene,
         layer,
@@ -265,15 +279,23 @@ def inferred_size(file: TilemapFile) -> tuple[int, int]:
 
 # -- the scenes a file is shown on --------------------------------------------
 
+#: The files :func:`sources` reads as the workspace has them: the added
+#: files' records and the level settings'. A window that keeps
+#: :class:`Sources` reads them again when either moves.
+STAGED_INPUTS = (ADDED_RECORDS, RECORDS)
+
 
 @dataclass(frozen=True)
 class Sources:
     """What drawing a tilemap reads besides the files, read once: the
     tilemap and graphics catalogues, the loaders' tables, the palette tables,
-    every saved level's header fields and the graphics setting a load of it
-    lays over them (:func:`shiny_egg.level_settings.every_loaded_graphics`).
-    Read again (:func:`sources`) when the project's source, extraction or
-    saved levels move."""
+    every saved level's header fields, and the graphics and tilemaps settings
+    a load of each level lays over them
+    (:func:`shiny_egg.level_settings.every_loaded_graphics`,
+    :func:`~shiny_egg.level_settings.every_loaded_tilemaps`), the catalogues'
+    added files and the settings as the workspace has them. Read again
+    (:func:`sources_in`) when the project's source, extraction or saved levels
+    move, or the staged added files or settings do."""
 
     files: tuple[TilemapFile, ...]
     graphics: tuple[GraphicsFile, ...]
@@ -282,20 +304,31 @@ class Sources:
     levels: LevelTables
     headers: Mapping[int, tuple[int, ...]]
     settings: Mapping[int, tuple[int | None, ...]]
+    tilemaps: Mapping[int, tuple[int | None, ...]]
 
 
 def sources(project: Project) -> Sources:
-    """``project``'s :class:`Sources`, as saved. A records file that cannot
-    be read lays no graphics setting over a level: the level pane's gather
-    says why (``docs/editor/level-graphics.md``)."""
+    """:func:`sources_in` of ``project`` as saved."""
+    return sources_in(saved(project))
+
+
+def sources_in(reads: Reads) -> Sources:
+    """The :class:`Sources` of ``reads``' project: the added files and the
+    level settings as ``reads`` has them, a staged change included, so they
+    agree with the scenes and the files drawn through it; the source, the
+    palette tables and the level headers as saved. A records file that
+    cannot be read lays no graphics setting over a level: the level pane's
+    gather says why (``docs/editor/level-graphics.md``)."""
+    project = reads.project
     tables = palette_map.read_tables(project.read)
     try:
-        settings = every_loaded_graphics(saved(project))
+        settings = every_loaded_graphics(reads)
+        tilemaps = every_loaded_tilemaps(reads)
     except LevelSettingsError:
-        settings = {}
+        settings, tilemaps = {}, {}
     return Sources(
-        catalogue(project),
-        graphics_catalog.catalogue(project),
+        catalogue_in(reads),
+        graphics_catalog.catalogue_in(reads),
         loading(project),
         tables,
         level_tables(project),
@@ -304,29 +337,68 @@ def sources(project: Project) -> Sources:
             for level, header in saved_headers(project).items()
         },
         settings,
+        tilemaps,
     )
 
 
-def representative(file: TilemapFile, known: Sources) -> Scene | None:
-    """For a level's BG2 or BG3 file, the saved level that shows it with the
-    palette the levels showing it pair it with most, the first by number;
-    where no level shows it, a stand-in (:func:`_stand_in`). ``None`` for
-    any other file."""
+def representative(
+    file: TilemapFile, known: Sources, current: LevelKey | None
+) -> Scene | None:
+    """For a level's BG2 or BG3 file, the saved level that shows it under
+    its tilemaps setting with the palette the levels showing it pair it
+    with most, the first by number; where no level shows it, a stand-in:
+    for a tilemap the project added, the current level (``current``), else
+    the first saved level, with the file in place of its layer's
+    (:func:`_in_place`); for any other, a level with the file's tileset set
+    (:func:`_stand_in`). ``None`` for any other file."""
     palette = LEVEL_PALETTES.get(file.group)
     if palette is None:
         return None
     using = [
         (level, values)
         for level, values in sorted(known.headers.items())
-        if file.name in dict(level_placements(known.levels, values))
+        if file.name
+        in dict(level_placements(known.levels, values, known.tilemaps.get(level)))
     ]
     if not using:
-        return _stand_in(file, known)
+        return _in_place(file, known, current) if file.added else _stand_in(file, known)
     common = Counter(values[palette] for _, values in using).most_common(1)[0][0]
     number, values = next(
         (level, values) for level, values in using if values[palette] == common
     )
-    return level(known, values, WORLD, level_screen(number), known.settings.get(number))
+    return level(
+        known,
+        values,
+        WORLD,
+        level_screen(number),
+        known.settings.get(number),
+        known.tilemaps.get(number),
+    )
+
+
+def _in_place(
+    file: TilemapFile, known: Sources, current: LevelKey | None
+) -> Scene | None:
+    """For a tilemap the project added that no level's setting names:
+    the current level (``current``), else the first saved level, that loads
+    a tilemap on the file's layer once its setting names the file there,
+    with the file in place. ``None`` where no level loads one there."""
+    at = SETTING_INDEX[file.group]
+    levels = [] if current is None else [current]
+    levels += [
+        (number, values, WORLD, known.settings.get(number), known.tilemaps.get(number))
+        for number, values in sorted(known.headers.items())
+    ]
+    for number, values, world, loaded, tilemaps in levels:
+        setting = list(tilemaps or (None, None))
+        setting[at] = file.id
+        if file.name in dict(level_placements(known.levels, values, setting)):
+            screen = (
+                f"{level_screen(number)} with {file.name} as its Layer {at + 2} "
+                f"tilemap, which no level's setting names"
+            )
+            return level(known, values, world, screen, loaded, setting)
+    return None
 
 
 def _stand_in(file: TilemapFile, known: Sources) -> Scene:
@@ -380,21 +452,20 @@ def level(
 
 
 def scenes(
-    file: TilemapFile,
-    known: Sources,
-    shown: tuple[int, Sequence[int], int, Sequence[int | None] | None] | None = None,
+    file: TilemapFile, known: Sources, shown: LevelKey | None = None
 ) -> tuple[Scene, ...]:
     """The scenes ``file`` is shown on, the one to draw it on first: the
-    current level (its number, header fields, world and graphics setting,
-    :attr:`~shiny_egg.level_colors.LevelCurrent.scene_key`) where it loads the
-    file, a level's file's :func:`representative`, then the screens of
-    :attr:`TilemapFile.scenes`."""
+    current level (``shown``, :attr:`~shiny_egg.level_colors.LevelCurrent.scene_key`)
+    where it loads the file under its tilemaps setting, a level's file's
+    :func:`representative`, then the screens of :attr:`TilemapFile.scenes`."""
     found = []
     if shown is not None:
-        number, values, world, graphics = shown
-        if file in level_tilemaps((file,), known.read, known.levels, values):
-            found.append(level(known, values, world, level_screen(number), graphics))
-    picked = representative(file, known)
+        number, values, world, graphics, tilemaps = shown
+        if file in level_tilemaps((file,), known.read, known.levels, values, tilemaps):
+            found.append(
+                level(known, values, world, level_screen(number), graphics, tilemaps)
+            )
+    picked = representative(file, known, shown)
     if picked is not None and picked.screen not in [one.screen for one in found]:
         found.append(picked)
     return (*found, *file.scenes)
@@ -445,12 +516,7 @@ def vram(reads: Reads, known: Sources, file: TilemapFile, shown: Shown) -> bytes
     image = bytearray(VRAM_BYTES)
     for entry, graphic in _entries(scene, known):
         if graphic is None:
-            _place(
-                image,
-                entry.destination * 2,
-                named[lz2_name(scene.byte(entry.number))],
-                tilemap,
-            )
+            _place(image, entry.destination * 2, _tilemap(scene, entry, named), tilemap)
         elif graphic.layout is MODE7:
             lane = mode7_lane(graphics.raw(reads, graphic), graphic.rows)
             write_characters(image, entry.destination, lane)
@@ -464,6 +530,22 @@ def vram(reads: Reads, known: Sources, file: TilemapFile, shown: Shown) -> bytes
         _place(image, address * 2, named[name], tilemap)
     _place(image, shown.address, file, tilemap)
     return bytes(image)
+
+
+def _tilemap(
+    scene: Scene, entry: ProgramEntry, named: Mapping[str, TilemapFile]
+) -> TilemapFile:
+    """The tilemap of a program entry no listed graphics file has
+    (:func:`_entries`): refused by name where no listed tilemap has it
+    either, as where the catalogues were read otherwise than the scene."""
+    number = scene.byte(entry.number)
+    name = tilemap_name(number)
+    if entry.lz16 or name not in named:
+        raise ValueError(
+            f"{scene.screen} loads {file_name(table_of(entry.lz16), number)}, "
+            f"which is neither a graphics file nor a tilemap of the project"
+        )
+    return named[name]
 
 
 def _place(image: bytearray, address: int, file: TilemapFile, tilemap) -> None:
@@ -547,7 +629,7 @@ def describe(
         wide, tall = size
         if not (0 <= column < wide and 0 <= row < tall):
             raise ValueError(f"no cell {column}, {row} in a {wide} by {tall} map")
-        return f"cell {column}, {row}: character ${data[row * wide + column]:02X}"
+        return f"cell {column}, {row}: tile ${data[row * wide + column]:02X}"
     at = cell_index(size, column, row) * 2
     word = data[at] | data[at + 1] << 8
     parts = [

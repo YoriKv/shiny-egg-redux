@@ -28,14 +28,14 @@
 !AdvancedLevelSettings_Tag_Checkpoints = $04
 
 ; Sets !AdvancedLevelSettings_IsLevel to 1 when <ID> is a level-data ID of this build: $00-$DD, and with
-; Expandable levels the IDs from !ExpandableLevels_FirstAdded up; to 0 otherwise. Two ifs: an assert's
+; Additional level IDs the IDs from !AdditionalLevelIDs_First up; to 0 otherwise. Two ifs: an assert's
 ; condition takes && or ||, not both.
 macro ADVANCED_LEVEL_SETTINGS_IS_LEVEL(ID)
 	!AdvancedLevelSettings_IsLevel = 0
 	if <ID> >= $00 && <ID> <= $DD
 		!AdvancedLevelSettings_IsLevel = 1
 	endif
-	if !Define_YI_Feature_ExpandableLevels == !TRUE && <ID> >= !ExpandableLevels_FirstAdded && <ID> <= $FF
+	if !Define_YI_Feature_AdditionalLevelIDs == !TRUE && <ID> >= !AdditionalLevelIDs_First && <ID> <= $FF
 		!AdvancedLevelSettings_IsLevel = 1
 	endif
 endmacro
@@ -94,17 +94,32 @@ macro LEVEL_MAP_ARRIVAL(Level, Arrival)
 endmacro
 
 ; <Level>'s tilemaps: the file Layer 2's tilemap and Layer 3's decompress, two words, each a row of
-; DATA_lz2_compressed_gfx_ptrs or $FFFF for the file the level's BG2 or BG3 tileset gives.
+; DATA_lz2_compressed_gfx_ptrs, an added tilemap AddedGraphics/Files.asm declares (Features/AddedGraphics.asm)
+; or $FFFF for the file the level's BG2 or BG3 tileset gives.
 macro LEVEL_TILEMAPS(Level, BG2, BG3)
-	if <BG2> != $FFFF
-		assert <BG2> >= $0000 && <BG2> < (DATA_lz16_compressed_gfx_ptrs-DATA_lz2_compressed_gfx_ptrs)/3, "%LEVEL_TILEMAPS(<Level>, <BG2>, <BG3>): Layer 2's file is not a row of DATA_lz2_compressed_gfx_ptrs, nor $FFFF."
-	endif
-	if <BG3> != $FFFF
-		assert <BG3> >= $0000 && <BG3> < (DATA_lz16_compressed_gfx_ptrs-DATA_lz2_compressed_gfx_ptrs)/3, "%LEVEL_TILEMAPS(<Level>, <BG2>, <BG3>): Layer 3's file is not a row of DATA_lz2_compressed_gfx_ptrs, nor $FFFF."
-	endif
+	%AdvancedLevelSettings_TilemapFile(<Level>, <BG2>, <BG3>, <BG2>, 2)
+	%AdvancedLevelSettings_TilemapFile(<Level>, <BG2>, <BG3>, <BG3>, 3)
 	%LEVEL_SETTING(<Level>, !AdvancedLevelSettings_Tag_Tilemaps)
 	dw <BG2>, <BG3>
 	%LEVEL_SETTING_END()
+endmacro
+
+; Asserts that %LEVEL_TILEMAPS(<Level>, <BG2>, <BG3>)'s Layer <Layer> file, <File>, is $FFFF, a row of
+; DATA_lz2_compressed_gfx_ptrs, or an added tilemap the records declare, which a build without Expandable
+; graphics has none of.
+macro AdvancedLevelSettings_TilemapFile(Level, BG2, BG3, File, Layer)
+	if <File> != $FFFF
+		if <File> >= $0000 && <File> < !AddedGraphics_TilemapFirst
+			!AdvancedLevelSettings_TilemapKnown = 1
+		else
+			%AddedGraphics_Spell(<File>, 4)
+			!AdvancedLevelSettings_TilemapKnown = 0
+			if defined("AddedGraphics_Declared_Tilemap_!{AddedGraphics_Name}") && <File> <= $FFFF
+				!AdvancedLevelSettings_TilemapKnown = 1
+			endif
+		endif
+		assert !AdvancedLevelSettings_TilemapKnown == 1, "%LEVEL_TILEMAPS(<Level>, <BG2>, <BG3>): Layer <Layer>'s file is not a row of DATA_lz2_compressed_gfx_ptrs, an added tilemap AddedGraphics/Files.asm declares, nor $FFFF."
+	endif
 endmacro
 
 ; <Level>'s checkpoints: six bytes a middle ring of the level, at most 42. The ring's X and Y cell, as its

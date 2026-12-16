@@ -66,20 +66,20 @@ from yi_tools.level_data import word_carried
 TITLE = "Custom Tiles"
 #: The tab's tooltip while it is offered, and why it is not.
 TAB_TIP = (
-    "The project's custom tiles, as arranged in Level > Custom Tiles: click "
-    "one to place it, right-drag a rectangle to place it as a tile pattern"
+    "The project's custom tiles: click one to place it, or right-drag a "
+    "rectangle to place a tile pattern"
 )
 FEATURE_OFF_TIP = f"{FEATURE_OFF} Its switch is in Project > Features."
 NOT_BUILT_TIP = f"{NO_DIRECT_TILE}."
 #: The line under the legend with nothing of it in hand.
 HINT = (
     "Click a tile to place it as a direct tile; right-drag a rectangle to "
-    "place it as a tile pattern. Double-click a tile to edit it."
+    "place a tile pattern. Double-click a tile to edit it."
 )
 #: What is in hand, said under the legend.
-IN_HAND = "In hand: {what}. Click the level to place it, Shift+click to keep placing."
-CUT = " Cut from {wanted}: a tile pattern is at most {side} tiles a side."
-EMPTY = "No custom tiles yet: they are made in Level > Custom Tiles."
+IN_HAND = "Placing {what}: click the level to place it, Shift+click to keep placing."
+CUT = " Trimmed from {wanted}: a tile pattern is at most {side} tiles a side."
+EMPTY = "No custom tiles yet: make them in Level > Custom Tiles."
 OPEN = "Edit Custom Tiles..."
 #: The legend's zoom: as it starts, and where it is remembered.
 ZOOM = 1

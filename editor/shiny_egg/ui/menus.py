@@ -233,11 +233,10 @@ def _pick_color(
 
 
 #: Level > Level Graphics' status tip.
-LEVEL_GRAPHICS_TIP = "Choose the graphics file each slot of the current level loads"
+LEVEL_GRAPHICS_TIP = "Choose which graphics files the current level loads"
 #: Level > Custom Tiles' status tip.
 CUSTOM_TILES_TIP = (
-    "Paint the project's own tiles from the current level's graphics and give "
-    "each a behaviour"
+    "Paint your own tiles from the current level's graphics and choose how each behaves"
 )
 
 #: A kind's editing rows.
@@ -341,7 +340,7 @@ def build(window: MainWindow) -> Actions:
     )
     place_start.setProperty(
         "guideLabel",
-        "Place the test start, feet in the cell under the pointer; over it, remove",
+        "Place the test start under the pointer, or remove it",
     )
     test_menu.addSeparator()
     test_level = _action(test_menu, "&Test Level", "Ctrl+R", testing.test_level)
@@ -537,7 +536,9 @@ def build(window: MainWindow) -> Actions:
             window, "Canvas Color", pane.canvas_color, pane.set_canvas_color
         ),
     )
-    canvas_color.setToolTip("Canvas Color, shown where Background Color is off")
+    canvas_color.setToolTip(
+        "Canvas Color: the color behind the level where Background Color is off"
+    )
     grid_color = _action(
         view_menu,
         "G&rid Color...",
@@ -559,6 +560,7 @@ def build(window: MainWindow) -> Actions:
     for dock, text, shortcut in (
         (window.list_dock, "&Objects and Sprites", None),
         (window.minimap_dock, "&Minimap", "Ctrl+M"),
+        (window.validation_dock, "&Validation", None),
         (window.properties_dock, "&Properties", None),
         (window.search_dock, "&Search", None),
     ):

@@ -1,11 +1,11 @@
-"""Level > Statistics' stages: the rooms a play of a stage is counted in,
+"""Level > Statistics' stages: the levels a play of a stage is counted in,
 their totals, and what the totals and the item memory mean for a perfect
 score, as an itemized report.
 
-**A stage's rooms** (:func:`play_rooms`) are those of its
+**A stage's levels** (:func:`play_levels`) are those of its
 :class:`~shiny_egg.stages.Stage` a play entered from the world map reaches,
 from its entry and its middle-ring starts. The game clears the item memory
-only on entering from the map (``CODE_01AFA4``), so those rooms are one
+only on entering from the map (``CODE_01AFA4``), so those levels are one
 session of it: two of them that share an Item Memory value share a table,
 and two items on one bit are one item to the game.
 
@@ -21,17 +21,15 @@ from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
-from shiny_egg import header
 from shiny_egg.build import UnpricedUntilBuilt
 from shiny_egg.findings import (
+    SHARED,
+    SHARED_DETAIL,
     Finding,
-    Place,
     Severity,
-    listed,
+    entries,
+    level_findings,
     ordered,
-    records_place,
-    room_findings,
-    what,
 )
 from shiny_egg.level_budget import Budget, budget, read_level_data
 from shiny_egg.level_settings import LevelSettingsError, every_loaded_graphics
@@ -40,13 +38,13 @@ from shiny_egg.level_stats import (
     RED_COINS_NEEDED,
     STAR_CAP,
     START_STARS,
+    CoinCells,
+    LevelStats,
     Measure,
     Remembered,
-    RoomStats,
     Slot,
     file_bytes,
-    room_stats,
-    value_name,
+    stats_of,
 )
 from shiny_egg.levels import blank_level, level_ids, read_objects, read_sprites
 from shiny_egg.preview import MIDWAY_INDEXES, MIDWAYS, patched
@@ -88,8 +86,8 @@ class Unbuilt(Exception):
 def _distances(
     stage: Stage, exits: Callable[[int], Iterable[int]], starts: Iterable[int]
 ) -> dict[int, int]:
-    """Each room of ``stage`` by the fewest warps from ``starts``."""
-    allowed = set(stage.rooms)
+    """Each level of ``stage`` by the fewest warps from ``starts``."""
+    allowed = set(stage.levels)
     found: dict[int, int] = {}
     waiting: deque[int] = deque()
     for start in starts:
@@ -97,39 +95,39 @@ def _distances(
             found[start] = 0
             waiting.append(start)
     while waiting:
-        room = waiting.popleft()
-        for destination in exits(room):
+        level = waiting.popleft()
+        for destination in exits(level):
             if destination in allowed and destination not in found:
-                found[destination] = found[room] + 1
+                found[destination] = found[level] + 1
                 waiting.append(destination)
     return found
 
 
-def play_rooms(
+def play_levels(
     stage: Stage,
     stage_map: StageMap,
     exits: Callable[[int], Iterable[int]],
     restarts: Callable[[Stage], Iterable[int]],
 ) -> tuple[int, ...]:
-    """The rooms of ``stage`` a play of it is counted in, in its order: each
-    room it reaches by ``exits`` from its entry and its middle-ring
+    """The levels of ``stage`` a play of it is counted in, in its order: each
+    level it reaches by ``exits`` from its entry and its middle-ring
     ``restarts`` in no more warps than any other stage of ``stage_map``
-    reaches it. A room is in another stage's rooms when one of its exits
-    leads there, as a shared bonus room's exit back to each stage that
+    reaches it. A level is in another stage's levels when one of its exits
+    leads there, as a shared bonus level's exit back to each stage that
     enters it does, though the play never takes it; the stage whose start is
-    nearer is the one the room is played in, and a tie counts it in each."""
+    nearer is the one the level is played in, and a tie counts it in each."""
     mine = _distances(stage, exits, (stage.entry, *restarts(stage)))
     held = set(mine)
     theirs = [
         _distances(other, exits, (other.entry, *restarts(other)))
         for other in stage_map.stages
-        if other is not stage and held & set(other.rooms)
+        if other is not stage and held & set(other.levels)
     ]
     return tuple(
-        room
-        for room in stage.rooms
-        if room in mine
-        and all(mine[room] <= found.get(room, mine[room]) for found in theirs)
+        level
+        for level in stage.levels
+        if level in mine
+        and all(mine[level] <= found.get(level, mine[level]) for found in theirs)
     )
 
 
@@ -143,27 +141,27 @@ class Totals:
     #: The stars a play can hold at the goal, :data:`START_STARS` included,
     #: before the cap.
     stars: int
-    #: ``None`` while a room is not measured.
+    #: ``None`` while a level is not measured.
     coins: int | None
-    #: A room gives stars past any count: the cap can be reached.
+    #: A level gives stars past any count: the cap can be reached.
     endless_stars: bool = False
 
 
-def totals(rooms: Iterable[RoomStats]) -> Totals:
-    held = list(rooms)
-    coins = [room.coins for room in held]
+def totals(levels: Iterable[LevelStats]) -> Totals:
+    held = list(levels)
+    coins = [stats.coins for stats in held]
     return Totals(
-        sum(room.red_coins for room in held),
-        sum(room.flowers for room in held),
-        START_STARS + sum(room.stars for room in held),
+        sum(stats.red_coins for stats in held),
+        sum(stats.flowers for stats in held),
+        START_STARS + sum(stats.stars for stats in held),
         None if None in coins else sum(coins),
-        any(room.endless_stars for room in held),
+        any(stats.endless_stars for stats in held),
     )
 
 
 def score_findings(found: Totals, routes: bool = False) -> list[Finding]:
     """What the totals mean for a perfect score. A stage with ``routes``
-    counts every route's rooms, so its totals over what counts are not
+    counts every route's levels, so its totals over what counts are not
     said."""
     said = []
     for subject, have, needed, over in (
@@ -198,7 +196,7 @@ def score_findings(found: Totals, routes: bool = False) -> list[Finding]:
                 Severity.NOTE,
                 "Totals",
                 "the Rotating Doors make alternative routes: the totals count every"
-                " route's rooms",
+                " route's levels",
             )
         )
     if found.stars < STAR_CAP and not found.endless_stars:
@@ -206,123 +204,107 @@ def score_findings(found: Totals, routes: bool = False) -> list[Finding]:
             Finding(
                 Severity.WARNING,
                 "Stars",
-                f"at most {found.stars} of {STAR_CAP} at the goal, the"
-                f" {START_STARS} a play starts with included",
+                f"at most {found.stars} of {STAR_CAP} at the goal, including the"
+                f" {START_STARS} you start with",
             )
         )
     return said
 
 
 def memory_findings(
-    rooms: Iterable[RoomStats],
+    levels: Iterable[LevelStats],
     name: Callable[[int], str],
-    routes: bool = False,
     failed: Collection[int] = frozenset(),
 ) -> list[Finding]:
-    """What sharing an Item Memory value does to rooms of one stage: a red
-    coin, flower or key on a bit another of the rooms uses, collected in one
-    room and so gone from the other. A play of a stage with ``routes`` visits
-    some of its rooms, so these are notes there. A value waits for every
-    room of it to be measured; one whose room is in ``failed``, which cannot
-    be loaded, says so."""
-    said = []
-    by_value: dict[int, list[RoomStats]] = {}
-    for room in rooms:
-        by_value.setdefault(room.item_memory, []).append(room)
-    severity = Severity.NOTE if routes else Severity.WARNING
-    for value, sharing in sorted(by_value.items()):
-        if len(sharing) < 2:
-            continue
-        subject = f"Item Memory {value_name(header.ITEM_MEMORY, value)}"
-        lost = [room for room in sharing if room.level in failed]
-        for room in lost:
-            others = listed(
-                [name(other.level) for other in sharing if other is not room]
-            )
-            said.append(
-                Finding(
-                    Severity.NOTE,
-                    subject,
-                    f"not checked: {name(room.level)} cannot be loaded, so its items"
-                    f" are not compared with {others}'s",
-                    (Place(room.level),),
-                )
-            )
-        if lost or any(room.measured is None for room in sharing):
-            continue
-        uses: dict[Slot, dict[int, list[Remembered | int]]] = {}
-        for room in sharing:
-            for slot, items in room.slots().items():
-                uses.setdefault(slot, {})[room.level] = items
-        for (page, column), held in sorted(uses.items()):
-            precious = {
-                level: [
-                    item
-                    for item in items
-                    if isinstance(item, Remembered) and item.precious
-                ]
+    """What sharing an Item Memory value does to levels of one stage: a red
+    coin, flower or key on a bit another of the levels uses, collected in one
+    level and so gone from the other. A value waits for every
+    level of it to be measured. A level in ``failed`` cannot be loaded, so it
+    is left out: those are the boss levels, which hold nothing to collect."""
+    return [
+        Finding(
+            Severity.WARNING,
+            SHARED,
+            SHARED_DETAIL,
+            items=tuple(
+                entry
                 for level, items in sorted(held.items())
-            }
-            if len(held) < 2 or not any(precious.values()):
-                continue
-            whose = listed(
-                [
-                    f"{name(level)}'s {what(items)}"
-                    for level, items in sorted(held.items())
-                ]
-            )
-            said.append(
-                Finding(
-                    severity,
-                    subject,
-                    f"page {page}, column {column}: {whose} share one bit; whichever"
-                    f" is collected first, the others are gone when their room is"
-                    f" entered",
-                    tuple(
-                        records_place(level, items)
-                        for level, items in precious.items()
-                        if items
-                    ),
-                )
-            )
-    return said
+                for entry in entries(level, items, name(level))
+            ),
+        )
+        for _, held in across(levels, failed)
+    ]
+
+
+def across(
+    levels: Iterable[LevelStats], failed: Collection[int] = frozenset()
+) -> list[tuple[Slot, dict[int, list[Remembered | CoinCells]]]]:
+    """Each item-memory bit that levels sharing an Item Memory value both
+    use, a red coin, flower or key among its items: the bit, and each
+    level's items on it. :func:`memory_findings` has when it is known."""
+    found = []
+    by_value: dict[int, list[LevelStats]] = {}
+    for stats in levels:
+        if stats.level not in failed:
+            by_value.setdefault(stats.item_memory, []).append(stats)
+    for _, sharing in sorted(by_value.items()):
+        if len(sharing) < 2 or any(stats.measured is None for stats in sharing):
+            continue
+        uses: dict[Slot, dict[int, list[Remembered | CoinCells]]] = {}
+        for stats in sharing:
+            for slot, items in stats.slots().items():
+                uses.setdefault(slot, {})[stats.level] = items
+        for slot, held in sorted(uses.items()):
+            if len(held) >= 2 and any(
+                isinstance(item, Remembered) and item.precious
+                for items in held.values()
+                for item in items
+            ):
+                found.append((slot, held))
+    return found
 
 
 @dataclass(frozen=True)
 class StageStats:
     stage: Stage
-    rooms: tuple[RoomStats, ...]
+    levels: tuple[LevelStats, ...]
 
     @property
     def totals(self) -> Totals:
-        return totals(self.rooms)
+        return totals(self.levels)
 
     @property
     def routes(self) -> bool:
-        """A room places the Rotating Doors: the rooms are alternative
+        """A level places the Rotating Doors: the levels are alternative
         routes, and a play visits some of them."""
-        return any(room.doors for room in self.rooms)
+        return any(stats.doors for stats in self.levels)
 
     def findings(
         self, name: Callable[[int], str], failed: Collection[int] = frozenset()
     ) -> list[Finding]:
         """Every finding of the stage, worst first, ``name`` naming a level
-        and ``failed`` the rooms that cannot be loaded. A stage played
+        and ``failed`` the levels that cannot be loaded. A stage played
         before the world map has no score to find about."""
         routes = self.routes
         said = [] if self.stage.opening else score_findings(self.totals, routes)
-        said += memory_findings(self.rooms, name, routes, failed)
-        if any(
-            room.measured is None and room.level not in failed for room in self.rooms
-        ):
-            said.append(
-                Finding(
-                    Severity.NOTE, "Item Memory", "found once every room is counted"
-                )
-            )
-        for room in self.rooms:
-            said += room_findings(room, name)
+        said += memory_findings(self.levels, name, failed)
+        # A bit levels share is one finding, theirs: not a level's own too.
+        theirs: dict[int, set[Slot]] = {}
+        for slot, held in across(self.levels, failed):
+            for level in held:
+                theirs.setdefault(level, set()).add(slot)
+        for stats in self.levels:
+            said += level_findings(stats, name, theirs.get(stats.level, ()))
         return ordered(said)
+
+    def checking(self, failed: Collection[int] = frozenset()) -> bool:
+        """A level is still to be measured, so the item memory and what
+        needs a level loaded are not checked yet; ``failed`` as in
+        :meth:`findings`."""
+        return any(
+            stats.measured is None and stats.level not in failed
+            for stats in self.levels
+        )
 
 
 # -- reading ------------------------------------------------------------------
@@ -333,52 +315,55 @@ class Reading:
     """The current level and each stage it is played in, read from the
     project as Save would leave it."""
 
-    level: int
-    #: Every room the reading counts, the level's own among them.
-    rooms: Mapping[int, RoomStats]
-    #: Each stage the level is played in, with the rooms a play of it is
-    #: counted in (:func:`play_rooms`); none for a level in no stage.
+    level_id: int
+    #: Every level the reading counts, the current level among them.
+    levels: Mapping[int, LevelStats]
+    #: Each stage the level is played in, with the levels a play of it is
+    #: counted in (:func:`play_levels`); none for a level in no stage.
     stages: tuple[tuple[Stage, tuple[int, ...]], ...] = ()
-    #: Each room's object stream as Save would leave it: what its
+    #: Each level's object stream as Save would leave it: what its
     #: :class:`Measure` is taken of.
     streams: Mapping[int, bytes] = field(default_factory=dict)
     #: The level's level-data budget (:func:`shiny_egg.level_budget.budget`);
-    #: ``None`` too while it waits on a build
-    #: (:class:`~shiny_egg.build.UnpricedUntilBuilt`).
+    #: ``None`` too while it is :attr:`unpriced`.
     budget: Budget | None = None
     #: Each music setting's name, as the header's combo reads it
     #: (:func:`shiny_egg.project_audio.music_names`).
     music: Mapping[int, str] = field(default_factory=dict)
+    #: The budget waits on a build (:class:`~shiny_egg.build.UnpricedUntilBuilt`).
+    unpriced: bool = False
 
     @property
-    def room(self) -> RoomStats:
-        return self.rooms[self.level]
+    def level(self) -> LevelStats:
+        """The current level's."""
+        return self.levels[self.level_id]
 
     def stage_stats(self) -> tuple[StageStats, ...]:
         return tuple(
-            StageStats(stage, tuple(self.rooms[room] for room in rooms))
-            for stage, rooms in self.stages
+            StageStats(stage, tuple(self.levels[level] for level in levels))
+            for stage, levels in self.stages
         )
 
     def joined(self, measures: Mapping[int, Measure]) -> Reading:
-        """The reading with ``measures`` joined to the rooms they are of."""
+        """The reading with ``measures`` joined to the levels they are of."""
         return Reading(
-            self.level,
+            self.level_id,
             {
-                level: _with(room, measures.get(level))
-                for level, room in self.rooms.items()
+                level: _with(stats, measures.get(level))
+                for level, stats in self.levels.items()
             },
             self.stages,
             self.streams,
             self.budget,
             self.music,
+            self.unpriced,
         )
 
 
-def _with(room: RoomStats, measured: Measure | None) -> RoomStats:
+def _with(stats: LevelStats, measured: Measure | None) -> LevelStats:
     if measured is None:
-        return room
-    return replace(room, measured=measured)
+        return stats
+    return replace(stats, measured=measured)
 
 
 def read(
@@ -404,35 +389,35 @@ def read(
     records = table(image, names, *MIDWAYS.symbols)
     files: dict[int, tuple[bytes, bytes]] = {}
 
-    def files_of(room: int) -> tuple[bytes, bytes]:
-        if room not in files:
-            files[room] = (
-                read_objects(view.read_file, room),
-                read_sprites(view.read_file, room),
+    def files_of(wanted: int) -> tuple[bytes, bytes]:
+        if wanted not in files:
+            files[wanted] = (
+                read_objects(view.read_file, wanted),
+                read_sprites(view.read_file, wanted),
             )
-        return files[room]
+        return files[wanted]
 
-    def exits(room: int) -> tuple[int, ...]:
-        stream, sprite_stream = files_of(room)
+    def exits(wanted: int) -> tuple[int, ...]:
+        stream, sprite_stream = files_of(wanted)
         found = exits_of(stream, properties)
         return found + doors if holds_doors(sprite_stream) else found
 
     played = []
     for stage in stage_map.stages_of(level):
-        rooms = play_rooms(
+        levels = play_levels(
             stage,
             stage_map,
             exits,
             lambda other: midway_levels(indexes, records, other.slot),
         )
-        if level in rooms:
-            played.append((stage, rooms))
-    counted = {level, *(room for _, rooms in played for room in rooms)}
+        if level in levels:
+            played.append((stage, levels))
+    counted = {level, *(each for _, levels in played for each in levels)}
     listed_levels = set(level_ids(project))
     blank = {
         destination
-        for room in counted
-        for destination in exits_of(files_of(room)[0], properties)
+        for each in counted
+        for destination in exits_of(files_of(each)[0], properties)
         if destination not in listed_levels or blank_level(view.read_file, destination)
     }
     try:
@@ -440,28 +425,31 @@ def read(
     except LevelSettingsError:
         # Laid over no level: the level pane's gather says why.
         settings = {}
+    unpriced = False
     try:
         found = budget(read_level_data(project), view.changes, level)
     except UnpricedUntilBuilt:
-        # Known once the build owed has priced the compressed graphics, as
-        # the status bar's budget says; the window reads again as it lands.
+        # Known once the build owed has priced the compressed graphics; the
+        # window reads again as it lands.
         found = None
+        unpriced = True
     return Reading(
         level,
         {
-            room: room_stats(
-                room,
-                *files_of(room),
+            each: stats_of(
+                each,
+                *files_of(each),
                 properties,
                 bits,
-                file_bytes(view, room),
+                file_bytes(view, each),
                 blank,
-                graphics=settings.get(room),
+                graphics=settings.get(each),
             )
-            for room in sorted(counted)
+            for each in sorted(counted)
         },
         tuple(played),
-        {room: files_of(room)[0] for room in counted},
+        {each: files_of(each)[0] for each in counted},
         found,
         music_names(project),
+        unpriced,
     )

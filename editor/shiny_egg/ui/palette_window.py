@@ -48,14 +48,14 @@ from shiny_egg.workspace import Workspace
 
 TITLE = "Palettes"
 WARNING = (
-    "A color is the game's, not the level's: changing it changes every level "
-    "and screen that loads it. The canvas shows it at once; Save keeps it, and "
-    "the next build puts it in the ROM."
+    "Colors belong to the game, not the level: changing one changes every "
+    "level and screen that uses it. The canvas shows the change right away; "
+    "Save keeps it, and the next build puts it in the game."
 )
 NO_LEVEL = "No level is loaded: open one to see its colors."
 NO_PICTURE = "The canvas does not draw this level: its colors are read from a picture."
-NO_GRADIENT = "This level's backdrop is one color, in CGRAM $10."
-STREAMS_NONE = "This level's gradient is replaced by its own effect: none is shown."
+NO_GRADIENT = "This level's backdrop is one color: Background row 1, color 0."
+STREAMS_NONE = "This level replaces its gradient with its own effect: none is shown."
 #: The family list's width beside the entries, in pixels.
 FAMILY_WIDTH = 160
 
@@ -425,7 +425,7 @@ class PaletteWindow(ProjectWindow):
         count = len(self._edited)
         if not self._confirm(
             f"Revert all {quantity(count, 'changed color')}?",
-            "Every color goes back to the cartridge's. Undo takes it back.",
+            "Every color goes back to the original. Undo can reverse this.",
             "Revert All",
         ):
             return

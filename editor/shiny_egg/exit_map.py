@@ -1,12 +1,13 @@
-"""The Exits Map: the warps between the rooms of one stage, each room a grid
-of its screens.
+"""The Exits Map: the warps between the levels of one stage, each level a
+grid of its screens.
 
 What is mapped (:func:`map_of`) is the stage the current level is shown
-under, its rooms and every level the live warp index reaches from them; a
-level no stage reaches maps what it reaches itself. A level outside them
-that warps in is a **stub**. Each warp from a room or a stub into a room is
-an :class:`Edge`, from its exit's screen to the screen it lands on; the
-Rotating Doors' warps are edges too, from the screen the doors are on.
+under, its levels and every level the live warp index reaches from them (the
+**mapped** levels, ``ExitMap.mapped``); a level no stage reaches maps what it
+reaches itself. A level outside them that warps in is a **stub**. Each warp
+from a mapped level or a stub into one is an :class:`Edge`, from its exit's
+screen to the screen it lands on; the Rotating Doors' warps are edges too,
+from the screen the doors are on.
 
 A **layout** places every node, in map units; a position a person dragged a
 node to overrides it (:class:`MapState`), kept per stage in the project
@@ -39,14 +40,14 @@ from shiny_egg.stages import Stage, StageMap
 from shiny_egg.warps import Warp, WarpIndex, WarpKey
 from shiny_egg.wording import quantity
 
-#: A screen of a room's grid, in map units: the old editor's half-size cell.
+#: A screen of a mapped level's grid, in map units: the old editor's half-size cell.
 CELL = 10
 GRID_WIDTH = SCREENS_WIDE * CELL
 GRID_HEIGHT = SCREENS_TALL * CELL
-#: A room's title, over its grid.
+#: A mapped level's title, over its grid.
 TITLE_HEIGHT = 14
-ROOM_WIDTH = GRID_WIDTH
-ROOM_HEIGHT = TITLE_HEIGHT + GRID_HEIGHT
+MAPPED_WIDTH = GRID_WIDTH
+MAPPED_HEIGHT = TITLE_HEIGHT + GRID_HEIGHT
 STUB_WIDTH = 110
 STUB_HEIGHT = 18
 #: Between two layers of a layout, which the edges cross, and between two
@@ -57,7 +58,7 @@ NODE_GAP = 26
 MARGIN = 8
 #: How far an edge's handles reach from its ends at least.
 BEND = 24
-#: Ends nearer than this, or in one room, bow out by at least
+#: Ends nearer than this, or in one level, bow out by at least
 #: :data:`LOOP` rather than run straight.
 NEAR = 2 * CELL
 LOOP = 3 * CELL
@@ -88,7 +89,7 @@ class Layout(StrEnum):
 
 @dataclass(frozen=True)
 class Edge:
-    """A warp from a room or a stub into a room."""
+    """A warp from a mapped level or a stub into a mapped level."""
 
     warp: Warp
     #: One of the Rotating Doors' warps: shown, never selected.
@@ -122,34 +123,34 @@ class Kind(Enum):
 
 @dataclass(frozen=True)
 class ExitMap:
-    #: The root first, then the stage's rooms, then what they reach.
-    rooms: tuple[int, ...]
-    #: The levels outside the rooms that warp into one, ascending.
+    #: The root first, then the stage's levels, then what they reach.
+    mapped: tuple[int, ...]
+    #: The levels outside the mapped ones that warp into one, ascending.
     stubs: tuple[int, ...]
-    #: Every warp, then every door warp, from a room or a stub, in the
-    #: index's order: those into a room are drawn.
+    #: Every warp, then every door warp, from a mapped level or a stub, in
+    #: the index's order: those into a mapped level are drawn.
     edges: tuple[Edge, ...]
-    #: The rooms' mini-battle exits.
+    #: The mapped levels' mini-battle exits.
     battles: tuple[Warp, ...]
 
     @property
     def root(self) -> int:
-        return self.rooms[0]
+        return self.mapped[0]
 
     @property
     def nodes(self) -> tuple[int, ...]:
-        """The rooms, then the stubs: the order they are drawn in."""
-        return self.rooms + self.stubs
+        """The mapped levels, then the stubs: the order they are drawn in."""
+        return self.mapped + self.stubs
 
-    def is_room(self, level: int) -> bool:
-        return level in self.rooms
+    def is_mapped(self, level: int) -> bool:
+        return level in self.mapped
 
     def lines(self) -> tuple[Edge, ...]:
-        """The edges drawn: those into a room."""
-        return tuple(edge for edge in self.edges if edge.destination in self.rooms)
+        """The edges drawn: those into a mapped level."""
+        return tuple(edge for edge in self.edges if edge.destination in self.mapped)
 
     def exit_cells(self, level: int) -> dict[int, Kind]:
-        """The screens of room ``level`` an exit leaves from, a mini-battle's
+        """The screens of mapped level ``level`` an exit leaves from, a mini-battle's
         filled as one."""
         cells = {edge.screen: Kind.WARP for edge in self.edges if edge.source == level}
         for battle in self.battles:
@@ -158,7 +159,7 @@ class ExitMap:
         return cells
 
     def landings(self, level: int) -> dict[int, tuple[Edge, ...]]:
-        """The screens of room ``level`` a warp lands on, and the edges that
+        """The screens of mapped level ``level`` a warp lands on, and the edges that
         land there."""
         found: dict[int, list[Edge]] = {}
         for edge in self.edges:
@@ -167,7 +168,7 @@ class ExitMap:
         return {screen: tuple(edges) for screen, edges in found.items()}
 
     def exit_on(self, level: int, screen: int) -> ScreenExit | None:
-        """Room ``level``'s screen exit on ``screen``, a warp or a
+        """Mapped level ``level``'s screen exit on ``screen``, a warp or a
         mini-battle; ``None`` where only the doors leave."""
         for edge in self.edges:
             if edge.source == level and edge.screen == screen and not edge.door:
@@ -185,8 +186,8 @@ class ExitMap:
         return None
 
 
-def map_of(index: WarpIndex, rooms: Sequence[int], listed: Collection[int]) -> ExitMap:
-    """The map of ``rooms``, the first its root, and every level of
+def map_of(index: WarpIndex, levels: Sequence[int], listed: Collection[int]) -> ExitMap:
+    """The map of ``levels``, the first its root, and every level of
     ``listed`` ``index`` reaches from them, by warps and the doors' warps."""
     every = (
         *(Edge(warp) for warp in index.warps),
@@ -195,7 +196,7 @@ def map_of(index: WarpIndex, rooms: Sequence[int], listed: Collection[int]) -> E
     leaving: dict[int, list[Edge]] = {}
     for edge in every:
         leaving.setdefault(edge.source, []).append(edge)
-    found = dict.fromkeys(rooms)
+    found = dict.fromkeys(levels)
     waiting = deque(found)
     while waiting:
         for edge in leaving.get(waiting.popleft(), ()):
@@ -218,10 +219,10 @@ def map_of(index: WarpIndex, rooms: Sequence[int], listed: Collection[int]) -> E
 
 def subject(stage_map: StageMap, level: int) -> tuple[Stage | None, tuple[int, ...]]:
     """What is mapped for ``level`` as the current level: the stage it is shown
-    under and its rooms, or none and the level alone."""
+    under and its levels, or none and the level alone."""
     held = stage_map.stages_of(level)
     if held:
-        return held[0], held[0].rooms
+        return held[0], held[0].levels
     return None, (level,)
 
 
@@ -233,31 +234,31 @@ def heading(
     nicknames: Nicknames,
 ) -> str:
     """The line over the map: the stage, or the level no stage reaches by
-    its long name, and its rooms counted."""
+    its long name, and its levels counted."""
     if stage is None:
         name = long_name(stage_map, nicknames, level)
     else:
         name = f"{stage.label} {stage.name}" if stage.name else stage.label
-    return f"{name} - {quantity(len(exit_map.rooms), 'room')}"
+    return f"{name} - {quantity(len(exit_map.mapped), 'level')}"
 
 
 # -- the layouts ---------------------------------------------------------------
 
 
 def node_size(exit_map: ExitMap, level: int) -> tuple[int, int]:
-    if exit_map.is_room(level):
-        return ROOM_WIDTH, ROOM_HEIGHT
+    if exit_map.is_mapped(level):
+        return MAPPED_WIDTH, MAPPED_HEIGHT
     return STUB_WIDTH, STUB_HEIGHT
 
 
 def depths(exit_map: ExitMap) -> dict[int, int]:
-    """Each room's hops from the root, breadth first by the edges in order;
-    a room the root does not reach (a middle ring's) starts again at 0."""
+    """Each mapped level's hops from the root, breadth first by the edges in
+    order; a level the root does not reach (a middle ring's) starts again at 0."""
     found: dict[int, int] = {}
     leaving: dict[int, list[int]] = {}
     for edge in exit_map.lines():
         leaving.setdefault(edge.source, []).append(edge.destination)
-    for start in exit_map.rooms:
+    for start in exit_map.mapped:
         if start in found:
             continue
         found[start] = 0
@@ -272,7 +273,7 @@ def depths(exit_map: ExitMap) -> dict[int, int]:
 
 
 def _cell_middle(corner: tuple[int, int], screen: int) -> tuple[float, float]:
-    """The middle of ``screen`` of a room whose top-left is ``corner``."""
+    """The middle of ``screen`` of a level whose top-left is ``corner``."""
     x, y = corner
     column, row = screen % SCREENS_WIDE, screen // SCREENS_WIDE
     return x + (column + 0.5) * CELL, y + TITLE_HEIGHT + (row + 0.5) * CELL
@@ -280,15 +281,15 @@ def _cell_middle(corner: tuple[int, int], screen: int) -> tuple[float, float]:
 
 def _layered(exit_map: ExitMap, across: bool) -> dict[int, tuple[int, int]]:
     """Layers by hop depth, left to right when ``across``, else top to
-    bottom, the stubs a layer of their own before the rooms'. In a layer,
-    each node is centred on the cells that feed it on nodes already placed
+    bottom, the stubs a layer of their own before the mapped levels'. In a
+    layer, each node is centered on the cells that feed it on nodes already placed
     (a stub on where it lands), then pushed on past the one before."""
     axis = 0 if across else 1
     depth = depths(exit_map)
     lead = 1 if exit_map.stubs else 0
     layers: dict[int, list[int]] = {}
-    for room in exit_map.rooms:
-        layers.setdefault(depth[room] + lead, []).append(room)
+    for level in exit_map.mapped:
+        layers.setdefault(depth[level] + lead, []).append(level)
     if lead:
         layers[0] = list(exit_map.stubs)
     starts = {}
@@ -302,13 +303,13 @@ def _layered(exit_map: ExitMap, across: bool) -> dict[int, tuple[int, int]]:
     for layer in sorted(layers, key=lambda layer: (bool(lead) and not layer, layer)):
         wants = []
         for level in layers[layer]:
-            if exit_map.is_room(level):
+            if exit_map.is_mapped(level):
                 pulls = [
                     _cell_middle(placed[edge.source], edge.screen)
                     for edge in lines
                     if edge.destination == level
                     and edge.source in placed
-                    and exit_map.is_room(edge.source)
+                    and exit_map.is_mapped(edge.source)
                 ]
             else:
                 pulls = [
@@ -342,19 +343,19 @@ def rows(exit_map: ExitMap) -> dict[int, tuple[int, int]]:
 
 
 def grid(exit_map: ExitMap) -> dict[int, tuple[int, int]]:
-    """The rooms in their order in a grid as near square as their count
+    """The mapped levels in their order in a grid as near square as their count
     allows, the stubs a column before it."""
     placed = {
         stub: (MARGIN, MARGIN + at * (STUB_HEIGHT + NODE_GAP))
         for at, stub in enumerate(exit_map.stubs)
     }
     left = MARGIN + (STUB_WIDTH + LAYER_GAP if exit_map.stubs else 0)
-    across = math.ceil(math.sqrt(len(exit_map.rooms)))
-    for at, room in enumerate(exit_map.rooms):
+    across = math.ceil(math.sqrt(len(exit_map.mapped)))
+    for at, level in enumerate(exit_map.mapped):
         row, column = divmod(at, across)
-        placed[room] = (
-            left + column * (ROOM_WIDTH + LAYER_GAP),
-            MARGIN + row * (ROOM_HEIGHT + NODE_GAP),
+        placed[level] = (
+            left + column * (MAPPED_WIDTH + LAYER_GAP),
+            MARGIN + row * (MAPPED_HEIGHT + NODE_GAP),
         )
     return placed
 
@@ -379,7 +380,7 @@ class Target(Enum):
 class Hit:
     target: Target
     level: int
-    #: The screen of a room's grid; ``None`` on a title or a stub.
+    #: The screen of a mapped level's grid; ``None`` on a title or a stub.
     screen: int | None = None
     #: On an exit cell, the screen exit there; ``None`` where only the
     #: doors leave.
@@ -409,7 +410,7 @@ class PlacedMap:
 
     def title_box(self, level: int) -> Box:
         x, y = self.positions[level]
-        return x, y, ROOM_WIDTH, TITLE_HEIGHT
+        return x, y, MAPPED_WIDTH, TITLE_HEIGHT
 
     def grid_box(self, level: int) -> Box:
         x, y = self.positions[level]
@@ -433,7 +434,7 @@ class PlacedMap:
         stub's side that faces where it lands, and ends, the middle of the
         screen it lands on."""
         end = _cell_middle(self.positions[edge.destination], edge.landing)
-        if self.map.is_room(edge.source):
+        if self.map.is_mapped(edge.source):
             return _cell_middle(self.positions[edge.source], edge.screen), end
         x, y, width, height = self.box(edge.source)
         middle_x, middle_y = x + width / 2, y + height / 2
@@ -445,7 +446,7 @@ class PlacedMap:
     def curve(self, edge: Edge) -> tuple[Point, Point, Point, Point]:
         """``edge`` as a cubic: its ends and two handles. The handles run
         along the axis the ends are further apart on, toward the other end;
-        a warp within one room, or ends nearer than :data:`NEAR`, bows out
+        a warp within one level, or ends nearer than :data:`NEAR`, bows out
         to one side of the line between them instead."""
         (ax, ay), (bx, by) = self.ends(edge)
         dx, dy = bx - ax, by - ay
@@ -482,7 +483,7 @@ class PlacedMap:
             x, y, width, height = self.box(level)
             if not (x <= px < x + width and y <= py < y + height):
                 continue
-            if not self.map.is_room(level):
+            if not self.map.is_mapped(level):
                 return Hit(Target.STUB, level)
             if py < y + TITLE_HEIGHT:
                 return Hit(Target.TITLE, level)

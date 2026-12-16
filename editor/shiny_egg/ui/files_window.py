@@ -34,12 +34,15 @@ cache it says the room is known after that build
 build lands (:meth:`FilesWindow.built`).
 
 Both put the overlay's buttons in one
-row along the foot (:func:`~shiny_egg.ui.messages.button_row`): Copy to Overlay, Open
-Folder, the window's own, Delete, Revert, then Close at the right. Delete
-asks once for the selection (:meth:`FilesWindow._ask_delete`), naming the
-files the game loads, and says every file it could not delete in one message
-(:meth:`FilesWindow._refusals`). Delete needs Expandable graphics: with it
-off, :meth:`FilesWindow._expandable` says so and offers Project > Features
+row along the foot (:func:`~shiny_egg.ui.messages.button_row`): Copy to
+Project Overlay, Open Folder, the window's own, Delete, Revert, then Close
+at the right. :meth:`FilesWindow._sync_buttons` offers those and Add,
+Duplicate and Description alike in both, and
+:meth:`FilesWindow.describe_file` describes an added file. Delete asks
+once for the selection (:meth:`FilesWindow._ask_delete`), naming the files
+the game loads, and says every file it could not delete in one message
+(:meth:`FilesWindow._refusals`). Delete needs Expandable graphics: with it off,
+:meth:`FilesWindow._expandable` says so and offers Project > Features
 (:attr:`FilesWindow.features_requested`).
 """
 
@@ -65,14 +68,17 @@ from PySide6.QtWidgets import (
 from shiny_egg import graphics
 from shiny_egg.build import BuildError, UnpricedUntilBuilt
 from shiny_egg.graphics import GraphicsError, State, Status, changed_outside
+from shiny_egg.graphics_catalog import ADDED_PURPOSE
 from shiny_egg.graphics_rows import ROOM, room_text, room_tip
 from shiny_egg.level_colors import LevelCurrent, WorkspaceColors
 from shiny_egg.project import ASSETS_NAME, Project, ProjectError
 from shiny_egg.ui.file_list import file_table, list_width
+from shiny_egg.ui.graphics_asks import DescribeDialog
 from shiny_egg.ui.level_current import ColorFollower
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import (
     FEATURES,
+    answered,
     choose,
     confirm,
     failure_text,
@@ -88,12 +94,12 @@ from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.features import EXPANDABLE_GRAPHICS
 from yi_tools.packed import Room
 
-HELD_ONLY = "Only the files the project holds"
+HELD_ONLY = "Only files this project changed or added"
 #: The overlay's buttons, which both windows name alike.
-COPY_TO_OVERLAY = "&Copy to Overlay"
+COPY_TO_OVERLAY = "&Copy to Project Overlay"
 OPEN_FOLDER = "Open &Folder"
 REVERT = "&Revert"
-REVERT_TIP = "Put the stock file back, staged until the project is saved"
+REVERT_TIP = "Go back to the original file once the project is saved"
 DELETE = "De&lete"
 #: Delete's button in its question.
 DELETE_ACTION = "Delete"
@@ -103,19 +109,27 @@ NONE_TO_DELETE = "Select the files to delete."
 NOT_DELETABLE = "{name} cannot be deleted: {reason}."
 #: Said after where to switch Expandable graphics on, when what was asked
 #: needs it.
-PACKS = f"A build with {EXPANDABLE_GRAPHICS.name} packs the compressed graphics again."
+PACKS = "With it on, each build repacks the compressed graphics."
 #: Asked when Delete finds Expandable graphics off.
 DELETE_NEEDED = (
-    f"Deleting a file needs {EXPANDABLE_GRAPHICS.name}, which this project "
-    f"does not have on."
+    f"Deleting a file needs {EXPANDABLE_GRAPHICS.name}, which is off in this project."
 )
 DELETE_NEEDED_DETAIL = (
     f"Switch it on in Project > Features, then delete the file. {PACKS}"
 )
 NONE_DELETABLE = (
-    "None of the files selected can be deleted: each sits at a fixed place "
-    "in the cartridge, so blanking it frees nothing."
+    "None of the selected files can be deleted: each has a fixed place in "
+    "the game, so blanking it frees no space."
 )
+#: The added-file buttons' words, alike in both windows.
+ONE_TO_DUPLICATE = "Select one file to duplicate it."
+NOT_DUPLICABLE = "{name} cannot be duplicated: {reason}."
+DESCRIBE_FILE = "De&scription..."
+NOT_DESCRIBABLE = (
+    "{name} is one of the game's own files: its purpose cannot be changed."
+)
+#: Said by Copy to Project Overlay and Revert on a file the project added.
+NO_STOCK = "{name} was added by this project, so it has no original. Delete removes it."
 #: Said on the right with nothing selected, and for a file not read.
 NONE_SELECTED = "Select a file to see it."
 UNREADABLE = "{name} cannot be shown: {reason}"
@@ -125,11 +139,11 @@ REFUSALS = (GraphicsError, ProjectError, OSError)
 #: its tooltip ends in :data:`NOT_SHOWN` when the build would refuse them.
 PRICING = f"{ROOM}: measuring..."
 UNPRICED = "Whether the graphics fit could not be measured: {reason}"
-NO_EDITS = f"{ROOM}: the cartridge's"
+NO_EDITS = f"{ROOM}: unchanged"
 #: Said while the measure waits on the build owed to fill its cache.
 UNBUILT = f"{ROOM}: known after the next build"
-UNBUILT_TIP = "The project's next build measures them: File > Build."
-NOT_SHOWN = "Until a build would take them, the levels show the graphics last built."
+UNBUILT_TIP = "Measured by the next File > Build."
+NOT_SHOWN = "Until they fit, the levels show the graphics from the last build."
 #: What measuring the room may be refused with, as a message.
 PRICE_REFUSALS = (GraphicsError, ProjectError, OSError, BuildError)
 #: The window's size to begin with, in pixels.
@@ -169,6 +183,23 @@ class FilesWindow(ProjectWindow):
     #: Folder calls it.
     FOLDER: PurePosixPath
     FOLDER_NAME: str
+    #: What the added-file dialogs call a file, and the tooltips of Revert,
+    #: Duplicate and Description where each is offered.
+    NOUN: str
+    REVERT_TIP: str = REVERT_TIP
+    DUPLICATE_TIP: str
+    ONE_TO_DESCRIBE: str
+    DESCRIBE_TIP: str
+    #: The overlay files the catalogue reads as the workspace has them: a
+    #: change staged to one reads the catalogue again (:meth:`_changed`).
+    CATALOGUE_INPUTS: tuple[Path, ...] = ()
+    #: The buttons :meth:`_sync_buttons` offers, which a window makes.
+    copy_button: QPushButton
+    folder_button: QPushButton
+    revert_button: QPushButton
+    add_button: QPushButton
+    duplicate_button: QPushButton
+    describe_button: QPushButton
 
     #: Project > Features was asked for, from the message saying what was
     #: asked needs Expandable graphics (:meth:`_expandable`).
@@ -183,9 +214,16 @@ class FilesWindow(ProjectWindow):
         #: The workspace's pending changes to the files' paths, at the last
         #: look.
         self._staged: dict[Path, bytes | None] = {}
+        #: :attr:`CATALOGUE_INPUTS` as the last reading asked for read them,
+        #: and whether a change to one was pending at the last look.
+        self._inputs: tuple[bytes, ...] = ()
+        self._inputs_pending = False
         #: The files the current level loads, or ``None`` with no current level
         #: or no catalogue yet.
         self._level_set: frozenset | None = None
+        #: The file to select, and the line to say, once the catalog being
+        #: read lands: after an add, a duplicate or a delete.
+        self._landing: tuple[str | None, str] | None = None
 
         layout = QVBoxLayout(self)
         layout.addWidget(note(self.HINT))
@@ -255,6 +293,7 @@ class FilesWindow(ProjectWindow):
         self.files = ()
         self.statuses = {}
         self._staged = {}
+        self._inputs, self._inputs_pending = (), False
         self._forget()
         self.model.setRowCount(0)
 
@@ -293,6 +332,10 @@ class FilesWindow(ProjectWindow):
         """Read the catalogue and every status again, off the UI thread."""
         self.list_note.setText(self.READING)
         view = self._workspace.view()
+        self._inputs = tuple(view.read_file(path) for path in self.CATALOGUE_INPUTS)
+        self._inputs_pending = any(
+            path in view.changes for path in self.CATALOGUE_INPUTS
+        )
         self._reader.ask(lambda: self._reading(view), self._read, self._unread)
 
     @property
@@ -301,11 +344,18 @@ class FilesWindow(ProjectWindow):
         return self._pricer.reading
 
     def _changed(self) -> None:
-        """The workspace changed: a file whose pending changes moved has its
-        status read again at once, and the filter and the switches are
-        applied again, as a status decides the held switch; the colors are
-        read again once the burst settles."""
-        if not self.files or self.reading:
+        """The workspace changed: where a catalogue input reads otherwise
+        than the last reading's, as a file staged as added, or one undone,
+        makes it, the catalogue is read again; else a file whose pending
+        changes moved has its status read again at once, and the filter and
+        the switches are applied again, as a status decides the held switch;
+        the colors are read again once the burst settles."""
+        if not (self.files or self.reading):
+            return
+        if self._catalogue_moved():
+            self.reload()
+            return
+        if self.reading:
             return
         now = self._staged_now()
         # ``None`` staged, the stock file put back, is a change held.
@@ -327,6 +377,18 @@ class FilesWindow(ProjectWindow):
             ]
         )
         self._narrow()
+
+    def _catalogue_moved(self) -> bool:
+        """Whether a catalogue input reads otherwise than the last reading
+        asked for read it: compared only while a change to one is, or was at
+        the last look, pending, so another change costs no read."""
+        view = self._workspace.view()
+        pending = any(path in view.changes for path in self.CATALOGUE_INPUTS)
+        was, self._inputs_pending = self._inputs_pending, pending
+        if not (pending or was):
+            return False
+        now = tuple(view.read_file(path) for path in self.CATALOGUE_INPUTS)
+        return now != self._inputs
 
     def _staged_now(self) -> dict[Path, bytes | None]:
         """The workspace's pending changes to the files' paths."""
@@ -567,6 +629,49 @@ class FilesWindow(ProjectWindow):
 
     # -- the overlay's buttons -------------------------------------------------------
 
+    def _sync_buttons(self) -> None:
+        """Offer Copy to Project Overlay while a selected file is stock,
+        Revert while one is :meth:`_revertible`, Open Folder and Add with a
+        project open, Duplicate on one readable file :meth:`_not_duplicable`
+        takes, and Description on one added file; each tooltip says why
+        not. A window offers its own buttons after."""
+        chosen = self.selected
+        states = [self.statuses[file.relative].state for file in chosen]
+        one = len(chosen) == 1
+        self.copy_button.setEnabled(State.STOCK in states)
+        self.folder_button.setEnabled(self._workspace is not None)
+        self.revert_button.setEnabled(any(self._revertible(file) for file in chosen))
+        added = [file for file in chosen if file.added]
+        no_stock = NO_STOCK.format(name=added[0].name) if added else ""
+        self.copy_button.setToolTip(no_stock)
+        self.revert_button.setToolTip(no_stock or self.REVERT_TIP)
+        self.add_button.setEnabled(self._workspace is not None)
+        if not one:
+            duplicable = ONE_TO_DUPLICATE
+        elif reason := self._not_duplicable(chosen[0]):
+            duplicable = NOT_DUPLICABLE.format(name=chosen[0].name, reason=reason)
+        elif states[0] is State.UNREADABLE:
+            duplicable = UNREADABLE.format(
+                name=chosen[0].name, reason=self.statuses[chosen[0].relative].reason
+            )
+        else:
+            duplicable = self.DUPLICATE_TIP
+        self.duplicate_button.setEnabled(duplicable == self.DUPLICATE_TIP)
+        self.duplicate_button.setToolTip(duplicable)
+        if not one:
+            describable = self.ONE_TO_DESCRIBE
+        elif not chosen[0].added:
+            describable = NOT_DESCRIBABLE.format(name=chosen[0].name)
+        else:
+            describable = self.DESCRIBE_TIP
+        self.describe_button.setEnabled(describable == self.DESCRIBE_TIP)
+        self.describe_button.setToolTip(describable)
+
+    def _revertible(self, file: Any) -> bool:
+        """Whether Revert takes ``file``: one the overlay holds, and not one
+        the project added, which has no stock file to go back to."""
+        return self.statuses[file.relative].state is not State.STOCK and not file.added
+
     def _sync_delete(
         self,
         button: QPushButton,
@@ -615,7 +720,69 @@ class FilesWindow(ProjectWindow):
         self._narrow()
         self._workspace.inputs_changed()
 
+    # -- files the project adds -------------------------------------------------
+
+    def _land(self, name: str | None, said: str, file: Any | None) -> None:
+        """The one refresh after an add, a duplicate, a description or a
+        delete: the catalog read again, ``name``'s row selected and
+        ``said`` said once it lands (:meth:`_landed`), whatever would hide
+        ``file`` cleared (:meth:`_reveal_added`), and the ROM's currency
+        asked again."""
+        if file is not None:
+            self._reveal_added(file)
+        self._landing = (name, said)
+        self.reload()
+        self._workspace.inputs_changed()
+
+    def _landed(self) -> None:
+        """The catalog landed: select the file and say the line
+        :meth:`_land` asked for."""
+        if self._landing is None:
+            return
+        name, said = self._landing
+        self._landing = None
+        if name is not None:
+            self.select(name)
+        self.list_note.setText(said)
+
+    def describe_file(self) -> None:
+        """Give the one added file selected the description asked for, its
+        current one offered (:meth:`_describe`)."""
+        file = self.current
+        held = file.purpose if file.purpose != ADDED_PURPOSE else ""
+        dialog = DescribeDialog(file.name, held, self, self.NOUN)
+        description = self._ask(dialog, lambda: dialog.chosen_description)
+        if description is None:
+            return
+        try:
+            made = self._describe(file, description)
+        except REFUSALS as error:
+            self._refused(file, "described", error)
+            return
+        self._land(made.name, f"Described {made.name}.", made)
+
+    def _neighbor(self, files: Sequence[Any]) -> str | None:
+        """The row shown after the last of ``files``, else the one before
+        the first, none of them: where the list lands once they are
+        gone."""
+        rows = {self.files.index(file) for file in files}
+        shown = [
+            row
+            for row in range(len(self.files))
+            if not self.table.isRowHidden(row) and row not in rows
+        ]
+        after = [row for row in shown if row > max(rows)]
+        before = [row for row in shown if row < min(rows)]
+        if after:
+            return self.files[after[0]].name
+        return self.files[before[-1]].name if before else None
+
     # -- asking --------------------------------------------------------------------
+
+    def _ask[T](self, dialog, answer: Callable[[], T]) -> T | None:  # noqa: ANN001
+        """Ask ``dialog`` and hand back ``answer()`` where it was accepted; a
+        method so a test can answer."""
+        return answered(dialog, answer)
 
     def _confirm(self, message: str, detail: str, action: str) -> bool:
         """Ask before losing work; a method so a test can answer."""
@@ -707,6 +874,20 @@ class FilesWindow(ProjectWindow):
         raise NotImplementedError
 
     def _status(self, file: Any) -> Status:
+        raise NotImplementedError
+
+    def _reveal_added(self, file: Any) -> None:
+        """Clear what would hide ``file``, newly added or described, from the
+        list: the filter, the level switch."""
+        raise NotImplementedError
+
+    def _not_duplicable(self, file: Any) -> str | None:
+        """Why Duplicate does not take ``file``, ``None`` where it does."""
+        raise NotImplementedError
+
+    def _describe(self, file: Any, description: str) -> Any:
+        """Give the added ``file`` ``description``, straight to disk: the
+        file as the catalog now lists it."""
         raise NotImplementedError
 
     def _unused(self, file: Any) -> bool:

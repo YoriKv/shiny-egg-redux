@@ -78,7 +78,7 @@ def stock(
     main, superfx = symbol_files(rom)
     record = folder / RECORD
     if on_progress:
-        on_progress("measuring the stock cartridge's sources")
+        on_progress("checking whether the original game needs building")
     wanted = roots_digest(project.roots)
     try:
         held = json.loads(record.read_text(encoding="utf-8")).get("inputs")
@@ -102,5 +102,5 @@ def stock(
             json.dumps({"inputs": wanted}) + "\n", encoding="utf-8", newline="\n"
         )
     if on_progress:
-        on_progress("reading the stock cartridge's symbols")
+        on_progress("reading the original game's labels")
     return Stock(rom.read_bytes(), load_symbol_file(main), load_symbol_file(superfx))

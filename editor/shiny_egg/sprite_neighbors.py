@@ -189,7 +189,7 @@ def _rules() -> tuple[_Rule, ...]:
         _Rule(
             PIPE_GENERATORS,
             "A pipe mouth on its cell, to come out of again and again",
-            "not on a pipe mouth, so one alone",
+            "not on a pipe mouth, so only one comes out",
             False,
             _pipe_mouth,
             True,

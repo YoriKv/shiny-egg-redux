@@ -80,8 +80,8 @@ GLYPH_TOKENS: tuple[Token, ...] = tuple(
         ("down2", (0xFA,), "Down arrow, outlined"),
         ("cursorr", (0xD4,), "Cursor, pointing right"),
         ("cursorl", (0xF2,), "Cursor, pointing left"),
-        ("lquote", (0xD1,), "Quotation mark"),
-        ("rquote", (0xD2,), "Quotation mark"),
+        ("lquote", (0xD1,), "Opening quotation mark"),
+        ("rquote", (0xD2,), "Closing quotation mark"),
     )
 )
 
@@ -309,7 +309,7 @@ def pieces(line: str, number: int) -> Iterator[tuple[str, str]]:
 def _plain(text: str, number: int) -> str:
     for bracket in "[]":
         if bracket in text:
-            raise MarkupError(f"line {number}: a {bracket} with no token")
+            raise MarkupError(f"line {number}: an unmatched {bracket}")
     return text
 
 

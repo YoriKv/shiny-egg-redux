@@ -39,7 +39,7 @@ PROBLEM_ROLE = Qt.ItemDataRole.UserRole + 1
 
 #: The chooser's heading, with projects listed and without.
 WHICH = "Which project do you want to open?"
-NONE_YET = "There are no projects yet. Make one to start."
+NONE_YET = "There are no projects yet. Click New Project to make one."
 
 
 def move_to_trash(folder: Path) -> bool:
@@ -101,9 +101,9 @@ class NameDialog(QDialog):
         if not name:
             return NAME_RULE
         if NAME_PATTERN.match(name) is None:
-            return f"{name!r} cannot be a folder name on every platform. {NAME_RULE}"
+            return f"{name!r} cannot be used as a project name. {NAME_RULE}"
         if not valid_name(name):
-            return f"{name!r} is a name Windows reserves for a device."
+            return f"{name!r} is reserved by Windows and cannot be used."
         if (self._root / name).exists():
             return f"There is already a project or folder called {name!r}."
         return ""

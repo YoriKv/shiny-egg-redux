@@ -47,10 +47,7 @@ ANCHOR = ((BODY[0] + BODY[2]) // 2, (BODY[1] + BODY[3]) // 2)
 #: The places the map Yoshi's palettes 8 and 9 hold: ``$7C1F`` placeholders.
 PLACEHOLDERS = frozenset({8, 9})
 #: Why the intro's and Welcome's Yoshi color is not offered.
-ALWAYS_GREEN = (
-    "Not chosen on the map, so played green whatever this byte holds "
-    "(docs/yi/world-map.md §5, unverified)."
-)
+ALWAYS_GREEN = "Always played with Green Yoshi, whatever is set here (unverified)."
 
 
 def world_of(slot: int) -> int:
@@ -121,11 +118,11 @@ def always_green(slot: int) -> bool:
     return slot in WORLD_ONE_PLACES
 
 
-def page_levels(rooms: Iterable[int], levels: Iterable[int]) -> list[int]:
-    """The levels a checkpoint page offers: the stage's rooms first, then
+def page_levels(stage_levels: Iterable[int], levels: Iterable[int]) -> list[int]:
+    """The levels a checkpoint page offers: the stage's levels first, then
     every level."""
-    rooms = list(dict.fromkeys(rooms))
-    return [*rooms, *sorted(set(levels) - set(rooms))]
+    stage_levels = list(dict.fromkeys(stage_levels))
+    return [*stage_levels, *sorted(set(levels) - set(stage_levels))]
 
 
 # -- the band ------------------------------------------------------------------
@@ -254,12 +251,9 @@ def describe(found: WorldMap, target: Hit | None) -> str:
     name = slot_label(target.slot)
     if target.point is None:
         x, y = found.dot(target.slot)
-        return f"{name}'s Yoshi: x ${x:04X}, y ${y:04X}"
+        return f"{name}'s Yoshi: x {x}, y {y}"
     x, y = found.walk(target.slot)[target.point]
-    return (
-        f"{name}'s walk point {target.point + 1} of {WALK_POINTS}: "
-        f"x ${x:04X}, y ${y:04X}"
-    )
+    return f"{name}'s walk point {target.point + 1} of {WALK_POINTS}: x {x}, y {y}"
 
 
 #: Every map Yoshi palette, as the Map Yoshi column offers them.

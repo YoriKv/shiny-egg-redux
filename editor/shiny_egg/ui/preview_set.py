@@ -148,7 +148,9 @@ class PreviewSet(QObject):
         try:
             self._gather.gather(self._workspace.read_file, rom)
         except PreviewError as error:
-            self.warned.emit(f"The edited ASM data is not shown: {error}")
+            self.warned.emit(
+                f"Edits to the data in the source files are not shown: {error}"
+            )
         try:
             self._settings.gather(
                 self._workspace.read_file, rom, lambda: level_ids(project)

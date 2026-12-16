@@ -3,7 +3,7 @@
 ;#
 ;# THE level-data pointer table for Yoshi's Island. This macro emits five back-to-back data
 ;# blocks. The most important is `Ptrs:` -- 222 entries of `dl object_ptr, sprite_ptr`
-;# (6 bytes per level), 256 with Expandable levels on, keyed by the runtime level ID byte. Any editor or any code that
+;# (6 bytes per level), 256 with Additional level IDs on, keyed by the runtime level ID byte. Any editor or any code that
 ;# touches per-level object/sprite data lands in this table eventually.
 ;#
 ;# Emit sites (version-gated -- see docs/yi/level-loader.md S3 for the full story):
@@ -19,7 +19,7 @@
 ;#   +$16A (e.g. $17F551)  DATA_level_midway_entrance_indexes (138 bytes = 69 word entries)
 ;#   +$1F4 (e.g. $17F5DB)  DATA_map_level_midway_entrances    (488 bytes = 122 records x 4 bytes)
 ;#   +$3DC (e.g. $17F7C3)  Ptrs: (level_pointer_table)         (222 entries x 6 bytes = dl obj_ptr, spr_ptr;
-;#                                                               256 with Expandable levels)
+;#                                                               256 with Additional level IDs)
 ;#
 ;# The translevel-ID -> level-data resolution is a TWO-STAGE indirection (verified against
 ;# the engine: Bank01 CODE_01AFA4 + CODE_load_level_data_pointers stage-intro path, Bank10 CODE_10DA33 gm38):
@@ -47,8 +47,8 @@
 ;#   $DA-$DB   Empty slots (entering one resets the machine)
 ;#   $DC       Unused: a cut variant of $6B
 ;#   $DD       Sub-room of 6-8 "King Bowser's Castle"
-;# Total = 222 entries. With Expandable levels on, 256: $DE-$E9, the bandit minigames' IDs, are
-;# never read, and $EA-$FF are levels a build adds (Features/AddedLevels.asm). Slots labeled "(unnamed slot; not in LevelIDs.asm)" are reached
+;# Total = 222 entries. With Additional level IDs on, 256: $DE-$E9, the bandit minigames' IDs, are
+;# never read, and $EA-$FF are levels a build adds (Features/AdditionalLevelIDs.asm). Slots labeled "(unnamed slot; not in LevelIDs.asm)" are reached
 ;# numerically by the engine (via DATA_map_level_midway_entrances / pipe entries), not via
 ;# world-map tile selection. Some entries reuse the same DATA_* labels (vestigial / shared rooms).
 ;#
@@ -243,8 +243,8 @@ DATA_map_level_midway_entrances:
 	dw $D735,$001C,$676C,$004B
 
 ;-------------------------------------------------------------------------
-; Ptrs: -- THE 222-entry per-level data pointer table, 256 with Expandable levels
-; on. Six bytes per level: `dl object_data_ptr, sprite_data_ptr` (two 3-byte
+; Ptrs: -- THE 222-entry per-level data pointer table, 256 with Additional level
+; IDs on. Six bytes per level: `dl object_data_ptr, sprite_data_ptr` (two 3-byte
 ; 24-bit LoROM addresses). Indexed by the level-data ID byte x6. That byte is NOT $021A directly -- it is
 ; record byte +0 of a DATA_map_level_entrances / DATA_map_level_midway_entrances record (fresh
 ; entry / midring restart), or byte +0 of the live exit table $7F:7E00,x (screen-exit warp).
@@ -526,14 +526,14 @@ else
 endif
 	dl DATA_level_DC_obj,DATA_level_DC_spr    ; $DC unused: no entrance, exit or code names it; a cut variant of $6B, whose exit to $DD it shares
 	dl DATA_level_DD_obj,DATA_level_DD_spr    ; $DD sub-room of 6-8 "King Bowser's Castle" -- behind $6B
-if !Define_YI_Feature_ExpandableLevels == !TRUE
-	; $DE up to !ExpandableLevels_FirstAdded, the bandit minigames' IDs: never read, as
-	; CODE_ExpandableLevels_ExitDestination sends a destination among them to its minigame before the
+if !Define_YI_Feature_AdditionalLevelIDs == !TRUE
+	; $DE up to !AdditionalLevelIDs_First, the bandit minigames' IDs: never read, as
+	; CODE_AdditionalLevelIDs_ExitDestination sends a destination among them to its minigame before the
 	; table is indexed, and no entrance names one. Each repeats $DD's row, a level that loads.
-	rep !ExpandableLevels_FirstAdded-$DE : dl DATA_level_DD_obj,DATA_level_DD_spr
-	assert pc() == Ptrs+(!ExpandableLevels_FirstAdded*6), "The minigames' rows do not end at row !ExpandableLevels_FirstAdded."
-	; The levels Expandable levels adds, each with its own two files, of no bytes as extracted: blank
-	; levels (yi_tools/level_layout.py's DERIVED).
+	rep !AdditionalLevelIDs_First-$DE : dl DATA_level_DD_obj,DATA_level_DD_spr
+	assert pc() == Ptrs+(!AdditionalLevelIDs_First*6), "The minigames' rows do not end at row !AdditionalLevelIDs_First."
+	; The levels Additional level IDs adds, each with its own two files, of no bytes as extracted: blank
+	; levels (yi_tools/level_layout.py's DERIVED), which Expandable levels' layout places.
 	dl DATA_level_EA_obj,DATA_level_EA_spr    ; $EA added level
 	dl DATA_level_EB_obj,DATA_level_EB_spr    ; $EB added level
 	dl DATA_level_EC_obj,DATA_level_EC_spr    ; $EC added level

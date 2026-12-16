@@ -29,10 +29,12 @@ tables (``yi_tools.asm_data``):
   the source too.
 
 **A file the project added** (:mod:`yi_tools.added_graphics`) is listed
-from the records file the project's source holds (:data:`ADDED_RECORDS`,
-the overlay's copy first), whatever the features: an LZ16 or LZ2 file of
+from the records file (:data:`ADDED_RECORDS`) as the workspace or its view
+has it, a staged change included (:func:`catalogue_in`; :func:`catalogue`
+reads it as saved), whatever the features: an LZ16 or LZ2 file of
 its kind's table, with no stock file and no use, its purpose the
-description the project gave it (:func:`added_file`).
+description the project gave it (:func:`added_file`). An added tilemap is
+the tilemap catalog's.
 
 **A file the project's features leave out is not listed**
 (:func:`left_out`, :mod:`yi_tools.unused_assets`): with Remove unused assets
@@ -56,6 +58,7 @@ from shiny_egg.asset_loading import (
     SCENES,
     STREAMS_FILE,
     TABLES_FILE,
+    Joined,
     Loading,
     ProgramEntry,
     Reading,
@@ -85,11 +88,11 @@ from shiny_egg.graphics_layouts import (
 )
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.project import ASSETS_NAME, TARGET, Project
+from shiny_egg.workspace import Reads, saved
 from yi_tools import added_graphics
 from yi_tools.added_graphics import LZ2, LZ16, AddedFile, AddedGraphicsError, AddedKind
 from yi_tools.assets import SHIPPED
 from yi_tools.packed import POINTER_TABLES, Format, dl_entries
-from yi_tools.paths import GAME_FOLDER
 from yi_tools.unused_assets import removed_files, removed_slots
 
 #: The folder the catalogue lists, within the assets root.
@@ -99,11 +102,9 @@ MODE7_FOLDER = PurePosixPath("Tilemaps")
 #: What the overlay holds a file's picture as, at the file's own path.
 PICTURE_SUFFIX = ".png"
 
-#: The added files' records file (:data:`yi_tools.added_graphics.RECORDS`):
-#: overlay-relative, where a project writes it, and within the game folder,
-#: as the catalogue reads it.
+#: The added files' records file (:data:`yi_tools.added_graphics.RECORDS`),
+#: overlay-relative.
 ADDED_RECORDS = Path(*added_graphics.RECORDS.parts)
-ADDED_SOURCE = added_graphics.RECORDS.relative_to(GAME_FOLDER)
 
 LZ2_TABLE, LZ16_TABLE = POINTER_TABLES
 RAW_TABLE = "DATA_noncompressed_gfx_ptrs"
@@ -146,8 +147,8 @@ LOADERS: dict[str, str | dict[int, str] | None] = {
     "DATA_0DD2F2": {
         **dict.fromkeys(
             (0x5D, 0x5F, 0x60),
-            "a giant boss's cutscene tiles (the old Shiny Egg says the giant "
-            "Baby Bowser finale; unverified)",
+            "a giant boss's cutscene tiles (perhaps the giant Baby Bowser "
+            "finale; unverified)",
         ),
         **{
             0xB3 + at: f"the giant Baby Bowser: Mode 7 characters "
@@ -325,26 +326,37 @@ EVERY_LEVEL = "GFX_520000"
 
 
 def catalogue(project: Project) -> tuple[GraphicsFile, ...]:
-    """Every file under ``assets/Graphics/`` of ``project``'s assets root, and
-    every Mode 7 character set under ``assets/Tilemaps/``, that its next
-    build reads, in table order: LZ2, LZ16, the raw directory's,
-    then the rest by path. A file the source does not account for is refused
-    by name; a file the project's features leave out (:func:`left_out`) is
-    not listed.
+    """:func:`catalogue_in` of ``project`` as saved."""
+    return catalogue_in(saved(project))
 
-    Read again only when the extraction or a source file it reads has moved
-    (the overlay's copy where there is one), so a merge or a window may ask
-    as often as it likes."""
+
+def catalogue_in(reads: Reads) -> tuple[GraphicsFile, ...]:
+    """Every file under ``assets/Graphics/`` of the project's assets root,
+    and every Mode 7 character set under ``assets/Tilemaps/``, that its next
+    build reads, in table order: LZ2, LZ16, the raw directory's, then the
+    rest by path; with each file the records file declares as ``reads`` has
+    it (:data:`ADDED_RECORDS`, a staged change included), after its table's
+    cartridge files. A file the source does not account for is refused by
+    name; a file the project's features leave out (:func:`left_out`) is not
+    listed.
+
+    The cartridge's files are read again only when the extraction or a
+    source file they come from has moved (the overlay's copy where there is
+    one), and the added files only when the records do, so a merge or a
+    window may ask as often as it likes."""
+    project = reads.project
     gone = set(left_out(project))
-    return tuple(one for one in _read(project) if one not in gone)
+    listed = _with_added(_read(project), reads.read_file(ADDED_RECORDS))
+    return tuple(one for one in listed if one not in gone)
 
 
 def left_out(
     project: Project, features: Sequence[str] | None = None
 ) -> tuple[GraphicsFile, ...]:
-    """The files under ``assets/Graphics/`` a build of ``project`` with
-    ``features`` on leaves out (:mod:`yi_tools.unused_assets`), in table
-    order; by default the features the project asks for."""
+    """The cartridge's files under ``assets/Graphics/`` a build of
+    ``project`` with ``features`` on leaves out
+    (:mod:`yi_tools.unused_assets`), in table order; by default the features
+    the project asks for."""
     if features is None:
         features = project.feature_state
     slots, files = removed_slots(features), removed_files(features)
@@ -380,8 +392,11 @@ def not_deletable(file: GraphicsFile) -> str | None:
     return None if file.table in (LZ2_TABLE, LZ16_TABLE) else FIXED_PLACE
 
 
-#: What a window calls each kind of added file.
-ADDED_KINDS: dict[AddedKind, Kind] = {LZ16: Kind.LZ16, LZ2: Kind.LZ2}
+#: The added kinds that are graphics files, each to the :class:`Kind` a
+#: window calls it: LZ16 and LZ2, not :data:`~yi_tools.added_graphics.TILEMAP`,
+#: whose files are the tilemap catalog's
+#: (:func:`shiny_egg.tilemap_catalog.added_tilemap`).
+GRAPHICS_KINDS: dict[AddedKind, Kind] = {LZ16: Kind.LZ16, LZ2: Kind.LZ2}
 
 
 def added_layout(kind: AddedKind, length: int) -> Layout:
@@ -405,7 +420,7 @@ def added_file(one: AddedFile) -> GraphicsFile:
         name=one.name,
         table=one.kind.table,
         ids=(one.number,),
-        kind=ADDED_KINDS[one.kind],
+        kind=GRAPHICS_KINDS[one.kind],
         layout=added_layout(one.kind, one.length),
         size=one.length,
         purpose=one.description or ADDED_PURPOSE,
@@ -429,16 +444,23 @@ def _read_catalogue(
     project: Project, texts: Mapping[PurePosixPath, str]
 ) -> tuple[GraphicsFile, ...]:
     held = listing(project.assets / FOLDER) + listing(project.assets / MODE7_FOLDER)
-    files = _catalogue(held, texts, loading(project))
-    added = tuple(added_file(one) for one in added_records(texts[ADDED_SOURCE]))
+    return _catalogue(held, texts, loading(project))
+
+
+def _join_added(
+    files: tuple[GraphicsFile, ...], records: str
+) -> tuple[GraphicsFile, ...]:
+    added = tuple(
+        added_file(one) for one in added_records(records) if one.kind in GRAPHICS_KINDS
+    )
     # Each after its table's cartridge files, by number: an added LZ2 file's
     # number is past every LZ2 file of the folders the catalogue lists.
     return tuple(sorted((*files, *added), key=_order)) if added else files
 
 
-_read = Reading(
-    (TABLES_FILE, STREAMS_FILE, *LOADER_FILES, ADDED_SOURCE), _read_catalogue
-)
+#: The cartridge's files, and those joined with the added files.
+_read = Reading((TABLES_FILE, STREAMS_FILE, *LOADER_FILES), _read_catalogue)
+_with_added = Joined(_join_added)
 
 
 def by_slot(files: Sequence[GraphicsFile]) -> dict[tuple[str, int], GraphicsFile]:
@@ -509,10 +531,15 @@ def level_files(
 
 
 def by_relative(project: Project) -> dict[Path, GraphicsFile]:
-    """:func:`catalogue` by each file's raw path and picture path, relative
-    to the overlay."""
+    """:func:`by_relative_in` of ``project`` as saved."""
+    return by_relative_in(saved(project))
+
+
+def by_relative_in(reads: Reads) -> dict[Path, GraphicsFile]:
+    """:func:`catalogue_in` by each file's raw path and picture path,
+    relative to the overlay."""
     found = {}
-    for one in catalogue(project):
+    for one in catalogue_in(reads):
         found[one.relative] = one
         found[one.picture_relative] = one
     return found
@@ -588,7 +615,7 @@ def _loaded_by(found, held: set[tuple[str, int]]) -> dict[tuple[str, int], str]:
         if key not in LOADERS:
             raise GraphicsError(
                 f"{key} loads {file_name(*mine[0])} ({one.where}), and the "
-                f"graphics catalogue does not say what it is"
+                f"graphics catalog does not say what it is"
             )
         phrases = LOADERS[key]
         if phrases is None:
@@ -598,7 +625,7 @@ def _loaded_by(found, held: set[tuple[str, int]]) -> dict[tuple[str, int], str]:
             if phrase is None:
                 raise GraphicsError(
                     f"{key} loads {file_name(*file)} ({one.where}), and the "
-                    f"graphics catalogue does not say what it is"
+                    f"graphics catalog does not say what it is"
                 )
             said[file].append(phrase)
     return {file: "; ".join(dict.fromkeys(phrases)) for file, phrases in said.items()}
@@ -653,15 +680,15 @@ _UNCOMPRESSED: dict[str, tuple[Kind, Layout, str]] = {
     "GFX_520000": (
         Kind.RAW,
         PLANAR_4BPP,
-        "Yoshi's frames, the animated tiles' source pages, frames Baby Mario "
-        "and some sprites stream every frame, and pieces of the pause and "
-        "score screens, copied to VRAM",
+        "Yoshi's frames, the animated tiles' frames, frames Baby Mario and "
+        "some sprites load as they move, and pieces of the pause and score "
+        "screens",
     ),
     # Streamed by CODE_irq_story_cutscene_credits.
     "GFX_53C000": (
         Kind.RAW,
         PLANAR_4BPP,
-        "tiles streamed to VRAM during the story cutscenes and the credits",
+        "tiles loaded during the story cutscenes and the credits",
     ),
     "GFX_568000": (
         Kind.RAW,
@@ -725,7 +752,7 @@ def _uncompressed(path: PurePosixPath, size: int, raw: list[int]) -> GraphicsFil
     if known is None:
         raise GraphicsError(
             f"{path} is in the assets root, and nothing in the source or the "
-            f"catalogue says what it is"
+            f"catalog says what it is"
         )
     kind, layout, purpose = known
     unused = path.stem in _UNREAD

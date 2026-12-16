@@ -82,76 +82,72 @@ _COLUMN_SPACING = 28
 
 # The mouse's side buttons, anywhere in the window (`ui.side_buttons`).
 MAIN_WINDOW: tuple[tuple[str, str], ...] = (
-    ("Back / Forward along the places visited", "Mouse 4 / Mouse 5"),
+    ("Go back / forward through places visited", "Mouse 4 / Mouse 5"),
 )
 
 # The gestures and bare keys of the level's canvas (`ui.canvas`,
 # `ui.level_editing`), in the order a hand finds them: look around, pick
 # something out, change it, put something new down.
 LEVEL_CANVAS: tuple[tuple[str, str], ...] = (
-    ("Scroll the view", "Scroll, or arrows over no selection"),
-    ("Scroll the view across", "Shift + Scroll"),
+    ("Scroll the view", "Scroll, or arrow keys with nothing selected"),
+    ("Scroll the view sideways", "Shift + Scroll"),
     ("Pan the view", "Middle-button drag, or Space + drag"),
-    ("Zoom, anchored on the pointer", "Ctrl + Scroll"),
-    ("Select the object under the pointer", "Click"),
-    ("Select the next object down a stack", "Click it again"),
-    ("Add to or take from the selection", "Shift + click"),
-    ("Box a selection; add a box to it", "Drag on bare level; Shift + drag"),
+    ("Zoom at the pointer", "Ctrl + Scroll"),
+    ("Select an object", "Click it"),
+    ("Select the next object underneath", "Click it again"),
+    ("Add to or remove from the selection", "Shift + click"),
+    ("Select with a box", "Drag on empty space"),
+    ("Add a box to the selection", "Shift + drag on empty space"),
     ("Select a screen exit", "Click its label"),
-    ("Open the level a warp leads to, at its landing", "Double-click its label"),
-    ("Select a warp's arrival marker", "Click its glyph or its label"),
-    ("Open the exit a warp lands from", "Double-click its arrival marker"),
-    (
-        "Open Project > World Map on a stage's entrance or checkpoint",
-        "Double-click its flag",
-    ),
+    ("Open the level a screen exit leads to", "Double-click its label"),
+    ("Select a screen exit's landing", "Click it or its label"),
+    ("Open the screen exit that lands there", "Double-click a landing"),
+    ("Open a stage's entrance or checkpoint in the World Map", "Double-click its flag"),
     ("Move the selection", "Drag an object"),
-    ("Resize the one object selected", "Drag its far edge or corner"),
-    ("Move the selection a cell", "Arrow keys"),
+    ("Resize the selected object", "Drag its far edge or corner"),
+    ("Move the selection one cell", "Arrow keys"),
     ("Move a screen exit to another screen", "Drag its label, or arrow keys"),
-    (
-        "Move where a warp lands, in its own level",
-        "Drag its arrival marker, or arrow keys",
-    ),
-    (
-        "Move where the world map enters a stage, or a checkpoint restarts",
-        "Drag its flag, or arrow keys",
-    ),
-    ("Resize the object in hand, or the one selected", "Shift + arrows"),
+    ("Move where a screen exit lands", "Drag its landing, or arrow keys"),
+    ("Move a stage's entrance or checkpoint", "Drag its flag, or arrow keys"),
+    ("Resize the object you are placing, or the selected one", "Shift + arrow keys"),
     ("Delete the selection", "Backspace"),
-    ("Take an object in hand", "Click its row in the object list"),
-    ("Find every use of an object or sprite", "Shift + click its row in a list"),
-    ("Take a custom tile in hand as a direct tile", "Click it in the Custom Tiles tab"),
+    ("Pick an object to place", "Click its row in the object list"),
+    ("Find where an object or sprite is used", "Shift + click its row in a list"),
     (
-        "Take a rectangle of custom tiles in hand as a tile pattern",
+        "Pick a custom tile to place as a direct tile",
+        "Click it in the Custom Tiles tab",
+    ),
+    (
+        "Pick a block of custom tiles to place as a tile pattern",
         "Right-drag in the Custom Tiles tab",
     ),
     (
-        "Open a custom tile in Level > Custom Tiles",
+        "Edit a custom tile in Level > Custom Tiles",
         "Double-click it in the Custom Tiles tab",
     ),
     (
-        "Take a copy of the object under the pointer in hand; a direct tile or "
-        "a tile pattern brings its tiles forward in the Custom Tiles tab",
+        "Pick up a copy of the object under the pointer (custom tiles are also "
+        "selected in the Custom Tiles tab)",
         "Right-click",
     ),
-    ("Place what is in hand: an object, or a paste", "Click"),
-    ("Place the object in hand at a size", "Drag"),
-    ("Place it and keep it in hand", "Shift + click"),
-    ("Put down what is in hand", "Esc, or right-click over nothing"),
-    ("Clear the selection", "Esc, or click bare level"),
+    ("Place the held object or paste", "Click"),
+    ("Place the held object at a chosen size", "Drag"),
+    ("Place it and keep holding it", "Shift + click"),
+    ("Stop placing", "Esc, or right-click empty space"),
+    ("Clear the selection", "Esc, or click empty space"),
 )
 
 MINIMAP: tuple[tuple[str, str], ...] = (
-    ("Centre the view on a point of the level", "Click or drag"),
+    ("Center the view on a point of the level", "Click or drag"),
 )
 
 # The gestures of the picture Project > Graphics and Project > Tilemaps show a
 # file in (`ui.tile_sheet`): the canvas's pan and zoom, and Shift's wheel.
 PREVIEW: tuple[tuple[str, str], ...] = (
-    ("Scroll the picture down, or across", "Scroll, or Shift + Scroll"),
+    ("Scroll the picture", "Scroll"),
+    ("Scroll the picture sideways", "Shift + Scroll"),
     ("Pan the picture", "Middle-button drag, or Space + drag"),
-    ("Zoom, anchored on the pointer", "Ctrl + Scroll"),
+    ("Zoom at the pointer", "Ctrl + Scroll"),
 )
 
 
@@ -159,29 +155,29 @@ PREVIEW: tuple[tuple[str, str], ...] = (
 # `shiny_egg.world_map_rows`).
 WORLD_MAP: tuple[tuple[str, str], ...] = (
     ("Select a stage's Yoshi or a walk point", "Click it"),
-    ("Move it, one step on release", "Drag"),
-    ("Drop a drag", "Esc"),
-    ("Nudge the selection a pixel, or eight", "Arrows, or Shift + Arrows"),
+    ("Move it", "Drag"),
+    ("Cancel a drag", "Esc"),
+    ("Move the selection 1 pixel, or 8", "Arrow keys, or Shift + arrow keys"),
 )
 
 
 # The gestures of Project > Strings (`ui.strings_window`).
 STRINGS: tuple[tuple[str, str], ...] = (
     (
-        "Keep a message, intro story body, the ending or a credits page, one undo step",
-        "Leave its field: Tab or a click away",
+        "Finish editing a message, the intro story, the ending or a credits page",
+        "Tab, or click outside the field",
     ),
-    ("Keep a level name's line", "Return, or leave the field"),
-    ("Put a token in at the cursor", "Choose it from its group's menu"),
+    ("Finish editing a level name line", "Return, or leave the field"),
+    ("Insert a token at the cursor", "Choose it from its menu"),
     (
-        "Choose the message a slot shows, one undo step",
-        "Double-click its Message cell, or F2 (Return on macOS); Esc leaves it",
+        "Change which message a slot shows",
+        "Double-click its Message cell, or F2 (Return on macOS); Esc cancels",
     ),
-    ("Edit a slot's message in Messages", "Its Edit button"),
-    ("Start a credits line at a place", "[at x y] first on its line"),
-    ("Centre a credits line under the one before", "Leave out its [at x y]"),
-    ("Put a word gap after a credits letter", "Space"),
-    ("Put n blank pixels after a credits letter", "[gap n]"),
+    ("Edit a slot's message in the Messages tab", "Click its Edit button"),
+    ("Place a credits line at a position", "Start the line with [at x y]"),
+    ("Center a credits line under the previous one", "Leave out [at x y]"),
+    ("Add a word gap after a credits letter", "Space"),
+    ("Add n blank pixels after a credits letter", "[gap n]"),
 )
 
 
@@ -191,7 +187,7 @@ def _tool_row(
     """An editor's tools, in its rail's order, and their number keys."""
     labels = [spec.label for spec in specs]
     return (
-        f"Pick {', '.join(labels[:-1])} or {labels[-1]}",
+        f"Choose the {', '.join(labels[:-1])} or {labels[-1]} tool",
         f"{specs[0].key} to {specs[-1].key}",
     )
 
@@ -200,28 +196,26 @@ def _tool_row(
 # (`ui.editor_window`, `ui.tiles_pane`, `ui.tilemap_canvas`,
 # `shiny_egg.tilemap_tools`): its canvas pans and zooms as the preview does.
 TILEMAP_EDITOR: tuple[tuple[str, str], ...] = (
-    ("Paint the layer's pixels: Pixels mode", "E"),
-    ("Show one layer alone and edit it", "Ctrl + 1, 2 or 3"),
-    ("Show the layers together, a view only", "Ctrl + 4"),
+    ("Switch to Pixels mode to paint the layer", "E"),
+    ("Show and edit one layer alone", "Ctrl + 1, 2 or 3"),
+    ("Show all layers together (view only)", "Ctrl + 4"),
     _tool_row(tilemap_tools.TOOL_SPECS),
-    ("Take a tile in hand", "Click it in the picker"),
-    ("Take a rectangle of tiles in hand", "Right-drag in the picker"),
-    ("Lay what is in hand, and keep it", "Click with Pencil"),
-    ("Paint with what is in hand, one undo step", "Drag with Pencil"),
-    ("Flood the joined cells like the one clicked", "Click with Fill"),
-    ("Change every cell like the one clicked", "Click with Replace"),
+    ("Pick a tile to place", "Click a tile in the picker"),
+    ("Pick a block of tiles to place", "Right-drag in the picker"),
+    ("Place the picked tiles", "Click with Pencil"),
+    ("Paint with the picked tiles", "Drag with Pencil"),
+    ("Fill the connected area of matching tiles", "Click with Fill"),
+    ("Replace every matching tile", "Click with Replace"),
     ("Pick up the tile under the pointer", "Right-click, or Alt + click"),
-    ("Pick up a rectangle of tiles", "Right-drag"),
-    (
-        "Put down what is in hand and go back to Select",
-        "Esc, or right-click over nothing",
-    ),
-    ("Take back what was put down", "Pick Pencil, Fill or Replace"),
-    ("Select a cell; box a rectangle of them", "Click; drag with Select"),
+    ("Pick up a block of tiles", "Right-drag"),
+    ("Stop placing and go back to Select", "Esc, or right-click beside the tilemap"),
+    ("Pick the previous tiles again", "Choose Pencil, Fill or Replace"),
+    ("Select a cell", "Click with Select"),
+    ("Select a rectangle of cells", "Drag with Select"),
     ("Clear the selection", "Esc with Select, or click beside the tilemap"),
-    ("Mirror the selection or the hand across / down", "H / V"),
-    ("Flip each tile across / down where it stands", "Shift + H / Shift + V"),
-    ("Blank the selection", "Delete or Backspace"),
+    ("Mirror the selection or picked tiles horizontally / vertically", "H / V"),
+    ("Flip each tile in place horizontally / vertically", "Shift + H / Shift + V"),
+    ("Erase the selection", "Delete or Backspace"),
 )
 
 
@@ -231,22 +225,22 @@ TILEMAP_EDITOR: tuple[tuple[str, str], ...] = (
 CUSTOM_TILES: tuple[tuple[str, str], ...] = (
     ("Edit whole tiles / 8x8 cells", "1 / 2"),
     ("Show each tile's collision", "4"),
-    ("Tiles: select a place, or sweep a rectangle", "Click / drag"),
-    ("Tiles: move the selection, one undo step", "Drag it"),
-    ("Tiles: arm Place in Level with a tile", "Double-click it"),
-    ("Tiles: take a tile's four cells in hand", "Right-click it"),
-    ("Tiles: mirror the selection as one picture across / down", "H / V"),
-    ("Tiles: flip each tile where it stands", "Shift + H / Shift + V"),
-    ("Take a character in hand, and edit cells", "Click it in the picker"),
-    ("Take a block of cells in hand", "Right-drag in the picker or the sheet"),
-    ("Cells: lay what is in hand, one undo step a stroke", "Click or drag"),
+    ("Tiles: select a tile, or a rectangle of them", "Click / drag"),
+    ("Tiles: move the selection", "Drag it"),
+    ("Tiles: pick up a tile to place in the level", "Double-click it"),
+    ("Tiles: pick up a tile's four cells", "Right-click it"),
+    ("Tiles: mirror the selection horizontally / vertically", "H / V"),
+    ("Tiles: flip each tile in place", "Shift + H / Shift + V"),
+    ("Pick a character to place, and edit cells", "Click it in the picker"),
+    ("Pick a block of cells to place", "Right-drag in the picker or the sheet"),
+    ("Cells: place the picked cells", "Click or drag"),
     ("Cells: pick up a cell's character, palette row and flips", "Right-click it"),
-    ("Cells: select cells with nothing in hand", "Drag"),
-    ("Cells: mirror what is in hand, or the cells selected", "H / V"),
-    ("Cells: flip each cell where it stands", "Shift + H / Shift + V"),
-    ("Delete the tiles, or blank the cells, selected", "Delete"),
-    ("Put down what is in hand, else close", "Esc"),
-    ("Show a behaviour's shape before choosing it", "Highlight its row"),
+    ("Cells: select cells when none are picked", "Drag"),
+    ("Cells: mirror the picked or selected cells", "H / V"),
+    ("Cells: flip each cell in place", "Shift + H / Shift + V"),
+    ("Delete the selected tiles, or erase the selected cells", "Delete"),
+    ("Stop placing, or close the window", "Esc"),
+    ("Preview a behavior's shape before choosing it", "Highlight its row"),
 )
 
 
@@ -254,20 +248,20 @@ CUSTOM_TILES: tuple[tuple[str, str], ...] = (
 # (`ui.editor_window`, `ui.pixels_pane`, `ui.pixel_canvas`,
 # `shiny_egg.pixel_tools`): its canvas pans and zooms as the preview does.
 PIXEL_EDITOR: tuple[tuple[str, str], ...] = (
-    ("Place tiles on the layer: Tiles mode, a tilemap open", "E"),
-    ("Paint another layer of the tilemap open", "Ctrl + 1, 2 or 3"),
+    ("Switch to Tiles mode (with a tilemap open)", "E"),
+    ("Paint another layer of the open tilemap", "Ctrl + 1, 2 or 3"),
     _tool_row(pixel_tools.TOOL_SPECS),
-    ("Paint with the tool, one undo step a stroke", "Drag"),
-    ("Take the color under the pointer", "Right-click, or right-drag"),
+    ("Paint with the current tool", "Drag"),
+    ("Pick the color under the pointer", "Right-click, or right-drag"),
     ("Select a square", "Shift + drag with Select"),
     ("Select the whole tile", "Double-click with Select"),
-    ("Lift the selected pixels and move them", "Drag from inside the selection"),
-    ("Land the pixels in the air, go back to Select, then drop the selection", "Esc"),
-    ("Flip the selection across / down", "H / V"),
-    ("Rotate a square selection right / left", "C / X"),
+    ("Move the selected pixels", "Drag inside the selection"),
+    ("Drop moved pixels, then clear the selection", "Esc"),
+    ("Flip the selection horizontally / vertically", "H / V"),
+    ("Rotate a square selection clockwise / counterclockwise", "C / X"),
     ("Cycle the grid: none, tiles, pixels", "G"),
-    ("Blank the selection", "Delete or Backspace"),
-    ("Change a pen's color in the game, a project step", "Double-click the pen"),
+    ("Erase the selection", "Delete or Backspace"),
+    ("Change a palette color", "Double-click a pen"),
 )
 
 
@@ -315,10 +309,10 @@ def pixel_editor_rows() -> list[tuple[str, str]]:
         ),
         ("Select all", native(standard.SelectAll)),
         (
-            "Undo, redo the window's steps, in the mode each was made in",
+            "Undo, redo (switches to the mode of the change)",
             native(standard.Undo, standard.Redo),
         ),
-        ("Save the pictures and tilemaps edited", native(standard.Save)),
+        ("Save edited pictures and tilemaps", native(standard.Save)),
         _zoom_row(),
     ]
 
@@ -330,7 +324,7 @@ def custom_tiles_rows() -> list[tuple[str, str]]:
     return [
         *CUSTOM_TILES,
         (
-            "Cut, copy, paste tiles or cells, at the grain in force",
+            "Cut, copy, paste tiles or cells, whichever you are editing",
             native(standard.Cut, standard.Copy, standard.Paste),
         ),
     ]
@@ -348,10 +342,10 @@ def tilemap_editor_rows() -> list[tuple[str, str]]:
         ),
         ("Select all", native(standard.SelectAll)),
         (
-            "Undo, redo the window's steps, in the mode each was made in",
+            "Undo, redo (switches to the mode of the change)",
             native(standard.Undo, standard.Redo),
         ),
-        ("Save the tilemaps and pictures edited", native(standard.Save)),
+        ("Save edited tilemaps and pictures", native(standard.Save)),
         _zoom_row(),
     ]
 

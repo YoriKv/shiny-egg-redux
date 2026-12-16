@@ -104,11 +104,12 @@ jobs:
             libxcb-xinerama0 libxcb-xkb1 libsdl2-2.0-0 \
             desktop-file-utils appstream
 
-      # SDL2 is linked by the macOS core and never called; PyInstaller bundles
-      # it only if it can find it.
+      # The macOS core links Homebrew's sdl2, which is the sdl2-compat shim: it
+      # opens SDL3 when it loads. PyInstaller bundles the shim it finds linked;
+      # build.py bundles SDL3 beside it and stops if it is not there.
       - name: Install the core's runtime libs (macOS)
         if: runner.os == 'macOS'
-        run: brew install sdl2
+        run: brew install sdl2 sdl3
 
       # build.py never downloads anything, so the AppImage tool is put on PATH
       # here. Pinned rather than "continuous", so a release is never built by

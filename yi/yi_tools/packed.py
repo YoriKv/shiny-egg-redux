@@ -45,12 +45,13 @@ bytes after it (:func:`run_free_bytes`). The build shadows each with a file of
 no bytes and points each removed row at its stand-in (:func:`write_removal`).
 
 **Added files** (:mod:`yi_tools.added_graphics`): with Expandable graphics on,
-the LZ16 and LZ2 files the source's records file declares are compiled too,
-each from its raw file as an edited file of its format is, and laid out after
-the cartridge's last stream, their rows after the LZ16 table's (:func:`added`).
-With MSU-1 data on too they are in its data file instead, stored decoded: none
-is compiled or in the run, and their rows are file rows
-(:func:`yi_tools.added_graphics.in_file`).
+the LZ16 files, LZ2 files and tilemaps the source's records file declares are
+compiled too, each from its raw file as an edited file of its format is, and
+laid out after the cartridge's last stream, their rows after the LZ16 table's
+(:func:`added`). With MSU-1 data on too the LZ16 and LZ2 files are in its data
+file instead, stored decoded: they are not compiled or in the run, and their
+rows are file rows; the tilemaps are streams still
+(:func:`yi_tools.added_graphics.in_run`).
 
 **The stream store** (:data:`STORE_VARIABLE`): a folder that environment
 variable names holds compiled streams by content key, shared by every compile
@@ -267,11 +268,9 @@ def added(src_dir: Path, features: Sequence[str]) -> tuple[AddedFile, ...]:
 
 def streamed(src_dir: Path, features: Sequence[str]) -> tuple[AddedFile, ...]:
     """The added files a build of ``src_dir`` with ``features`` compiles and
-    places in the run (:func:`added`): none where the MSU-1 data file holds
-    them (:func:`yi_tools.added_graphics.in_file`)."""
-    if added_graphics.in_file(features):
-        return ()
-    return added(src_dir, features)
+    places in the run (:func:`added`): all but those the MSU-1 data file
+    holds (:func:`yi_tools.added_graphics.in_run`)."""
+    return added_graphics.in_run(added(src_dir, features), features)
 
 
 def _codec_digest() -> str:
@@ -597,9 +596,10 @@ def layout_of(
     (:data:`yi_tools.added_graphics.STREAMS_MACRO`), and their rows, with a
     gap's, are each kind's :attr:`~yi_tools.added_graphics.AddedKind.rows_table`'s
     (:func:`yi_tools.added_graphics.rows`): the LZ16 table's continued, and the
-    added LZ2 files' own table, a key of :attr:`RunLayout.tables` when one is
-    declared. With ``offsets``, their parts' offsets in the MSU-1 data file,
-    the run places no added stream and each file's row is its file row. A
+    added LZ2 files' and tilemaps' own tables, each a key of
+    :attr:`RunLayout.tables` when a file of its kind is declared. With
+    ``offsets``, their parts' offsets in the MSU-1 data file, the run places
+    only the tilemaps' streams and each other file's row is its file row. A
     line inside the run that is not a label, an ``incbin``, a comment or one
     that places nothing raises :class:`ValueError` naming it, as does a table
     entry that names no stream, and added files a text places no site
@@ -608,6 +608,7 @@ def layout_of(
     labels: list[str] = []
     inside = False
     placed = False
+    placing = tuple(one for one in added if offsets is None or one.kind.streamed)
     for number, line in enumerate(run_text.splitlines(), 1):
         label, code = asm_lex.split_label(asm_lex.code(line))
         code = code.strip()
@@ -627,7 +628,7 @@ def layout_of(
             labels = []
         elif code == added_graphics.STREAMS_MACRO:
             placed = True
-            for one in added if offsets is None else ():
+            for one in placing:
                 streams.append((one.relative, (*labels, one.label)))
                 labels = []
         elif not (_BANKCROSS.fullmatch(code) or asm_lex.assignment(code)):

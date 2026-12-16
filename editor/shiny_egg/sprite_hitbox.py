@@ -24,9 +24,11 @@ from yi_tools.sprite_hitbox_table import NONE, OWN
 (TONGUE_PASSES,) = (f for f in fields(COLLISION) if f.id == "tongue-passes")
 (SPRITE_TARGET,) = (f for f in fields(COLLISION) if f.id == "sprite-target")
 
-OWN_BOX = "Its code sets its own hitbox{}: this shape is only the starting one."
-UNUSED = "Not used: it tests contact its own way."
-ONLY_BY = "Used only by {}: its code tests Yoshi's contact its own way."
+OWN_BOX = (
+    "The sprite sets its own hitbox in play{}: this shape is only where it starts."
+)
+UNUSED = "Not used: the sprite checks for contact its own way."
+ONLY_BY = "Used only by {}: the sprite checks for Yoshi its own way."
 TONGUE = "the tongue"
 SPRITES = "sprites that collide with it"
 

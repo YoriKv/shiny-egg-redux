@@ -11,9 +11,11 @@
 ;# tail runs with data bank $7E, where an absolute $2000 is work RAM.
 ;#
 ;# The track table (MSU1Music/Tracks.asm on the include path: the build's own, written by yi_tools/msu_music.py,
-;# or the source's, in Features/Defaults/, with no track) has a column per music setting $00-$0D: the entry song
+;# or the source's, in Features/Defaults/, with no track) has a column per music setting $00-$0F: the entry song
 ;# that setting's level asks for, and the track that plays in its place. The key is the setting the game holds
-;# when it asks, !RAM_YI_Global_MusicHeaderMirrorLo less one, with the song's ID.
+;# when it asks, !RAM_YI_Global_MusicHeaderMirrorLo less one, with the song's ID. A track on $0E or $0F plays
+;# in a stock setting's set: MSU1Music/Settings.asm (Features_YI.asm) gives its setting that set's row, entry
+;# song and item flag, so the level asks for the set's entry song, which the column maps to the track.
 ;#
 ;# The hooks, each over stock instructions with NOP padding, so nothing in bank $00 moves:
 ;# - CODE_play_music_track (a JMP.w to CODE_MSU1Music_Play): every song and command the game sends to port 0.
@@ -28,9 +30,9 @@
 
 incsrc "../../Global/HardwareRegisters/MSU1.asm"
 
-; The settings the table has a column for: $00-$0D. $0E and $0F, which no stock level uses, start no song
-; of the cartridge's (yi_tools.msu_music.SETTINGS).
-!MSU1Music_Settings = $0E
+; The settings the table has a column for: every one a level header names, $00-$0F
+; (yi_tools.msu_music.SETTINGS).
+!MSU1Music_Settings = $10
 
 ; What a block address adds to be its work RAM copy's.
 !MSU1Music_WRAM = $7E0000-(YI_MainRAMCodeBlock&$FF0000)
@@ -161,7 +163,7 @@ CODE_MSU1Music_Play:
 	LDA.b #!Define_YI_MusicID_StopMusicCommand
 	BRA.b .Pass
 
-; A fade from the volume heard, ducked or not, over !MSU1Music_FadeFrames.
+; A fade from the volume heard, ducked or not, over yi_tools.msu_music.FADE_FRAMES frames.
 .Fade:
 	LDA.l !RAM_MSU1Music_Setting
 	TAX
@@ -337,7 +339,7 @@ CODE_MSU1Music_Sound:
 	JMP.w CODE_00C06C
 
 ;---------------------------------------------------------------------------
-; The track table, a column per setting $00-$0D (MSU1Music/Tracks.asm):
+; The track table, a column per setting $00-$0F (MSU1Music/Tracks.asm):
 ; MSU1Music_Songs, the entry song a track takes, 0 for none; MSU1Music_Tracks,
 ; its track number; MSU1Music_Controls, play with or without repeat;
 ; MSU1Music_Levels, its volume, then the ducked volume; MSU1Music_Steps, a

@@ -13597,7 +13597,9 @@ DATA_noncompressed_gfx_ptrs:             ; 21 dl entries; raw gfx file directory
 ;     reads numbers $BE up from DATA_added_lz2_gfx_ptrs instead
 ;   CODE_lz2_decompress_to_sram, CODE_lz2_decompress_to_sram_6800 -- the
 ;     number 16-bit in A, the only readers that reach rows $100 up; decode
-;     to bank $70 at X and return the length
+;     to bank $70 at X and return the length; with Expandable graphics
+;     through CODE_AddedGraphics_TilemapSource, which reads the added
+;     tilemaps' numbers, $0109 up, from DATA_added_tilemap_ptrs
 ;   CODE_119178 -- LZ2 $9D or $9E, by $10E6
 ;   CODE_17CDCF -- a world's map tilemap, its number from DATA_00B3F4
 ; CODE_0DF25C reads through this label past the last row, into
@@ -13880,8 +13882,9 @@ DATA_lz2_compressed_gfx_ptrs:
 ; LZ16-compressed graphics pointer table.
 ; Indexed by an 8-bit file ID (* 3 for the 3-byte stride). 187 entries,
 ; $00-$BA, covering all the cartridge's LZ16 files; with Expandable graphics,
-; the rows of added LZ16 files ($BB up), then the added LZ2 files' table,
-; follow (%ADDED_GRAPHICS_ROWS() below, docs/yi/added-graphics.md). Each entry is a 24-bit `dl` pointer into the
+; the rows of added LZ16 files ($BB up), then the added LZ2 files' table and
+; the added tilemaps', follow (%ADDED_GRAPHICS_ROWS() below,
+; docs/yi/added-graphics.md). Each entry is a 24-bit `dl` pointer into the
 ; run of compressed streams (Banks/Bank57.asm; on the cartridge SuperFX-mapped
 ; banks $5C+ / LoROM PC $39BA89-$3F8A36). Read via `LDA.l DATA_06FC79,x` + `+$02,x` to load the
 ; source address into SuperFX R1 and bank into R0 before invoking
@@ -14082,10 +14085,11 @@ DATA_lz16_compressed_gfx_ptrs:                                   ; 187 dl entrie
 	dl DATA_5F80B8
 	dl DATA_5F8589
 
-; Added graphics files: with Expandable graphics, the rows of the files AddedGraphics/Files.asm declares, the
-; LZ16 rows $BB up to the highest, then DATA_added_lz2_gfx_ptrs's LZ2 rows $BE up to the highest, each number
-; none declares naming its kind's $00 stream; the patch freespace after the table gives way to both. With the
-; feature off, a declared file fails the assembly and nothing is placed.
+; Added files: with Expandable graphics, the rows of the files AddedGraphics/Files.asm declares, the LZ16
+; rows $BB up to the highest, then DATA_added_lz2_gfx_ptrs's LZ2 rows $BE up to the highest, then
+; DATA_added_tilemap_ptrs's tilemap rows $0109 up to the highest, each number none declares naming its kind's
+; gap stream; the patch freespace after the table gives way to them. With the feature off, a declared file
+; fails the assembly and nothing is placed.
 incsrc "Features/AddedGraphics.asm"
 %ADDED_GRAPHICS_ROWS()
 

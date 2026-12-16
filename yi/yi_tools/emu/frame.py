@@ -15,6 +15,22 @@ from dataclasses import dataclass
 
 MAGIC = b"MSS"
 
+#: The scanlines a picture shows, without and with overscan (``SETINI`` bit 2).
+SCANLINES = 224
+OVERSCAN_SCANLINES = 239
+#: Mesen centers a 224-line picture in its 239 rows (``SnesPpu``: the row is
+#: ``_scanline + 6``, or ``_scanline - 1`` in an overscan frame).
+ROW_PAST_SCANLINE = 6
+
+
+def row(scanline: int, overscan: bool = False) -> int:
+    """The row of a :class:`Frame` that shows ``scanline``, 1 being the
+    first the PPU draws."""
+    last = OVERSCAN_SCANLINES if overscan else SCANLINES
+    if not 1 <= scanline <= last:
+        raise ValueError(f"no scanline {scanline} in a picture: 1 to {last}")
+    return scanline - 1 if overscan else scanline + ROW_PAST_SCANLINE
+
 
 @dataclass(frozen=True)
 class Frame:

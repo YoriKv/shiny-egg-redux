@@ -4,7 +4,7 @@ are opened.
 Each tab is a :class:`~shiny_egg.ui.level_tab.LevelTab`: one level's notice,
 canvas, editor and picture. The pane keeps what they share: the project's
 stages (:attr:`LevelPane.stage_map`), the one loader that keeps the emulator off
-the UI thread (:mod:`shiny_egg.ui.level_loader`), the status bar's labels, each
+the UI thread (:mod:`shiny_egg.ui.level_loader`), the status bar's readout, each
 level's remembered view, seed and test start, which parts of a level and
 which grid show, which kinds of record are edited, the window's bare keys on
 a canvas, the staging of edits and the ROM's state. It asks for every
@@ -129,7 +129,7 @@ from shiny_egg.sprite_spawns import pictured
 from shiny_egg.stages import StageMap, read_stage_map
 from shiny_egg.status_log import Kind
 from shiny_egg.ui.autoscroll_play import STOPPED
-from shiny_egg.ui.budget_label import BudgetLabel
+from shiny_egg.ui.budget_watch import BudgetWatch
 from shiny_egg.ui.canvas import Canvas, CanvasView
 from shiny_egg.ui.catalog_previews import CatalogPreviews, rom_digest
 from shiny_egg.ui.editing_kinds import Editing, RecordKind
@@ -166,7 +166,7 @@ from shiny_egg.ui.sprite_portraits import SpritePortraits
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.uses import UseIndex
 from shiny_egg.warps import Warp, WarpIndex, index_warps, relanded
-from shiny_egg.wording import counted
+from shiny_egg.wording import counted, page_text
 from shiny_egg.workspace import Workspace
 from yi_tools.advanced_level_settings import Checkpoint
 
@@ -311,7 +311,7 @@ class LevelPane(QTabWidget):
         self._workspace: Workspace | None = None
         #: Follows the workspace's changes.
         self._following = WorkspaceFollower(self)
-        #: The open project's stages, rooms and others.
+        #: The open project's stages, their levels and the others.
         self.stage_map = StageMap()
         #: The open project's nicknames, which name the tabs and the level
         #: picker's rows: never changed in place, but replaced by
@@ -415,7 +415,10 @@ class LevelPane(QTabWidget):
         self.setDocumentMode(True)
         #: For the window's status bar.
         self.position = QLabel()
-        self.budget = BudgetLabel(self, lambda: self.level)
+        #: The tab and picture pixel the pointer is over, which
+        #: :attr:`position` says.
+        self._pointer: tuple[LevelTab, QPoint] | None = None
+        self.budget = BudgetWatch(self, lambda: self.level)
         self.budget.warned.connect(self.warned)
 
         self.currentChanged.connect(self._selected)
@@ -597,8 +600,7 @@ class LevelPane(QTabWidget):
             editor.arm(fitting, "Paste")
         if left_out:
             self.warned.emit(
-                f"{counted(left_out)} left out: this level's BG1 tileset"
-                " cannot hold that width"
+                f"{counted(left_out)} not pasted: too wide for this level's BG1 tileset"
             )
 
     def read_stages(self, project: Project) -> StageMap:
@@ -742,14 +744,22 @@ class LevelPane(QTabWidget):
             ),
         )
 
-    def go_to(self, level: int, point: tuple[float, float] | None = None) -> None:
+    def go_to(
+        self,
+        level: int,
+        point: tuple[float, float] | None = None,
+        zoom: float | None = None,
+    ) -> None:
         """Go to ``level``, opening it as :meth:`open_level` does, with
-        picture pixel ``point`` in the middle of its view: at once when it is
+        picture pixel ``point`` in the middle of its view, at ``zoom`` or the
+        zoom it has: at once when it is
         loaded, else as its first picture lands. The one way the person goes
         to a level, and a step on the trail: the level picker, the Levels
         window, a search's reveal and a followed warp all come through
         here."""
-        self._travel(level, lambda tab: point is not None and tab.centre_on(point))
+        self._travel(
+            level, lambda tab: point is not None and tab.centre_on(point, zoom)
+        )
 
     def _travel(self, level: int, arrive: Callable[[LevelTab], object]) -> None:
         """Leave the current place, open ``level``, ``arrive`` in its tab and
@@ -966,7 +976,7 @@ class LevelPane(QTabWidget):
             self._stop_playing(STOPPED)
         self._shown = self.level
         self._loader.prefer(self.level)
-        self.position.setText("")
+        self._hovered(None, None)
         self._remember()
         self.level_changed.emit()
         self.changed.emit()
@@ -1167,7 +1177,7 @@ class LevelPane(QTabWidget):
                 self._workspace, document.level, document.stored_checkpoints()
             )
         except level_settings.LevelSettingsError as error:
-            self.warned.emit(f"The middle rings' checkpoints are not kept: {error}")
+            self.warned.emit(f"The middle ring checkpoints were not updated: {error}")
 
     def _ask(
         self,
@@ -1270,7 +1280,7 @@ class LevelPane(QTabWidget):
         took long enough to notice."""
         started, tab.art_started = tab.art_started, None
         if started is not None and monotonic() - started >= ART_NOTICE_S:
-            self.said.emit(f"Level {label(tab.level)}: every sprite's art is drawn")
+            self.said.emit(f"Level {label(tab.level)}: all sprites are drawn")
 
     def _preview(self, tab: LevelTab) -> None:
         """Ask what the level ``tab``'s gesture reaches for would stamp, of
@@ -1409,8 +1419,7 @@ class LevelPane(QTabWidget):
             start = Start.standing_in(cell)
             if start is None:
                 self.warned.emit(
-                    f"No test start at cell {x}, {y}: the player would stand "
-                    "above the level"
+                    f"No test start at cell {x}, {y}: it is above the level"
                 )
                 return
             said = f"Test start at cell {x}, {y}"
@@ -1427,8 +1436,8 @@ class LevelPane(QTabWidget):
 
     def _player_failed(self, message: str) -> None:
         self.warned.emit(
-            "The player could not be drawn as the edits show him, so the test"
-            f" start shows him as he was. {message}"
+            "The player could not be drawn with your changes, so the test start"
+            f" shows him without them. {message}"
         )
 
     # -- the warps -------------------------------------------------------------
@@ -1734,17 +1743,19 @@ class LevelPane(QTabWidget):
             if not moved:
                 return ""
             if not changed:
-                return f"{', '.join(path.as_posix() for path in moved)} changed since"
+                return (
+                    f"{', '.join(path.as_posix() for path in moved)} changed since then"
+                )
             names = ", ".join(
                 short_name(self.stage_map, self.nicknames, level) for level in changed
             )
-            return f"level{'s' if len(changed) > 1 else ''} {names} changed since"
+            return f"level{'s' if len(changed) > 1 else ''} {names} changed since then"
         editor = self._documented(change.level)
         if editor is not None:
             applies = editor.lands(change.before)
         else:
             applies = self._relanded(change) is not None
-        return "" if applies else "the exit changed since"
+        return "" if applies else "the exit changed since then"
 
     def _apply(self, change: Change) -> None:
         """Make ``change``, which :meth:`_problem` found nothing against: in
@@ -1856,8 +1867,7 @@ class LevelPane(QTabWidget):
             tab = self.tab
             if tab is not None and tab.needs_load and tab.level not in self.loading:
                 tab.say(
-                    f"Level {label(tab.level)} is not shown: the project has to "
-                    f"be built first.",
+                    f"Level {label(tab.level)} is not shown: build the project first.",
                     Kind.ERROR,
                 )
         finally:
@@ -1968,8 +1978,7 @@ class LevelPane(QTabWidget):
         """The stages could not be read after the disk's inputs changed: the
         map in use stays, and the status bar says why; nothing is loaded."""
         self.warned.emit(
-            f"The stages could not be read again, so the levels keep their "
-            f"names: {failure_text(error, OSError)}"
+            f"The level names could not be updated: {failure_text(error, OSError)}"
         )
 
     def _set_moved(self) -> bool:
@@ -2109,8 +2118,8 @@ class LevelPane(QTabWidget):
             return
         if not tab.may_build:
             tab.say(
-                f"The project has to be built before level {label(request.level)} "
-                f"can be shown: choose the level on the toolbar, or build."
+                f"Build the project to show level {label(request.level)}: choose "
+                f"the level on the toolbar, or use File > Build."
             )
             return
         # The window calls rom_built on success, which loads the current
@@ -2165,6 +2174,9 @@ class LevelPane(QTabWidget):
         self._pump(tab)
         if tab is self.tab:
             self.level_changed.emit()
+        if self._pointer is not None and self._pointer[0] is tab:
+            # The screen's page and what is under the pointer follow the load.
+            self._hovered(*self._pointer)
 
     @staticmethod
     def _refused(tab: LevelTab, snapshot: LevelSnapshot) -> bool:
@@ -2205,8 +2217,8 @@ class LevelPane(QTabWidget):
         if tab.drawn_stream is not None:
             tab.editor.art_plan.give_up(tab.editor.document.sprites, self._basis(tab))
         self.warned.emit(
-            f"Level {label(request.level)}: the sprites' art could not be drawn,"
-            f" so those it did not reach are shown by their numbers. {message}"
+            f"Level {label(request.level)}: some sprites could not be drawn and"
+            f" are shown by their numbers. {message}"
         )
 
     def _failed(self, request: Request, message: str) -> None:
@@ -2221,8 +2233,8 @@ class LevelPane(QTabWidget):
             tab.say(f"Level {name} could not be shown. {message}", Kind.ERROR)
         else:
             tab.say(
-                f"Level {name} could not be redrawn. {message} The edit stands "
-                f"and the picture is the one before it: undo takes the edit back.",
+                f"Level {name} could not be redrawn. {message} The edit is kept "
+                f"but not shown: undo removes it.",
                 Kind.ERROR,
             )
 
@@ -2380,12 +2392,19 @@ class LevelPane(QTabWidget):
         if tab is self.tab:
             self.changed.emit()
 
-    def _hovered(self, tab: LevelTab, pixel: QPoint | None) -> None:
+    def _hovered(self, tab: LevelTab | None, pixel: QPoint | None) -> None:
+        """What is under ``pixel`` of ``tab``'s picture, its cell, its
+        screen and that screen's page; nothing where ``pixel`` is ``None``."""
         if pixel is None:
+            self._pointer = None
             self.position.setText("")
             return
+        self._pointer = (tab, QPoint(pixel))
         x, y = cell_at(pixel.x(), pixel.y())
-        text = f"Cell {x}, {y}   Screen ${screen_of(x, y):02X}"
+        screen = screen_of(x, y)
+        text = f"Cell {x}, {y}   Screen ${screen:02X}"
+        if tab.snapshot is not None:
+            text += f"   {page_text(tab.snapshot.screens[screen])}"
         under = tab.editor.described_at((pixel.x(), pixel.y()))
         self.position.setText(f"{under}   {text}" if under else text)
 

@@ -75,9 +75,9 @@ PAD_ICONS: dict[Buttons, PadIcon] = {
 }
 
 NOTE = (
-    "The test window reads these while a run is played. Import takes the "
-    "bindings out of a MesenCE settings.json, keyboard and controller both, "
-    "for SNES controller port 1."
+    "These control the game in the test window. Import copies the keyboard "
+    "and controller bindings for SNES controller port 1 from a MesenCE "
+    "settings.json."
 )
 
 
@@ -167,7 +167,7 @@ class ControlsDialog(SettingsDialog):
         came = (
             f"Imported from {self._source}."
             if self._source
-            else "The editor's own layout: nothing has been imported."
+            else "The editor's default controls: nothing has been imported."
         )
         reader = pads.open_pads(int(self.winId()))
         try:
@@ -225,9 +225,9 @@ class ControlsDialog(SettingsDialog):
         if not found.is_pad:
             self._alert(
                 "SNES port 1 is not set to a controller in that configuration.",
-                f"It is a {found.controller or 'peripheral'}, so what was "
-                "imported is what its buttons are bound to. Cancel leaves the "
-                "stored bindings as they were.",
+                f"It is set to a {found.controller or 'peripheral'}, so the "
+                "imported bindings are that device's. Cancel keeps your current "
+                "bindings.",
             )
 
     def accept(self) -> None:

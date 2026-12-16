@@ -15,7 +15,10 @@ last, and assembles that.
 
 The overlay's top-level folders are the names in :attr:`Project.roots`:
 ``overlay/YI/Banks/Bank10.asm`` shadows ``yi/src/YI/Banks/Bank10.asm``, and
-``overlay/assets/LevelData/x.bin`` an extracted file.
+``overlay/assets/LevelData/x.bin`` an extracted file. ``overlay-base/``
+mirrors the overlay's source files with the stock files they were derived
+from, so a later checkout's changes can be merged in
+(:mod:`shiny_egg.overlay_base`).
 
 Projects live in :func:`projects_root`, one folder each.
 
@@ -44,6 +47,9 @@ from yi_tools.rom_versions import DEFAULT_VERSION, ROM_VERSIONS, RomVersion
 
 PROJECT_FILE = "project.json"
 OVERLAY_DIR = "overlay"
+#: The stock files the overlay's source files were derived from, at the same
+#: relative paths (:mod:`shiny_egg.overlay_base`).
+BASE_DIR = "overlay-base"
 #: The project's own asar patches, beside the overlay (:mod:`shiny_egg.patches`).
 PATCHES_DIR = "patches"
 #: The project's custom sprites, one ``<id>.json`` each, beside the overlay
@@ -74,6 +80,9 @@ BUILD_STATE = ".build-state.json"
 
 #: The name the overlay and the merged tree file the extracted assets under.
 ASSETS_NAME = "assets"
+#: The overlay's roots that hold source, as the overlay names them: the files
+#: that have a base (:meth:`Project.base`).
+SOURCE_ROOTS = (GAME_FOLDER, GLOBAL_FOLDER)
 
 #: The release every project builds. The gate in ``yi_tools`` keeps the
 #: others byte-exact; the editor edits this one.
@@ -370,6 +379,12 @@ class Project:
     def overlay(self) -> Path:
         return self.root / OVERLAY_DIR
 
+    def base(self, relative: Path) -> Path:
+        """Where the base of the overlay's file at ``relative`` is kept: the
+        stock file its copy was derived from. Only a file under
+        :data:`SOURCE_ROOTS` has one."""
+        return self.root / BASE_DIR / relative
+
     @property
     def patches_dir(self) -> Path:
         return self.root / PATCHES_DIR
@@ -626,6 +641,25 @@ class Project:
             or ".." in relative.parts
         ]
 
+    def base_changes(self, changes: Changes) -> dict[Path, bytes | None]:
+        """What a save of ``changes`` does to the bases (:meth:`base`), by
+        each one's path in the project folder: the stock file, recorded when
+        the overlay's copy of a source file is new or has no base, or
+        ``None``, the base taken away with its copy. A file the checkout has
+        not got has none, so a base left from another copy is taken away."""
+        found: dict[Path, bytes | None] = {}
+        for relative, data in changes.items():
+            if relative.parts[0] not in SOURCE_ROOTS:
+                continue
+            base = self.base(relative)
+            where = base.relative_to(self.root)
+            if data is None:
+                found[where] = None
+            elif not self.kept(relative).is_file() or not base.is_file():
+                stock = self.roots[relative.parts[0]].joinpath(*relative.parts[1:])
+                found[where] = stock.read_bytes() if stock.is_file() else None
+        return found
+
     def save(self, changes: Changes) -> None:
         """Write ``changes`` where the project keeps each file (:meth:`kept`)
         and stamp ``modified``.
@@ -634,6 +668,8 @@ class Project:
         overlay's roots, and no editor file, would be read by nothing, so it
         is refused by name. Each file is written atomically; a deletion also
         removes the folders it leaves empty.
+
+        A source file's :meth:`base` goes with it (:meth:`base_changes`).
         """
         stray = sorted(
             relative.as_posix()
@@ -646,6 +682,15 @@ class Project:
                 f"{', '.join(f'{name}/' for name in self.roots)}: {', '.join(stray)}"
             )
         metadata = self.metadata
+        # Read before a copy is written: a copy being new is what it asks.
+        for where, data in self.base_changes(changes).items():
+            base = self.root / where
+            if data is None:
+                base.unlink(missing_ok=True)
+                prune_empty(base, self.root)
+            else:
+                base.parent.mkdir(parents=True, exist_ok=True)
+                write_atomic(base, data)
         for relative, data in changes.items():
             path = self.kept(relative)
             if data is None:

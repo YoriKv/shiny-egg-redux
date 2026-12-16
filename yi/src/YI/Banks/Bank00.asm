@@ -1139,26 +1139,41 @@ DATA_spc_data_blocks:                              ; Raidenthequick: DATA_spc_da
 ; $00 = items enabled, $01 = disabled, $FF = inherit (no change).
 ; Indexed by setting $00-$13, but it has entries for $00-$11 only: settings
 ; $12 and $13 read DATA_spc_block_set_indexes' first two bytes, $FF (no
-; change) and $0C (stored as the flag).
+; change) and $0C (stored as the flag). With MSU-1 music on, the entries of
+; settings $0E and $0F are MSU1Music/Settings.asm's (Features_YI.asm): a track
+; on one of them takes its set's.
 ; Raidenthequick: DATA_item_denial_table.
 ;-------------------------------------------------------------------------
 DATA_00851C:
 DATA_item_denial_table:                            ; Raidenthequick: DATA_item_denial_table
-	db $00,$00,$00,$01,$00,$01,$00,$01,$01,$01,$00,$00,$01,$00,$00,$00
+	db $00,$00,$00,$01,$00,$01,$00,$01,$01,$01,$00,$00,$01,$00
+if !Define_YI_Feature_MSU1Music == !TRUE
+	db !MSU1Music_ItemDenial0E,!MSU1Music_ItemDenial0F
+else
+	db $00,$00
+endif
 	db $FF,$00
 
 ;-------------------------------------------------------------------------
 ; DATA_spc_block_set_indexes -- per-level-music-ID -> DATA_spc_data_blocks row index.
 ; First byte is unused/sentinel; indexing is 1-based on the level header value.
+; Settings $0E and $0F (indexes $0F and $10) upload row 0, the title's. With
+; MSU-1 music on, their entries are MSU1Music/Settings.asm's (Features_YI.asm):
+; a track on one of them takes its set's row.
 ; Raidenthequick: DATA_spc_block_set_indexes.
 ;-------------------------------------------------------------------------
 DATA_00852E:
 DATA_spc_block_set_indexes:                        ; Raidenthequick: DATA_spc_block_set_indexes
-	; SMWC tweak $00853D: byte at index $0F (music header setting E in 1-based
-	; addressing) -- change to [04] (and pair with $01B259->[02]) to make header E
-	; play "Welcome to Yoshi's Island" music. Default [00] above (end of first row).
-	db $FF,$0C,$10,$18,$1C,$14,$1C,$20,$24,$24,$24,$28,$28,$2C,$1C,$00
-	db $00,$00,$04,$08,$30
+	; SMWC tweak: the entry of setting $0E -- change to [04] (and pair with
+	; DATA_01B24B's $0E entry -> [02]) to make header E play "Welcome to Yoshi's
+	; Island" music.
+	db $FF,$0C,$10,$18,$1C,$14,$1C,$20,$24,$24,$24,$28,$28,$2C,$1C
+if !Define_YI_Feature_MSU1Music == !TRUE
+	db !MSU1Music_BlockSetIndex0E,!MSU1Music_BlockSetIndex0F
+else
+	db $00,$00
+endif
+	db $00,$04,$08,$30
 
 ;-------------------------------------------------------------------------
 ; CODE_set_level_music / CODE_upload_music_data -- pick a music track via the level
@@ -5595,6 +5610,19 @@ CODE_00B729:
 	RTS
 
 ;---------------------------------------------------------------------------
+; CODE_lz2_decompress_to_sram -- decodes LZ2 file A, a 16-bit number, with
+; FXCODE_08A980 to bank $70 at X and returns its decoded length in A; the
+; _6800 entry decodes to $70:6800. The number is a row of
+; DATA_lz2_compressed_gfx_ptrs; with Expandable graphics, R9 and R4 come from
+; CODE_AddedGraphics_TilemapSource, which reads an added tilemap's row, $0109
+; up, from DATA_added_tilemap_ptrs (docs/yi/added-graphics.md). $6000 keeps
+; the destination for the length.
+;
+; INPUTS:   A and X 16-bit; A = the file number; X = the destination's
+;           address in bank $70 (the _6800 entry sets it); a data bank in
+;           which the SuperFX registers and $6000 are.
+; OUTPUTS:  A = the decoded length; X 16-bit.
+;---------------------------------------------------------------------------
 
 CODE_00B753:
 CODE_lz2_decompress_to_sram_6800:
@@ -5607,11 +5635,18 @@ CODE_lz2_decompress_to_sram:
 	STX.w $6000
 	STX.w !REGISTER_SuperFX_R10_GeneralPurpose4Lo
 	TAX
+%HOOK_START(17)
+if !Define_YI_Feature_ExpandableGraphics == !TRUE
+	JSL.l CODE_AddedGraphics_TilemapSource		; in place of the loads of R9 and R4 below, which it runs for a stock number
+	%HOOK_PAD()
+else
 	LDA.l DATA_06F95E,x
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
 	LDA.l DATA_06F95E+$02,x
 	AND.w #$00FF
 	STA.w !REGISTER_SuperFX_R4_LMULTResultLo
+endif
+%HOOK_END()
 	SEP.b #$10
 	LDX.b #FXCODE_08A980>>16
 	LDA.w #FXCODE_08A980

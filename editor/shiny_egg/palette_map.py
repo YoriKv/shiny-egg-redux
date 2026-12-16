@@ -36,6 +36,7 @@ from shiny_egg.background import RAMP_LINES, fixed_colors
 from shiny_egg.header import (
     BACKGROUND_COLOR,
     BG1_PALETTE,
+    BG1_TILESET,
     BG2_PALETTE,
     BG3_PALETTE,
     GRADIENT_COLORS,
@@ -258,6 +259,52 @@ _GRADIENT_ROW = re.compile(r"\s*dw\s+(\w+)>>16\s*,\s*(\w+)\s*(?:;.*)?")
 #: ``CODE_init_scene_regs`` move the backdrop color to CGRAM entry
 #: :data:`ROW` and the fixed color, and make entry 0 black.
 _MOVES_BACKDROP = 4
+#: The PPU registers a ``DATA_scene_register_layout`` row sets, one a byte
+#: from its sixth on, in ``DATA_reg_mirror_mapping``'s order: BGMODE, BG1SC
+#: to BG3SC, BG12NBA, BG34NBA, W12SEL, W34SEL, WOBJSEL, TM, TS, TMW, TSW,
+#: CGWSEL and CGADSUB.
+ROW_REGISTERS = (
+    0x2105,
+    0x2107,
+    0x2108,
+    0x2109,
+    0x210B,
+    0x210C,
+    0x2123,
+    0x2124,
+    0x2125,
+    0x212C,
+    0x212D,
+    0x212E,
+    0x212F,
+    0x2130,
+    0x2131,
+)
+_ROW_REGISTERS_START = 5
+#: A ``DATA_scene_register_layout`` row's length.
+ROW_BYTES = _ROW_REGISTERS_START + len(ROW_REGISTERS)
+
+
+def row_offset(register: int) -> int:
+    """The byte of a ``DATA_scene_register_layout`` row that sets the PPU
+    register ``register``."""
+    return _ROW_REGISTERS_START + ROW_REGISTERS.index(register)
+
+
+#: The bytes of a row that are BGMODE, TM, TS and CGADSUB.
+#: ``CODE_irq_normal_level_mode`` puts the last three and BGMODE back every
+#: frame for the level area (``docs/yi/bg23-rendering.md`` §3).
+BG_MODE = row_offset(0x2105)
+_MAIN_SCREEN, _SUB_SCREEN, _COLOR_MATH = (
+    row_offset(register) for register in (0x212C, 0x212D, 0x2131)
+)
+#: BGMODE's mode bits, the mode a level's BG2 and BG3 draw 16x16 cells in,
+#: and the bit of each layer's 16x16 tiles; TM's, TS's and CGADSUB's bit
+#: of each layer.
+_MODE_BITS = 0x07
+CELL_MODE = 1
+_CELLS = {2: 0x20, 3: 0x40}
+_SCREEN_BITS = {2: 0x02, 3: 0x04}
 
 
 @dataclass(frozen=True)
@@ -615,6 +662,18 @@ BG3_EVEN = "an even BG3 Palette"
 BG3_ODD = "an odd BG3 Palette"
 BG2_EVEN = "an even BG2 Palette"
 BG2_ODD = "an odd BG2 Palette"
+#: Whether a header's fields meet each condition, ``""`` none
+#: (:meth:`Animated.copies`).
+_MEETS: dict[str, Callable[[Sequence[int]], bool]] = {
+    "": lambda fields: True,
+    BG1_TILESET_LOW: lambda fields: fields[BG1_TILESET] & 7 == 0,
+    BG1_TILESET_8: lambda fields: fields[BG1_TILESET] == 8,
+    BG1_TILESET_NOT_8: lambda fields: fields[BG1_TILESET] != 8,
+    BG3_EVEN: lambda fields: fields[BG3_PALETTE] % 2 == 0,
+    BG3_ODD: lambda fields: fields[BG3_PALETTE] % 2 == 1,
+    BG2_EVEN: lambda fields: fields[BG2_PALETTE] % 2 == 0,
+    BG2_ODD: lambda fields: fields[BG2_PALETTE] % 2 == 1,
+}
 
 #: The runs each routine of ``DATA_animation_palette_ptr`` copies, its
 #: calls' included, each with the header it needs (empty for none).
@@ -678,6 +737,11 @@ class Animated:
     entry: int
     #: The header it needs, in words; empty for none.
     when: str
+
+    def copies(self, fields: Sequence[int]) -> bool:
+        """Whether the run copies under a header of ``fields``; a condition
+        :data:`_MEETS` does not know is a :class:`KeyError`."""
+        return _MEETS[self.when](fields)
 
 
 def animations(text: str, blob: asm_data.Run) -> tuple[tuple[Animated, ...], ...]:
@@ -903,6 +967,50 @@ def moves_backdrop(fields: Sequence[int], tables: PaletteTables) -> bool:
         return False
     row = tables.scene_layouts[tables.levelmode_index[mode] // WORD]
     return tables.scene_registers[row + _MOVES_BACKDROP] != 0
+
+
+@dataclass(frozen=True)
+class SceneLayers:
+    """How a level mode's scene row draws Layers 2 and 3: BGMODE, the main
+    and sub screens' layers and the layers color math applies to."""
+
+    bg_mode: int
+    main: int
+    sub: int
+    math: int
+
+    def cells(self, layer: int) -> bool:
+        """Whether ``layer`` (2 or 3) is drawn in 16x16 cells of BG mode 1:
+        a word's four characters N, N+1, N+16 and N+17, 4bpp for Layer 2
+        and 2bpp for Layer 3. Mode 2 makes BG3 the offset-per-tile table."""
+        return (
+            self.bg_mode & _MODE_BITS == CELL_MODE and self.bg_mode & _CELLS[layer] != 0
+        )
+
+    def on_main(self, layer: int) -> bool:
+        return self.main & _SCREEN_BITS[layer] != 0
+
+    def on_sub(self, layer: int) -> bool:
+        return self.sub & _SCREEN_BITS[layer] != 0
+
+    def mixed(self, layer: int) -> bool:
+        """Whether color math applies to ``layer``'s pixels."""
+        return self.math & _SCREEN_BITS[layer] != 0
+
+
+def scene_layers(fields: Sequence[int], tables: PaletteTables) -> SceneLayers:
+    """What a level header's mode's row of ``DATA_scene_register_layout``
+    (through ``DATA_levelmode_index``) sets for the level area. The BG3
+    tileset's action byte may change the screens after it
+    (:meth:`shiny_egg.tilemap_catalog.LevelTables.bg3_behavior`)."""
+    row = tables.scene_layouts[tables.levelmode_index[fields[MODE_FIELD]] // WORD]
+    registers = tables.scene_registers
+    return SceneLayers(
+        registers[row + BG_MODE],
+        registers[row + _MAIN_SCREEN],
+        registers[row + _SUB_SCREEN],
+        registers[row + _COLOR_MATH],
+    )
 
 
 def level_writes(fields: Sequence[int], tables: PaletteTables) -> tuple[Write, ...]:

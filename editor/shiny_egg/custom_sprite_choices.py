@@ -2,10 +2,10 @@
 project as Save would leave it (:class:`~shiny_egg.workspace.Reads`).
 
 Every normal ID (:func:`ids`): a free slot, with why it is free, or a stock
-sprite a custom one replaces, each with why it may not be made custom: a
-custom sprite cloning it or, for a free slot, the project's levels placing
-the stock sprite there; what replacing a stock sprite touches
-(:func:`replacing`), from the census and the code's table
+sprite a custom one replaces, each with why it may not be made custom:
+Custom sprites off, a custom sprite cloning it or, for a free slot, the
+project's levels placing the stock sprite there; what replacing a stock
+sprite touches (:func:`replacing`), from the census and the code's table
 (:mod:`yi_tools.sprite_bases_table`); the bases (:func:`bases`), whose draw
 method is the project's sprite properties'; the graphics files a spriteset
 slot takes (:func:`graphics`), and a file's picture (:func:`picture`).
@@ -40,6 +40,7 @@ from yi_tools.custom_sprites import (
     sprite_id,
 )
 from yi_tools.custom_sprites import slot as slot_of
+from yi_tools.features import CUSTOM_SPRITES
 from yi_tools.sprite_bases import RENDER, draw_methods_in, reasons
 from yi_tools.sprite_bases_table import SPAWNED_BY, TESTED_BY
 from yi_tools.sprite_spawn_sites import STOCK_INIT_SAID
@@ -52,6 +53,8 @@ FREE = {
         "only its own code tests it"
     ),
 }
+#: Why no ID without a file may be made custom while the feature is off.
+OFF = f"{CUSTOM_SPRITES.name} is off in Project > Features"
 #: The census of Find Uses: for an ID, the level of each record of the
 #: project's levels that places it.
 type Census = Callable[[int], Sequence[int]]
@@ -89,10 +92,15 @@ class IdRow:
 
 def _held(project: Project) -> dict[int, str]:
     """Why each ID no new custom sprite may take is held: a file of the
-    sprites folder in it, or a custom sprite cloning it, which the build
-    refuses (:func:`yi_tools.sprite_bases.checked`)."""
+    sprites folder in it; else Custom sprites off (:data:`OFF`), or a custom
+    sprite cloning it, which the build refuses
+    (:func:`yi_tools.sprite_bases.checked`)."""
     rows = listed(project)
-    found = {}
+    found = (
+        {}
+        if CUSTOM_SPRITES.on(project.feature_state)
+        else dict.fromkeys(NORMAL_IDS, OFF)
+    )
     for row in rows:
         if row.sprite is not None and row.sprite.clones is not None:
             found.setdefault(row.sprite.clones, f"{row.sprite.name} is a copy of it")
@@ -107,9 +115,10 @@ def _held(project: Project) -> dict[int, str]:
 def ids(project: Project, placed: Census) -> tuple[IdRow, ...]:
     """Every normal ID, ascending: each free slot
     (:data:`yi_tools.custom_sprites.SLOTS`) with why it is free, and each
-    stock sprite's; with why it may not be taken: a custom sprite in it or
-    cloning it, or, for a free slot, records of the project's levels placing
-    it (``placed``), which would become the new sprite."""
+    stock sprite's; with why it may not be taken: a custom sprite in it,
+    Custom sprites off, a custom sprite cloning it, or, for a free slot,
+    records of the project's levels placing it (``placed``), which would
+    become the new sprite."""
     held = _held(project)
     rows = []
     for id in NORMAL_IDS:
@@ -282,7 +291,7 @@ def picture(reads: Reads, number: int) -> tuple[GraphicsFile, bytes]:
         raise GraphicsError("the common page, which is no file")
     file = graphics_file(reads.project, number)
     if file is None:
-        raise GraphicsError(f"no file of the catalogue is graphics ${number:02X}")
+        raise GraphicsError(f"no graphics file is number ${number:02X}")
     return file, file_picture(reads, file)
 
 

@@ -35,13 +35,13 @@ from shiny_egg.wording import quantity
 #: Each secondary tag a page carries, as ``docs/yi/superfx.md`` §3.3.2 names
 #: it, and what it does to the player in a sentence.
 TAGS: Mapping[int, tuple[str, str]] = {
-    1: ("snow", "standing on it in BG1 tileset 4 puffs snow"),
+    1: ("snow", "puffs snow when stood on, under BG1 tileset 4"),
     2: ("soap", "soap underfoot"),
     3: ("squishy block", "dents when stood on or bumped from below"),
     4: ("mud", "mud underfoot, splashing"),
     5: ("lava", "kills the player on any contact"),
     6: ("coin", "collected on contact"),
-    7: ("sprite block", "hit from below, gives the sprite its tile names"),
+    7: ("sprite block", "hit from below, releases the sprite the tile picks"),
     8: ("breakable", "broken by a head hit, a ground pound or a sprite"),
     9: ("train track", "Train Yoshi's rails"),
     10: ("hurt", "hurts the player on any contact"),
@@ -56,10 +56,10 @@ TAGS: Mapping[int, tuple[str, str]] = {
     19: ("waterfall", "splashes the player and pushes them down"),
     20: (
         "pipe",
-        "entered where the tile has the direction's entry bit; a Shy Guy"
-        " on it is a generator",
+        "entered from the directions the tile allows; a Shy Guy placed on it"
+        " spawns more Shy Guys",
     ),
-    21: ("snowy tree", "touched, drops a burst of snow"),
+    21: ("snowy tree", "drops a burst of snow when touched"),
     22: ("switch coin", "a coin while the ! switch runs"),
     23: ("ice", "ice underfoot"),
     24: ("unstable snow platform", "falls as a snow platform when stood on"),

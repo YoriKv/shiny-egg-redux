@@ -24,15 +24,20 @@ stamps with the last.
 under the screen and colors it is drawn with (:attr:`TilemapWindow.edit_requested`).
 Rows multi-select, as in Project > Graphics; the preview and Edit take one
 file. Along the foot, each on every selected file it applies to: **Copy to
-Overlay** writes the stock files to the overlay straight away
+Project Overlay** writes the stock files to the overlay immediately
 (:func:`shiny_egg.tilemap_rows.copy_to_overlay`), **Open Folder** shows the
-one file's folder there, **Delete**, once asked and with Expandable graphics
-on, stages the files made blank
-(:func:`shiny_egg.tilemap_rows.make_blank`), and **Revert**, once asked,
-stages the stock files put back (:func:`shiny_egg.tilemap_rows.revert`); the
-save removes the overlay's copies.
-The list, the drawing and the statuses read the workspace, so a staged edit
-or revert shows here before a save.
+one file's folder there, **Add**, **Duplicate** and **Description** make
+and describe the tilemaps the project adds (:mod:`shiny_egg.tilemap_added`),
+asking through :mod:`shiny_egg.ui.graphics_asks`, **Delete**, once asked and
+with Expandable graphics on, stages the stock files made blank
+(:func:`shiny_egg.tilemap_rows.make_blank`) and takes each added one away,
+and **Revert**, once asked, stages the stock files put back
+(:func:`shiny_egg.tilemap_rows.revert`); the save removes the overlay's
+copies. **Import Image…** opens
+:class:`~shiny_egg.ui.image_import_dialog.ImportImageDialog` for the
+current level.
+The list, its sources, the drawing and the statuses read the workspace, so a
+staged edit, revert or added file shows here before a save.
 
 ``docs/editor/tilemaps.md`` is the design.
 """
@@ -40,7 +45,7 @@ or revert shows here before a save.
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,7 +61,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import graphics
+from shiny_egg import added_files, graphics, tilemap_added
 from shiny_egg.asset_preview import Held, held_graphics
 from shiny_egg.graphics import State, Status
 from shiny_egg.level_colors import LevelCurrent
@@ -66,6 +71,7 @@ from shiny_egg.tilemap_catalog import (
     Group,
     Scene,
     TilemapFile,
+    added_tilemap,
     level_tilemaps,
     not_deletable,
 )
@@ -88,6 +94,7 @@ from shiny_egg.tilemap_rows import (
     status_text,
 )
 from shiny_egg.tilemaps import (
+    STAGED_INPUTS,
     NotDrawn,
     Shown,
     Sources,
@@ -95,7 +102,7 @@ from shiny_egg.tilemaps import (
     placement,
     render,
     scenes,
-    sources,
+    sources_in,
 )
 from shiny_egg.ui.file_list import PALETTE_SAMPLE, cells
 from shiny_egg.ui.files_window import (
@@ -103,14 +110,26 @@ from shiny_egg.ui.files_window import (
     DELETE,
     DELETE_NEEDED,
     DELETE_NEEDED_DETAIL,
+    DESCRIBE_FILE,
     NONE_SELECTED,
     OPEN_FOLDER,
+    PACKS,
     REFUSALS,
     REVERT,
     REVERT_TIP,
     UNREADABLE,
     FilesWindow,
     names,
+)
+from shiny_egg.ui.graphics_asks import (
+    TILEMAP_NOUN,
+    AddTilemapDialog,
+    DuplicateDialog,
+)
+from shiny_egg.ui.image_import_dialog import (
+    IMPORT_IMAGE,
+    enable_import,
+    import_dialog,
 )
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import button_row, failure_text, push_button
@@ -120,25 +139,46 @@ from shiny_egg.ui.tile_sheet import SheetPreview, fill_palette_picker, zero_regi
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
+from yi_tools.added_graphics import TILEMAP, AddedFile
+from yi_tools.features import EXPANDABLE_GRAPHICS
 
 TITLE = "Tilemaps"
 HINT = (
-    "Each file is drawn as a screen that loads it shows it: on the layer that "
-    "reads it, over the graphics that screen loads, every tile whatever its "
-    "priority. Edit opens it in the Tilemap Editor."
+    "Each file is drawn the way a screen that loads it shows it, in that "
+    "screen's graphics, with every tile shown whatever its priority. Edit "
+    "opens it in the Tilemap Editor."
 )
 EDIT = "Edit..."
 EDIT_TIP = "Edit the file in the Tilemap Editor, on this screen and in these colors"
 DELETE_TIP = (
-    "Make each file selected blank, freeing nearly all of its compressed "
-    "bytes, staged until the project is saved"
+    "Make each selected game file blank, freeing nearly all of its space in "
+    "the cartridge once the project is saved, and remove each tilemap this "
+    "project added"
 )
-#: What Delete's question says deleting does.
+#: What Delete's question says deleting does, to a stock file and to an
+#: added one.
 BLANKS = (
-    "A file deleted becomes blank, every byte 0, staged until the project is "
-    "saved, and then frees nearly all of its compressed bytes; Revert puts "
-    "the cartridge's file back."
+    "A deleted file becomes blank when the project is saved, which frees "
+    "nearly all of its space in the cartridge. Revert puts the original "
+    "file back."
 )
+TAKES_AWAY = (
+    "A tilemap this project added is deleted, and its number is free again. "
+    "This cannot be undone."
+)
+ADD_FILE = "A&dd Tilemap..."
+ADD_TIP = "Add a new blank tilemap for a level's Layer 2 or Layer 3."
+DUPLICATE_FILE = "D&uplicate..."
+DUPLICATE_TIP = "Add a new tilemap that is a copy of this one."
+DESCRIBE_TIP = "Write what this added tilemap is for, shown in the Purpose column."
+ONE_TO_DESCRIBE = "Select one added tilemap to describe it."
+#: Asked when Add or Duplicate finds Expandable graphics off.
+FEATURE_NEEDED = (
+    f"Adding a tilemap needs {EXPANDABLE_GRAPHICS.name}, which is off in this project."
+)
+FEATURE_DETAIL = f"Switch it on in Project > Features, then add the tilemap. {PACKS}"
+#: Said by Delete while the Tilemap Editor holds the file.
+EDITING = "{name} is open in the Tilemap Editor. Close it there first."
 #: Said in the preview, and by Edit, with several files selected.
 SEVERAL = "{count} selected. Select one to see it drawn."
 ONE_TO_EDIT = "Select one file to edit it."
@@ -150,7 +190,7 @@ UNDRAWN = "{name} cannot be drawn: {reason}"
 ALL_GROUPS = "All groups"
 LEVEL_ONLY = "Only the tilemaps this level loads"
 LEVEL_ONLY_TIP = (
-    "What the level's header loads: its BG2 and BG3 tilemaps, or its level mode's own."
+    "The BG2 and BG3 tilemaps the level's header picks, or its level mode's own."
 )
 COLUMNS = ("File", "Purpose", "Group", "Size", "Status")
 PURPOSE_COLUMN = COLUMNS.index("Purpose")
@@ -194,7 +234,7 @@ def read(view: WorkspaceView) -> Reading:
     ``view`` reads them: the window's reading, run on the reader's
     thread."""
     project = view.project
-    known = sources(project)
+    known = sources_in(view)
     return Reading(
         known,
         {file.relative: status(view, file) for file in known.files},
@@ -251,13 +291,21 @@ class TilemapWindow(FilesWindow):
     SELECTION = QAbstractItemView.SelectionMode.ExtendedSelection
     SAMPLES = (*COLUMN_SAMPLES, SIZE_SAMPLE, STATUS_SAMPLE)
     FOLDER = FOLDER
+    CATALOGUE_INPUTS = STAGED_INPUTS
     FOLDER_NAME = "tilemaps folder"
+    NOUN = TILEMAP_NOUN
+    DUPLICATE_TIP = DUPLICATE_TIP
+    ONE_TO_DESCRIBE = ONE_TO_DESCRIBE
+    DESCRIBE_TIP = DESCRIBE_TIP
 
     #: Edit was asked for: an :class:`~shiny_egg.tilemap_layers.EditRequest`.
     edit_requested = Signal(object)
 
     def __init__(self, pane: LevelPane, parent: QWidget | None = None) -> None:
         super().__init__(pane, parent)
+        #: The overlay paths the Tilemap Editor holds: the main window's to
+        #: set, so Delete can refuse an added tilemap being edited.
+        self.editing: Callable[[], frozenset[Path]] = frozenset
         self._drawer = self._reader_for()
         self.known: Sources | None = None
         self._stamps: dict[Path, Stamp] = {}
@@ -316,16 +364,24 @@ class TilemapWindow(FilesWindow):
         self._place(right)
         self.copy_button = push_button(COPY_TO_OVERLAY, self.copy_to_overlay)
         self.folder_button = push_button(OPEN_FOLDER, self.open_folder)
+        self.add_button = push_button(ADD_FILE, self.add_file, ADD_TIP)
+        self.duplicate_button = push_button(DUPLICATE_FILE, self.duplicate_file)
+        self.describe_button = push_button(DESCRIBE_FILE, self.describe_file)
         self.delete_button = push_button(DELETE, self.delete)
         self.revert_button = push_button(REVERT, self.revert, REVERT_TIP)
+        self.import_button = push_button(IMPORT_IMAGE, self.import_image)
         self.layout().addLayout(
             button_row(
                 self,
                 (
                     self.copy_button,
                     self.folder_button,
+                    self.add_button,
+                    self.duplicate_button,
+                    self.describe_button,
                     self.delete_button,
                     self.revert_button,
+                    self.import_button,
                 ),
             )
         )
@@ -397,6 +453,7 @@ class TilemapWindow(FilesWindow):
         self._file = None
         self._narrow()
         self._measure()
+        self._landed()
 
     def _matches(self, file: TilemapFile, query: str) -> bool:
         group: Group | None = self.group.currentData()
@@ -409,7 +466,14 @@ class TilemapWindow(FilesWindow):
         return status_text(held)
 
     def _unused(self, file: TilemapFile) -> bool:
-        return file.group is Group.UNUSED
+        return file.group is Group.UNUSED or file.added
+
+    def _reveal_added(self, file: TilemapFile) -> None:
+        if not matches(file, self.filter.text(), None, Status(State.ADDED)):
+            self.filter.setText("")
+        if self.group.currentData() not in (None, file.group):
+            self.group.setCurrentIndex(0)
+        self.level_only.setChecked(False)
 
     def _selection_changed(self) -> None:
         self._show_file()
@@ -425,7 +489,9 @@ class TilemapWindow(FilesWindow):
         known = self.known
         if known is None:
             return None
-        return level_tilemaps(self.files, known.read, known.levels, current.fields)
+        return level_tilemaps(
+            self.files, known.read, known.levels, current.fields, current.tilemaps
+        )
 
     def _recolor(self) -> None:
         self._show_file()
@@ -583,15 +649,17 @@ class TilemapWindow(FilesWindow):
     # -- the buttons ---------------------------------------------------------------
 
     def _sync_buttons(self) -> None:
-        """Offer Copy to Overlay while a selected file is stock, Revert while
-        the project holds one, Delete while one is compressed, and Open
-        Folder with a project open."""
-        chosen = self.selected
-        states = [self.statuses[file.relative].state for file in chosen]
-        self.copy_button.setEnabled(State.STOCK in states)
-        self.folder_button.setEnabled(self._workspace is not None)
-        self.revert_button.setEnabled(any(state is not State.STOCK for state in states))
-        self._sync_delete(self.delete_button, chosen, DELETE_TIP, not_deletable)
+        """The buttons both windows have, then Delete while a selected file
+        is compressed and Import Image with a current level."""
+        super()._sync_buttons()
+        enable_import(
+            self.import_button,
+            self._workspace is not None and self._level_current is not None,
+        )
+        self._sync_delete(self.delete_button, self.selected, DELETE_TIP, not_deletable)
+
+    def _not_duplicable(self, file: TilemapFile) -> str | None:
+        return tilemap_added.not_duplicable(file)
 
     def copy_to_overlay(self) -> None:
         """Put each stock file selected in the overlay, written straight
@@ -611,38 +679,148 @@ class TilemapWindow(FilesWindow):
         self._wrote(stock, f"Copied to the overlay: {names(stock)}.")
 
     def delete(self) -> None:
-        """Stage each selected file Delete takes made blank, once asked,
-        naming what loads them, and with Expandable graphics on
-        (:meth:`_expandable`). No undo reaches it, as none reaches Revert;
-        Revert puts the stock file back."""
+        """Delete each selected file Delete takes, once asked, naming what
+        loads them, and with Expandable graphics on (:meth:`_expandable`): a
+        file the cartridge ships staged made blank, which no undo reaches,
+        as none reaches Revert, and Revert puts back; one the project added
+        taken away straight to disk. An added tilemap the Tilemap Editor
+        holds, or a level's tilemaps setting names, is refused by name
+        without stopping the others, every refusal said in one message
+        after. With added tilemaps gone the catalog is read again, landing
+        on the row after the last of them, else the one before."""
         chosen = [file for file in self.selected if not_deletable(file) is None]
         if not chosen or not self._expandable(DELETE_NEEDED, DELETE_NEEDED_DETAIL):
             return
-        if not self._ask_delete(chosen, BLANKS):
+        if not self._ask_delete(
+            chosen,
+            " ".join(
+                text
+                for text, wanted in (
+                    (BLANKS, not all(file.added for file in chosen)),
+                    (TAKES_AWAY, any(file.added for file in chosen)),
+                )
+                if wanted
+            ),
+        ):
             return
-        try:
-            make_blank(self._workspace, chosen)
-        except REFUSALS as error:
-            self._refusals("deleted", [(names(chosen), failure_text(error, REFUSALS))])
-            return
-        self.list_note.setText(f"Deleted {names(chosen)}.")
+        refused: list[tuple[str, str]] = []
+        stock = [file for file in chosen if not file.added]
+        if stock:
+            try:
+                make_blank(self._workspace, stock)
+            except REFUSALS as error:
+                refused.append((names(stock), failure_text(error, REFUSALS)))
+                stock = []
+        editing = self.editing()
+        gone = []
+        for file in chosen:
+            if not file.added:
+                continue
+            if file.relative in editing:
+                refused.append((file.name, EDITING.format(name=file.name)))
+                continue
+            try:
+                tilemap_added.delete(self._workspace, file)
+            except REFUSALS as error:
+                refused.append((file.name, failure_text(error, REFUSALS)))
+                continue
+            self._workspace.unstage(file.relative)
+            gone.append(file)
+        said = f"Deleted {names([*stock, *gone])}."
+        if gone:
+            self._land(None if stock else self._neighbor(gone), said, None)
+        elif stock:
+            self.list_note.setText(said)
+        self._refusals("deleted", refused)
 
     def revert(self) -> None:
-        """Stage the stock file put back for each held file selected, once
-        asked."""
-        held = [
-            file
-            for file in self.selected
-            if self.statuses[file.relative].state is not State.STOCK
-        ]
+        """Stage the stock file put back for each held file selected but
+        those the project added, once asked."""
+        held = [file for file in self.selected if self._revertible(file)]
         if held and self._confirm(
             f"Revert {names(held)}?",
-            "The cartridge's file is put back, staged until the project is "
-            "saved. No undo reaches it.",
+            "The original file comes back when the project is saved. This "
+            "cannot be undone.",
             "Revert",
         ):
             revert(self._workspace, held)
             self.list_note.setText(f"Reverted {names(held)}.")
+
+    def import_image(self) -> None:
+        """Ask Import Image for the current level, unsaved header edits
+        included; the list and the drawing follow the step it stages, and
+        the level's tab is made anew where the step set its header."""
+        self._ask(
+            import_dialog(
+                self._workspace,
+                self._pane,
+                self._colors,
+                self.features_requested.emit,
+                self,
+            ),
+            lambda: None,
+        )
+
+    # -- tilemaps the project adds -------------------------------------------------
+
+    def add_file(self) -> None:
+        """Add a blank tilemap the cartridge does not ship, for the layer
+        and under the number the add dialog asks for."""
+        if not self._expandable(FEATURE_NEEDED, FEATURE_DETAIL):
+            return
+        project = self.project
+        try:
+            free = added_files.free_numbers(project, TILEMAP)
+        except REFUSALS as error:
+            self._warn("No tilemap can be added.", failure_text(error, REFUSALS))
+            return
+        dialog = AddTilemapDialog(TILEMAP, tilemap_added.LAYER_BY_LENGTH, free, self)
+        chosen = self._ask(
+            dialog,
+            lambda: (
+                dialog.chosen_number,
+                dialog.chosen_length,
+                dialog.chosen_description,
+            ),
+        )
+        if chosen is None:
+            return
+        number, length, description = chosen
+        one = AddedFile(number, length, TILEMAP, description)
+        try:
+            made = tilemap_added.add(project, one)
+        except REFUSALS as error:
+            self._refused(added_tilemap(one), "added", error)
+            return
+        self._land(made.name, f"Created {made.name}.", made)
+
+    def duplicate_file(self) -> None:
+        """Add a copy of the one file selected, its bytes as the workspace
+        reads them, under a number and with a description asked for."""
+        source = self.current
+        if not self._expandable(FEATURE_NEEDED, FEATURE_DETAIL):
+            return
+        try:
+            free = added_files.free_numbers(self.project, TILEMAP)
+        except REFUSALS as error:
+            self._refused(source, "duplicated", error)
+            return
+        dialog = DuplicateDialog(source.name, TILEMAP, free, self, TILEMAP_NOUN)
+        chosen = self._ask(
+            dialog, lambda: (dialog.chosen_number, dialog.chosen_description)
+        )
+        if chosen is None:
+            return
+        number, description = chosen
+        try:
+            made = tilemap_added.duplicate(self._workspace, source, number, description)
+        except REFUSALS as error:
+            self._refused(source, "duplicated", error)
+            return
+        self._land(made.name, f"Duplicated {source.name} into {made.name}.", made)
+
+    def _describe(self, file: TilemapFile, description: str) -> TilemapFile:
+        return tilemap_added.describe(self.project, file, description)
 
     def _picked(self, index: int) -> None:
         """A palette was picked: kept by name, and the file drawn under it."""

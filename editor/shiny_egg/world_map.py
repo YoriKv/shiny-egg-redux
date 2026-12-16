@@ -125,8 +125,8 @@ UNSETTLED = range(0x7D, 0x17C)
 
 # The undo steps, each formatted with the slot's label.
 ENTRANCE_STEP = "Change {}'s Entrance"
-MIDWAY_STEP = "Change {}'s Midway Entrance"
-CLEAR_MIDWAY_STEP = "Clear {}'s Midway Entrance"
+MIDWAY_STEP = "Change {}'s Checkpoint"
+CLEAR_MIDWAY_STEP = "Clear {}'s Checkpoint"
 YOSHI_COLOR_STEP = "Change {}'s Yoshi Color"
 MAP_YOSHI_COLOR_STEP = "Change {}'s Map Yoshi Color"
 DOT_STEP = "Move {}'s Map Position"
@@ -141,7 +141,7 @@ class Part(enum.Enum):
     """What a slot holds in the tables."""
 
     ENTRANCE = "entrance"
-    MIDWAY = "midway entrances"
+    MIDWAY = "checkpoints"
     YOSHI_COLOR = "Yoshi color"
     MAP_YOSHI_COLOR = "map Yoshi color"
     DOT = "map position"
@@ -318,7 +318,7 @@ def read(read_file: Read) -> WorldMap:
 
 
 def added_played(found: WorldMap) -> set[int]:
-    """The levels Expandable levels adds that a slot's entrance or midway
+    """The levels Additional level IDs adds that a slot's entrance or midway
     entrance plays, which a build without it does not have."""
     plays = set()
     for slot in range(SLOTS):
@@ -388,7 +388,7 @@ def set_midway(read_file: Read, slot: int, page: int, midway: Midway) -> Texts:
     """``slot``'s midway record of ``page`` made ``midway``."""
     pages = read(read_file).midway_offsets(slot)
     if not 0 <= page < len(pages):
-        raise ValueError(f"{slot_label(slot)} has no midway page {page}")
+        raise ValueError(f"{slot_label(slot)} has no checkpoint page {page}")
     return written(read_file, [(MIDWAYS, pages[page], _record(midway))])
 
 
@@ -440,7 +440,8 @@ def move_walk_point(read_file: Read, slot: int, point: int, x: int, y: int) -> T
         raise ValueError(f"{slot_label(slot)}'s walk point {point + 1} is not used")
     if (x, y) == (0, 0):
         raise ValueError(
-            f"{slot_label(slot)}'s walk point {point + 1} at 0, 0 would end the walk"
+            f"{slot_label(slot)}'s walk point {point + 1} cannot be at 0, 0: "
+            "that ends the walk"
         )
     return _walk_point(read_file, slot, point, x, y)
 
@@ -576,8 +577,8 @@ def reverted(read_file: Read, stock: Read, slots: Iterable[int]) -> Texts:
             sizes = [length for _, _, length in where]
             if sizes != [length for _, _, length in theirs.get(part, ())]:
                 raise ValueError(
-                    f"{slot_label(slot)}'s {part.value} are laid out otherwise "
-                    f"than the stock ones"
+                    f"{slot_label(slot)}'s {part.value} no longer match the "
+                    f"original game's layout, so they cannot be reverted"
                 )
             writes += [
                 (table, at, _bytes(was, *stock_span))

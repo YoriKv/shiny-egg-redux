@@ -106,29 +106,29 @@ CONTROL_TOKENS: tuple[Token, ...] = tuple(
         ("row2", 0x06, "Line 2 of the window", LINES_GROUP),
         ("row3", 0x07, "Line 3 of the window", LINES_GROUP),
         ("row4", 0x08, "Line 4 of the window", LINES_GROUP),
-        ("line", 0x0E, "A new line below the window, to scroll in", LINES_GROUP),
+        ("line", 0x0E, "Start a new line below the window, to scroll in", LINES_GROUP),
         ("next", 0x09, "The next line of the window", LINES_GROUP),
-        ("wait", 0x0A, "Wait for a button; a blip when pressed", LINES_GROUP),
+        ("wait", 0x0A, "Wait for a button, with a sound when pressed", LINES_GROUP),
         ("pause", 0x0F, "Wait for a button", LINES_GROUP),
         ("scroll", 0x12, "Scroll the window up 2 pixels", LINES_GROUP),
         ("scroll1", 0x11, "Scroll the window up 1 pixel", LINES_GROUP),
         ("scroll3", 0x13, "Scroll the window up 3 pixels", LINES_GROUP),
         ("scroll4", 0x14, "Scroll the window up 4 pixels", LINES_GROUP),
-        ("hscroll", 0x10, "Move the window's lines up one", LINES_GROUP),
+        ("hscroll", 0x10, "Move the window's lines up one line", LINES_GROUP),
         ("clear", 0x00, "Clear the window", LINES_GROUP),
         ("clear1", 0x01, "Clear line 1", LINES_GROUP),
         ("clear2", 0x02, "Clear line 2", LINES_GROUP),
         ("clear3", 0x03, "Clear line 3", LINES_GROUP),
         ("clear4", 0x04, "Clear line 4", LINES_GROUP),
-        ("font0", 0x30, "Glyphs at their size", OTHERS_GROUP),
+        ("font0", 0x30, "Glyphs at normal size", OTHERS_GROUP),
         ("font1", 0x31, "Glyphs twice as wide and tall", OTHERS_GROUP),
         ("font2", 0x32, "Glyphs three times as wide and tall", OTHERS_GROUP),
         ("font3", 0x33, "Glyphs four times as wide and tall", OTHERS_GROUP),
-        ("fonty0", 0x34, "Glyphs at their height", OTHERS_GROUP),
+        ("fonty0", 0x34, "Glyphs at normal height", OTHERS_GROUP),
         ("fonty1", 0x35, "Glyphs twice as tall", OTHERS_GROUP),
         ("fonty2", 0x36, "Glyphs three times as tall", OTHERS_GROUP),
         ("fonty3", 0x37, "Glyphs four times as tall", OTHERS_GROUP),
-        ("fontx0", 0x38, "Glyphs at their width", OTHERS_GROUP),
+        ("fontx0", 0x38, "Glyphs at normal width", OTHERS_GROUP),
         ("fontx1", 0x39, "Glyphs twice as wide", OTHERS_GROUP),
         ("fontx2", 0x3A, "Glyphs three times as wide", OTHERS_GROUP),
         ("fontx3", 0x3B, "Glyphs four times as wide", OTHERS_GROUP),
@@ -140,7 +140,7 @@ CONTROL_TOKENS: tuple[Token, ...] = tuple(
         (
             "promptab",
             0x52,
-            "prompt, and switch the egg-throw controls on Yes",
+            "Like prompt, and switch the egg-throw controls on Yes",
             OTHERS_GROUP,
         ),
     )
@@ -242,7 +242,7 @@ def _token(name: str, codec: Codec) -> list[Item]:
     """The items a token's text between its brackets spells."""
     words = name.split()
     if not words:
-        raise MarkupError("[] names nothing")
+        raise MarkupError("[] is empty")
     if words[0].lower() == PICTURE_TOKEN.name:
         if len(words) != 1 + asm_text.PICTURE_PARAMETERS or not all(
             re.fullmatch(r"[0-9A-Fa-f]{2}", word) for word in words[1:]
@@ -253,11 +253,11 @@ def _token(name: str, codec: Codec) -> list[Item]:
             )
         return [Picture(bytes(int(word, 16) for word in words[1:]))]
     if len(words) != 1:
-        raise MarkupError(f"[{name}] is no token")
+        raise MarkupError(f"[{name}] is not a token")
     if repeat := _REPEAT.fullmatch(name):
         count = int(repeat[2])
         if count < 1:
-            raise MarkupError(f"[{name}]: a repeat is once or more")
+            raise MarkupError(f"[{name}]: a repeat count must be 1 or more")
         return _token(repeat[1], codec) * count
     if hexed := HEX_CONTROL.fullmatch(name):
         command = int(hexed[1], 16)
@@ -273,7 +273,7 @@ def _token(name: str, codec: Codec) -> list[Item]:
         return [Glyph(code) for code in glyphs]
     token = _BY_NAME.get(name.lower())
     if token is None:
-        raise MarkupError(f"[{name}] is no token")
+        raise MarkupError(f"[{name}] is not a token")
     return [Control(token.command)]
 
 
@@ -297,7 +297,7 @@ def _characters(
     its codes, empty for a message."""
     for bracket in "[]":
         if bracket in text:
-            raise MarkupError(f"line {number}: a {bracket} with no token")
+            raise MarkupError(f"line {number}: an unmatched {bracket}")
     codes = codec.encode(text, number, reserved, "a level name's code, not a glyph")
     return [Glyph(code) for code in codes]
 
@@ -312,7 +312,7 @@ def name_glyphs(text: str, codec: Codec, number: int) -> bytes:
     glyphs = bytearray()
     for item in _line_items(text, codec, number, NAME_CODES):
         if not isinstance(item, Glyph):
-            raise MarkupError(f"line {number}: a level name holds only glyphs")
+            raise MarkupError(f"line {number}: a level name can hold only glyphs")
         glyphs.append(item.code)
     return bytes(glyphs)
 
@@ -451,19 +451,20 @@ def name_problems(lines: Sequence[NameLine], font: Font) -> list[str]:
     problems = []
     size = len(asm_text.level_name_bytes(lines))
     if size > NAME_BYTES:
-        problems.append(f"The name is {size} bytes: the game reads {NAME_BYTES}")
+        problems.append(f"The name is {size} bytes: the game reads only {NAME_BYTES}")
     for number, line in enumerate(lines, 1):
         if not line.glyphs:
             problems.append(f"Line {number} is empty: a line needs a character")
         end = line.column + sum(name_advances(line, font))
         if end > NAME_WIDTH:
             problems.append(
-                f"Line {number} ends at pixel {end}, past the name's {NAME_WIDTH}"
+                f"Line {number} ends at pixel {end}, past the name's "
+                f"{NAME_WIDTH}-pixel width"
             )
         if (line.row or 0) > NAME_LAST_ROW:
             problems.append(
                 f"Line {number} starts at row {line.row}: past {NAME_LAST_ROW}, "
-                f"its glyphs leave the name's {NAME_HEIGHT} rows"
+                f"its glyphs fall outside the name's {NAME_HEIGHT} rows"
             )
     return problems
 

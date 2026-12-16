@@ -6146,9 +6146,9 @@ CODE_level_reentry_dispatch:
 ; are not levels -- they are bandit-minigame triggers, routed to gm$2E with
 ; the minigame index (dest - $DE)*2; only $DE-$E9 have a minigame. Normal
 ; level destinations (< $DE) fall through to set the player entrance from
-; the exit record. With Expandable levels on,
-; CODE_ExpandableLevels_ExitDestination makes the test, and the IDs from
-; !ExpandableLevels_FirstAdded up are levels too.
+; the exit record. With Additional level IDs on,
+; CODE_AdditionalLevelIDs_ExitDestination makes the test, and the IDs from
+; !AdditionalLevelIDs_First up are levels too.
 ;-------------------------------------------------------------------------
 CODE_01B029:
 CODE_apply_screen_exit_destination:
@@ -6156,8 +6156,8 @@ CODE_apply_screen_exit_destination:
 	LDA.l $7F7E00,x					; exit byte +0 = destination level-data ID
 	AND.w #$00FF
 %HOOK_START(8)
-if !Define_YI_Feature_ExpandableLevels == !TRUE
-	JSL.l CODE_ExpandableLevels_ExitDestination	; in place of the three instructions below, the same bytes
+if !Define_YI_Feature_AdditionalLevelIDs == !TRUE
+	JSL.l CODE_AdditionalLevelIDs_ExitDestination	; in place of the three instructions below, the same bytes
 	BCC.b CODE_set_player_entrance_from_exit	; carry clear: a level
 	%HOOK_PAD()					; carry set: A = dest - $DE
 else
@@ -6429,12 +6429,21 @@ endif
 
 ;---------------------------------------------------------------------------
 
+; DATA_01B24B -- each setting's entry song, which CODE_01B25E asks for on
+; entering a level; $00 starts none. With MSU-1 music on, the entries of
+; settings $0E and $0F are MSU1Music/Settings.asm's (Features_YI.asm): a track
+; on one of them takes its set's entry song.
 DATA_01B24B:
-	; SMWC tweak $01B259: byte at offset $0E (15th entry) -- change to [02] (and
-	; pair with $00853D->[04]) to make music header E play "Welcome to Yoshi's
-	; Island". Default below shows the [$00] at end of second row in source order.
+	; SMWC tweak: the entry of setting $0E -- change to [02] (and pair with
+	; DATA_spc_block_set_indexes' $0E entry -> [04]) to make music header E play
+	; "Welcome to Yoshi's Island".
 	db $01,$01,$01,$01,$01,$09,$01,$01
-	db $09,$0C,$01,$02,$00,$01,$00,$00
+	db $09,$0C,$01,$02,$00,$01
+if !Define_YI_Feature_MSU1Music == !TRUE
+	db !MSU1Music_EntrySong0E,!MSU1Music_EntrySong0F
+else
+	db $00,$00
+endif
 	db $00,$02,$01
 
 CODE_01B25E:

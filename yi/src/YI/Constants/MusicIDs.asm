@@ -16,9 +16,9 @@
 ;#############################################################################################################
 
 ; --- Song-slot IDs ($01-$0F) ----------------------------------------------------------------------------
-!Define_YI_MusicID01_MapAndLevelTheme = $0001          ; world map (Bank17 CODE_1785FC); also most level / cutscene starts (Bank0D, Bank10)
+!Define_YI_MusicID01_MapAndLevelTheme = $0001          ; the title screen (Bank17 CODE_1785FC); also most level / cutscene starts (Bank0D, Bank10)
 !Define_YI_MusicID02_StoryAndLevelTheme = $0002        ; story/load cutscene (gm05, Bank0F); level/minigame starts (Bank02, Bank10, Bank11)
-!Define_YI_MusicID03_CastleAndIntroTheme = $0003       ; castle/level-intro cutscene (Bank01, PlayerState16_LevelIntro); final-world map variant (Bank17)
+!Define_YI_MusicID03_CastleAndIntroTheme = $0003       ; castle/level-intro cutscene (Bank01, PlayerState16_LevelIntro); the title screen's World 6 version (Bank17 CODE_1785FC)
 !Define_YI_MusicID04_GameOver = $0004                  ; Game Over screen (gm40, Bank10 CODE_gm40_game_over)
 !Define_YI_MusicID05_BonusAndVictoryTheme = $0005      ; bonus minigames (FlipCards etc, Bank10/Bank11 tables); boss-cleared level-exit (Bank0F Raphael)
 !Define_YI_MusicID06_BonusAndBossTheme = $0006         ; bonus minigame + mid-fight cues (Bank10, Bank11; bonus table DATA_1192B3)

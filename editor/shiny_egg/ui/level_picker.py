@@ -1,11 +1,11 @@
-"""The level picker: a stage, grouped by world, and a room of it.
+"""The level picker: a stage, grouped by world, and a level of it.
 
 The stage combo holds the intro and Welcome under ``Opening``, a heading per
 world with a row per stage under it, then the levels no stage reaches under
 ``Other levels``; a heading cannot be
-selected or stepped onto. The room combo holds the rooms of the stage it
-shows. A row that is a level, a room or an other, carries its nickname after
-its ID. Choosing a stage asks for its entry, a room for that room. A stage
+selected or stepped onto. The level combo holds the levels of the stage it
+shows. A row that is a level of a stage or an other carries its nickname
+after its ID. Choosing a stage asks for its entry, a level for that level. A stage
 map with no stages, of a project not built yet, is the levels alone, with no
 headings. Each combo's popup searches its rows, and offers as rows of their
 own the level of the project whose ID is typed into the search, then each
@@ -26,13 +26,13 @@ from shiny_egg.ui.searchable_combo import StillComboBox
 OPENING = "Opening"
 OTHERS = "Other levels"
 #: Each combo is as wide as its own needs, whatever it shows: a stage's
-#: label, ID and the start of its name, and the longest room row.
+#: label, ID and the start of its name, and the longest level row.
 STAGE_SAMPLE = "6-Extra  $DD  Make Eggs,"
-ROOM_SAMPLE = "Entry  $DD"
+LEVEL_SAMPLE = "Entry  $DD"
 
 UNBUILT_TIP = "The levels are sorted into worlds once the project is built."
-STAGE_TIP = "A stage, by world, or a level no stage reaches"
-ROOM_TIP = "The stage's rooms: its entry, then each level its exits reach"
+STAGE_TIP = "Choose a stage, listed by world, or a level no stage uses"
+LEVEL_TIP = "Choose a level of the stage: its first, then each one its exits lead to"
 
 
 class LevelPicker(QWidget):
@@ -43,9 +43,9 @@ class LevelPicker(QWidget):
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         self.stages = StillComboBox(STAGE_SAMPLE)
-        self.rooms = StillComboBox(ROOM_SAMPLE)
-        self.rooms.setToolTip(ROOM_TIP)
-        for combo in (self.stages, self.rooms):
+        self.levels = StillComboBox(LEVEL_SAMPLE)
+        self.levels.setToolTip(LEVEL_TIP)
+        for combo in (self.stages, self.levels):
             combo.offer = self._offer
             combo.typed.connect(self.chosen.emit)
         self._stage_map = StageMap()
@@ -53,18 +53,18 @@ class LevelPicker(QWidget):
         #: What each stage row is: a stage, an other level, or ``None`` for
         #: a heading.
         self._rows: list[Stage | int | None] = []
-        #: The level of each room row.
-        self._rooms: list[int] = []
+        #: The level of each level row.
+        self._level_rows: list[int] = []
         #: The level shown, or ``None``.
         self._level: int | None = None
         # `activated`, never `currentIndexChanged`: showing a level from code
         # asks for nothing.
         self.stages.activated.connect(self._stage_chosen)
-        self.rooms.activated.connect(self._room_chosen)
+        self.levels.activated.connect(self._level_chosen)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.stages)
-        layout.addWidget(self.rooms)
+        layout.addWidget(self.levels)
         self.set_stage_map(self._stage_map, self._nicknames)
 
     @property
@@ -112,7 +112,7 @@ class LevelPicker(QWidget):
 
     def set_current(self, level: int | None) -> None:
         """Show ``level``, asking for nothing: under the stage shown if that
-        holds it, else the first stage it is a room of, else among the
+        holds it, else the first stage it is a level of, else among the
         others. ``None`` shows nothing."""
         shown = self.stages.currentIndex()
         self._show(level, self._rows[shown] if shown >= 0 else None)
@@ -135,28 +135,28 @@ class LevelPicker(QWidget):
         self._level = level
         if level is None:
             self.stages.setCurrentIndex(-1)
-            self._fill_rooms((), None)
+            self._fill_levels((), None)
             return
-        if not (isinstance(stage, Stage) and level in stage.rooms):
+        if not (isinstance(stage, Stage) and level in stage.levels):
             held = self._stage_map.stages_of(level)
             stage = held[0] if held else level
         self.stages.setCurrentIndex(self._rows.index(stage))
         if isinstance(stage, Stage):
-            self._fill_rooms(stage.rooms, stage)
+            self._fill_levels(stage.levels, stage)
         else:
-            self._fill_rooms((level,), None)
-        self.rooms.setCurrentIndex(self._rooms.index(level))
+            self._fill_levels((level,), None)
+        self.levels.setCurrentIndex(self._level_rows.index(level))
 
-    def _fill_rooms(self, rooms: tuple[int, ...], stage: Stage | None) -> None:
-        """``stage``'s ``rooms``, named for their place in it, or an other
+    def _fill_levels(self, levels: tuple[int, ...], stage: Stage | None) -> None:
+        """``stage``'s ``levels``, named for their place in it, or an other
         level without one; each by its ID and nickname."""
-        self._rooms = list(rooms)
-        self.rooms.clear()
-        for room in rooms:
-            place = "" if stage is None else f"{stage.place(room)}  "
-            self.rooms.addItem(f"{place}{id_label(self._nicknames, room)}")
-        self.rooms.setCurrentIndex(-1)
-        self.rooms.setEnabled(len(rooms) > 1)
+        self._level_rows = list(levels)
+        self.levels.clear()
+        for level in levels:
+            place = "" if stage is None else f"{stage.place(level)}  "
+            self.levels.addItem(f"{place}{id_label(self._nicknames, level)}")
+        self.levels.setCurrentIndex(-1)
+        self.levels.setEnabled(len(levels) > 1)
 
     def _stage_chosen(self, row: int) -> None:
         shown = self._rows[row]
@@ -189,6 +189,6 @@ class LevelPicker(QWidget):
             for level in self._levels_typed(text)
         ]
 
-    def _room_chosen(self, row: int) -> None:
-        self._level = self._rooms[row]
+    def _level_chosen(self, row: int) -> None:
+        self._level = self._level_rows[row]
         self.chosen.emit(self._level)

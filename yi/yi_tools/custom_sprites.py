@@ -27,8 +27,9 @@ a project whose overlay edits a table copies its edited row. Each table is
 followed by ``%CUSTOM_SPRITE_ROWS(<table>)``, which writes the rows over the
 table's from where it ends, in the table's own pass. The fragment also
 defines :data:`INIT_SWITCH` per ID, which sends the code that spawns the ID
-and calls its stock Init by name to the ID's Init row. A build given none is
-the stock cartridge.
+and calls its stock Init by name to the ID's Init row; with Custom sprites
+on, every such site goes there (:func:`identify`). A build given none, with
+the feature off, is the stock cartridge.
 
 **The IDs** are every normal sprite's (:data:`NORMAL_IDS`): a free one of
 :data:`SLOTS`, the three stubs and the unused stock sprites no code but
@@ -47,8 +48,10 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from yi_tools import asm_lex
+from yi_tools.features import CUSTOM_SPRITES
 from yi_tools.level_data import (
     FIRST_SPECIAL_SPRITE,
     SPRITE_RECORD_LENGTH,
@@ -68,6 +71,21 @@ from yi_tools.patches import (
     entry_label,
 )
 from yi_tools.paths import GAME_FOLDER, write_overlay
+from yi_tools.sites import (
+    JSL,
+    CannotLocate,
+    Holding,
+    Hook,
+    Identified,
+    Site,
+    Step,
+    agreed,
+    hooked,
+    listed,
+)
+
+if TYPE_CHECKING:
+    from yi_tools.foreign import Rom
 
 #: A normal sprite's IDs: the tables' rows.
 NORMAL_IDS = range(FIRST_SPECIAL_SPRITE)
@@ -803,3 +821,64 @@ def written(sprites: Iterable[CustomSprite], resolve) -> dict[str, list[int]]:
         for site in SPECIAL_DISPATCHES:
             at += range(resolve(site), resolve(site) + DISPATCH_BYTES)
     return found
+
+
+# ---------------------------------------------------------------------------
+# Identifying the feature in an image
+
+#: The stock Init call sites (``%CUSTOM_SPRITE_INIT``,
+#: ``docs/yi/custom-sprites.md#the-stock-init-call-sites``), each a ``JSL``
+#: the feature points at the wrapper in place of the stock Init: the bat,
+#: Flutter, Nipper spore and Baron von Zeppelin generators and the Zeus Guy,
+#: then the tongued spore's, which calls the wrapper's ``_THEN_MAIN`` form.
+INIT_SITES = (
+    Hook(Site("CODE_03DA88", 0x57), 4),
+    Hook(Site("CODE_03DB30", 0x49), 4),
+    Hook(Site("CODE_03DDE2", 0x60), 4),
+    Hook(Site("CODE_03DE9C", 0x67), 4),
+    Hook(Site("CODE_03DF4B", 0x9C), 4),
+    Hook(Site("CODE_03E01F", 0x85), 4),
+    Hook(Site("CODE_07D446", 0x3D), 4),
+)
+THEN_MAIN_SITE = Hook(Site("main_nipper_spore", 0x18), 4)
+#: ``Features/CustomSpriteInit.asm``: its bytes, and where
+#: ``CustomSprites_InitRowThenMain`` is in it, whose first instruction is a
+#: ``JSL CustomSprites_InitRow``.
+WRAPPER_BYTES = 75
+THEN_MAIN_STEP = Step("CustomSprites_InitRowThenMain", 0, JSL)
+THEN_MAIN_OFFSET = 0x3D
+
+
+def identify(rom: Rom) -> Identified:
+    """Whether ``rom`` holds the feature: every one of :data:`INIT_SITES`
+    a ``JSL`` to one wrapper, and :data:`THEN_MAIN_SITE` a ``JSL`` to its
+    ``_THEN_MAIN`` form, which calls the wrapper. Some sites and not others
+    is part of it, as a build with a stock sprite's patch and the feature off
+    has. Its own: the sites and the wrapper."""
+    every = (*INIT_SITES, THEN_MAIN_SITE)
+    found = hooked(rom, every, CUSTOM_SPRITES.name)
+    if found is not None:
+        return found
+    sites = tuple(
+        (at, at + hook.displaced)
+        for hook in every
+        for at in (rom.site_offset(hook.site),)
+    )
+    try:
+        wrapper = agreed(
+            listed((rom.hook(hook.site, JSL), str(hook.site)) for hook in INIT_SITES),
+            "CustomSprites_InitRow",
+        )
+        then_main = rom.hook(THEN_MAIN_SITE.site, JSL)
+        if (
+            then_main != wrapper + THEN_MAIN_OFFSET
+            or rom.step_operand(then_main, THEN_MAIN_STEP) != wrapper
+        ):
+            raise CannotLocate(
+                f"{THEN_MAIN_SITE.site} calls ${then_main:06X}, which is not "
+                f"the _THEN_MAIN form of the wrapper at ${wrapper:06X}"
+            )
+        start = rom.offset(wrapper)
+    except CannotLocate as error:
+        return Identified(Holding.PARTLY, str(error), sites, sites)
+    return Identified(Holding.HELD, "", sites, (*sites, (start, start + WRAPPER_BYTES)))

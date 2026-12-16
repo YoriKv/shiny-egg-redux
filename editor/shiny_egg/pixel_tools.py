@@ -119,13 +119,11 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         Tool.EYEDROPPER,
         "Eyedropper",
-        "Take the color under the pointer. Right-click does this with any tool.",
+        "Pick the color under the pointer. Right-click does this with any tool.",
         "3",
         Gesture.SAMPLE,
     ),
-    ToolSpec(
-        Tool.FILL, "Fill", "Flood the region under the pointer.", "4", Gesture.FILL
-    ),
+    ToolSpec(Tool.FILL, "Fill", "Fill the area under the pointer.", "4", Gesture.FILL),
     ToolSpec(Tool.LINE, "Line", "Draw a line.", "5", Gesture.SHAPE, pixel_edit.line),
     ToolSpec(
         Tool.RECT,
@@ -640,7 +638,9 @@ class Tools:
         self.marquee = None
         self.tool = Tool.SELECT
         self._step(surface, "Paste", before)
-        self._say("Pasted: drag the pixels into place; they land when deselected.")
+        self._say(
+            "Pasted: drag the pixels into place; they stay there once deselected."
+        )
 
     # -- transforms ------------------------------------------------------------
 

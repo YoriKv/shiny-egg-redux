@@ -76,6 +76,7 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import (
     APP_NAME,
+    added_files,
     graphics,
     graphics_added,
     graphics_source,
@@ -85,10 +86,12 @@ from shiny_egg.asset_loading import Loading, loading
 from shiny_egg.edit import Item
 from shiny_egg.graphics import GraphicsError, GraphicsFile, State, Status
 from shiny_egg.graphics_catalog import (
-    ADDED_PURPOSE,
+    ADDED_RECORDS,
     FOLDER,
+    GRAPHICS_KINDS,
     added_file,
     by_relative,
+    catalogue_in,
     level_files,
     not_deletable,
 )
@@ -117,6 +120,7 @@ from shiny_egg.ui.files_window import (
     DELETE,
     DELETE_NEEDED,
     DELETE_NEEDED_DETAIL,
+    DESCRIBE_FILE,
     NONE_SELECTED,
     OPEN_FOLDER,
     PACKS,
@@ -128,12 +132,12 @@ from shiny_egg.ui.files_window import (
 )
 from shiny_egg.ui.graphics_asks import (
     FILE,
+    GRAPHICS_NOUN,
     AddGraphicsFileDialog,
-    DescribeDialog,
     DuplicateDialog,
 )
 from shiny_egg.ui.level_pane import LevelPane
-from shiny_egg.ui.messages import answered, button_row, failure_text, push_button
+from shiny_egg.ui.messages import button_row, failure_text, push_button
 from shiny_egg.ui.render import raster_to_image
 from shiny_egg.ui.searchable_combo import SearchableComboBox
 from shiny_egg.ui.settings import load_folder_setting, save_folder_setting
@@ -146,62 +150,59 @@ from shiny_egg.ui.tile_sheet import (
 from shiny_egg.ui.usage_counter import UsageCounter, usage_job
 from shiny_egg.wording import describe, quantity
 from shiny_egg.workspace import WorkspaceView
-from yi_tools.added_graphics import KINDS, AddedFile
+from yi_tools.added_graphics import AddedFile
 from yi_tools.features import EXPANDABLE_GRAPHICS
 
 TITLE = "Graphics"
 HINT = (
-    "A file the project holds is an indexed PNG in its overlay's "
-    "assets/Graphics folder: edit it in any image editor that keeps the "
-    "indices, and the next build takes it in. Copy to Overlay puts a file "
-    "there before it is edited. The levels show an edit before the next "
-    "build, once it is compiled, as long as the build would take it."
+    "Copy to Project Overlay saves a file as an indexed PNG in the project's "
+    "assets/Graphics folder. Edit it there in any image editor that keeps the "
+    "indexed colors, and the next build uses it. The levels show an edit "
+    "before the next build, as long as the graphics still fit."
 )
 SEVERAL = (
-    "{count} selected. Under Automatic, Copy to Overlay writes each under its "
-    "own best guess; under a named row, under that row where the file has it, "
-    "else its own guess."
+    "{count} selected. Copy to Project Overlay saves each in the palette row "
+    "picked, where the file has it, else in the row Automatic picks for it."
 )
 LEVEL_ONLY = "Only the files this level uses"
 LEVEL_ONLY_TIP = (
-    "What the level's header loads: its tilesets and its level mode's scene. "
-    "Files a sprite or an object loads as it runs are not among them."
+    "The files the level header loads: its tilesets and its level mode's "
+    "graphics. Files that sprites or objects load during play are not included."
 )
 REPAIR = (
-    "It was saved flattened in place. Import PNG... starts on this file: "
-    "importing it over itself makes it indexed again, each pixel matched to "
-    "the stock file's colors under the current row, so pick the row it was "
-    "drawn under first."
+    "It was saved without its indexed colors. Pick the row it was drawn in, "
+    "then use Import PNG..., which opens on this file: importing it over "
+    "itself matches each pixel to that row's colors."
 )
 EDIT_PIXELS = "Edit &Pixels..."
 EDIT_PIXELS_TIP = "Edit the file's pixels in the Pixel Editor, in these colors"
 ONE_TO_EDIT = "Select one file to edit its pixels."
 FROM_SELECTED = "From Selected Object"
 FROM_SELECTED_TIP = (
-    "Select the graphics file the level's selected object or sprite draws "
-    "most of its characters from, under the palette row it draws most of "
-    "them in. Takes one object or one sprite selected in the level."
+    "Select the graphics file most of the selected object's or sprite's tiles "
+    "come from, in the palette row it mostly uses. Needs one object or sprite "
+    "selected in the level."
 )
 EDIT_AREA = "Edit Level &Area"
 EDIT_AREA_TIP = (
-    "Paint a layer of the level in the Pixel Editor as the level draws it; its "
-    "Save writes each changed tile back into the graphics file it came from."
+    "Paint part of the level in the Pixel Editor as it looks in the level. "
+    "Saving writes each changed tile back to its graphics file."
 )
-NO_AREA = "Needs the current level with its picture, and the graphics files read."
+NO_AREA = "Needs a level open and drawn, and the graphics files loaded."
 #: Edit Level Area's entries, by layer, and what each says.
 LAYER_ENTRIES = {1: "Layer &1 Area...", 2: "Layer &2", 3: "Layer &3"}
 LAYER_TIPS = {
     1: "Pick a rectangle of Layer 1 on the level canvas.",
-    2: "The whole of Layer 2's tilemap.",
-    3: "The whole of Layer 3's tilemap.",
+    2: "Paint all of Layer 2.",
+    3: "Paint all of Layer 3.",
 }
 #: Said by Layer 2 and 3 where the level shows no tilemap on that layer.
-NO_LAYER = "The current level draws no Layer {layer} from a tilemap."
+NO_LAYER = "The current level has no Layer {layer} tilemap."
 #: Said under the list when From Selected Object finds no file.
 NO_CHARACTERS = {
     False: (
-        "No graphics file found for {record}: it shows no character here, "
-        "every cell it stamped blank or stamped over."
+        "No graphics file found for {record}: none of its tiles show here; "
+        "they are blank or covered."
     ),
     True: (
         "No graphics file found for {record}: it has no art drawn from "
@@ -209,17 +210,16 @@ NO_CHARACTERS = {
     ),
 }
 NO_FILE = (
-    "No graphics file found for {record}: none of its characters is one the "
-    "level's scene program loaded and the game left as it was. The game puts "
-    "them in VRAM as it runs: animated tiles, or what a sprite loads as it "
-    "spawns."
+    "No graphics file found for {record}: its tiles are loaded or changed "
+    "during play, such as animated tiles or graphics a sprite loads when it "
+    "appears."
 )
 SOURCE_UNREAD = "Where {record} is drawn from cannot be found: {reason}"
 #: Said under the list when the current level's usage cannot be counted.
 UNCOUNTED = (
-    "Which rows the current level draws each file with cannot be found: {reason}"
+    "The palette rows the current level uses for each file cannot be found: {reason}"
 )
-FOUND = "{record} draws {count} of its {total} characters from {file}."
+FOUND = "{record} takes {count} of its {total} tiles from {file}."
 COLUMNS = ("File", "Purpose", "Layout", "Tiles", "Status")
 STATUS_COLUMN = COLUMNS.index("Status")
 IMPORT_KEY = "graphics/import-folder"
@@ -227,43 +227,37 @@ EXPORT_KEY = "graphics/export-folder"
 PNG_FILTER = "PNG images (*.png)"
 ADD_FILE = "A&dd File..."
 DUPLICATE_FILE = "D&uplicate File..."
-ADD_TIP = "Add an LZ16 or LZ2 file the cartridge does not ship, blank or from a PNG."
-DUPLICATE_TIP = "Add a file of this one's kind whose picture is a copy of it."
-ONE_TO_DUPLICATE = "Select one file to duplicate it."
-NOT_DUPLICABLE = "{name} cannot be duplicated: {reason}."
-DESCRIBE_FILE = "De&scription..."
-DESCRIBE_TIP = "Describe this added file in your words: its Purpose."
+ADD_TIP = "Add a new graphics file, blank or from a PNG."
+DUPLICATE_TIP = "Add a new file that is a copy of this one."
+DESCRIBE_TIP = "Write what this added file is for, shown in the Purpose column."
 ONE_TO_DESCRIBE = "Select one added file to describe it."
-NOT_DESCRIBABLE = "{name} is a file the cartridge ships: its purpose is the game's."
 DELETE_TIP = (
-    "Make each file selected blank, freeing nearly all of its compressed "
-    "bytes, and take away each file this project added."
+    "Make each selected game file blank to free its space, and remove each "
+    "file this project added."
 )
 #: What Delete's question says deleting does, to a stock file and to an
 #: added one.
 BLANKS = (
-    "A file the cartridge ships becomes blank, every pixel color 0, and frees "
-    "nearly all of its compressed bytes; Revert puts the cartridge's file back."
+    "A game file becomes blank, every pixel color 0, which frees nearly all "
+    "of its space; Revert brings the original back."
 )
 TAKES_AWAY = (
-    "A file this project added is deleted with its picture and its record, "
-    "and its number is free again. This cannot be undone."
+    "A file this project added is deleted, and its number is free again. "
+    "This cannot be undone."
 )
-#: Said by Copy to Overlay and Revert on a file the project added.
-NO_STOCK = (
-    "{name} is a file this project added: it has no stock file. Delete takes it away."
+#: Revert writes right away, unlike the Tilemaps and Files windows'.
+REVERT_NOW_TIP = (
+    "Delete the project's copy of each selected file and use the original "
+    "again. This cannot be undone."
 )
 #: Asked when Add or Duplicate finds Expandable graphics off.
 FEATURE_NEEDED = (
-    f"A graphics file the cartridge does not ship needs "
-    f"{EXPANDABLE_GRAPHICS.name}, which this project does not have on."
+    f"Adding a graphics file needs {EXPANDABLE_GRAPHICS.name}, which is off "
+    f"in this project."
 )
 FEATURE_DETAIL = f"Switch it on in Project > Features, then add the file. {PACKS}"
 #: Said by Delete while the Pixel Editor is open on the file.
-EDITING = (
-    "{name} is open in the Pixel Editor. Close it there first, so no picture "
-    "of it is saved after it is gone."
-)
+EDITING = "{name} is open in the Pixel Editor. Close it there first."
 PURPOSE_COLUMN = COLUMNS.index("Purpose")
 #: What each column of the list is opened wide enough for: the longest name,
 #: a typical purpose, the longest layout and count, and an edited status.
@@ -290,10 +284,11 @@ class Reading:
 
 
 def read(view: WorkspaceView) -> Reading:
-    """Every file, its status as ``view`` reads it, and the overlay's
-    stamps: the window's reading, run on the reader's thread."""
+    """Every file, those added as ``view`` has them, its status as ``view``
+    reads it, and the overlay's stamps: the window's reading, run on the
+    reader's thread."""
     project = view.project
-    files = graphics.catalogue(project)
+    files = catalogue_in(view)
     load = loading(project)
     return Reading(
         files,
@@ -340,7 +335,13 @@ class GraphicsWindow(FilesWindow):
     SELECTION = QAbstractItemView.SelectionMode.ExtendedSelection
     SAMPLES = (*COLUMN_SAMPLES, STATUS_SAMPLE)
     FOLDER = FOLDER
+    CATALOGUE_INPUTS = (ADDED_RECORDS,)
     FOLDER_NAME = "graphics folder"
+    NOUN = GRAPHICS_NOUN
+    REVERT_TIP = REVERT_NOW_TIP
+    DUPLICATE_TIP = DUPLICATE_TIP
+    ONE_TO_DESCRIBE = ONE_TO_DESCRIBE
+    DESCRIBE_TIP = DESCRIBE_TIP
 
     #: Edit Pixels was asked for: the file, and the palette entry chosen.
     edit_requested = Signal(object, str)
@@ -358,9 +359,6 @@ class GraphicsWindow(FilesWindow):
         #: The overlay paths an open Pixel Editor's document writes: the main
         #: window's to set, so Delete can refuse a file being edited.
         self.editing: Callable[[], frozenset[Path]] = frozenset
-        #: The file to select, and the line to say, once the catalogue being
-        #: read lands: after an add, a duplicate or a delete.
-        self._landing: tuple[str | None, str] | None = None
         self._stamps: dict[Path, graphics.Stamp] = {}
         self._loading: Loading | None = None
         #: The picker's entry: :data:`AUTOMATIC`, or a row by name.
@@ -449,7 +447,7 @@ class GraphicsWindow(FilesWindow):
                 ),
             )
         )
-        self._sync()
+        self._sync_buttons()
 
     def _forget(self) -> None:
         self._stamps = {}
@@ -483,12 +481,7 @@ class GraphicsWindow(FilesWindow):
         self._narrow()
         self._measure()
         self._counting.later()
-        if self._landing is not None:
-            name, said = self._landing
-            self._landing = None
-            if name is not None:
-                self.select(name)
-            self.list_note.setText(said)
+        self._landed()
 
     def _matches(self, file: GraphicsFile, query: str) -> bool:
         return matches(file, query, self.statuses[file.relative])
@@ -512,11 +505,11 @@ class GraphicsWindow(FilesWindow):
         super()._restatus(files)
         if self._drawn is not None and self._drawn[0] in files:
             self._drawn = None
-        self._sync()
+        self._sync_buttons()
 
     def _selection_changed(self) -> None:
         self._show_file()
-        self._sync()
+        self._sync_buttons()
 
     # -- the sheet -------------------------------------------------------------
 
@@ -652,45 +645,16 @@ class GraphicsWindow(FilesWindow):
 
     # -- the buttons -------------------------------------------------------------
 
-    def _sync(self) -> None:
+    def _sync_buttons(self) -> None:
+        """The buttons both windows have, then Import PNG and Export PNG on
+        one file, the latter readable, Delete, Edit Pixels on one readable
+        file, and From Selected Object and Edit Level Area."""
+        super()._sync_buttons()
         chosen = self.selected
         states = [self.statuses[file.relative].state for file in chosen]
         one = len(chosen) == 1
-        self.copy_button.setEnabled(State.STOCK in states)
-        self.folder_button.setEnabled(self._workspace is not None)
         self.import_button.setEnabled(one)
         self.export_button.setEnabled(one and states[0] is not State.UNREADABLE)
-        self.revert_button.setEnabled(
-            any(
-                _revertible(file, state)
-                for file, state in zip(chosen, states, strict=True)
-            )
-        )
-        added = [file for file in chosen if file.added]
-        no_stock = NO_STOCK.format(name=added[0].name) if added else ""
-        self.copy_button.setToolTip(no_stock)
-        self.revert_button.setToolTip(no_stock)
-        self.add_button.setEnabled(self._workspace is not None)
-        if not one:
-            duplicable = ONE_TO_DUPLICATE
-        elif reason := graphics_added.not_duplicable(chosen[0]):
-            duplicable = NOT_DUPLICABLE.format(name=chosen[0].name, reason=reason)
-        elif states[0] is State.UNREADABLE:
-            duplicable = UNREADABLE.format(
-                name=chosen[0].name, reason=self.statuses[chosen[0].relative].reason
-            )
-        else:
-            duplicable = DUPLICATE_TIP
-        self.duplicate_button.setEnabled(duplicable == DUPLICATE_TIP)
-        self.duplicate_button.setToolTip(duplicable)
-        if not one:
-            describable = ONE_TO_DESCRIBE
-        elif not chosen[0].added:
-            describable = NOT_DESCRIBABLE.format(name=chosen[0].name)
-        else:
-            describable = DESCRIBE_TIP
-        self.describe_button.setEnabled(describable == DESCRIBE_TIP)
-        self.describe_button.setToolTip(describable)
         self._sync_delete(self.delete_button, chosen, DELETE_TIP, not_deletable)
         if not one:
             reason = ONE_TO_EDIT
@@ -953,15 +917,11 @@ class GraphicsWindow(FilesWindow):
     def revert(self) -> None:
         """Put the stock file back for each held file selected but those the
         project added, once asked."""
-        held = [
-            file
-            for file in self.selected
-            if _revertible(file, self.statuses[file.relative].state)
-        ]
+        held = [file for file in self.selected if self._revertible(file)]
         if not self._confirm(
             f"Revert {names(held)}?",
-            "The overlay's picture of each is deleted, and the cartridge's file "
-            "is used again. This cannot be undone.",
+            "The project's copy of each is deleted, and the original is used "
+            "again. This cannot be undone.",
             "Revert",
         ):
             return
@@ -978,18 +938,10 @@ class GraphicsWindow(FilesWindow):
 
     # -- files the project adds ----------------------------------------------------
 
-    def _land(self, name: str | None, said: str, file: GraphicsFile | None) -> None:
-        """The one refresh after an add, a duplicate, a description or a
-        delete: the catalogue read again, ``name``'s row selected and
-        ``said`` said once it lands, the filter and the level switch cleared
-        where they would hide ``file``, and the ROM's currency asked again."""
-        if file is not None:
-            if not matches(file, self.filter.text(), Status(State.ADDED)):
-                self.filter.setText("")
-            self.level_only.setChecked(False)
-        self._landing = (name, said)
-        self.reload()
-        self._workspace.inputs_changed()
+    def _reveal_added(self, file: GraphicsFile) -> None:
+        if not matches(file, self.filter.text(), Status(State.ADDED)):
+            self.filter.setText("")
+        self.level_only.setChecked(False)
 
     def add_file(self) -> None:
         """Add a file the cartridge does not ship, through the add dialog:
@@ -998,7 +950,9 @@ class GraphicsWindow(FilesWindow):
             return
         project = self.project
         try:
-            free = {kind: graphics_added.free_numbers(project, kind) for kind in KINDS}
+            free = {
+                kind: added_files.free_numbers(project, kind) for kind in GRAPHICS_KINDS
+            }
             shapes = graphics_added.shapes(project)
         except REFUSALS as error:
             self._warn("No file can be added.", failure_text(error, REFUSALS))
@@ -1044,7 +998,7 @@ class GraphicsWindow(FilesWindow):
             return
         try:
             kind = graphics_added.kind_of(source)
-            free = graphics_added.free_numbers(self.project, kind)
+            free = added_files.free_numbers(self.project, kind)
         except REFUSALS as error:
             self._refused(source, "duplicated", error)
             return
@@ -1068,21 +1022,11 @@ class GraphicsWindow(FilesWindow):
             return
         self._land(made.name, f"Duplicated {source.name} into {made.name}.", made)
 
-    def describe_file(self) -> None:
-        """Give the one added file selected the description asked for, its
-        current one offered."""
-        file = self.current
-        held = file.purpose if file.purpose != ADDED_PURPOSE else ""
-        dialog = DescribeDialog(file.name, held, self)
-        description = self._ask(dialog, lambda: dialog.chosen_description)
-        if description is None:
-            return
-        try:
-            made = graphics_added.describe(self.project, file, description)
-        except REFUSALS as error:
-            self._refused(file, "described", error)
-            return
-        self._land(made.name, f"Described {made.name}.", made)
+    def _not_duplicable(self, file: GraphicsFile) -> str | None:
+        return graphics_added.not_duplicable(file)
+
+    def _describe(self, file: GraphicsFile, description: str) -> GraphicsFile:
+        return graphics_added.describe(self.project, file, description)
 
     def delete_file(self) -> None:
         """Delete each file selected that Delete takes, once asked and with
@@ -1142,26 +1086,10 @@ class GraphicsWindow(FilesWindow):
             gone.append(file)
         said = f"Deleted {names([*done, *gone])}."
         if gone:
-            self._land(None if done else self._neighbour(gone), said, None)
+            self._land(None if done else self._neighbor(gone), said, None)
         else:
             self._wrote(done, said)
         self._refusals("deleted", refused)
-
-    def _neighbour(self, files: Sequence[GraphicsFile]) -> str | None:
-        """The row shown after the last of ``files``, else the one before
-        the first, none of them: where the list lands once they are
-        gone."""
-        rows = {self.files.index(file) for file in files}
-        shown = [
-            row
-            for row in range(len(self.files))
-            if not self.table.isRowHidden(row) and row not in rows
-        ]
-        after = [row for row in shown if row > max(rows)]
-        before = [row for row in shown if row < min(rows)]
-        if after:
-            return self.files[after[0]].name
-        return self.files[before[-1]].name if before else None
 
     # -- edits made outside --------------------------------------------------------
 
@@ -1181,11 +1109,6 @@ class GraphicsWindow(FilesWindow):
 
     # -- asking --------------------------------------------------------------------
 
-    def _ask[T](self, dialog, answer: Callable[[], T]) -> T | None:  # noqa: ANN001
-        """Ask ``dialog`` and hand back ``answer()`` where it was accepted; a
-        method so a test can answer."""
-        return answered(dialog, answer)
-
     def _choose_open(self, title: str, start: Path) -> Path | None:
         """The PNG to import, or ``None`` if the chooser was cancelled."""
         chosen, _ = QFileDialog.getOpenFileName(self, title, str(start), PNG_FILTER)
@@ -1201,9 +1124,3 @@ def _deletable(file: GraphicsFile) -> bool:
     """Whether Delete takes ``file``: one of a compressed table, stock or
     added (:func:`~shiny_egg.graphics_catalog.not_deletable`)."""
     return not_deletable(file) is None
-
-
-def _revertible(file: GraphicsFile, state: State) -> bool:
-    """Whether Revert takes ``file``, in ``state``: one the overlay holds,
-    and not one the project added, which has no stock file to go back to."""
-    return state is not State.STOCK and not file.added

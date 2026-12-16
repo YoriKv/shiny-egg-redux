@@ -28,17 +28,16 @@ from dataclasses import dataclass
 
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.header import BG2_TILESET, BG3_TILESET
-from shiny_egg.project import Project
 from shiny_egg.tilemap_catalog import (
     BG2_TILEMAP,
     BG3_TILEMAP,
     Kind,
     LevelTables,
     TilemapFile,
-    catalogue,
+    catalogue_in,
     level_tables,
     level_tilemap_files,
-    lz2_name,
+    tilemap_name,
 )
 from shiny_egg.tilemap_layers import Slot
 from shiny_egg.tilemap_rows import first_placement
@@ -51,6 +50,7 @@ from shiny_egg.tilemaps import (
     placement,
 )
 from shiny_egg.tilemaps import level as level_scene
+from shiny_egg.workspace import Reads
 from yi_tools.advanced_level_settings import TILEMAP_FILES, TILEMAP_LAYERS
 
 
@@ -126,7 +126,7 @@ def tilemap_fit(
     named = [one for one in files if one.id in numbers]
     if not named:
         raise GraphicsError(
-            f"no file the tileset table names for the {layer.name} is in the catalogue"
+            f"no file the tileset table names for the {layer.name} is in the catalog"
         )
     return TilemapFit(
         layer,
@@ -151,7 +151,7 @@ def tilemap_file_name(files: Sequence[TilemapFile], number: int) -> str:
     """Tilemap ``number`` as the catalogue names it, else by its table:
     ``LZ2 $E5``."""
     held = tilemap_file(files, number)
-    return lz2_name(number) if held is None else held.name
+    return tilemap_name(number) if held is None else held.name
 
 
 def misfit(files: Sequence[TilemapFile], fit: TilemapFit, number: int) -> str | None:
@@ -190,12 +190,13 @@ class TilemapsReading:
 
 
 def read(
-    project: Project, fields: Sequence[int], tilemaps: Sequence[int | None] | None
+    reads: Reads, fields: Sequence[int], tilemaps: Sequence[int | None] | None
 ) -> TilemapsReading:
     """Both layers for a level whose header holds ``fields``, loaded under
-    the tilemaps setting ``tilemaps`` (``None`` for the tileset's files)."""
-    files = catalogue(project)
-    levels = level_tables(project)
+    the tilemaps setting ``tilemaps`` (``None`` for the tileset's files),
+    the added tilemaps as ``reads`` has them."""
+    files = catalogue_in(reads)
+    levels = level_tables(reads.project)
     fits = tuple(tilemap_fit(files, levels, layer) for layer in LAYERS)
     return TilemapsReading(
         files,

@@ -70,6 +70,7 @@ from yi_tools.custom_songs import (
     CustomSong,
     CustomSongError,
     read,
+    set_for,
     spelled,
     write,
 )
@@ -156,7 +157,7 @@ def streams_in_file(project: Project) -> bool:
 
 
 def built_line(id: str, built: dict) -> str:
-    """A song's line on Project > Audio's Room tab, from what its build
+    """A song's line on Project > Audio's Audio Memory tab, from what its build
     recorded (:func:`built_songs`): its audio RAM, then where its stream's
     bytes are."""
     stream = built["stream"]
@@ -205,7 +206,7 @@ def read_package(path: Path, library: Path | None = None) -> Package:
         if own.is_file():
             if not own.is_relative_to(package):
                 raise CustomSongError(
-                    f"{path.name} names {relative}, outside its own folder"
+                    f"{path.name} refers to {relative}, outside its own folder"
                 )
             data = own.read_bytes()
             files[own.relative_to(package).as_posix()] = data
@@ -252,7 +253,7 @@ def song_for(package: Package, id: str, setting: int, base: int = 0x00) -> Custo
         package.title,
         package.source,
         setting,
-        base if setting in OWN_SETTINGS else setting,
+        set_for(setting, base),
         AS_WRITTEN,
         package.library,
     )
@@ -287,8 +288,8 @@ def add(project: Project, package: Package, song: CustomSong) -> None:
     for other in taken:
         if other.setting == song.setting:
             raise CustomSongError(
-                f"{other.filename} plays for setting {spelled(song.setting)} "
-                "already: a setting has one song"
+                f"{other.filename} already plays for setting "
+                f"{spelled(song.setting)}: a setting can have only one song"
             )
     stage(project.music_dir, package, song)
 
@@ -414,23 +415,21 @@ def replacement(stock: bytes, file: SampleFile, given: brr.Sample, name: str) ->
     directory says."""
     if len(given.data) > len(stock):
         raise SampleError(
-            f"{name} is {len(given.data):,} bytes, past the {len(stock):,} of "
-            f"{file.title}: a replaced sample keeps its pack's size until the "
-            "audio banks follow their labels"
+            f"{name} is {len(given.data):,} bytes, larger than {file.title}'s "
+            f"{len(stock):,}: a replacement can be no larger than the stock sample"
         )
     if given.loops:
         if given.loop is not None and given.loop != file.loop:
             raise SampleError(
-                f"{name} loops from byte {given.loop:,}; {file.title}'s pack loops "
-                f"it from byte {file.loop:,}"
+                f"{name} loops from byte {given.loop:,}, but {file.title} loops "
+                f"from byte {file.loop:,}"
             )
         try:
             brr.check_loop(file.loop, len(given.data))
         except brr.BrrError:
-            blocks = len(given.data) // BRR_BLOCK
             raise SampleError(
-                f"{name} loops, and {file.title}'s pack loops it from byte "
-                f"{file.loop:,}, which is not one of its {blocks} blocks"
+                f"{name} loops, but is too short for {file.title}'s loop, which "
+                f"starts at byte {file.loop:,}"
             ) from None
     return given.data + bytes(len(stock) - len(given.data))
 
@@ -455,8 +454,8 @@ def check_samples(project: Project) -> None:
             )
     if wrong:
         raise SampleError(
-            f"{project.name}'s overlay holds samples a build cannot place: "
-            f"{', '.join(wrong)}; a replaced sample keeps its stock file's size"
+            f"{project.name} has replaced samples that cannot be built: "
+            f"{', '.join(wrong)}; a replaced sample must keep the stock size"
         )
 
 

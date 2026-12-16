@@ -59,7 +59,7 @@ def place(text: str) -> Place:
             except ValueError:
                 continue
             except LookupError:
-                raise NotAPlace(f"!{name} is no define of the game's RAM") from None
+                raise NotAPlace(f"!{name} is not a RAM define of the game") from None
         raise NotAPlace(f"!{name} is not in work RAM or the SuperFX RAM")
     digits = typed.removeprefix("$").replace(":", "")
     if not _is_hex(digits) or len(digits) > 6:

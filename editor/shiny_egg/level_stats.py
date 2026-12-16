@@ -1,20 +1,20 @@
 """Level > Statistics' counts of one level: what its records hold toward
-the score and against the game's limits (:class:`RoomStats`), and what only
+the score and against the game's limits (:class:`LevelStats`), and what only
 the loaded level knows, its coin cells, where each screen's page is, the
 sprites its spriteset has no graphics for and the needs its terrain does
 not meet (:class:`Measure`).
 
-A room's counts come from its records as Save would leave them, each classed
+A level's counts come from its records as Save would leave them, each classed
 by :mod:`shiny_egg.stat_roles`. Its :class:`Measure` is taken of its
 snapshot on the loader's thread (:func:`measure`) and joined to the counts
 when it lands.
 
 **The item memory** is four tables of a bit per screen page and column
-(``CODE_item_memory_bit_lookup``, ``CODE_03D3F8``): a room's header picks the
+(``CODE_item_memory_bit_lookup``, ``CODE_03D3F8``): a level's header picks the
 table, a placed item's bit is its screen's page and its column within the
 screen, whatever its row. ``docs/yi/item-memory.md`` has the game's rules,
 ``docs/editor/statistics.md`` the design; :mod:`shiny_egg.stage_stats` puts
-rooms together into a stage.
+levels together into a stage.
 
 Qt-free.
 """
@@ -28,7 +28,12 @@ from shiny_egg import header, header_catalog, objects, sprites, stat_roles
 from shiny_egg.catalog import info as object_info
 from shiny_egg.collision import COIN, SWITCH_COIN, cell_tag
 from shiny_egg.level import PAGE_MASK, PAGE_WORDS, used_screens
-from shiny_egg.level_snapshot import SCREEN_CELLS, LevelSnapshot, screen_of
+from shiny_egg.level_snapshot import (
+    SCREEN_CELLS,
+    LevelSnapshot,
+    screen_cell,
+    screen_of,
+)
 from shiny_egg.levels import level_files
 from shiny_egg.list_filters import in_spriteset, spriteset_row
 from shiny_egg.objects import ScreenExit
@@ -60,8 +65,19 @@ type Slot = tuple[int, int]
 
 
 @dataclass(frozen=True)
+class CoinCells:
+    """The coin cells on one item-memory bit."""
+
+    count: int
+    #: The first one's cell in the level, on the first screen that shows it.
+    cell: tuple[int, int]
+    #: The screens the cells are on, in screen order.
+    screens: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class Measure:
-    """What a room's snapshot says that its records do not."""
+    """What a level's snapshot says that its records do not."""
 
     #: Layer 1 cells collected as coins, and those only a !-switch makes
     #: collectable.
@@ -71,9 +87,8 @@ class Measure:
     #: Each screen's page, ``!EXRAM_YI_Level_ScreenIDTable`` masked: 0 for a
     #: screen with none.
     pages: bytes
-    #: The item-memory bits of the coin cells, each with how many cells
-    #: share it.
-    coin_slots: Mapping[Slot, int]
+    #: The item-memory bits of the coin cells, each with the cells on it.
+    coin_slots: Mapping[Slot, CoinCells]
     #: The object record the loader stopped at, as
     #: :attr:`LevelSnapshot.off_grid` and :attr:`LevelSnapshot.pages_spent`
     #: give it.
@@ -111,10 +126,13 @@ def measure(
     tags: dict[int, int] = {}
     coins = switch = 0
     slots: dict[Slot, int] = {}
+    firsts: dict[Slot, tuple[int, int]] = {}
+    on: dict[Slot, list[int]] = {}
     pages = bytes(byte & PAGE_MASK for byte in snapshot.screens)
     used = used_screens(snapshot)
     for screen in used:
         page = pages[screen]
+        left, top = screen_cell(screen)
         words = PAGE_WORDS.unpack_from(snapshot.tilemap, page * PAGE_WORDS.size)
         for at, word in enumerate(words):
             map16 = word >> 8
@@ -127,8 +145,13 @@ def measure(
                 switch += 1
             else:
                 continue
-            slot = (page, at % SCREEN_CELLS)
+            across, down = at % SCREEN_CELLS, at // SCREEN_CELLS
+            slot = (page, across)
             slots[slot] = slots.get(slot, 0) + 1
+            firsts.setdefault(slot, (left + across, top + down))
+            held = on.setdefault(slot, [])
+            if not held or held[-1] != screen:
+                held.append(screen)
     files = spriteset_row(snapshot.spriteset_files, spriteset, mode, graphics)
     unloaded: dict[int, list[int]] = {}
     for index, record in enumerate(placed):
@@ -149,7 +172,10 @@ def measure(
         switch,
         len(used),
         pages,
-        slots,
+        {
+            slot: CoinCells(count, firsts[slot], tuple(on[slot]))
+            for slot, count in slots.items()
+        },
         snapshot.off_grid,
         snapshot.pages_spent,
         {id: tuple(indexes) for id, indexes in unloaded.items()},
@@ -157,7 +183,7 @@ def measure(
     )
 
 
-# -- a room's records ---------------------------------------------------------
+# -- a level's records -------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -179,7 +205,7 @@ class Remembered:
 
 
 @dataclass(frozen=True)
-class RoomStats:
+class LevelStats:
     """One level's counts from its records as Save would leave them."""
 
     level: int
@@ -213,7 +239,7 @@ class RoomStats:
     #: (:func:`shiny_egg.level_settings.loaded_graphics`).
     graphics: tuple[int | None, ...] | None = None
     placed: tuple[LevelSprite, ...] = ()
-    #: Its warps to a level with no data (``room_stats``'s ``blank``).
+    #: Its warps to a level with no data (``stats_of``'s ``blank``).
     empty_warps: tuple[ScreenExit, ...] = ()
     measured: Measure | None = None
 
@@ -242,16 +268,16 @@ class RoomStats:
             if (item.red_coins or item.flowers) and not pages[screen_of(item.x, item.y)]
         )
 
-    def slots(self) -> dict[Slot, list[Remembered | int]]:
-        """Each item-memory bit the room uses: the records on it, then the
-        count of coin cells on it. Needs :attr:`measured`."""
+    def slots(self) -> dict[Slot, list[Remembered | CoinCells]]:
+        """Each item-memory bit the level uses: the records on it, then the
+        coin cells on it. Needs :attr:`measured`."""
         pages = self.measured.pages
-        found: dict[Slot, list[Remembered | int]] = {}
+        found: dict[Slot, list[Remembered | CoinCells]] = {}
         for item in self.remembered:
             slot = (pages[screen_of(item.x, item.y)], item.x % SCREEN_CELLS)
             found.setdefault(slot, []).append(item)
-        for slot, count in self.measured.coin_slots.items():
-            found.setdefault(slot, []).append(count)
+        for slot, cells in self.measured.coin_slots.items():
+            found.setdefault(slot, []).append(cells)
         return found
 
 
@@ -261,7 +287,7 @@ def value_name(index: int, value: int) -> str:
     return known.name if known else f"${value:02X}"
 
 
-def room_stats(
+def stats_of(
     level: int,
     stream: bytes,
     sprite_stream: bytes,
@@ -271,7 +297,7 @@ def room_stats(
     blank: Collection[int] = frozenset(),
     *,
     graphics: Sequence[int | None] | None,
-) -> RoomStats:
+) -> LevelStats:
     """``level``'s counts from its object and sprite streams, its files
     being ``sizes`` bytes long (:func:`file_bytes`), ``blank`` the levels
     with no data a warp may lead to, ``graphics`` its graphics setting as a
@@ -330,7 +356,7 @@ def room_stats(
             index,
             False,
         )
-    return RoomStats(
+    return LevelStats(
         level,
         objects=len(parsed.objects) - extended,
         extended=extended,

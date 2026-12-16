@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from shiny_egg.badges import Badge, Corner, Face, Role, Shape, Symbol
-from shiny_egg.level import CELL_SIDE
+from shiny_egg.level import cell_box
 from shiny_egg.level_snapshot import drawn_row
 from shiny_egg.marks import Box
 from shiny_egg.objects import ScreenExit, StreamError, parse, serialize
@@ -63,8 +63,7 @@ class Warp:
 
     def box(self) -> Box:
         """What its marker covers, in picture pixels."""
-        x, y = self.cell
-        return x * CELL_SIDE, y * CELL_SIDE, CELL_SIDE, CELL_SIDE
+        return cell_box(self.cell)
 
     def covers(self, cell: tuple[int, int]) -> bool:
         return cell == self.cell

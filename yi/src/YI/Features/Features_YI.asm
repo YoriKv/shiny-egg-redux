@@ -26,11 +26,18 @@ endmacro
 
 ; Expandable levels: the level data of a bank that outgrows its room moves into the free bytes of banks
 ; $51 and $50, as yi_tools/level_layout.py places it, and every level has its own object and sprite
-; file (LevelPools/ and the pointer table say how). The level-data IDs from !ExpandableLevels_FirstAdded
-; to $FF, past the mini-battles' $DE up, are levels too (Features/AddedLevels.asm); yi_tools.level_data's
-; ADDED_LEVELS starts at the same ID.
+; file (LevelPools/ and the pointer table say how).
 %FEATURE_SWITCH(ExpandableLevels)
-!ExpandableLevels_FirstAdded = $EA
+
+; Additional level IDs, on Expandable levels: the level-data IDs from !AdditionalLevelIDs_First to $FF, past
+; the mini-battles' $DE up, are levels too (Features/AdditionalLevelIDs.asm), each with a row of the pointer
+; table, which then has 256 rows, naming files Expandable levels' layout places; yi_tools.level_data's
+; ADDED_LEVELS starts at the same ID.
+%FEATURE_SWITCH(AdditionalLevelIDs)
+!AdditionalLevelIDs_First = $EA
+if !Define_YI_Feature_AdditionalLevelIDs == !TRUE && !Define_YI_Feature_ExpandableLevels != !TRUE
+	error "Additional level IDs is built on Expandable levels, which is not switched on."
+endif
 
 ; Expandable strings: the intro story and the ending move to the free bytes of bank $51, and the credits
 ; pages that outgrow their home move to the end of bank $00's level data, as yi_tools/strings_layout.py
@@ -75,9 +82,13 @@ endmacro
 ; plays in the sound chip's song's place. Features/MSU1Music.asm is the code and its track table, which take
 ; the last !MSU1Music_ReservedBytes of bank $00's free bytes (Banks/Bank00.asm), inside the block copied to
 ; work RAM, where the NMI's tail reaches them; yi_tools/msu_music.py takes the same bytes off bank $00's level
-; data pool.
+; data pool. MSU1Music/Settings.asm, from the include path, holds what settings $0E and $0F upload, start and
+; allow: the cartridge's, or a track's set's for a track on one of them.
 %FEATURE_SWITCH(MSU1Music)
-!MSU1Music_ReservedBytes = 621
+!MSU1Music_ReservedBytes = 639
+if !Define_YI_Feature_MSU1Music == !TRUE
+	incsrc "MSU1Music/Settings.asm"
+endif
 
 ; A custom-audio build's songs (docs/yi/audio-songs.md): their upload streams after the sound engine's in bank
 ; $50 (%CustomAudioSongs), and the defines CODE_upload_music_data and CODE_01B25E read the audio tables by, from
@@ -96,7 +107,9 @@ incsrc "PatchHooks/Hooks.asm"
 ; normal sprite's ID indexes. Each table is followed, in its bank and so in its pass, by
 ; %CUSTOM_SPRITE_ROWS(<table>), which runs the macro of that table's rows from the include path: the
 ; build's own CustomSprites/Rows.asm (yi_tools/custom_sprites.py), or the source's, in Features/Defaults/,
-; with none. Not a feature: a build's sprites switch it.
+; with none. A build's sprite patches write rows there too, with the feature off. With it on, every stock
+; Init call site runs its ID's Init row (%CUSTOM_SPRITE_INIT).
+%FEATURE_SWITCH(CustomSprites)
 incsrc "CustomSprites/Rows.asm"
 
 macro CUSTOM_SPRITE_ROWS(Table)
@@ -114,14 +127,14 @@ macro CUSTOM_SPRITE_ROW(Table, Width, Rows, ID, Directive, Value)
 	skip ((((<Rows>)-(<ID>))*(<Width>))-(<Width>))
 endmacro
 
-; A site that spawns sprite <ID> (three hex digits, no $) and then calls its stock Init by name. With no
-; custom sprite in the ID it is that JSL <Init>; a build's CustomSprites/Rows.asm defines
-; !CustomSprite_<ID> for each sprite it writes pointer rows of, and the site is then a JSL of the same size
-; to Features/CustomSpriteInit.asm, which runs the ID's Init row. The _THEN_MAIN form is for a site whose
-; code after the call is the stock sprite's Main: its wrapper also runs the ID's Main row and returns
-; from the site's routine.
+; A site that spawns sprite <ID> (three hex digits, no $) and then calls its stock Init by name. With
+; Custom sprites on, or where the build's CustomSprites/Rows.asm defines !CustomSprite_<ID> (for each sprite
+; it writes pointer rows of, a sprite patch's stand-in among them), the site is a JSL of the same size to
+; Features/CustomSpriteInit.asm, which runs the ID's Init row; otherwise it is the cartridge's JSL <Init>.
+; The _THEN_MAIN form is for a site whose code after the call is the stock sprite's Main: its wrapper also
+; runs the ID's Main row and returns from the site's routine.
 macro CUSTOM_SPRITE_INIT(ID, Init)
-	if defined("CustomSprite_<ID>")
+	if !Define_YI_Feature_CustomSprites == !TRUE || defined("CustomSprite_<ID>")
 		!CustomSprites_InitRowUsed = 1
 		JSL.l CustomSprites_InitRow
 	else
@@ -130,7 +143,7 @@ macro CUSTOM_SPRITE_INIT(ID, Init)
 endmacro
 
 macro CUSTOM_SPRITE_INIT_THEN_MAIN(ID, Init)
-	if defined("CustomSprite_<ID>")
+	if !Define_YI_Feature_CustomSprites == !TRUE || defined("CustomSprite_<ID>")
 		!CustomSprites_InitRowUsed = 1
 		JSL.l CustomSprites_InitRowThenMain
 	else
@@ -138,20 +151,19 @@ macro CUSTOM_SPRITE_INIT_THEN_MAIN(ID, Init)
 	endif
 endmacro
 
-; What the features place first in patch freespace: the level-data ID's keeper, Expandable levels' test of
-; a screen exit's destination, Custom tiles' moved table, Advanced level settings' code, the patch hooks'
-; dispatch, the special sprite patches' bridge, the custom sprites' Init wrapper, Expandable graphics' hook
-; for added LZ2 files, MSU-1 data's
-; boot check, its screen and its readers, and the hooks that read added graphics files and songs' streams from
-; its file.
+; What the features place first in patch freespace: the level-data ID's keeper, Additional level IDs' test
+; of a screen exit's destination, Custom tiles' moved table, Advanced level settings' code, the patch hooks'
+; dispatch, the special sprite patches' bridge, the Init wrapper the stock Init call sites call (all eight with
+; Custom sprites on), Expandable graphics' hook for added LZ2 files, MSU-1 data's boot check, its screen and
+; its readers, and the hooks that read added graphics files and songs' streams from its file.
 ; EndofROM runs it at the end of the main pass, after every %PATCH_FREESPACE region is declared and before a
 ; build's patches, which get what is left and may name its labels. With every switch off it places nothing.
 macro YI_InsertFeatureCode()
 	if !Define_YI_Feature_AdvancedLevelSettings == !TRUE || !PatchHooks_Level == !TRUE
 		incsrc "Features/KeepLevelID.asm"
 	endif
-	if !Define_YI_Feature_ExpandableLevels == !TRUE
-		incsrc "Features/AddedLevels.asm"
+	if !Define_YI_Feature_AdditionalLevelIDs == !TRUE
+		incsrc "Features/AdditionalLevelIDs.asm"
 	endif
 	if !Define_YI_Feature_CustomTiles == !TRUE
 		%patchcode_in($01)

@@ -1,6 +1,7 @@
 """A project's tracks: the songs of its music folder whose source is a
-recording, which the MSU-1 plays in place of a stock setting's entry song
-with MSU-1 music on (:mod:`yi_tools.msu_music`).
+recording, which the MSU-1 plays in place of its set's entry song with
+MSU-1 music on (:mod:`yi_tools.msu_music`): a stock setting's, or on a
+setting of its own, ``$0E`` or ``$0F``, the entry song of the set it names.
 
 **The recording is kept as it arrived**, in ``music/<id>/`` beside its
 ``<id>.json``, whatever its format: :func:`recording` makes it a
@@ -32,14 +33,21 @@ from pathlib import Path
 from shiny_egg.project import Project
 from shiny_egg.project_audio import Package, listed
 from shiny_egg.wording import plural
-from yi_tools.custom_songs import CustomSong, CustomSongError, checked, read_folder
+from yi_tools.custom_songs import (
+    OWN_SETTINGS,
+    STOCK_SETTINGS,
+    CustomSong,
+    CustomSongError,
+    checked,
+    read_folder,
+    set_for,
+)
 from yi_tools.features import MSU1_MUSIC
 from yi_tools.msu_music import (
     ENTRY_SONGS_FILE,
     FRAME_BYTES,
     HEADER_BYTES,
     RATE,
-    SETTINGS,
     Track,
     current,
     entry_songs,
@@ -118,10 +126,18 @@ def track_for(
     setting: int,
     loop: int | None,
     volume: int,
+    base: int,
 ) -> CustomSong:
-    """The track ``package``, :func:`recording`'s, arrives as."""
+    """The track ``package``, :func:`recording`'s, arrives as: in the set of
+    ``base`` for a setting of its own."""
     return CustomSong(
-        id, name, package.source, setting, setting, loop=loop, volume=volume
+        id,
+        name,
+        package.source,
+        setting,
+        set_for(setting, base),
+        loop=loop,
+        volume=volume,
     )
 
 
@@ -131,12 +147,19 @@ def stored_loop(loop: int, rate: int) -> int:
     return (loop * RATE + rate // 2) // rate
 
 
-def track_settings(project: Project) -> tuple[int, ...]:
-    """The settings a track may take: a stock one that starts a song
-    (``DATA_01B24B``, as the overlay or the source holds it)."""
+def track_sets(project: Project) -> tuple[int, ...]:
+    """The stock settings that start a song (``DATA_01B24B``, as the overlay
+    or the source holds it): those a track may replace, and the sets a
+    track on a setting of its own may play in."""
     held = project.overlay if (project.overlay / ENTRY_SONGS_FILE).is_file() else None
     starts = entry_songs(held or project.source)
-    return tuple(setting for setting in SETTINGS if starts[setting])
+    return tuple(s for s in STOCK_SETTINGS if starts[s])
+
+
+def track_settings(project: Project) -> tuple[int, ...]:
+    """The settings a track may take: one of its own, or a stock one that
+    starts a song (:func:`track_sets`)."""
+    return (*OWN_SETTINGS, *track_sets(project))
 
 
 # --- In a build -----------------------------------------------------------------
@@ -234,11 +257,12 @@ def track_text(song: CustomSong, built: dict | None) -> str:
 
 
 def track_line(rom: Path, built: dict) -> str:
-    """A track's line on the Room tab, from what its build recorded."""
+    """A track's line on the Audio Memory tab, from what its build recorded."""
     size = built["bytes"]
     return (
-        f"{built['id']}: a track, no audio RAM; {size:,} {plural(size, 'byte')} "
-        f"in {pcm_path(rom, built['number']).name} beside the ROM"
+        f"{built['id']}: a track, using no audio memory; "
+        f"{size:,} {plural(size, 'byte')} in "
+        f"{pcm_path(rom, built['number']).name} beside the ROM"
     )
 
 

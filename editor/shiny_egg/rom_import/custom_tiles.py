@@ -49,7 +49,7 @@ from yi_tools.foreign import Rom
 from yi_tools.level_data import PROPERTIES_LENGTH, PROPERTIES_READER
 
 #: What the plan says of a tile the project loses.
-DELETED = "deleted: the cartridge has none"
+DELETED = "deleted: the original game has none"
 
 
 @dataclass(frozen=True)
@@ -70,7 +70,7 @@ def _properties(rom: Rom) -> bytes:
 
 def _behaviour(entry: tuple[int, int, int]) -> str:
     found = model.behaviour_of(entry)
-    return found.name if found else "behaviour " + ",".join(f"${b:02X}" for b in entry)
+    return found.name if found else "behavior " + ",".join(f"${b:02X}" for b in entry)
 
 
 def _levels(levels: Iterable[int]) -> str:
@@ -196,7 +196,7 @@ class CustomTilesKind:
             if _entry(have, old.page) != entry:
                 said.append(f"now {_behaviour(entry)}")  # type: ignore[arg-type]
             if old.words != new.words:
-                said.append("drawn otherwise")
+                said.append("drawn differently")
             if said:
                 lines.append(Item(new.name, " and ".join(said)))
         return lines
@@ -216,18 +216,20 @@ class CustomTilesKind:
         for word in sorted(wanted.keys() | built_tiles.keys()):
             one, other = wanted.get(word), built_tiles.get(word)
             if other is None:
-                lines.append(f"{one.name}: the build has none")  # type: ignore[union-attr]
+                lines.append(f"{one.name}: the built cartridge has none")  # type: ignore[union-attr]
             elif one is None:
-                lines.append(f"{other.name}: the build has it, the import has not")
+                lines.append(
+                    f"{other.name}: the built cartridge has it, the import has not"
+                )
             elif _entry(want, one.page) != _entry(found, other.page):
                 lines.append(
-                    f"{one.name}: the build's is "
+                    f"{one.name}: the built cartridge's is "
                     f"{_behaviour(_entry(found, other.page))}"  # type: ignore[arg-type]
                 )
             elif one.words != other.words:
-                lines.append(f"{one.name}: the build's is drawn otherwise")
+                lines.append(f"{one.name}: the built cartridge's is drawn differently")
         lines += [
-            f"page ${page:02X}: the build's cannot be read: {why}"
+            f"page ${page:02X}: the built cartridge's cannot be read: {why}"
             for page, why in sorted(built.refused.items())  # type: ignore[attr-defined]
         ]
         return tuple(lines)

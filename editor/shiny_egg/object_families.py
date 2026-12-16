@@ -66,7 +66,7 @@ STANDARD: tuple[Family, ...] = (
         (0x97, "4"),
     ),
     _family(
-        "Colour Block",
+        "Color Block",
         "Hits",
         (0xA0, "three"),
         (0xA1, "two"),

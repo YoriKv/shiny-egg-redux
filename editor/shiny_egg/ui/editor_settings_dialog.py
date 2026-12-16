@@ -45,20 +45,20 @@ WHEEL_STEPS_POPUP_KEY = "mouse/wheel-steps-dropdowns"
 WHEEL_TURNS_DROPDOWNS_KEY = "mouse/wheel-turns-dropdowns"
 
 PREPARE_AHEAD_TIP = (
-    "On, the editor keeps a second emulator running from the first level "
-    "opened and readies a run after every edit, so Test Level starts at once. "
-    "Off saves about 265 MB of memory and about a third of the processor time "
-    "spent while editing, and Test Level takes a second or two longer to start."
+    "On, the editor keeps a second emulator running and gets the test ready "
+    "after every edit, so Test Level starts right away. Off saves about 265 MB "
+    "of memory and about a third of the processor time used while editing, "
+    "but Test Level takes a second or two longer to start."
 )
 BUILD_PROCESSES_TIP = (
-    "How many assembler passes a build runs at once. Fewer keeps a build to "
-    "fewer processor cores and less memory, and makes it a few seconds longer."
+    "How many assembler processes a build runs in parallel. Fewer uses fewer "
+    "processor cores and less memory, but the build takes a few seconds longer."
 )
 WHEEL_ZOOMS_TIP = (
     "On, the wheel zooms the level canvas and the other editing views (the "
-    "World Map, the Exits Map, the Pixel and Tilemap Editors) about the "
-    "pointer, and Ctrl and the wheel scroll. Off, the reverse. Tile lists and "
-    "previews always scroll. Shift and the wheel scroll across either way."
+    "World Map, the Exits Map, the Pixel and Tilemap Editors) at the pointer, "
+    "and Ctrl + wheel scrolls. Off, the reverse. Tile lists and previews "
+    "always scroll. Shift + wheel scrolls sideways either way."
 )
 WHEEL_STEPS_POPUP_TIP = (
     "On, a notch of the wheel over an open dropdown moves its highlight one "
@@ -67,17 +67,14 @@ WHEEL_STEPS_POPUP_TIP = (
 )
 WHEEL_TURNS_DROPDOWNS_TIP = (
     "On, a notch of the wheel over a closed dropdown chooses its previous or "
-    "next option, as Up and Down do, including the level picker, where that "
-    "opens a level. Off, the wheel over those dropdowns scrolls what holds "
-    "them. A dropdown of actions, such as the Strings tab's tokens, never "
-    "turns."
+    "next option, as Up and Down do; over the level picker, that opens a "
+    "level. Off, the wheel scrolls the area around the dropdown. Dropdowns of "
+    "actions, such as the Strings tab's tokens, never change this way."
 )
 THUMBNAIL_SIZE_TIP = (
-    "The picture left of each row's name in the object and sprite lists. "
-    "Large draws it at twice Normal's size. None shows the names alone and "
-    "draws no pictures in the background once a level opens, which saves the "
-    "processor time that takes; a row's picture still shows beside the list "
-    "when the pointer rests on it."
+    "The picture beside each name in the object and sprite lists. Large is "
+    "twice Normal's size. None shows names only and saves the processor time "
+    "spent drawing the pictures; hover over a row to still see its picture."
 )
 
 

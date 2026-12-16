@@ -15,7 +15,7 @@
 ;#   $1780A3  DATA_title_screen_tilemap_ptr_table  -- the title screen's two sky tilemaps (worlds 1-5, world 6)
 ;#   $1780C1+ save-data pointer subtables: last-level-beaten / score by file
 ;#   $1780D6  CODE_gm_load_title_screen  -- CODE_gm_load_title_screen   (title-screen game-mode initializer)
-;#   $1787D5  CODE_gm_fade_to_title_screen  -- CODE_gm_fade_to_title_screen (fade transition out of title)
+;#   $1787D5  CODE_gm_fade_to_title_screen  -- the title screen's per-tick routine (game modes $0A and $19)
 ;#   $17A58E  CODE_gm20_prepare_overworld  -- CODE_gm20_prepare_overworld (game-mode $20 setup, OAM/BG3 init)
 ;#   $17A932  CODE_gm28_world_score_flip_cutscene  -- CODE_gm28_world_score_flip_cutscene (game-mode $28)
 ;#   $17AA1A  CODE_gm26_level_score_update  -- CODE_gm26_level_score_update (game-mode $26 OAM update)
@@ -32,7 +32,7 @@
 ;#                            +3 progression target (next tile-slot; see DATATABLE header for the full layout)
 ;#   $17F551  DATA_level_midway_entrance_indexes  -- DATA_level_midway_entrance_indexes (138-byte word index)
 ;#   $17F5DB  DATA_map_level_midway_entrances  -- DATA_map_level_midway_entrances (4-byte records, midway warp data)
-;#   $17F7C3  Ptrs:        -- level_object_pointers / level_sprite_pointers (222 entries x 6B; 256 with Expandable levels)
+;#   $17F7C3  Ptrs:        -- level_object_pointers / level_sprite_pointers (222 entries x 6B; 256 with Additional level IDs)
 ;#                            ONLY present in V1.0 (else V1.1 hoists it to $0F:E822, garbage
 ;#                            data is emitted here instead -- see version gate at end-of-bank).
 ;#
@@ -163,11 +163,11 @@ DATA_save_data_last_lvl_ptr:					; Raiden: DATA_save_data_last_lvl_ptr
 	dl $707CD2
 
 DATA_1780CA:
-DATA_save_data_6_E_ptr:					; Raiden: DATA_save_data_6_E_ptr (per-file world-6 ext data ptrs)
+DATA_save_data_6_E_ptr:					; Raiden: DATA_save_data_6_E_ptr. Per file: World 6's Extra score byte; CODE_1782CB steps back 12 a world for the logo's stars
 	dw $707C47,$707CAF,$707D17
 
 DATA_1780D0:
-DATA_save_data_6_8_ptr:					; Raiden: DATA_save_data_6_8_ptr (per-file world-6 boss-flag ptrs)
+DATA_save_data_6_8_ptr:					; Raiden: DATA_save_data_6_8_ptr. Per file: 6-8's save byte; bit 7 (cleared) flags Bowser's castle on the title island
 	dw $707C46,$707CAE,$707D16
 
 ;-------------------------------------------------------------------------
@@ -177,18 +177,20 @@ DATA_save_data_6_8_ptr:					; Raiden: DATA_save_data_6_8_ptr (per-file world-6 b
 ;
 ; INPUTS:
 ;   M=8 X=8 on entry (caller is the gamemode dispatcher in Bank00).
-;   $7E:011A = high-score-display request flag (0 = normal title, !=0 = post-cart-reset).
-;   $70:7E7C = save-file slot the cursor was last on (used to seed last-level-beaten icon).
+;   $7E:011A = why the title loads: $00 the title, $80 the World 6 version after the
+;              post-Bowser island, $FF the island between worlds (no logo).
+;   $70:7E7C = the save file last used; its last level beaten picks the world's island
+;              objects, its Extra scores the logo's stars (docs/yi/title-screen.md).
 ; OUTPUTS:
 ;   $7E:0118 (!RAM_YI_Global_CurrentGameMode) auto-advances (handled by upstream wrapper).
 ;   $7E:0218 (!RAM_YI_Level_CurrentWorldLo) = derived world ID for save slot.
-;   $7E:020E/0210 = OAM Y-shift bias for title-screen sprites.
+;   $7E:020E/0210 = the Mode 7 center X and Y the NMI writes ($0080, $0100).
 ;   HDMA channels $01..$07 armed via DMA-init pass through CODE_17815E.
 ;   VRAM 0x3800..0x3FFF, 0x3C00 tilemap regions seeded.
 ; MODIFIES: A, X, Y, DBR (PHB/PLB inside); DP locations $00..$22 used as scratch.
 ; CALLERS:
 ;   yi/src/YI/Banks/Bank00.asm `DATA_game_mode_pointers[$09]` = $1780D6 - 1 (PHA/RTL trick).
-;   Also invoked indirectly via gamemode $18 (reload title after game-over).
+;   Also gamemode $18: the island between worlds and after Bowser ($011A = $FF).
 ;-------------------------------------------------------------------------
 CODE_1780D6:
 CODE_gm_load_title_screen:					; Raiden alias
@@ -936,7 +938,7 @@ DATA_1787CE:
 ;
 ; INPUTS:
 ;   M=8 X=8 from gamemode dispatcher.
-;   $7E:011A = high-score-display request flag (post-cart-reset path skips fade).
+;   $7E:011A = why the title loads ($00 title, $01 file menu, $80/$FF see the load).
 ;   $70:7E7C = current cursor save-slot (used to derive icons).
 ; OUTPUTS:
 ;   OAM regions $7E:6A80/$7E:6C08 refilled from DATA_178674 / DATA_178714.
@@ -13485,8 +13487,8 @@ CODE_arm_bonus_game_loader:					; descriptive alias
 ; In V1.0 (`!ROM_YI_U2 == 0` branch below), this bank is where the
 ; %DATATABLE_YI_LevelDataPtrsAndEntranceData macro emits the 5-block
 ; level-pointer / entrance-data table starting at $17:F3E7. The 222-entry
-; `Ptrs:` table itself starts at $17:F7C3 inside that emission. With Expandable
-; levels on it has 256 rows, whose 204 more bytes take the head of the patch
+; `Ptrs:` table itself starts at $17:F7C3 inside that emission. With Additional
+; level IDs on it has 256 rows, whose 204 more bytes take the head of the patch
 ; freespace after it, which then starts after them. See
 ; docs/yi/level-loader.md S3 for the table semantics.
 ;

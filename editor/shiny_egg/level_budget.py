@@ -1,6 +1,6 @@
 """How much room the level data has, as Save would leave the project: the
-totals Project > Levels shows and the budget of one level the status bar
-shows, from one sizing rule.
+totals Project > Levels shows and the budget of one level that an edit is
+warned by and Level > Statistics reports, from one sizing rule.
 
 **A snapshot** (:class:`LevelData`) is everything this reads from disk: the
 runs and the tails' rooms the source declares, and every level file's size
@@ -53,7 +53,11 @@ from shiny_egg.stages import FONT_TABLE
 from shiny_egg.wording import plural
 from yi_tools import asm_text, strings_layout
 from yi_tools.assets import EXTRACT
-from yi_tools.features import EXPANDABLE_GRAPHICS, EXPANDABLE_STRINGS
+from yi_tools.features import (
+    ADDITIONAL_LEVEL_IDS,
+    EXPANDABLE_GRAPHICS,
+    EXPANDABLE_STRINGS,
+)
 from yi_tools.level_data import level_file
 from yi_tools.level_layout import (
     BLANK_STREAM_LENGTH,
@@ -179,8 +183,10 @@ class LevelData:
     """A project's level data as read from disk once: what a budget needs
     besides the pending changes."""
 
-    #: Whether the next build has Expandable levels.
+    #: Whether the next build has Expandable levels, and Additional level
+    #: IDs, which places the added levels' files.
     expandable: bool
+    added: bool
     pools: tuple[Pool, ...]
     #: Each tail's room by region (:func:`yi_tools.level_layout.tail_rooms`).
     tail_rooms: Mapping[str, int]
@@ -277,6 +283,7 @@ def read_level_data(project: Project, *, fill_cold: bool = False) -> LevelData:
     on = expandable(project)
     return LevelData(
         on,
+        ADDITIONAL_LEVEL_IDS.on(project.feature_state),
         pools(project.source),
         tail_rooms(project.source),
         stock,
@@ -328,7 +335,8 @@ def totals(data: LevelData, changes: Mapping[Path, bytes | None]) -> Totals:
     growth = data.text_growth(changes)
     claim = data.claim(changes)
     files = [
-        size(level_file(one)) for one in placed_labels(data.pools, data.expandable)
+        size(level_file(one))
+        for one in placed_labels(data.pools, data.expandable, added=data.added)
     ]
     used = sum(files)
     room = sum(pool.room for pool in data.pools) - sum(claim.pools.values())
@@ -341,7 +349,13 @@ def totals(data: LevelData, changes: Mapping[Path, bytes | None]) -> Totals:
         room += data.after.room
     try:
         found = arrange(
-            data.pools, data.rooms(growth, claim), size, True, claim, data.after
+            data.pools,
+            data.rooms(growth, claim),
+            size,
+            True,
+            claim,
+            data.after,
+            added=data.added,
         )
     except LayoutError as error:
         return Totals(True, used, room, None, str(error))
@@ -363,15 +377,6 @@ class Budget:
     @property
     def over(self) -> bool:
         return self.free < 0 or bool(self.problem)
-
-    @property
-    def text(self) -> str:
-        """For the status bar: ``Bank4C: 329 bytes free``."""
-        if self.free < 0:
-            return f"{self.region}: {_bytes(-self.free)} over"
-        if self.problem:
-            return f"{self.region}: does not fit"
-        return f"{self.region}: {_bytes(self.free)} free"
 
 
 def budget(
@@ -397,12 +402,12 @@ def over_text(found: Budget) -> str:
     """What an over budget means, lower-case: ``Bank4C is 12 bytes over its
     room; the build will refuse it until...``."""
     if found.free < 0:
-        what = f"{found.region} is {_bytes(-found.free)} over its room"
+        what = f"{found.region} is {_bytes(-found.free)} over its space"
     else:
         what = f"{found.region} does not fit: {found.problem}"
     return (
-        f"{what}; the build will refuse it until "
-        "Project > Levels or Project > Features makes room"
+        f"{what}; File > Build fails until you make room in "
+        "Project > Levels or Project > Features"
     )
 
 

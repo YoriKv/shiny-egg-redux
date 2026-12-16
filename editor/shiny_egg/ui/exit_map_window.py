@@ -1,5 +1,5 @@
-"""Level > Exits Map: the warps between the rooms of the stage the current
-level is shown under, each room a grid of its screens.
+"""Level > Exits Map: the warps between the levels of the stage the current
+level is shown under, each a grid of its screens.
 
 :class:`ExitMapView` paints a :class:`~shiny_egg.exit_map.PlacedMap` and
 says what the pointer did to what, asking the map what is under it;
@@ -101,7 +101,7 @@ ZOOM_STEPS = (0.5, 0.75, 1.0, 1.5, 2.0, 3.0)
 
 #: What the map says in its place, and why.
 NO_LEVEL = "Open a level to map the exits of its stage."
-UNBUILT = "The exits are mapped once the project is built."
+UNBUILT = "Build the project (File > Build) to map its exits."
 
 #: The ink of a title, a stub's name and the legend, in points.
 POINT_SIZE = 8
@@ -111,7 +111,7 @@ BATTLE_HUE = 70
 EDGE_ALPHA = 150
 EDGE_WIDTH = 1.2
 SELECTED_WIDTH = 2.0
-#: The screen lines of a room's grid, out of 255.
+#: The screen lines of a level's grid, out of 255.
 LINE_ALPHA = 45
 #: A landing's outline, inset into its cell.
 LANDING_WIDTH = 1.5
@@ -355,8 +355,8 @@ class ExitMapView(QWidget):
     def _paint(self, painter: QPainter, palette: QPalette) -> None:
         shown = self._placed
         exit_map = shown.map
-        for room in exit_map.rooms:
-            self._paint_room(painter, palette, room)
+        for level in exit_map.mapped:
+            self._paint_level(painter, palette, level)
         for stub in exit_map.stubs:
             self._paint_stub(painter, palette, stub)
         # Over the grids' backgrounds and under the cells' marks.
@@ -371,21 +371,21 @@ class ExitMapView(QWidget):
         if self._selected is not None:
             painter.setPen(QPen(ink, SELECTED_WIDTH))
             painter.drawPath(_path(shown, self._selected))
-        for room in exit_map.rooms:
-            self._paint_cells(painter, palette, room)
+        for level in exit_map.mapped:
+            self._paint_cells(painter, palette, level)
 
-    def _paint_room(self, painter: QPainter, palette: QPalette, room: int) -> None:
+    def _paint_level(self, painter: QPainter, palette: QPalette, level: int) -> None:
         shown = self._placed
-        title = shown.title_box(room)
+        title = shown.title_box(level)
         font = small_font(self)
-        if room == self._level_current:
+        if level == self._level_current:
             font.setBold(True)
             painter.setPen(warp_color(palette))
         else:
             painter.setPen(palette.color(QPalette.ColorRole.Text))
         painter.setFont(font)
         name = painter.fontMetrics().elidedText(
-            short_name(self._stage_map, self._nicknames, room),
+            short_name(self._stage_map, self._nicknames, level),
             Qt.TextElideMode.ElideRight,
             title[2],
         )
@@ -394,7 +394,7 @@ class ExitMapView(QWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             name,
         )
-        grid = shown.grid_box(room)
+        grid = shown.grid_box(level)
         painter.fillRect(_rect(grid), palette.color(QPalette.ColorRole.Button))
         faint = QColor(palette.color(QPalette.ColorRole.Text))
         faint.setAlpha(LINE_ALPHA)
@@ -430,28 +430,28 @@ class ExitMapView(QWidget):
             inside, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name
         )
 
-    def _paint_cells(self, painter: QPainter, palette: QPalette, room: int) -> None:
-        """A room's landings outlined, then its exit cells filled, and the
+    def _paint_cells(self, painter: QPainter, palette: QPalette, level: int) -> None:
+        """A level's landings outlined, then its exit cells filled, and the
         selected edge's ends outlined over them."""
         shown = self._placed
         selected = self._selected
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(ARRIVAL, LANDING_WIDTH))
-        for screen in shown.map.landings(room):
-            painter.drawRect(_rect(shown.cell_box(room, screen), 1))
+        for screen in shown.map.landings(level):
+            painter.drawRect(_rect(shown.cell_box(level, screen), 1))
         fills = {Kind.WARP: warp_color(palette), Kind.BATTLE: battle_color(palette)}
         painter.setPen(Qt.PenStyle.NoPen)
-        for screen, kind in shown.map.exit_cells(room).items():
+        for screen, kind in shown.map.exit_cells(level).items():
             painter.setBrush(fills[kind])
-            painter.drawRect(_rect(shown.cell_box(room, screen), 1.5))
+            painter.drawRect(_rect(shown.cell_box(level, screen), 1.5))
         if selected is None:
             return
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(palette.color(QPalette.ColorRole.Text), SELECTED_WIDTH))
-        if selected.source == room:
-            painter.drawRect(_rect(shown.cell_box(room, selected.screen), 0.5))
-        if selected.destination == room:
-            painter.drawRect(_rect(shown.cell_box(room, selected.landing), 0.5))
+        if selected.source == level:
+            painter.drawRect(_rect(shown.cell_box(level, selected.screen), 0.5))
+        if selected.destination == level:
+            painter.drawRect(_rect(shown.cell_box(level, selected.landing), 0.5))
 
 
 def _path(shown: PlacedMap, edge: Edge) -> QPainterPath:
@@ -630,14 +630,16 @@ class ExitMapWindow(QDialog):
         for layout in Layout:
             self.layout_box.addItem(layout.label)
         self.layout_box.setToolTip(
-            "How the rooms are laid out; choosing one again lays them out afresh"
+            "How the levels are arranged; choose one again to undo dragged levels"
         )
         self.layout_box.activated.connect(
             lambda row: self.choose_layout(list(Layout)[row])
         )
         #: The zoom in effect, in percent.
         self.zoom_label = QLabel(zoom_text(1.0))
-        self.zoom_label.setToolTip("The zoom: also the wheel, or the View keys")
+        self.zoom_label.setToolTip(
+            "The zoom; change it with the wheel or the View keys"
+        )
         top = QHBoxLayout()
         top.addWidget(self.heading, 1)
         top.addWidget(self.zoom_label)
@@ -740,8 +742,8 @@ class ExitMapWindow(QDialog):
         elif files is None or files.properties() is None:
             self._say(UNBUILT)
         else:
-            stage, rooms = subject(pane.stage_map, level)
-            exit_map = map_of(pane.warps, rooms, frozenset(files.levels()))
+            stage, levels = subject(pane.stage_map, level)
+            exit_map = map_of(pane.warps, levels, frozenset(files.levels()))
             key = state_key(stage, level)
             state = self._states.get(key, MapState())
             self.heading.setText(
@@ -804,7 +806,7 @@ class ExitMapWindow(QDialog):
             write_states(self._project.root, self._states)
         except OSError as error:
             name = Path(self._project.name, EXIT_MAP_FILE).as_posix()
-            self.warned.emit(f"{name} could not be written: {error}")
+            self.warned.emit(f"Could not save {name}: {error}")
         self.refresh()
 
     def _clicked(self, hit: Hit) -> None:

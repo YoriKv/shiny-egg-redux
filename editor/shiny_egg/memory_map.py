@@ -68,7 +68,7 @@ STAMP = "stamp"
 #: What each run of moved text holds, by its file's name.
 _MOVED = {
     TAIL_FILE: "the intro story and the ending",
-    CREDITS_POOL: "the credits pages that left their home",
+    CREDITS_POOL: "the credits pages moved out of their original place",
 }
 
 
@@ -300,7 +300,7 @@ def _text(main: SymbolFile) -> list[Segment]:
             detail = f"{_MOVED[name]}, moved by Expandable strings, {size}"
         else:
             label = f"TEXT_FILL_{name}_start"
-            detail = f"the home {homes[name]} left, filled, {size}"
+            detail = f"the old place of {homes[name]}, now filler, {size}"
         found.append(Segment(TEXT, label, start, end - start, detail))
     return found
 

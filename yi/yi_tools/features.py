@@ -100,15 +100,13 @@ class Feature:
 EXPANDABLE_GRAPHICS = Feature(
     id="expandable-graphics",
     name="Expandable graphics",
-    summary="compressed graphics and tilemaps that may grow",
+    summary="graphics and tilemaps that can grow when edited",
     detail=(
-        "The cartridge packs its compressed graphics and tilemaps into a run "
-        "filled to the byte, so a build is refused once an edited file "
-        "compresses larger. With this on, every file is compressed again, "
-        "smaller, and the run may use the free bytes after it, so an edited "
-        "file may grow by what that frees. The streams then sit at other "
-        "addresses than the cartridge's; what the game decodes from them is "
-        "the same."
+        "Without this, an edited graphics file or tilemap cannot take more "
+        "room than the original, and a build fails once one does. With this "
+        "on, the game's graphics are packed tighter and the free space after "
+        "them is opened up, so edited files can grow into it. The game looks "
+        "and plays the same."
     ),
     defines=(("Define_YI_Feature_ExpandableGraphics", "1"),),
 )
@@ -116,38 +114,45 @@ EXPANDABLE_GRAPHICS = Feature(
 EXPANDABLE_LEVELS = Feature(
     id="expandable-levels",
     name="Expandable levels",
-    summary="level data that may grow past the room its bank has",
+    summary="levels that can grow past the room the game gives them",
     detail=(
-        "The cartridge packs each level's object and sprite data into a "
-        "bank with a few free bytes at most after it, so a build is refused "
-        "once an edited level outgrows them. With this on, the level data "
-        "of a bank that no longer fits is moved into the free banks at the "
-        "end of the cartridge, and every level has a file of its own, so "
-        "the levels the cartridge stores in a shared or borrowed file, or "
-        "in none, may be edited too; a level deleted in Project > Levels "
-        "takes no room. It also adds 22 levels, $EA-$FF, blank to start "
-        "with, which a screen exit may lead to. The levels then sit at other "
-        "addresses than the cartridge's; what the game loads from them is "
-        "the same. The "
-        "autoscroll tracks may grow too, into 192 of bank $03's free bytes, "
-        "which leaves patches less room there."
+        "Without this, an edited level can only grow by the few free bytes "
+        "after it, and a build fails once it outgrows them. With this on, "
+        "levels that no longer fit move to the free space at the end of the "
+        "cartridge, every level can be edited, including those the game "
+        "shares with another level, and a level deleted in Project > Levels "
+        "takes no room. It also lets autoscroll tracks grow. The game plays "
+        "the same. It uses 192 free bytes of bank $03, which leaves patches "
+        "less room there."
     ),
     defines=(("Define_YI_Feature_ExpandableLevels", "1"),),
+)
+
+ADDITIONAL_LEVEL_IDS = Feature(
+    id="additional-level-ids",
+    name="Additional level IDs",
+    summary="22 empty levels a screen exit can lead to",
+    detail=(
+        "Without this, a screen exit leads only to the game's own levels. "
+        "With this on, it adds 22 empty levels, $EA-$FF, that a screen exit "
+        "can lead to, each edited like any other level. The game plays the "
+        "same. Its code uses free bytes of bank $0F, and the levels' rows of "
+        "the pointer table 204 free bytes of bank $17, which leaves patches "
+        "less room in both."
+    ),
+    defines=(("Define_YI_Feature_AdditionalLevelIDs", "1"),),
+    requires=(EXPANDABLE_LEVELS.id,),
 )
 
 EXPANDABLE_STRINGS = Feature(
     id="expandable-strings",
     name="Expandable strings",
-    summary="an intro story, ending and credits that may grow",
+    summary="an intro story, ending and credits that can grow",
     detail=(
-        "The cartridge gives the intro story, the ending text and the "
-        "credits each the bytes they hold, so an edit that makes one longer "
-        "is refused. With this on, the intro story and the ending move to "
-        "the free bytes at the end of the cartridge, which they share with "
-        "the messages and the level data, and the credits pages that no "
-        "longer fit their place move to the free bytes after the level data "
-        "of the first bank. The text then sits at other addresses than the "
-        "cartridge's; what the game shows from it is the same."
+        "Without this, the intro story, the ending and the credits cannot get "
+        "longer than the original text. With this on, they move to free space "
+        "in the cartridge, which they share with the messages and the level "
+        "data, so they can grow. The game shows the same text."
     ),
     defines=(("Define_YI_Feature_ExpandableStrings", "1"),),
 )
@@ -155,15 +160,13 @@ EXPANDABLE_STRINGS = Feature(
 REMOVE_UNUSED_ASSETS = Feature(
     id="remove-unused-assets",
     name="Remove unused assets",
-    summary="room freed by leaving out what the game never uses",
+    summary="more room, by leaving out graphics the game never uses",
     detail=(
-        "The cartridge carries assets the game never loads: the French and "
-        "German graphics of the European release. With this on, they are "
-        "not built, and their bytes join the free bytes after the "
-        "compressed graphics and tilemaps, which Expandable graphics lets "
-        "an edited file grow into. The other compressed files then sit at "
-        "other addresses than the cartridge's; what the game shows is the "
-        "same, and the files left out are no longer listed or edited."
+        "The cartridge carries French and German graphics from the European "
+        "release that the game never shows. With this on, they are left out, "
+        "and their room becomes free space that Expandable graphics lets "
+        "edited files grow into. The game looks the same; the files left out "
+        "are no longer listed or edited."
     ),
     defines=(("Define_YI_Feature_RemoveUnusedAssets", "1"),),
 )
@@ -173,17 +176,15 @@ ADVANCED_LEVEL_SETTINGS = Feature(
     name="Advanced level settings",
     summary="settings a level may have beyond its header",
     detail=(
-        "A level's header names its tilesets and sprite set, and those decide "
-        "the graphics files it loads. With this on, a level may also have "
-        "settings of its own, kept in a list in the free bytes of bank $0F: "
-        "the graphics file each of its thirteen slots loads, in place of the "
-        "one its tilesets or sprite set would, and how the player arrives "
-        "when it is entered from the world map, in place of the jump in from "
-        "the left. A level without settings loads as the cartridge's does. "
-        "Each middle ring also gets a checkpoint of its own, where a restart "
-        "after touching it enters, in place of the world map's checkpoint "
-        "pages; switched on, every ring is given the checkpoint the cartridge "
-        "would use, and switched off, the cartridge's checkpoints return."
+        "Normally a level's tilesets and sprite set decide which graphics it "
+        "loads. With this on, a level can also choose the graphics file each "
+        "of its thirteen slots loads, and how the player arrives when entering "
+        "from the world map, in place of jumping in from the left. Each middle "
+        "ring also gets a checkpoint of its own, where a restart after "
+        "touching it begins. A level without settings plays as in the "
+        "original game. Switching this on gives every middle ring the "
+        "original game's checkpoint; switching it off brings the original "
+        "checkpoints back. It uses free bytes of bank $0F."
     ),
     defines=(("Define_YI_Feature_AdvancedLevelSettings", "1"),),
 )
@@ -193,32 +194,46 @@ CUSTOM_TILES = Feature(
     name="Custom tiles",
     summary="Map16 tiles of your own, drawn from the level's graphics",
     detail=(
-        "The cartridge's Map16 tiles are fixed, a page of them sharing one "
-        "behaviour: solid, a ledge, water, a slope. With this on, a project "
-        "may add up to 88 pages of its own, each with a behaviour the game "
-        "already knows, and tiles in them made of the characters a level "
-        "has loaded, and place any tile, the cartridge's or its own, with "
-        "one new object. A table of tile shapes moves to the free bytes of "
-        "bank $01 to make room, which leaves patches less room there; a "
-        "project that adds nothing plays as the cartridge does."
+        "The game's Map16 tiles are fixed, each page sharing one behavior: "
+        "solid, a ledge, water, a slope. With this on, a project can add up "
+        "to 88 pages of its own, each with a behavior the game already knows, "
+        "drawn from the graphics a level has loaded, and place any tile with "
+        "one new object. It uses free bytes of bank $01, which leaves patches "
+        "less room there. A project that adds no tiles plays as the original "
+        "game does."
     ),
     defines=(("Define_YI_Feature_CustomTiles", "1"),),
+)
+
+CUSTOM_SPRITES = Feature(
+    id="custom-sprites",
+    name="Custom sprites",
+    summary="new sprites, each under a sprite ID of its own",
+    detail=(
+        "With this on, a project can give a sprite ID its own code, "
+        "properties and graphics file: a copy of another sprite, a stock "
+        "sprite kept under a new name with a graphics file of its own, or an "
+        "empty ID that a sprite patch gives code to. Editing a sprite's "
+        "properties, graphics file or nickname needs no feature, and neither "
+        "does a sprite patch. It uses free bytes of bank $0F, which leaves "
+        "patches less room there. A project with no custom sprites plays as "
+        "the original game does."
+    ),
+    defines=(("Define_YI_Feature_CustomSprites", "1"),),
 )
 
 CUSTOM_AUDIO = Feature(
     id="custom-audio",
     name="Custom audio",
-    summary="sound engine commands that songs from other games use",
+    summary="support for songs written for other games",
     detail=(
-        "The sound engine plays the cartridge's songs and no more. With this "
-        "on, it also understands what songs written for other engines most "
-        "often ask for: a longer echo, a loop inside a loop, notes that run "
-        "into each other or stop short, louder voices, an echo filter and an "
-        "envelope of a song's own, and echo on one voice at a time. Audio RAM "
-        "is laid out again so that a level's own song has one run of it, as "
-        "large as the cartridge's sets allow, and the engine's copy in the "
-        "cartridge takes some of the free bytes at the end of bank $50. The "
-        "cartridge's songs play as before."
+        "Without this, the game's sound engine plays only what its own songs "
+        "use. With this on, it also understands what songs written for other "
+        "games most often ask for: a longer echo, a loop inside a loop, notes "
+        "that run into each other or stop short, louder voices, an echo "
+        "filter and an envelope of a song's own, and echo on one voice at a "
+        "time. A level's own song also gets more audio memory. It uses free "
+        "bytes at the end of bank $50. The game's own songs play as before."
     ),
     defines=(("Define_YI_Feature_CustomAudio", "1"),),
 )
@@ -255,11 +270,13 @@ FEATURES: dict[str, Feature] = {
     declared.id: declared
     for declared in (
         EXPANDABLE_LEVELS,
+        ADDITIONAL_LEVEL_IDS,
         EXPANDABLE_GRAPHICS,
         EXPANDABLE_STRINGS,
         REMOVE_UNUSED_ASSETS,
         ADVANCED_LEVEL_SETTINGS,
         CUSTOM_TILES,
+        CUSTOM_SPRITES,
         CUSTOM_AUDIO,
         MSU1,
         MSU1_MUSIC,
@@ -270,15 +287,20 @@ FEATURES: dict[str, Feature] = {
 #: The module of each feature that identifies it in an image, by id: the one
 #: its definitions live in, whose ``identify(rom)`` answers.
 IDENTIFIED_BY: dict[str, str] = {
-    EXPANDABLE_LEVELS.id: "yi_tools.level_data",
+    ADDITIONAL_LEVEL_IDS.id: "yi_tools.level_data",
     EXPANDABLE_GRAPHICS.id: "yi_tools.added_graphics",
     ADVANCED_LEVEL_SETTINGS.id: "yi_tools.advanced_level_settings",
     CUSTOM_TILES.id: "yi_tools.custom_tiles",
+    CUSTOM_SPRITES.id: "yi_tools.custom_sprites",
     MSU1.id: "yi_tools.msu",
     MSU1_MUSIC.id: "yi_tools.msu_music",
 }
 #: The features no image tells surely, by id, and why.
 IDENTIFIES_NONE: dict[str, str] = {
+    EXPANDABLE_LEVELS.id: (
+        "it moves level data and re-points the pointer table's rows, as a hack "
+        "that moves a level does; it adds no code"
+    ),
     EXPANDABLE_STRINGS.id: (
         "it re-points the intro text's readers, as a hack that moves that text "
         "does; it adds no code"

@@ -12,7 +12,9 @@ ramp.
 **A file is deleted by making it blank**, every byte 0 (:func:`make_blank`),
 with Expandable graphics on, staged as Revert stages the stock file: its
 row stays, the game loads it blank, and its LZ2 stream shrinks to a few
-bytes.
+bytes. **A tilemap the project added** has no stock file: its status is
+added, Copy to Project Overlay and Revert refuse it, and Delete takes it away
+(:mod:`shiny_egg.tilemap_added`).
 
 Qt-free; ``docs/editor/tilemaps.md`` is the design.
 """
@@ -30,7 +32,9 @@ from shiny_egg.graphics import (
     State,
     Status,
     deleting,
+    missing,
     needs_expandable,
+    no_stock,
 )
 from shiny_egg.graphics_rows import AUTOMATIC as AUTOMATIC
 from shiny_egg.graphics_rows import GREY
@@ -47,6 +51,7 @@ from shiny_egg.tilemap_catalog import (
     not_deletable,
 )
 from shiny_egg.tilemaps import (
+    LevelKey,
     NotDrawn,
     Shown,
     Sources,
@@ -57,11 +62,6 @@ from shiny_egg.tilemaps import (
     scenes,
 )
 from shiny_egg.workspace import Reads, Workspace
-
-#: The current level as :func:`shiny_egg.tilemaps.scenes` takes it: its
-#: number, header fields, world and graphics setting
-#: (:attr:`shiny_egg.level_colors.LevelCurrent.scene_key`).
-type LevelCurrentKey = tuple[int, Sequence[int], int, tuple[int | None, ...] | None]
 
 LEVEL_CURRENT = "Current level"
 #: The catalogue family a layer's entries come from, and the header field
@@ -244,13 +244,13 @@ def automatic_choice(
 # -- the list ------------------------------------------------------------------
 
 
-def is_level_current(scene: Scene, current: LevelCurrentKey | None) -> bool:
+def is_level_current(scene: Scene, current: LevelKey | None) -> bool:
     """Whether ``scene`` is the current level's (``current``), as
     :func:`scenes` puts it first: the scene whose colors are the current
     level's CGRAM, for :func:`automatic_choice`."""
     if current is None:
         return False
-    number, values, world, _ = current
+    number, values, world, _, _ = current
     return (
         scene.screen == level_screen(number)
         and scene.fields == tuple(values)
@@ -294,17 +294,14 @@ def offer_palettes(
 
 
 def first_placement(
-    file: TilemapFile, known: Sources, current: LevelCurrentKey | None = None
+    file: TilemapFile, known: Sources, current: LevelKey | None = None
 ) -> tuple[Scene | None, Shown | NotDrawn]:
     """The scene ``file`` is drawn on first and how, or why it is not drawn:
     the first of :func:`scenes` (the current level, ``current``, first where
     it loads the file) it is drawn on, else the first's reason."""
     found = scenes(file, known, current)
     if not found:
-        return None, NotDrawn(
-            "nothing the catalogue reads says where it lands: its loader "
-            "is named, its layer is not"
-        )
+        return None, NotDrawn("the editor does not know which layer shows it")
     reasons = []
     for scene in found:
         shown = placement(file, scene, known)
@@ -375,8 +372,17 @@ def status(source: Reads, file: TilemapFile) -> Status:
     """Whether the overlay holds ``file`` as ``source``, a workspace, reads
     it, a staged edit included, and how it stands against stock:
     :attr:`Status.changed` counts the cells that differ. A file Delete takes
-    that reads as every byte 0 and differs from stock is deleted."""
+    that reads as every byte 0 and differs from stock is deleted. A tilemap
+    the project added is added, or unreadable without its raw form or of
+    another length."""
     project = source.project
+    if file.added:
+        if not source.holds(file.relative):
+            return Status(State.UNREADABLE, reason=missing(file.relative))
+        size = len(source.read_file(file.relative))
+        if size != file.size:
+            return Status(State.UNREADABLE, reason=_length(file, size))
+        return Status(State.ADDED)
     if source.pending(file.relative):
         have = source.read_file(file.relative)
         if have == project.stock(file.relative):
@@ -387,11 +393,7 @@ def status(source: Reads, file: TilemapFile) -> Status:
             return Status(State.STOCK)
         have = held.read_bytes()
     if len(have) != file.size:
-        return Status(
-            State.UNREADABLE,
-            reason=f"{file.relative.name} is {len(have):,} bytes; the game "
-            f"reads {file.size:,}",
-        )
+        return Status(State.UNREADABLE, reason=_length(file, len(have)))
     stock = project.stock(file.relative)
     width = file.cell_bytes
     changed = sum(
@@ -405,6 +407,11 @@ def status(source: Reads, file: TilemapFile) -> Status:
     return Status(State.EDITED, changed)
 
 
+def _length(file: TilemapFile, size: int) -> str:
+    """Why ``file``, held at ``size`` bytes, cannot be read."""
+    return f"{file.relative.name} is {size:,} bytes; the game reads {file.size:,}"
+
+
 def status_text(status: Status) -> str:
     """A tilemap's :class:`Status` as the list says it: cells, not tiles."""
     if status.state is State.EDITED:
@@ -415,9 +422,12 @@ def status_text(status: Status) -> str:
 def copy_to_overlay(project: Project, files: Sequence[TilemapFile]) -> None:
     """Put each stock file of ``files`` in the overlay as its ``.bin``,
     unchanged, in one save: so it can be opened from the file explorer
-    before it is edited. Refused, before anything is written, for a file the
-    overlay already holds."""
+    before it is edited. Refused, before anything is written, for a tilemap
+    the project added, which has no stock file, and for a file the overlay
+    already holds."""
     for file in files:
+        if file.added:
+            raise no_stock(file.name, "copied to the overlay")
         if (project.overlay / file.relative).is_file():
             raise GraphicsError(
                 f"{file.name}: {project.name}'s overlay already holds "
@@ -429,7 +439,11 @@ def copy_to_overlay(project: Project, files: Sequence[TilemapFile]) -> None:
 def revert(workspace: Workspace, files: Sequence[TilemapFile]) -> None:
     """Put the stock file back for each of ``files``, staged a file at a time
     (:meth:`Workspace.put`): the project's save takes the overlay's copy
-    away."""
+    away. Refused, before anything is staged, for a tilemap the project
+    added, which has no stock file."""
+    for file in files:
+        if file.added:
+            raise no_stock(file.name, "reverted")
     for file in files:
         workspace.put(file.relative, workspace.project.stock(file.relative))
 
@@ -439,12 +453,15 @@ def make_blank(workspace: Workspace, files: Sequence[TilemapFile]) -> None:
     Revert stages the stock file (:meth:`Workspace.put`), so the project's
     save writes it. Its row stays and the game loads it blank. Refused,
     before anything is staged, with Expandable graphics off
-    (:func:`~shiny_egg.graphics.needs_expandable`) and for a file
-    :func:`not_deletable` refuses."""
+    (:func:`~shiny_egg.graphics.needs_expandable`), for a file
+    :func:`not_deletable` refuses and for a tilemap the project added, which
+    :func:`shiny_egg.tilemap_added.delete` takes away."""
     needs_expandable(workspace.project, deleting([file.name for file in files]))
     for file in files:
         if (reason := not_deletable(file)) is not None:
             raise GraphicsError(f"{file.name} cannot be deleted: {reason}")
+        if file.added:
+            raise no_stock(file.name, "made blank")
     for file in files:
         workspace.put(file.relative, bytes(file.size))
 

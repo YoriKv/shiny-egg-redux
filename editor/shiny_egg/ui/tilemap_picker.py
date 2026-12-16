@@ -67,17 +67,15 @@ from shiny_egg.ui.tilemap_canvas import EditSheet
 PICKER_ZOOM = 2
 #: Each flag's control: its label and tooltip.
 FLAG_CONTROLS = (
-    (H_FLIP, "X flip", "Mirror what is in hand across, as a picture"),
-    (V_FLIP, "Y flip", "Mirror what is in hand down, as a picture"),
+    (H_FLIP, "X flip", "Mirror the tiles you are placing left to right"),
+    (V_FLIP, "Y flip", "Mirror the tiles you are placing top to bottom"),
     (PRIORITY, "Priority", "Draw over the other layers' low-priority tiles"),
 )
 #: The palette rows a word's palette field names.
 PALETTE_ROWS = palette_row(PALETTE) + 1
 #: Said on the controls while a Mode 7 map is edited.
-MODE7_CONTROLS = (
-    "A Mode 7 map's cell is a character alone: it has no palette, priority or flips"
-)
-ROW_TIP = "The palette row of what is in hand, or of the selection"
+MODE7_CONTROLS = "Mode 7 tiles have no palette, priority or flips"
+ROW_TIP = "The palette row of the tiles you are placing, or of the selection"
 #: A swatch of the palette view, in logical pixels.
 SWATCH = 14
 #: The palette view's columns with no layer shown: a 4bpp row's, so the

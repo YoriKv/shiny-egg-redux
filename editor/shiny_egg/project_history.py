@@ -33,11 +33,13 @@ if TYPE_CHECKING:
 
 
 class FileContent(NamedTuple):
-    """An overlay file's content as Save would leave it, before and after."""
+    """An overlay file's content as Save would leave it, before and after:
+    ``None`` for no file, which only a file with no stock one can be (an
+    added graphics file, :func:`content`)."""
 
     path: Path
-    before: bytes
-    after: bytes
+    before: bytes | None
+    after: bytes | None
 
 
 @dataclass(frozen=True)
@@ -55,11 +57,12 @@ class FilesChange:
 
     def moved(self, read: Callable[[Path], bytes]) -> Moved:
         """What keeps the change from being made, the files as ``read``
-        gives them: each file that no longer reads as it did before, and the
-        levels of :attr:`levels` those are files of, in order. Nothing
-        moved, it can be made."""
+        gives them (a :class:`FileNotFoundError` for no file): each file
+        that no longer reads as it did before, and the levels of
+        :attr:`levels` those are files of, in order. Nothing moved, it can
+        be made."""
         paths = tuple(
-            item.path for item in self.files if read(item.path) != item.before
+            item.path for item in self.files if _read(read, item.path) != item.before
         )
         levels = tuple(
             sorted(
@@ -240,27 +243,60 @@ def put(workspace: Workspace, path: Path, data: bytes) -> None:
 
 
 def apply_files(workspace: Workspace, change: FilesChange) -> None:
-    """Make ``change`` in ``workspace``'s files: each put as it leaves it. An
-    undo applies :meth:`ProjectHistory.peek_undo`'s inverse, a redo
-    :meth:`ProjectHistory.peek_redo`, then crosses the step."""
+    """Make ``change`` in ``workspace``'s files: each put as it leaves it
+    (:func:`put_content`). An undo applies :meth:`ProjectHistory.peek_undo`'s
+    inverse, a redo :meth:`ProjectHistory.peek_redo`, then crosses the
+    step."""
     for item in change.files:
-        workspace.put(item.path, item.after)
+        put_content(workspace, item.path, item.after)
+
+
+def content(workspace: Workspace, path: Path) -> bytes | None:
+    """The file at ``path`` as Save would leave it, ``None`` for no file: a
+    file with no stock one that the overlay does not hold."""
+    return _read(workspace.read_file, path)
+
+
+def _read(read: Callable[[Path], bytes], path: Path) -> bytes | None:
+    try:
+        return read(path)
+    except FileNotFoundError:
+        return None
+
+
+def put_content(workspace: Workspace, path: Path, data: bytes | None) -> None:
+    """Make the file at ``path`` read as ``data``, :meth:`Workspace.put
+    <shiny_egg.workspace.Workspace.put>` for a file with a stock one; for
+    one without, ``None`` is no file, and a change is held only where it
+    differs from the disk."""
+    project = workspace.project
+    if stock(project, path) is not None:
+        if data is None:
+            raise ValueError(f"{path.as_posix()} has a stock file; it is never gone")
+        workspace.put(path, data)
+        return
+    kept = project.kept(path)
+    if data == (kept.read_bytes() if kept.is_file() else None):
+        workspace.unstage(path)
+    else:
+        workspace.stage(path, data)
 
 
 def record_files(
     workspace: Workspace,
-    before: Mapping[Path, bytes],
+    before: Mapping[Path, bytes | None],
     label: str,
     levels: Iterable[int] = (),
 ) -> None:
     """One step called ``label`` of the files that read otherwise than
-    ``before``, each file's content before the edit; none when none does.
-    ``levels`` are the levels whose files are among them, whose open tabs
-    an undo or a redo makes anew (``LevelPane.follow_files``)."""
+    ``before``, each file's content before the edit (:func:`content`, so
+    ``None`` for no file); none when none does. ``levels`` are the levels
+    whose files are among them, whose open tabs an undo or a redo makes
+    anew (``LevelPane.follow_files``)."""
     files = tuple(
         FileContent(path, data, after)
         for path, data in before.items()
-        if (after := workspace.read_file(path)) != data
+        if (after := content(workspace, path)) != data
     )
     if files:
         workspace.history.record(FilesChange(files, tuple(levels)), label)

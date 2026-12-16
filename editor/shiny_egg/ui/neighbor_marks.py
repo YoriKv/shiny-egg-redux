@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
-from shiny_egg.level import CELL_SIDE
+from shiny_egg.level import CELL_SIDE, cell_box
 from shiny_egg.marks import Box, boxed, middle, traced
 from shiny_egg.sprite_neighbors import Need
 from shiny_egg.ui.canvas import LINK, WARNING, Mark, Segment, ants, linked
@@ -26,10 +26,7 @@ def need_marks(
     start = middle(box)
     for need in needs:
         if need.met:
-            boxes = [
-                (x * CELL_SIDE, y * CELL_SIDE, CELL_SIDE, CELL_SIDE)
-                for x, y in need.cells
-            ]
+            boxes = [cell_box(cell) for cell in need.cells]
             boxes += (record_box(key) for key in need.records)
             for target in boxes:
                 segments.append(Segment(start, middle(target)))

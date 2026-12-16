@@ -75,9 +75,9 @@ CLEAR_DARK = QColor(0x98, 0x98, 0x98)
 CLEAR_SQUARE = 4
 #: A palette picker's tooltip on a row the file is drawn with in the level.
 USED_TIP = (
-    "The current level draws {tiles} of this file with these colors: its "
-    "layers' tilemaps and its sprites' art, not animated tiles or what loads "
-    "as the level runs."
+    "The current level draws {tiles} of this file in these colors, counting "
+    "its layers and sprites but not animated tiles or graphics loaded during "
+    "play."
 )
 
 _clear: QBrush | None = None

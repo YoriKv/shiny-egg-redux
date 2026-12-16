@@ -63,8 +63,8 @@ from yi_tools.symbols import format_address
 TITLE = "Memory Map"
 
 HINT = (
-    "Every bank of the project's last build, to scale. Hover a bank to name "
-    "what is there, and click to keep it named."
+    "Every bank of the project's last build, drawn to scale. Hover over a "
+    "bank to see what is there, and click to keep it shown."
 )
 READING = "Reading the last build..."
 NO_BUILD = (
@@ -75,7 +75,7 @@ STALE = (
     "bring the map up to date."
 )
 UNREAD = "The map could not be read: {reason}"
-UNPICKED = "Hover a bank to name what is there."
+UNPICKED = "Hover over a bank to see what is there."
 
 #: How tall the foot under the banks starts out: the legend and a readout of
 #: a few wrapped lines. Kept rather than fitted to the readout, so the banks
@@ -129,7 +129,7 @@ def _run_text(run: Segment) -> str:
     if run.kind == FREE:
         return f"{KIND_NAMES[FREE]} · {run.size:,} bytes"
     if run.kind == GRAPHICS:
-        return f"{KIND_NAMES[GRAPHICS]} · the compressed streams, from {run.name}"
+        return f"{KIND_NAMES[GRAPHICS]} · compressed, starting at {run.name}"
     return f"{KIND_NAMES[run.kind]} · {run.detail}"
 
 

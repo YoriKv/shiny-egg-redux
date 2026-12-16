@@ -9,8 +9,10 @@ catalogue lists it (:func:`~shiny_egg.graphics_catalog.added_file`). Each
 operation takes the kind (:class:`~yi_tools.added_graphics.AddedKind`) as
 data, writes both at once through :meth:`Project.save`, straight to disk as
 Import and Revert do, and refuses with a :class:`GraphicsError` naming the
-file or the number. :func:`replacing` is the changes that make the whole set
-another, which File > Import ROM stages through the workspace.
+file or the number; what every kind shares, the records read, the free
+numbers and the rows' room among them, is :mod:`shiny_egg.added_files`'s.
+:func:`replacing` is the changes that make the whole set another, which File
+> Import ROM stages through the workspace.
 ``docs/editor/graphics.md`` has the rules, ``docs/yi/added-graphics.md`` the
 format.
 
@@ -20,19 +22,26 @@ Qt-free.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
-from shiny_egg import graphics, level_graphics
+from shiny_egg import graphics, level_graphics, tilemap_added
+from shiny_egg.added_files import (
+    addable,
+    declared_in,
+    described,
+    said_levels,
+    with_record,
+    without,
+)
 from shiny_egg.asset_loading import loading
 from shiny_egg.custom_sprites import readable
 from shiny_egg.graphics_catalog import (
-    ADDED_KINDS,
     ADDED_RECORDS,
+    GRAPHICS_KINDS,
     GraphicsFile,
     added_file,
     added_layout,
-    added_records,
     catalogue,
     table_of,
 )
@@ -40,18 +49,14 @@ from shiny_egg.graphics_pictures import write_picture
 from shiny_egg.graphics_png import Color, GraphicsError
 from shiny_egg.level_settings import LevelSettingsError, read_settings
 from shiny_egg.project import Project
-from shiny_egg.workspace import Reads
+from shiny_egg.workspace import Reads, saved
 from yi_tools.added_graphics import (
-    KINDS,
+    TILEMAP,
     AddedFile,
     AddedGraphicsError,
     AddedKind,
     checked,
-    description_refusal,
     fragment,
-    highest_fitting,
-    refusal,
-    rows_refusal,
 )
 from yi_tools.custom_sprites import CustomSprite, spelled
 
@@ -75,37 +80,13 @@ class Shape:
         return f"{self.noun}, {self.kind.format}, {self.length:,} bytes"
 
 
-def declared(project: Project) -> tuple[AddedFile, ...]:
-    """The added files ``project``'s records file declares, the overlay's
-    copy first."""
-    return added_records(project.read(ADDED_RECORDS).decode("utf-8"))
-
-
-def declared_in(reads: Reads) -> tuple[AddedFile, ...]:
-    """The added files the records file declares as ``reads`` has it (a
-    staged one counts)."""
-    return added_records(reads.read_file(ADDED_RECORDS).decode("utf-8"))
-
-
 def kind_of(file: GraphicsFile) -> AddedKind | None:
     """The kind of added file whose table and compression ``file`` has, the
     kind a duplicate of it is; ``None`` for a file of neither."""
-    for kind in KINDS:
-        if file.table == kind.table and file.kind is ADDED_KINDS[kind]:
+    for kind in GRAPHICS_KINDS:
+        if file.table == kind.table and file.kind is GRAPHICS_KINDS[kind]:
             return kind
     return None
-
-
-def free_numbers(project: Project, kind: AddedKind) -> tuple[int, ...]:
-    """The numbers a new file of ``kind`` may take, ascending: those no
-    record of the kind declares, up to the highest whose rows still fit
-    beside the other kind's (:func:`yi_tools.added_graphics.highest_fitting`)."""
-    held = declared(project)
-    taken = {one.number for one in held if one.kind is kind}
-    highest = highest_fitting(held, kind)
-    return tuple(
-        number for number in kind.numbers if number not in taken and number <= highest
-    )
 
 
 def shapes(project: Project) -> tuple[Shape, ...]:
@@ -119,8 +100,8 @@ def shapes(project: Project) -> tuple[Shape, ...]:
     for info in level_graphics.SLOTS:
         fit = level_graphics.slot_fit(files, read, info.slot)
         noun = info.name.rsplit(" ", 1)[0]
-        for kind in KINDS:
-            if fit.table != kind.table or ADDED_KINDS[kind] not in fit.kinds:
+        for kind in GRAPHICS_KINDS:
+            if fit.table != kind.table or GRAPHICS_KINDS[kind] not in fit.kinds:
                 continue
             for length in sorted(fit.sizes):
                 if kind.legal_length(length) and (
@@ -132,23 +113,6 @@ def shapes(project: Project) -> tuple[Shape, ...]:
     return tuple(found.values())
 
 
-def _addable(project: Project, one: AddedFile) -> tuple[AddedFile, ...]:
-    """The files ``project`` declares, once ``one`` is a file it may add;
-    refused by name otherwise."""
-    name = one.name
-    graphics.needs_expandable(
-        project, f"{name} cannot be added: a file the cartridge does not ship"
-    )
-    if (refused := refusal(one)) is not None:
-        raise GraphicsError(refused)
-    held = declared(project)
-    if any(other.order == one.order for other in held):
-        raise GraphicsError(f"{name} is already a file of {project.name}")
-    if (refused := rows_refusal((*held, one))) is not None:
-        raise GraphicsError(f"{name} cannot be added: {refused}")
-    return held
-
-
 def add(
     project: Project, one: AddedFile, pixels: bytes, palette: Sequence[Color]
 ) -> GraphicsFile:
@@ -158,7 +122,7 @@ def add(
     Expandable graphics off, for a number, length or description
     :func:`yi_tools.added_graphics.refusal` refuses, for a number taken, and
     for rows past the room (:func:`yi_tools.added_graphics.rows_refusal`)."""
-    held = _addable(project, one)
+    held = addable(project, one)
     file = added_file(one)
     try:
         file.layout.encode(pixels, one.length)
@@ -166,7 +130,7 @@ def add(
         raise GraphicsError(f"{file.name}: {error}") from None
     project.save(
         {
-            ADDED_RECORDS: fragment((*held, one)).encode("utf-8"),
+            ADDED_RECORDS: with_record(held, one),
             file.picture_relative: write_picture(file, pixels, palette),
         }
     )
@@ -180,7 +144,7 @@ def add_from_png(
     :func:`shiny_egg.graphics.import_png`'s rules: an indexed one as it is,
     a flattened one matched against a blank picture under ``palette``, and
     the size checked."""
-    _addable(project, one)
+    addable(project, one)
     file = added_file(one)
     pixels = graphics.png_pixels(file, data, lambda: graphics.blank(file), palette)
     return add(project, one, pixels, palette)
@@ -192,10 +156,7 @@ def not_duplicable(source: GraphicsFile) -> str | None:
     added, of a length and layout an added LZ2 file has."""
     kind = kind_of(source)
     if kind is None:
-        return (
-            f"the game has no free number a level loads another "
-            f"{source.kind.value} file by"
-        )
+        return f"no level can load another {source.kind.value} file"
     if kind.legal_length(source.size) and source.layout is added_layout(
         kind, source.size
     ):
@@ -237,48 +198,32 @@ def describe(project: Project, file: GraphicsFile, description: str) -> Graphics
     refuses."""
     if not file.added:
         raise GraphicsError(
-            f"{file.name} cannot be described: the cartridge ships it, and "
-            f"its purpose is the game's"
+            f"{file.name} cannot be described: it is one of the original game's files"
         )
-    if (refused := description_refusal(description)) is not None:
-        raise GraphicsError(f"{file.name} cannot be described so: {refused}")
-    held = declared(project)
-    (one,) = (
-        one for one in held if (one.kind.table, one.number) == (file.table, file.ids[0])
-    )
-    described = replace(one, description=description)
-    rest = (described, *(other for other in held if other is not one))
-    project.save({ADDED_RECORDS: fragment(rest).encode("utf-8")})
-    return added_file(described)
+    return added_file(described(project, kind_of(file), file.ids[0], description))
 
 
 def delete(reads: Reads, file: GraphicsFile) -> None:
     """Take the added file ``file`` away: its picture, an overlay raw form
     of it and its record line, in one save; a records file left with no line
     is the stock one, and leaves the overlay. Refused for a file the
-    cartridge ships, while a level's graphics setting as ``reads`` has it
-    (a staged one counts) names its number in a slot of its table, and
-    while a custom sprite of the project names it (:func:`sprites_naming`)."""
+    cartridge ships, while a level's graphics setting names its number in
+    a slot of its table (:func:`naming`), as ``reads`` has it or as saved:
+    the file goes from disk, and a staged change can be undone; and while a
+    custom sprite of the project names it (:func:`sprites_naming`)."""
     if not file.added:
         raise GraphicsError(
-            f"{file.name} cannot be deleted: the cartridge ships it; Revert "
-            f"puts the stock file back"
+            f"{file.name} cannot be deleted: it is one of the original game's "
+            f"files; Revert puts the stock file back"
         )
-    project = reads.project
-    number = file.ids[0]
-    _deletable(reads, file)
-    rest = tuple(
-        one
-        for one in declared(project)
-        if (one.kind.table, one.number) != (file.table, number)
+    _deletable(file, reads, saved(reads.project))
+    reads.project.save(
+        {
+            file.picture_relative: None,
+            file.relative: None,
+            ADDED_RECORDS: without(reads.project, kind_of(file), file.ids[0]),
+        }
     )
-    records: bytes | None = fragment(rest).encode("utf-8") if rest else None
-    changes: dict[Path, bytes | None] = {
-        file.picture_relative: None,
-        file.relative: None,
-        ADDED_RECORDS: records,
-    }
-    project.save(changes)
 
 
 def naming(reads: Reads, file: GraphicsFile) -> list[int]:
@@ -314,23 +259,20 @@ def said_sprites(sprites: Sequence[CustomSprite]) -> str:
     return ", ".join(f"{spelled(one.id)}  {one.name}" for one in sprites)
 
 
-def _deletable(reads: Reads, file: GraphicsFile) -> None:
+def _deletable(file: GraphicsFile, reads: Reads, *views: Reads) -> None:
     """Refuse to take ``file`` away while a level's graphics setting as
-    ``reads`` has it names it, or a custom sprite of the project does."""
+    ``reads`` or any of ``views`` has it names it, or a custom sprite of the
+    project does."""
     try:
-        levels = naming(reads, file)
+        levels = sorted(
+            {level for view in (reads, *views) for level in naming(view, file)}
+        )
     except LevelSettingsError as error:
         raise GraphicsError(f"{file.name} cannot be deleted: {error}") from None
     sprites = sprites_naming(reads.project, file)
     holders = []
     if levels:
-        named = ", ".join(f"${level:02X}" for level in levels)
-        many = len(levels) > 1
-        holders.append(
-            f"level{'s' if many else ''} {named} load{'' if many else 's'} it; "
-            f"give {'them' if many else 'it'} another file in Level > Level "
-            f"Graphics first"
-        )
+        holders.append(said_levels(levels))
     if sprites:
         many = len(sprites) > 1
         holders.append(
@@ -349,28 +291,40 @@ def replacing(
     palette: Callable[[GraphicsFile], Sequence[Color]],
 ) -> dict[Path, bytes | None]:
     """The overlay's changes, to stage as one, that make ``reads``' project
-    declare exactly ``files``: the records file, and the picture of each file
-    of ``raws`` made from those raw bytes under ``palette`` of it (an
-    overlay raw form of it taken away). A file of ``files`` not in ``raws``
-    keeps the picture ``reads`` has, so it must be declared already with
-    its length. Refused as :func:`add` refuses ``files`` together
-    (:func:`yi_tools.added_graphics.checked`), and as :func:`delete` refuses
-    a declared file left out that a level's setting or a custom sprite
-    names; Expandable
-    graphics is the caller's to switch on."""
+    declare exactly ``files``, of every kind: the records file, the picture
+    of each graphics file of ``raws`` made from those raw bytes under
+    ``palette`` of it (an overlay raw form of it taken away), and each
+    tilemap's raw form (:func:`shiny_egg.tilemap_added.replacing`). A file
+    of ``files`` not in ``raws`` keeps the picture or raw form ``reads``
+    has, so it must be declared already with its length. Refused as
+    :func:`add` refuses ``files`` together
+    (:func:`yi_tools.added_graphics.checked`), and as :func:`delete` and
+    :func:`shiny_egg.tilemap_added.delete` refuse a declared file left out
+    that a level's setting as ``reads`` has it or a custom sprite names (a
+    file taken away is staged beside the setting that stops naming it, so a
+    saved one is not checked); Expandable graphics is the caller's to switch
+    on."""
     try:
         wanted = checked(files)
     except AddedGraphicsError as error:
         raise GraphicsError(str(error)) from None
-    held = {one.order: one for one in declared_in(reads)}
+    every = declared_in(reads)
+    changes = tilemap_added.replacing(
+        reads,
+        (one for one in every if one.kind is TILEMAP),
+        (one for one in wanted if one.kind is TILEMAP),
+        raws,
+    )
+    held = {one.order: one for one in every if one.kind is not TILEMAP}
     orders = {one.order for one in wanted}
-    changes: dict[Path, bytes | None] = {}
     for one in held.values():
         if one.order not in orders:
             file = added_file(one)
-            _deletable(reads, file)
+            _deletable(file, reads)
             changes[file.picture_relative] = changes[file.relative] = None
     for one in wanted:
+        if one.kind is TILEMAP:
+            continue
         file = added_file(one)
         if one not in raws:
             kept = held.get(one.order)

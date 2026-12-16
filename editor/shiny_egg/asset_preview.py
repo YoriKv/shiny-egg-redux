@@ -9,8 +9,8 @@ own cache, and reads how the source lays the run of streams out
 (:func:`yi_tools.packed.run_layout`) and where it ``incbin``\\ s each
 uncompressed graphics and tilemap file. :meth:`Saved.patches` lays the
 streams out and compares that run, its pointer tables (the added LZ2 files'
-too, where the built ROM has them) and each uncompressed file with the built
-ROM's bytes. Each run of differing bytes is
+and the added tilemaps' too, where the built ROM has them) and each
+uncompressed file with the built ROM's bytes. Each run of differing bytes is
 one patch, so on a ROM just built from the project the set is empty by
 construction.
 
@@ -65,7 +65,14 @@ from shiny_egg.build import (
     overlay_assets,
     tree_as_merged,
 )
-from shiny_egg.graphics_catalog import LZ2_TABLE, LZ16_TABLE, by_relative, catalogue
+from shiny_egg.graphics_catalog import (
+    ADDED_RECORDS,
+    LZ2_TABLE,
+    LZ16_TABLE,
+    added_records,
+    by_relative_in,
+    catalogue,
+)
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.preview import differing, to_data_file
 from shiny_egg.project import ASSETS_NAME, TARGET, Project
@@ -74,7 +81,9 @@ from shiny_egg.workspace import WorkspaceView
 from yi_tools import asm_lex
 from yi_tools.added_graphics import (
     LZ2,
+    TILEMAP,
     AddedFile,
+    filed,
     in_file,
     length_text,
     missing_text,
@@ -125,6 +134,10 @@ UNCOMPRESSED_TILEMAPS = tuple(
     PurePosixPath(f"Tilemaps/{name}.bin") for name in sorted(RAW)
 )
 
+#: The kinds of added file whose rows are a table of their own, after the
+#: LZ16 table's.
+ADDED_TABLES = (LZ2, TILEMAP)
+
 #: Files read at once from the merged tree and the build's cache.
 READERS = 8
 
@@ -155,7 +168,7 @@ def held_graphics(view: WorkspaceView) -> Held:
     file's where the catalogue says so (a Mode 7 character set's)."""
     held = held_assets(view.changes)
     if any(relative.is_relative_to(TILEMAPS_FOLDER) for relative, _ in held):
-        known = by_relative(view.project)
+        known = by_relative_in(view)
     else:
         known = {}
     return tuple(item for item in held if _graphics(item[0], known))
@@ -163,7 +176,7 @@ def held_graphics(view: WorkspaceView) -> Held:
 
 def _graphics(relative: Path, known: Mapping[Path, object]) -> bool:
     """Whether the overlay-relative ``relative`` is a graphics file's raw
-    form or picture, ``known`` being :func:`by_relative`'s."""
+    form or picture, ``known`` being :func:`by_relative_in`'s."""
     return relative.is_relative_to(GRAPHICS_FOLDER) or relative in known
 
 
@@ -172,12 +185,15 @@ def staged_assets(view: WorkspaceView) -> dict[PurePosixPath, bytes]:
     raw form's path in the assets root, as Save would leave it raw: a
     tilemap's bytes, a graphics file's picture converted as the merge
     converts it. :class:`AssetPreviewError` with the build's sentence for a
-    picture the build would refuse."""
+    picture the build would refuse, and naming each added file only a
+    staged records file declares: the built ROM has no row for it until
+    the project is saved and built."""
     held = [relative for relative, _ in held_assets(view.changes)]
     if not held:
         return {}
     project = view.project
-    known = by_relative(project)
+    _refuse_unsaved(view, held)
+    known = by_relative_in(view)
     found = {
         _in_assets(relative): view.read_file(relative)
         for relative in held
@@ -194,6 +210,47 @@ def staged_assets(view: WorkspaceView) -> dict[PurePosixPath, bytes]:
             raw = view.read_file(file.relative)
         found[PurePosixPath(file.path)] = raw
     return found
+
+
+#: Said of the added files only a staged records file declares.
+UNSAVED_ADDED = (
+    "{names} {verb} added in changes not yet saved, so the level shows "
+    "{them} once the project is saved and built"
+)
+
+
+def _refuse_unsaved(view: WorkspaceView, held: Iterable[Path]) -> None:
+    """:class:`AssetPreviewError` naming each added file of ``held``'s
+    staged files that the records file declares only as ``view`` has it,
+    not as saved."""
+    if not view.pending(ADDED_RECORDS):
+        return
+    project = view.project
+    declared = {
+        _slot(one) for one in added_records(project.read(ADDED_RECORDS).decode("utf-8"))
+    }
+    # A file's picture or raw form, as its raw form's path in the assets root.
+    raws = {_in_assets(relative).with_suffix(RAW_SUFFIX) for relative in held}
+    unsaved = [
+        one
+        for one in added_records(view.read_file(ADDED_RECORDS).decode("utf-8"))
+        if _slot(one) not in declared and one.raw_relative in raws
+    ]
+    if unsaved:
+        many = len(unsaved) > 1
+        raise AssetPreviewError(
+            UNSAVED_ADDED.format(
+                names=", ".join(one.name for one in unsaved),
+                verb="are" if many else "is",
+                them="them" if many else "it",
+            )
+        )
+
+
+def _slot(one: AddedFile) -> tuple[str, int, int]:
+    """What of an added file's record its built row depends on: a staged
+    description alone needs no build."""
+    return one.kind.key, one.number, one.length
 
 
 def _in_assets(relative: Path) -> PurePosixPath:
@@ -246,11 +303,13 @@ class Saved:
         if self._built is None:
             image = self.rom.read_bytes()
             names = labels_beside(self.rom, {RUN_START, FILL_END, *POINTER_TABLES})
-            if LZ2.rows_table in self.layout.tables:
-                # A ROM built before the first added LZ2 file has no such
-                # table: its rows take a build (``docs/editor/preview.md``).
-                with suppress(KeyError):
-                    names.update(labels_beside(self.rom, {LZ2.rows_table}))
+            for kind in ADDED_TABLES:
+                if kind.rows_table in self.layout.tables:
+                    # A ROM built before the first added file of the kind has
+                    # no such table: its rows take a build
+                    # (``docs/editor/preview.md``).
+                    with suppress(KeyError):
+                        names.update(labels_beside(self.rom, {kind.rows_table}))
             self._built = Built(image, names)
         return self._built
 
@@ -477,9 +536,10 @@ def in_data_file(
     project: Project, files: Iterable[AddedFile]
 ) -> dict[PurePosixPath, InFile]:
     """Each of the added ``files`` a build of ``project`` keeps in the MSU-1
-    data file, by raw path in the assets root: all of them with Expandable
-    graphics and MSU-1 data on (:func:`yi_tools.added_graphics.in_file`),
-    else none. Where each is comes from the parts its build recorded
+    data file, by raw path in the assets root: all but the tilemaps
+    (:func:`yi_tools.added_graphics.filed`) with Expandable graphics and
+    MSU-1 data on (:func:`yi_tools.added_graphics.in_file`), else none.
+    Where each is comes from the parts its build recorded
     (:func:`~shiny_egg.build.built_data_file`): its part's offset, past the
     part's length word."""
     if not in_file(project.feature_state):
@@ -490,7 +550,7 @@ def in_data_file(
         at[name] = offset + 2, length - 2
         offset += length
     found = {}
-    for one in files:
+    for one in filed(files):
         laid = at.get(part_name(one))
         kept = laid is not None and laid[1] == one.length
         found[one.raw_relative] = InFile(one, laid[0] if kept else None)
@@ -550,7 +610,7 @@ def incbin_labels(
                 label = None
     missing = sorted(str(path) for path in wanted - found.keys())
     if missing:
-        raise ValueError(f"no labelled incbin places {', '.join(missing)}")
+        raise ValueError(f"no labeled incbin places {', '.join(missing)}")
     return found
 
 

@@ -6,7 +6,7 @@ Left, **Source**: a tree a build step, its title a row of its own, holding
 the include tree from the entry every pass assembles; a file shows under
 every file that includes it (:mod:`shiny_egg.source_files`). The files no
 step includes follow under their own title. A file the overlay holds is in
-bold with a mark in the theme's link color. **Copy to Overlay** writes the
+bold with a mark in the theme's link color. **Copy to Project Overlay** writes the
 selected stock files into the overlay at once and selects them on the
 right.
 
@@ -99,18 +99,21 @@ from yi_tools.includes import IncludeError
 
 TITLE = "Files"
 HINT = (
-    "The source files each build step includes, and the files the project's "
-    "overlay holds: the build reads the overlay's copy of a file over the "
-    "checkout's. Copy a file to the overlay to edit it in your own editor."
+    "The game's source files the build uses, and the project's overlay: the "
+    "build uses the overlay's copy of a file instead of the original. Copy a "
+    "file to the overlay to edit it in your own editor."
 )
 READING = "Reading..."
 UNREAD = "The source files could not be read: {reason}"
 UNINCLUDED = "Not included by the build"
-HELD_TIP = "The project's overlay holds this file."
+HELD_TIP = "The project's overlay has its own copy of this file."
 #: Open and close the current row's whole branch.
 EXPAND_ALL_KEY = "Alt+Right"
 COLLAPSE_ALL_KEY = "Alt+Left"
-TREE_TIP = f"{EXPAND_ALL_KEY} opens a row's whole branch, {COLLAPSE_ALL_KEY} closes it."
+TREE_TIP = (
+    f"{EXPAND_ALL_KEY} expands a row and everything under it, "
+    f"{COLLAPSE_ALL_KEY} collapses it."
+)
 COLUMNS = ("File", "Status")
 GAME_DATA = "Game data"
 #: Each kind's button: the window that edits it, or the overlay's folder.
@@ -120,8 +123,8 @@ KIND_BUTTONS = {
     Kind.LEVELS: "Levels...",
     Kind.OTHER: "Open Folder",
 }
-COPY_TIP = "Write the stock file into the project's overlay now, to edit it there"
-FOLDER_TIP = "Show the selected file's folder in the overlay, or the overlay"
+COPY_TIP = "Copy the original file into the project's overlay to edit it there"
+FOLDER_TIP = "Open the selected file's folder in the overlay, or the overlay's folder"
 #: What reading or writing may be refused with, as a message.
 REFUSALS = (ProjectError, IncludeError, OSError)
 #: The gutter's width, in pixels.
@@ -705,8 +708,9 @@ class SourceFilesWindow(ProjectWindow):
     # -- the buttons -------------------------------------------------------------
 
     def _sync_buttons(self) -> None:
-        """Copy to Overlay while a selected tree file is stock, Revert while
-        a file is selected on the right, Open Folder with a project open."""
+        """Copy to Project Overlay while a selected tree file is stock, Revert
+        while a file is selected on the right, Open Folder with a project
+        open."""
         held = self.listing.held if self.listing is not None else frozenset()
         self.copy_button.setEnabled(
             any(path not in held for path in self.selected_files)
@@ -743,13 +747,13 @@ class SourceFilesWindow(ProjectWindow):
         if not chosen:
             return
         paths = [file.path for file in chosen]
-        detail = "The stock file is put back, staged until the project is saved."
+        detail = "The original file is used again once the project is saved."
         added = [file.path for file in chosen if file.added]
         if added:
-            own = "is the project's own" if len(added) == 1 else "are the project's own"
+            own = "is" if len(added) == 1 else "are"
             detail += (
-                f" {names(added)} {own}, with no stock file: reverting removes "
-                f"{'it' if len(added) == 1 else 'them'}."
+                f" {names(added)} {own} new in this project, with no original: "
+                f"reverting removes {'it' if len(added) == 1 else 'them'}."
             )
         if not self._confirm(f"Revert {names(paths)}?", detail, "Revert"):
             return

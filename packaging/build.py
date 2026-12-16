@@ -39,7 +39,7 @@ import sys
 import tarfile
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -55,10 +55,10 @@ DIST = REPO_ROOT / "dist"
 BUILD = REPO_ROOT / "build"
 
 APP_NAME = "shiny-egg"
-# Every path PyInstaller is handed is repository-relative and forward-slashed,
-# with the repository as the working directory. That is the one spelling both
-# the native interpreter and a Windows one driven from WSL read the same way: a
-# POSIX absolute path means nothing to uv.exe.
+# Every path PyInstaller is handed from the checkout is repository-relative and
+# forward-slashed, with the repository as the working directory. That is the one
+# spelling both the native interpreter and a Windows one driven from WSL read
+# the same way: a POSIX absolute path means nothing to uv.exe.
 ENTRY_POINT = "editor/shiny_egg/__main__.py"
 # The yi_tools modules the build reads as source at run time, to key its cache
 # of compiled streams (`yi_tools.packed.CODEC_SOURCES`). PyInstaller keeps a
@@ -90,6 +90,13 @@ PUBLIC_REPOSITORY = "YoriKv/shiny-egg-redux"
 # 6.10+ wheels are macosx_13_0. Stamping the honest minimum gets older systems a
 # clear "requires macOS 13" dialog instead of a launch crash.
 MACOS_MIN_VERSION = "13.0"
+
+# Homebrew's sdl2 is sdl2-compat: a shim the macOS core links that opens SDL3
+# by this name when it loads, first beside itself. PyInstaller's dependency
+# analysis bundles the shim and cannot see the open, so the build bundles SDL3
+# beside it.
+SDL2_SHIM = "libSDL2-2.0.0.dylib"
+SDL3_NAME = "libSDL3.dylib"
 
 
 # ── Targets ──────────────────────────────────────────────────────────────────
@@ -338,7 +345,40 @@ def require_core(target: Target) -> None:
         )
 
 
-def pyinstaller_command(target: Target, uv: str, *, clean: bool = False) -> list[str]:
+def homebrew_prefix(formula: str) -> Path:
+    """Where Homebrew keeps ``formula``, which it names whether installed or not."""
+    brew = shutil.which("brew")
+    if brew is None:
+        die(f"brew not on PATH; a macOS build bundles Homebrew's {formula}")
+    done = subprocess.run(
+        [brew, "--prefix", formula], capture_output=True, text=True, check=False
+    )
+    if done.returncode != 0 or not done.stdout.strip():
+        die(f"`brew --prefix {formula}` failed: {done.stderr.strip()}")
+    return Path(done.stdout.strip())
+
+
+def bundled_libraries(target: Target, prefix=homebrew_prefix) -> list[str]:
+    """The libraries the freeze adds beside the dependency analysis' own: on
+    macOS, Homebrew's SDL3 as ``SDL3_NAME``; elsewhere none."""
+    if target.system != "macos":
+        return []
+    library = prefix("sdl3") / "lib" / SDL3_NAME
+    if not library.exists():
+        die(
+            f"no {library}: the macOS app bundles SDL3 for the core's "
+            "sdl2-compat. Run `brew install sdl3`."
+        )
+    return [str(library)]
+
+
+def pyinstaller_command(
+    target: Target,
+    uv: str,
+    *,
+    clean: bool = False,
+    libraries: Sequence[str] = (),
+) -> list[str]:
     """The freeze.
 
     ``--windowed``: no console window on Windows and macOS (a no-op on Linux).
@@ -362,6 +402,12 @@ def pyinstaller_command(target: Target, uv: str, *, clean: bool = False) -> list
     asar and the core come in with --add-binary: asar for the execute bit, which
     a data file does not keep, and the core for the dependency analysis that
     bundles what it links (SDL2, X11 and the rest, loaded and never called).
+    That analysis sees links only: on macOS the SDL2 it bundles is the
+    sdl2-compat shim, which opens SDL3 when it loads, so ``libraries`` (from
+    `bundled_libraries`) puts SDL3 at the top level, beside the shim. Those are
+    absolute paths, native to the macOS freeze. Homebrew's ``libSDL3.dylib`` is
+    a symlink to ``libSDL3.0.dylib``, which is not collected, so PyInstaller
+    copies the file it points to under the link's name.
     """
     sep = target.separator
     core = f"{CORE_ROOT}/{target.core}"
@@ -394,6 +440,8 @@ def pyinstaller_command(target: Target, uv: str, *, clean: bool = False) -> list
     ]
     for module in CODEC_SOURCES:
         cmd += ["--add-data", f"yi/yi_tools/{module}.py{sep}yi_tools"]
+    for library in libraries:
+        cmd += ["--add-binary", f"{library}{sep}."]
     if target.icon:
         cmd += ["--icon", target.icon]
     cmd.append(ENTRY_POINT)
@@ -457,6 +505,24 @@ def bundle_licence(target: Target, *, dry_run: bool) -> None:
         "a", encoding="utf-8", newline="\n"
     ) as f:
         f.write(provenance_note(os.environ))
+
+
+def require_sdl3_bundled(target: Target, *, dry_run: bool) -> None:
+    """Stop when the frozen .app lacks SDL3 beside its SDL2 shim. Launching the
+    app proves nothing on a machine with Homebrew's SDL3, the build's own."""
+    app = REPO_ROOT / target.app_path
+    info(f"  {SDL3_NAME} beside {SDL2_SHIM} in {target.app_path}")
+    if dry_run:
+        return
+    shims = [path for path in app.rglob(SDL2_SHIM) if not path.is_symlink()]
+    if len(shims) != 1:
+        die(f"{target.app_path} holds {len(shims)} copies of {SDL2_SHIM}, not one")
+    folder = shims[0].parent
+    if not (folder / SDL3_NAME).is_file():
+        die(
+            f"{folder.relative_to(REPO_ROOT).as_posix()} has {SDL2_SHIM} without "
+            f"{SDL3_NAME}, so the app cannot start on a Mac without Homebrew's SDL3"
+        )
 
 
 def stamp_macos_minimum(target: Target, *, dry_run: bool) -> None:
@@ -768,6 +834,7 @@ def main(argv: list[str] | None = None) -> int:
         # A Windows process sees the WSL filesystem only through /mnt/<drive>.
         die(f"{REPO_ROOT} is not on a Windows drive, so uv.exe cannot see it")
     require_core(target)
+    libraries = bundled_libraries(target)
 
     info("Build plan:")
     info(f"  repo:     {REPO_ROOT}")
@@ -787,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
 
     info("Freezing with PyInstaller ...")
     run(
-        pyinstaller_command(target, uv, clean=args.clean),
+        pyinstaller_command(target, uv, clean=args.clean, libraries=libraries),
         dry_run=args.dry_run,
         env=env,
     )
@@ -796,6 +863,8 @@ def main(argv: list[str] | None = None) -> int:
     bundle_licence(target, dry_run=args.dry_run)
 
     if target.system == "macos":
+        info("Checking the bundled SDL3 ...")
+        require_sdl3_bundled(target, dry_run=args.dry_run)
         info("Stamping the minimum macOS version ...")
         stamp_macos_minimum(target, dry_run=args.dry_run)
 

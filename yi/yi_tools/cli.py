@@ -193,7 +193,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--sprites",
         type=Path,
         metavar="FOLDER",
-        help="build in the custom sprites of a folder of <ID>.json files",
+        help="build in the custom sprites of a folder of <ID>.json files "
+        "(with --feature custom-sprites)",
     )
     build.add_argument(
         "--music",

@@ -49,7 +49,7 @@ class ObjectPanel(CatalogPanel):
     def __init__(self, editors: Editors, parent: QWidget | None = None) -> None:
         in_tileset = remembered_switch(
             "In this tileset",
-            "Only the objects whose graphics the level's BG1 tileset has",
+            "Only objects whose graphics are in the level's BG1 tileset",
             IN_TILESET_KEY,
         )
         used = remembered_switch(

@@ -14,9 +14,9 @@ and a reader numbering its buttons otherwise would press a different button.
 * **macOS**: none. GameController is Objective-C, out of :mod:`ctypes`' reach;
   imported pad bindings are kept and said to be unread.
 
-A reader is polled by the test window's timer while a run is played and
-closed when it stops, so nothing here holds a device open while somebody
-edits.
+A reader is opened by the test window, polled by its timer while it is in
+front, and closed with it. It is opened once: each backend takes an axis'
+rest as it opens, and a direction held then would become the rest.
 
 Qt-free. This module and :mod:`shiny_egg.dinput` are the editor's only
 users of :mod:`ctypes`.
@@ -440,7 +440,7 @@ def _open_evdev(deadzone: float) -> PadReader:
         return EvdevPads(pads, deadzone)
     if unreadable:
         return NoPads(
-            f"{unreadable} input device(s) could not be opened -- this user is "
+            f"{unreadable} input device(s) could not be opened -- your user is "
             "probably not in the 'input' group."
         )
     return NoPads("No controller found under /dev/input.")
@@ -494,8 +494,8 @@ def open_pads(window: int, deadzone: float = 1.0) -> PadReader:
         return WindowsPads(_open_xinput(deadzone), dinput.open_sticks(window, deadzone))
     if sys.platform == "darwin":
         return NoPads(
-            "Controllers are not read on macOS. Imported controller "
-            "bindings are kept, and the keyboard drives the test run."
+            "Controllers are not supported on macOS. Imported controller "
+            "bindings are kept, and the keyboard controls the game."
         )
     return _open_evdev(deadzone)
 

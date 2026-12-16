@@ -61,8 +61,7 @@ from shiny_egg.ui.tilemap_canvas import EditSheet
 COLLISION = "Collision"
 COLLISION_KEY = "4"
 COLLISION_TIP = (
-    f"Draw each tile under its behaviour's collision, as View > Collision "
-    f"draws the level ({COLLISION_KEY})"
+    f"Show each tile's collision, as View > Collision shows the level ({COLLISION_KEY})"
 )
 #: Where the collision view is remembered, for the window and the tab.
 COLLISION_SETTING = "custom-tiles/collision"

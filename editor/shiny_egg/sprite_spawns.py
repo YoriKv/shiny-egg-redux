@@ -66,7 +66,7 @@ PRIZES: dict[int, Kind] = {
     0x0B6: Kind("8 coins", "8\N{CENT SIGN}"),  # CODE_main_8_coin_cloud
     0x0B7: Kind("a bubbled 1-up", "1"),  # CODE_pop_1up_bubbled
     0x0B8: Kind("a flower", "F"),  # CODE_pop_flower
-    0x0B9: Kind("a POW: the enemies about turn to stars", "POW"),  # CODE_pop_pow
+    0x0B9: Kind("a POW: nearby enemies turn to stars", "POW"),  # CODE_pop_pow
     0x0BA: Kind("stairs", "ST"),  # CODE_pop_stairs
     0x0BB: Kind("a platform", "PL"),  # CODE_pop_stairs
     0x0BC: Kind("a Bandit", "B"),  # CODE_pop_bandit

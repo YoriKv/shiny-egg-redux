@@ -20,7 +20,8 @@ Which files, and where each one is in the cart, come from the source:
 A read file none of these accounts for is refused by name, so the extraction
 covers exactly what the build reads. To that it adds the level files the
 cartridge has none of (:data:`yi_tools.level_layout.DERIVED`), derived from
-the ones it cut, which only a build with Expandable levels reads. The
+the ones it cut, which only a build with Expandable levels reads (an
+added level's, with Additional level IDs too). The
 compressed files are stored raw (:mod:`yi_tools.packed`), and
 :data:`~yi_tools.assets.STATE_FILE` records the cart and the sizes. A file
 already holding the right bytes is left alone; one that differs is replaced

@@ -83,7 +83,7 @@ from yi_tools.level_layout import LayoutError
 
 TITLE = "Strings"
 NONE = "(none)"
-NULL_SLOT = "$0000: no message, other data"
+NULL_SLOT = "(not a message: holds other data)"
 #: The slots table's columns; the message is picked in its cell.
 SLOT_COLUMNS = ("Id", "Shown by", "Message", "First line", "")
 MESSAGE_COLUMN = SLOT_COLUMNS.index("Message")
@@ -106,9 +106,7 @@ TABLE_FOLDER_KEY = "strings/table-folder"
 TABLE_FILTER = "Character tables (*.tbl);;All files (*)"
 #: The name an exported table is offered under.
 EXPORT_NAME = "strings-table.tbl"
-STOCK_TABLE = (
-    "Character table: the stock one, Tables/Fonts/Main.txt and the glyph tokens"
-)
+STOCK_TABLE = "Character table: the stock one"
 
 
 def _entries(count: int) -> str:
@@ -195,18 +193,17 @@ class StringsWindow(ProjectWindow):
         self.load_table_button = push_button(
             "&Load Table...",
             self.load_table,
-            "Spell the text with a character table file (.tbl) in place of the "
-            "stock one",
+            "Use a character table file (.tbl) in place of the stock one",
         )
         self.export_table_button = push_button(
             "E&xport Table...",
             self.export_table,
-            "Write the character table in use as a .tbl file",
+            "Save the character table in use as a .tbl file",
         )
         self.stock_table_button = push_button(
             "Use &Stock Table",
             self.use_stock_table,
-            "Spell the text with the stock character table again",
+            "Go back to the stock character table",
         )
         layout.addLayout(
             button_row(
@@ -800,7 +797,7 @@ class StringsWindow(ProjectWindow):
         self.refresh()
         self._table_said = (
             f"Loaded {chosen.name}: {_entries(len(loaded.codec.entries))} read, "
-            f"{quantity(loaded.skipped, 'line')} of other tools' tables skipped."
+            f"{quantity(loaded.skipped, 'line')} for other tools skipped."
         )
         self._show_table()
 

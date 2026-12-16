@@ -138,7 +138,7 @@ _SHY_GUY_COLORS = _entry(
 
 _RIGHT_LEFT = (("moves right first", RIGHT), ("moves left first", LEFT))
 _DOWN_UP = (("moves down first", DOWN), ("moves up first", UP))
-_TURNS = (("turns clockwise", CLOCKWISE), ("turns anticlockwise", ANTICLOCKWISE))
+_TURNS = (("turns clockwise", CLOCKWISE), ("turns counterclockwise", ANTICLOCKWISE))
 _MORPH_BUBBLE = _entry(
     XY,
     ("inside a winged cloud", "0"),
@@ -165,7 +165,7 @@ VARIANTS: dict[int, Entry] = {
     0x124: _SHY_GUY_COLORS,
     0x192: _SHY_GUY_COLORS,
     0x133: _entry(
-        XY, ("orange", "OR"), ("green", "GN"), ("grey", "GY"), ("brown", "BN")
+        XY, ("orange", "OR"), ("green", "GN"), ("gray", "GY"), ("brown", "BN")
     ),
     # Which way it points, faces or moves first.
     0x197: _entry(
@@ -234,9 +234,9 @@ VARIANTS: dict[int, Entry] = {
     0x064: _entry(
         XY,
         ("turns clockwise, wide ring", CLOCKWISE + "W"),
-        ("turns anticlockwise, wide ring", ANTICLOCKWISE + "W"),
+        ("turns counterclockwise, wide ring", ANTICLOCKWISE + "W"),
         ("turns clockwise, small ring", CLOCKWISE + "S"),
-        ("turns anticlockwise, small ring", ANTICLOCKWISE + "S"),
+        ("turns counterclockwise, small ring", ANTICLOCKWISE + "S"),
     ),
     0x15E: _entry(X, *_TURNS),
     0x101: _entry(X, *_TURNS),
@@ -244,11 +244,13 @@ VARIANTS: dict[int, Entry] = {
     0x1A0: _entry(X, *_TURNS),
     0x1A1: _entry(X, *_TURNS),
     0x135: _entry(
-        X, ("circles anticlockwise", ANTICLOCKWISE), ("circles clockwise", CLOCKWISE)
+        X,
+        ("circles counterclockwise", ANTICLOCKWISE),
+        ("circles clockwise", CLOCKWISE),
     ),
     0x136: _entry(
         X,
-        ("circles anticlockwise first", ANTICLOCKWISE),
+        ("circles counterclockwise first", ANTICLOCKWISE),
         ("circles clockwise first", CLOCKWISE),
     ),
     # What it carries, drops or gives.

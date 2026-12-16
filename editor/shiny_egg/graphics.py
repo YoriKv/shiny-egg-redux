@@ -82,7 +82,7 @@ from shiny_egg.project import (
 )
 from shiny_egg.raster import Raster
 from shiny_egg.workspace import Reads, Workspace, saved
-from yi_tools.added_graphics import in_file, part
+from yi_tools.added_graphics import filed, in_file, part
 from yi_tools.features import EXPANDABLE_GRAPHICS
 from yi_tools.level_data import LEVEL_FOLDER
 from yi_tools.level_layout import AfterGraphics
@@ -103,7 +103,9 @@ __all__ = [
     "import_png",
     "in_data_file",
     "make_blank",
+    "missing",
     "needs_expandable",
+    "no_stock",
     "picture",
     "raster",
     "revert",
@@ -119,11 +121,12 @@ def _error(file: GraphicsFile, error: Exception) -> GraphicsError:
     return GraphicsError(f"{file.name} ({file.path}): {error}")
 
 
-def _missing(file: GraphicsFile) -> str:
-    """Why an added file the overlay holds no picture of cannot be read."""
+def missing(relative: Path) -> str:
+    """Why an added file the overlay holds no copy of at ``relative``, its
+    picture or a tilemap's raw form, cannot be read."""
     return (
-        f"the overlay holds no {file.picture_relative.as_posix()}, which is "
-        f"the file: put it back, or delete the file"
+        f"the overlay holds no {relative.as_posix()}, which is the file: put "
+        f"it back, or delete the file"
     )
 
 
@@ -136,7 +139,7 @@ def picture(reads: Reads, file: GraphicsFile) -> bytes:
         if reads.holds(file.picture_relative):
             return read_picture(file, reads.read_file(file.picture_relative))
         if file.added and not reads.holds(file.relative):
-            raise GraphicsError(_missing(file))
+            raise GraphicsError(missing(file.picture_relative))
         return file.layout.decode(reads.read_file(file.relative))
     except (GraphicsError, ValueError) as error:
         raise _error(file, error) from None
@@ -193,10 +196,12 @@ class WithPictures:
         return file.layout.encode(self.pictures[file], file.size)
 
 
-def _no_stock(file: GraphicsFile, verb: str) -> GraphicsError:
+def no_stock(name: str, verb: str) -> GraphicsError:
+    """Why the added file ``name`` cannot be ``verb``: it has no stock
+    file."""
     return GraphicsError(
-        f"{file.name} cannot be {verb}: this project added it, and the "
-        f"cartridge has no stock file of it; Delete takes it away"
+        f"{name} cannot be {verb}: this project added it, and the original "
+        f"game has no stock file of it; Delete removes it"
     )
 
 
@@ -222,7 +227,7 @@ def baseline(project: Project, file: GraphicsFile) -> bytes:
     """The stock file's picture, whatever the overlay holds. Refused for a
     file the project added, which has none."""
     if file.added:
-        raise _no_stock(file, "compared with stock")
+        raise no_stock(file.name, "compared with stock")
     return file.layout.decode(project.stock(file.relative))
 
 
@@ -289,7 +294,7 @@ def copy_to_overlay(
     file the project added, which has no stock picture. Hands back where it
     was written."""
     if file.added:
-        raise _no_stock(file, "copied to the overlay")
+        raise no_stock(file.name, "copied to the overlay")
     for held in (file.picture_relative, file.relative):
         if (project.overlay / held).is_file():
             raise GraphicsError(
@@ -398,7 +403,7 @@ def make_blank(
     needs_expandable(project, deleting([file.name for file in files]))
     for file in files:
         if file.added:
-            raise _no_stock(file, "made blank")
+            raise no_stock(file.name, "made blank")
         if (reason := not_deletable(file)) is not None:
             raise GraphicsError(f"{file.name} cannot be deleted: {reason}")
     changes: dict[Path, bytes | None] = {}
@@ -413,7 +418,7 @@ def revert(project: Project, file: GraphicsFile) -> None:
     ``file`` away. Refused for a file the project added, which has no stock
     file: :func:`delete` takes it away."""
     if file.added:
-        raise _no_stock(file, "reverted")
+        raise no_stock(file.name, "reverted")
     project.save({file.picture_relative: None, file.relative: None})
 
 
@@ -492,7 +497,7 @@ def status(reads: Reads, file: GraphicsFile) -> Status:
     raw = reads.holds(file.relative)
     if not (png or raw):
         if file.added:
-            return Status(State.UNREADABLE, reason=_missing(file))
+            return Status(State.UNREADABLE, reason=missing(file.picture_relative))
         return Status(State.STOCK)
     if png and raw:
         return Status(
@@ -544,7 +549,9 @@ def in_data_file(project: Project) -> int | None:
     if not in_file(project.feature_state):
         return None
     text = project.read(ADDED_RECORDS).decode("utf-8")
-    return sum(len(part(one, bytes(one.length)).data) for one in added_records(text))
+    return sum(
+        len(part(one, bytes(one.length)).data) for one in filed(added_records(text))
+    )
 
 
 def compiled_with(

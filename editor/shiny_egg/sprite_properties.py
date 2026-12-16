@@ -87,7 +87,7 @@ COLLISION = Table(
 TERRAIN = Table(
     "terrain",
     "Terrain and sprite behavior",
-    "How it meets the level's tiles, and what the game takes it for.",
+    "How it handles walls, ledges and floors, and whether it counts as an enemy.",
     SPRITE_TERRAIN,
 )
 RENDER = Table(
@@ -117,8 +117,8 @@ GFX_FILE = Table(
 SPIT_GRAPHIC = Table(
     "spit-graphic",
     "Spit-out graphic",
-    "The spinning picture shown as Yoshi spits it out: a 16×16 or 32×32 block "
-    "of the SuperFX sprite bitmap.",
+    "The spinning picture shown as Yoshi spits it out: a 16×16 or 32×32 piece "
+    "of the spit-out picture sheet, graphics files DATA_540000 and DATA_548000.",
     SPRITE_SPIT_GRAPHIC,
 )
 #: The seven tables, in the source's order.
@@ -274,8 +274,8 @@ FIELDS: tuple[Field, ...] = (
         0,
         5,
         Kind.HITBOX,
-        "The box contact with Yoshi and other sprites is tested in. Some "
-        "sprites change it as they run.",
+        "The area where Yoshi and other sprites touch it. Some sprites change "
+        "it in play.",
     ),
     _flag(
         COLLISION,
@@ -303,22 +303,22 @@ FIELDS: tuple[Field, ...] = (
         "freed-on-death",
         "Disappears when Yoshi dies",
         8,
-        "Set on the ghosts and bosses drawn on a background layer.",
+        "Removed when Yoshi dies. The game uses it for ghosts and bosses drawn "
+        "on a background layer.",
     ),
     _flag(
         COLLISION,
         "sprite-target",
         "Other sprites collide with it",
         9,
-        "Other sprites' collision checks include it.",
+        "Sprites that collide with other sprites can hit it.",
     ),
     _flag(
         COLLISION,
         "sprite-checker",
         "Collides with other sprites",
         10,
-        "It checks for collisions with other sprites on the frames it does "
-        "not touch Yoshi.",
+        "It can hit other sprites, except while it is touching Yoshi.",
     ),
     Field(
         COLLISION,
@@ -357,7 +357,7 @@ FIELDS: tuple[Field, ...] = (
         0,
         5,
         Kind.ENUM,
-        "Where and how it checks the level's tiles.",
+        "The points it uses to find walls and floors, by its shape.",
         TERRAIN_PRESETS,
     ),
     _flag(
@@ -365,8 +365,8 @@ FIELDS: tuple[Field, ...] = (
         "keep-y-speed",
         "Keep vertical speed on landing",
         5,
-        "Landing or catching a ledge keeps its vertical speed rather than "
-        "pressing it down.",
+        "It keeps its vertical speed when it lands or catches a ledge, rather "
+        "than being held to the ground.",
     ),
     _flag(TERRAIN, "wall-turn", "Turn at walls", 6, "A wall turns it around."),
     _flag(
@@ -374,21 +374,21 @@ FIELDS: tuple[Field, ...] = (
         "wall-stop",
         "Stop at walls",
         7,
-        "A wall stops it moving across. Wins over turning.",
+        "A wall stops it. Overrides Turn at walls.",
     ),
     _flag(
         TERRAIN,
         "ledge-turn",
         "Turn at ledges",
         8,
-        "A ledge turns it around and steps it back onto it.",
+        "At a ledge it turns around and steps back.",
     ),
     _flag(
         TERRAIN,
         "ledge-stop",
         "Stop at ledges",
         9,
-        "A ledge stops it at the edge. Wins over turning.",
+        "A ledge stops it at the edge. Overrides Turn at ledges.",
     ),
     _flag(
         TERRAIN,
@@ -420,7 +420,7 @@ FIELDS: tuple[Field, ...] = (
         13,
         2,
         Kind.ENUM,
-        "Whether the game takes it for an enemy or an item.",
+        "Whether it counts as an enemy or an item.",
         (
             "Enemy",
             "Not an enemy",
@@ -433,7 +433,7 @@ FIELDS: tuple[Field, ...] = (
         "no-egg",
         "No egg when swallowed",
         15,
-        "Yoshi takes it in as his tongue comes back, as a coin or a star.",
+        "Yoshi collects it as his tongue comes back, like a coin or a star.",
         section=COLLISION,
     ),
     # -- DATA_sprite_render_control_table --
@@ -444,7 +444,7 @@ FIELDS: tuple[Field, ...] = (
         0,
         2,
         Kind.ENUM,
-        "How the SuperFX writes its OAM records.",
+        "How the game builds its picture out of hardware sprites (OAM records).",
         (
             "One OAM record",
             "Cel walker",
@@ -460,8 +460,8 @@ FIELDS: tuple[Field, ...] = (
         2,
         2,
         Kind.ENUM,
-        "How far past the screen's edge it may go before it disappears. It "
-        "can appear again when the screen comes back.",
+        "How far off-screen it can go before it disappears. It can come back "
+        "when the screen scrolls back to it.",
         (
             "Stays active",
             "96 px across, 96 px down",
@@ -491,7 +491,7 @@ FIELDS: tuple[Field, ...] = (
         "egg-aim",
         "Egg-aim target",
         8,
-        "A target of the egg-aim search, which nothing calls.",
+        "Marks it as a target for egg aiming, which the game never uses.",
         advanced=True,
         unverified=True,
     ),
@@ -502,7 +502,7 @@ FIELDS: tuple[Field, ...] = (
         9,
         2,
         Kind.NUMBER,
-        "A reward asked for on defeat: 3 is a 1-up, which Cactus Jack sets.",
+        "A reward for defeating it: 3 is a 1-up, as Cactus Jack has.",
         advanced=True,
         unverified=True,
     ),
@@ -513,7 +513,7 @@ FIELDS: tuple[Field, ...] = (
         11,
         5,
         Kind.NUMBER,
-        "How many OAM records the cel walker draws each frame.",
+        "How many hardware sprites (OAM records) its frame layouts draw.",
         advanced=True,
     ),
     # -- DATA_sprite_priority_attr_table --
@@ -524,16 +524,17 @@ FIELDS: tuple[Field, ...] = (
         0,
         8,
         Kind.NUMBER,
-        "The layer it is drawn on among the sprites: 0 in front, then 1 to 7 "
-        "behind in turn. $FF is never drawn.",
+        "Its place among the sprites: 0 is drawn in front, 1 to 7 further "
+        "back in turn. $FF is never drawn.",
         advanced=True,
     ),
     _flag(
         PRIORITY,
         "tile-high",
-        "Tile bit 8 (N)",
+        "Second tile page",
         8,
-        "The OAM name-table bit. Never set in the shipped game.",
+        "The OAM name-table bit (N): draws from sprite tiles 256 to 511. "
+        "Never set in the original game.",
         advanced=True,
     ),
     Field(
@@ -552,8 +553,7 @@ FIELDS: tuple[Field, ...] = (
         12,
         2,
         Kind.ENUM,
-        "Its OAM priority against the background layers, stored with the "
-        "high bit inverted: the spawn applies EOR #$20.",
+        "Whether it is drawn in front of or behind the background layers.",
         (
             "Priority 2",
             "Priority 3, in front",
@@ -578,8 +578,8 @@ FIELDS: tuple[Field, ...] = (
         0,
         8,
         Kind.NUMBER,
-        "How far its vertical speed moves toward the target each frame. 0 "
-        "leaves the speed as its own code sets it.",
+        "How quickly its vertical speed changes toward the target speed. 0 "
+        "leaves the speed to the sprite's own code.",
         signed=True,
     ),
     Field(
@@ -600,19 +600,19 @@ FIELDS: tuple[Field, ...] = (
         0,
         8,
         Kind.GRAPHICS,
-        "Looked for among the level's six spriteset files to set its tile "
-        "base. 0, or a file the spriteset lacks, draws from the common "
-        "sprite page.",
+        "The graphics file it draws from, when the level's spriteset loads "
+        "it. 0, or a file the spriteset lacks, draws from the common sprite "
+        "page.",
         advanced=True,
     ),
     Field(
         GFX_FILE,
         "gfx-high",
-        "High byte",
+        "Unused",
         8,
         8,
         Kind.NUMBER,
-        "Not read: the lookup reads the low byte alone.",
+        "The game ignores this.",
         advanced=True,
     ),
     # -- DATA_sprite_spit_graphic_table --
@@ -623,8 +623,8 @@ FIELDS: tuple[Field, ...] = (
         0,
         4,
         Kind.NUMBER,
-        "Where the picture starts across the SuperFX sprite bitmap, in steps "
-        "of 8 pixels.",
+        "Where the picture starts across the spit-out picture sheet, in "
+        "steps of 8 pixels.",
         more=((7, 1),),
     ),
     Field(
@@ -634,26 +634,26 @@ FIELDS: tuple[Field, ...] = (
         4,
         3,
         Kind.NUMBER,
-        "Where the picture starts down the bitmap, in steps of 8 pixels. 16 "
-        "and up is the bitmap's second file.",
+        "Where the picture starts down the sheet, in steps of 8 pixels. 16 "
+        "and up is in the sheet's second file.",
         more=((8, 1), (10, 1)),
     ),
     _flag(
         SPIT_GRAPHIC,
         "spit-high",
-        "High nibble",
+        "Second picture",
         9,
-        "The picture is in the high four bits of each byte: the bitmap holds "
-        "two pictures in the same place.",
+        "The sheet stores two pictures in each place, one in each half of "
+        "every byte: this draws the one in the high four bits.",
     ),
     Field(
         SPIT_GRAPHIC,
         "spit-unread",
-        "Unread bits",
+        "Unused",
         11,
         4,
         Kind.NUMBER,
-        "Not read by the game.",
+        "The game ignores these.",
         advanced=True,
     ),
     _flag(

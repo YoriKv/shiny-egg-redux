@@ -126,7 +126,7 @@ def sprite_records(sprites: bytes, refused: str) -> list[sprite_capture.Record]:
     if len(records) > MAX_SPRITE_RECORDS:
         raise Refused(
             f"{refused.format(len(records))}: "
-            f"the game numbers at most {MAX_SPRITE_RECORDS}"
+            f"the game allows at most {MAX_SPRITE_RECORDS}"
         )
     return records
 
@@ -209,8 +209,8 @@ def refuse_held(
     needed = sum(len(held.objects) + len(PAD) + len(held.sprites) for held in levels)
     if needed > room:
         raise Refused(
-            f"the {len(levels)} held levels' streams take {needed} bytes, and "
-            f"the free ROM holds {room}"
+            f"the {len(levels)} held levels need {needed} bytes, and the ROM "
+            f"has {room} free"
         )
 
 

@@ -36,7 +36,7 @@ class Cap:
 
 
 #: Each group, its guard read in the disassembly, each Init named; a group
-#: not confirmed there is not an entry. Every guard is cleared when a room
+#: not confirmed there is not an entry. Every guard is cleared when a level
 #: loads (``CODE_clear_basic_states``), so a level is the scope of each.
 CAPS: tuple[Cap, ...] = (
     # Group of Incoming Chomps: YI_NorSpr0A7_GroupOfIncomingChomps_Init
@@ -97,7 +97,7 @@ class Count:
     def said(self) -> str:
         """An exceeded cap in words, for the status line."""
         return (
-            f"{self.placed} placed where the game handles {self.cap.limit},"
+            f"{self.placed} placed but the game allows {self.cap.limit},"
             f" so extras may not spawn"
         )
 

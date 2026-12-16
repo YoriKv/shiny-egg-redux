@@ -84,8 +84,8 @@ SFR_RUNNING = 1 << 5
 SIGNED = ("BRK", "COP", "WDM")
 #: What that byte is, said where it is shown.
 SIGNATURE_MEANING = (
-    "The 65816 fetches the byte after the opcode and skips it. Whatever wrote "
-    "the instruction chose it; the game reads it nowhere."
+    "The 65816 skips the byte after the opcode. Whoever wrote the "
+    "instruction chose its value; the game never reads it."
 )
 
 
@@ -427,8 +427,8 @@ class CrashReport:
         if self.cause == HANG:
             running = self.superfx is not None and self.superfx.running
             return (
-                f"The game's loop did not go round for {self.stalled} frames "
-                "while the machine ran on."
+                f"The game's main loop did not complete in {self.stalled} frames "
+                "while the console kept running."
                 + (
                     f" The SuperFX was running at {self.superfx.where}."
                     if running
@@ -443,9 +443,9 @@ class CrashReport:
         if self.cause in (SUPERFX_WRITE, SUPERFX_READ):
             return f"The instruction at {self.superfx.where} made the access."
         if self.cause == SUPERFX_EXECUTE:
-            return "Its code is the SuperFX banks' and the patches' own."
+            return "SuperFX code lives only in the SuperFX banks and in patches."
         if self.cause == RAM_EXECUTE:
-            return "The game runs code in work RAM only from what it copies there."
+            return "The game only runs work RAM code that it copied there itself."
         if self.cause == "STP":
             return "STP stops the 65816 until a reset."
         return f"{self.cause} ${self.signature:02X}: {SIGNATURE_MEANING}"

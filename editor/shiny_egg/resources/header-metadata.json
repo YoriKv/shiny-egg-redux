@@ -34,10 +34,10 @@
    "1E": {"name": "Gradient"},
    "1F": {"name": "Gradient"}
   }},
-  {"label": "BG1 Tileset", "group": "picture", "hint": "The graphics of Layer 1. The cells an object stamps depend on it too, so another tileset can change what is stamped, not only how it looks.", "values": {
+  {"label": "BG1 Tileset", "group": "picture", "hint": "The graphics of Layer 1. Some objects place different tiles under another tileset, so changing it can change the level's shape, not only its look.", "values": {
    "00": {"name": "Cave"},
    "01": {"name": "Grass"},
-   "02": {"name": "Pond (unsigned object widths)", "detail": "Under this tileset a width byte is 1 to 256 cells rightwards and never leftward, so changing to or from it changes what every width of $80 or more means."},
+   "02": {"name": "Pond (unsigned object widths)", "detail": "Under this tileset a width reaches 1 to 256 cells to the right, never left, so changing to or from it changes every width of $80 or more."},
    "03": {"name": "Lava / 3D rock"},
    "04": {"name": "Snow"},
    "05": {"name": "Jungle"},
@@ -52,7 +52,7 @@
    "0E": {"name": "Stone castle"},
    "0F": {"name": "Grass 2"}
   }},
-  {"label": "BG1 Palette", "group": "picture", "hint": "The colors of Layer 1. A level entered in world 6 takes palette $01 from another table.", "values": {
+  {"label": "BG1 Palette", "group": "picture", "hint": "The colors of Layer 1. In world 6, palette $01 comes from a separate set.", "values": {
   }},
   {"label": "BG2 Tileset", "group": "picture", "hint": "The graphics of Layer 2, the near background.", "values": {
    "00": {"name": "Cave, Waterfall"},
@@ -142,11 +142,11 @@
   }},
   {"label": "BG3 Palette", "group": "picture", "hint": "The colors of Layer 3.", "values": {
   }},
-  {"label": "Sprite Tileset", "group": "picture", "hint": "The sprite graphics the level loads. None has a name: each is named after the levels that use it.", "values": {
+  {"label": "Sprite Tileset", "group": "picture", "hint": "The sprite graphics the level loads, each named after the levels that use it.", "values": {
   }},
   {"label": "Sprite Palette", "group": "picture", "hint": "The colors of the sprites.", "values": {
   }},
-  {"label": "Level Mode", "group": "picture", "hint": "How the screen is set up: the background mode, the color maths and the raster effects. The names are the game's own scene-mode table's.", "offered": 16, "reference": {"title": "Level Modes", "intro": "The layers of each level mode, front of the screen at the top. ★ marks a layer's priority tiles; a bar with both means Priority changes nothing there. Layer 1 is the level itself."}, "values": {
+  {"label": "Level Mode", "group": "picture", "hint": "How the screen is set up: the background mode, color math and screen effects. The names are the game's own.", "offered": 16, "reference": {"title": "Level Modes", "intro": "The layers of each level mode, front of the screen at the top. ★ marks a layer's priority tiles; a bar with both means Priority changes nothing there. Layer 1 is the level itself."}, "values": {
    "00": {"name": "Basic", "reference": {"mode": 1, "stack": ["L3 ★", "L1 ★", "L2 ★", "Sprites", "L1", "L2", "L3"], "examples": ["A6", "1A"]}},
    "01": {"name": "Mole (BG3 mask)", "reference": {"mode": 1, "stack": ["L3 ★", "Sprites", "L3", "L1 ★", "L2 ★", "L1", "L2"], "examples": ["BE", "42", "72"]}},
    "02": {"name": "Underwater", "reference": {"mode": 1, "stack": ["L3 · L3 ★", "L1 ★", "L2 ★", "Sprites", "L1", "L2"], "blend": "L3", "caption": "Layer 3 darkens what is under it.", "examples": ["7A", "D7", "C0"]}},
@@ -164,7 +164,7 @@
    "0E": {"name": "Dark", "reference": {"mode": 1, "stack": ["L3 · L3 ★", "L1 ★", "L2 ★", "Sprites", "L1", "L2"], "blend": "L3", "caption": "Layer 3 darkens everything but a light around Yoshi.", "examples": ["37", "5A", "93"]}},
    "0F": {"name": "Snow (gradually clearing)", "reference": {"mode": 1, "stack": ["L3 · L3 ★", "L1 ★", "L2 ★", "Sprites", "L1", "L2"], "blend": "L3", "caption": "Layer 3 is see-through and brightens what is under it.", "examples": ["87", "46", "4D"]}}
   }},
-  {"label": "Animation Tileset", "group": "picture", "hint": "Which tile animation runs while the level plays: Layer 1 characters redrawn (water and lava surfaces), the Layer 3 animation, or both. The canvas shows the step the capture caught.", "offered": 18, "values": {
+  {"label": "Animation Tileset", "group": "picture", "hint": "Which tile animation runs while the level plays: Layer 1 tiles (water and lava surfaces), Layer 3, or both. The level shows one frame of it.", "offered": 18, "values": {
    "00": {"name": "Default (BG1 tiles)"},
    "01": {"name": "BG3, 4-frame swap"},
    "02": {"name": "Water (BG1 tiles)"},
@@ -199,8 +199,8 @@
    "0E": {"name": "BG2 H/2 (no vertical)"},
    "0F": {"name": "None (both layers locked)"}
   }},
-  {"label": "Music", "group": "play", "hint": "The music the level plays. Each setting reads as the song it starts in the last build, or the project's song on it.", "values": {}},
-  {"label": "Item Memory", "group": "play", "hint": "Which of four pages keeps what has been collected: coins, flowers, red coins, keys and doors opened. Two connected levels that both hold collectables use different pages, or each forgets what was collected in the other.", "values": {
+  {"label": "Music", "group": "play", "hint": "The music the level plays. Each setting shows the song it starts in the built cartridge, or the project's song on it.", "values": {}},
+  {"label": "Item Memory", "group": "play", "hint": "Which of four pages remembers what was collected: coins, flowers, red coins, keys and opened doors. Two connected levels that both have collectibles need different pages, or each forgets what was collected in the other.", "values": {
    "00": {"name": "Page 0"},
    "01": {"name": "Page 1"},
    "02": {"name": "Page 2"},

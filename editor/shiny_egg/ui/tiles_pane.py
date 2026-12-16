@@ -52,13 +52,12 @@ if TYPE_CHECKING:
     from shiny_egg.ui.editor_window import EditorWindow
 
 HINT = (
-    "Ctrl+1, Ctrl+2 and Ctrl+3 show a layer alone to edit it; Ctrl+4 shows the "
-    "three together. 1 to 4 choose Select, Pencil, Fill or Replace. "
-    "Click a tile in the picker to take it in hand, then click or drag to lay it, "
-    "or fill or replace with it; right-click picks up a tile, a right drag a "
-    "rectangle. E paints the layer's pixels. Edits stay in this window until "
-    "its Save (Ctrl+S) writes them to the project; undo here is this window's "
-    "own."
+    "Ctrl+1, Ctrl+2 and Ctrl+3 show one layer to edit; Ctrl+4 shows all three. "
+    "1 to 4 choose Select, Pencil, Fill or Replace. Click a tile in the picker, "
+    "then click or drag to place it, or fill or replace with it; right-click "
+    "picks up a tile, and right-drag a block of them. E paints the layer's "
+    "pixels. Edits stay in this window until you save them (Ctrl+S), and this "
+    "window has its own undo."
 )
 #: The picker's width beside the canvas, to begin with.
 PICKER_WIDTH = 360

@@ -6,8 +6,8 @@ Project > Tilemaps draw a file's colors from and filter their lists by.
 them, the edits staged included, read again only when one changed.
 :class:`LevelCurrent` is the current tab's level: its number, its header's
 fields as its document holds them (unsaved edits included), its world, its
-graphics setting as the workspace holds it, and its CGRAM, each color the
-blob's where it is traced, so a staged color edit shows.
+graphics and tilemaps settings as the workspace holds them, and its CGRAM,
+each color the blob's where it is traced, so a staged color edit shows.
 :mod:`shiny_egg.ui.level_current` reads it off the pane.
 
 Qt-free.
@@ -25,7 +25,8 @@ from shiny_egg.workspace import Workspace
 
 #: Said over a window's drawing when the palette sources cannot be read.
 UNCOLORED = (
-    "The project's colors cannot be read ({reason}): the level's are as captured."
+    "The project's colors cannot be read ({reason}): the level shows its "
+    "colors as last drawn."
 )
 
 
@@ -77,9 +78,10 @@ class LevelCurrent:
     current tab. Its number, the heading its colors are listed under, its
     header's fields, its world, its CGRAM's 256 words and
     each word's blob offset (``None`` for one with no source), both
-    ``None`` before its picture is captured, and the graphics setting a load
-    of it lays over its header's files
-    (:func:`shiny_egg.level_settings.loaded_graphics`), ``None`` for none."""
+    ``None`` before its picture is captured, and the graphics and tilemaps
+    settings a load of it lays over its header's files
+    (:func:`shiny_egg.level_settings.loaded_graphics`,
+    :func:`~shiny_egg.level_settings.loaded_tilemaps`), ``None`` for none."""
 
     level: int
     heading: str
@@ -88,6 +90,7 @@ class LevelCurrent:
     words: tuple[int, ...] | None
     offsets: tuple[int | None, ...] | None
     graphics: tuple[int | None, ...] | None
+    tilemaps: tuple[int | None, ...] | None = None
 
     @property
     def cgram(self) -> bytes | None:
@@ -113,10 +116,16 @@ class LevelCurrent:
     @property
     def scene_key(
         self,
-    ) -> tuple[int, tuple[int, ...], int, tuple[int | None, ...] | None]:
-        """Its number, fields, world and graphics setting, as
-        :func:`shiny_egg.tilemaps.scenes` takes the current level."""
-        return self.level, self.fields, self.world, self.graphics
+    ) -> tuple[
+        int,
+        tuple[int, ...],
+        int,
+        tuple[int | None, ...] | None,
+        tuple[int | None, ...] | None,
+    ]:
+        """Its number, fields, world, graphics setting and tilemaps setting,
+        as :func:`shiny_egg.tilemaps.scenes` takes the current level."""
+        return self.level, self.fields, self.world, self.graphics, self.tilemaps
 
 
 def current_colors(

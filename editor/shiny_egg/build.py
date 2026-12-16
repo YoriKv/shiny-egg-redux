@@ -114,6 +114,7 @@ from shiny_egg import patches as project_patches
 from shiny_egg.custom_tiles import RECORDS as TILE_RECORDS
 from shiny_egg.graphics_catalog import (
     ADDED_RECORDS,
+    GRAPHICS_KINDS,
     PICTURE_SUFFIX,
     GraphicsFile,
     added_file,
@@ -160,6 +161,7 @@ from yi_tools.custom_sprites import (
     written,
 )
 from yi_tools.features import (
+    ADDITIONAL_LEVEL_IDS,
     ADVANCED_LEVEL_SETTINGS,
     CUSTOM_TILES,
     MSU1,
@@ -358,7 +360,7 @@ def _overlay(project: Project) -> dict[Path, GraphicsFile | None]:
     stray = sorted(str(path) for path in project.outside(changed))
     if stray:
         raise BuildError(
-            f"{project.name}'s overlay holds files outside "
+            f"{project.name}'s overlay folder holds files outside "
             f"{', '.join(f'{name}/' for name in project.roots)}: {', '.join(stray)}"
         )
     held = set(changed)
@@ -369,9 +371,9 @@ def _overlay(project: Project) -> dict[Path, GraphicsFile | None]:
     ]
     if gone:
         raise BuildError(
-            f"{project.name}'s overlay holds edits of {', '.join(gone)}, which "
-            f"{REMOVE_UNUSED_ASSETS.name} leaves out of the build: switch it "
-            f"off, or remove those files from the overlay"
+            f"{project.name}'s overlay folder holds edits of {', '.join(gone)}, "
+            f"which {REMOVE_UNUSED_ASSETS.name} leaves out: switch it off, or "
+            f"remove those files from the overlay folder"
         )
     if ADDED_RECORDS in held:
         _check_added(project, held)
@@ -379,25 +381,55 @@ def _overlay(project: Project) -> dict[Path, GraphicsFile | None]:
     return {relative: pictures.get(relative) for relative in changed}
 
 
+def _check_added_levels(project: Project) -> None:
+    """Refuse, by what leads there, a build without Additional level IDs of
+    a project that leads to a level only that feature adds
+    (:func:`shiny_egg.added_levels.leads`): the game would send the player
+    into a level the cartridge does not have. Read before the build
+    forgets the ROM whose property table the exits are read with."""
+    if ADDITIONAL_LEVEL_IDS.on(project.feature_state):
+        return
+    # Here: the world map it reads imports the graphics, which import this.
+    from shiny_egg import added_levels
+
+    if found := added_levels.leads(project, {}):
+        raise BuildError(
+            f"{project.name}: {' '.join(found)} Switch it on in Project > Features."
+        )
+
+
 def _check_added(project: Project, held: set[Path]) -> None:
-    """Refuse, by name, the overlay's records of added graphics where it
-    cannot be read or declares a file the overlay holds no picture or raw
-    form of."""
+    """Refuse, by name, the overlay's records of added files where it cannot
+    be read or declares a graphics file the overlay holds no picture or raw
+    form of, or a tilemap it holds no raw form of."""
     text = (project.overlay / ADDED_RECORDS).read_text(encoding="utf-8")
     try:
-        declared = [added_file(one) for one in added_records(text)]
+        declared = added_records(text)
     except GraphicsError as error:
         raise BuildError(f"{project.name}'s {error}") from None
+    pictures = [added_file(one) for one in declared if one.kind in GRAPHICS_KINDS]
     missing = [
         f"{one.name} ({one.picture_relative.as_posix()})"
-        for one in declared
+        for one in pictures
         if one.picture_relative not in held and one.relative not in held
     ]
     if missing:
         raise BuildError(
-            f"{project.name}'s overlay holds no picture of {', '.join(missing)}, "
-            f"which it adds: put the picture back, or delete the file in "
+            f"{project.name} has no picture for the added graphics "
+            f"{', '.join(missing)}: put the picture back, or delete the file in "
             f"Project > Graphics"
+        )
+    tilemaps = [
+        f"{one.name} ({relative.as_posix()})"
+        for one in declared
+        if one.kind not in GRAPHICS_KINDS
+        and (relative := Path(ASSETS_NAME, *one.raw_relative.parts)) not in held
+    ]
+    if tilemaps:
+        raise BuildError(
+            f"{project.name} has no file for the added tilemap "
+            f"{', '.join(tilemaps)}: put the file back, or delete it in "
+            f"Project > Tilemaps"
         )
 
 
@@ -481,14 +513,15 @@ def _pictures(project: Project, changed: list[Path]) -> dict[Path, GraphicsFile]
         file = known.get(relative)
         if file is None or file.picture_relative != relative:
             raise BuildError(
-                f"{project.name}'s overlay holds {relative.as_posix()}, which is no "
-                f"graphics file's picture: a picture goes at its file's own path "
-                f"under {ASSETS_NAME}/ with {PICTURE_SUFFIX} for .bin"
+                f"{project.name}'s overlay folder holds {relative.as_posix()}, "
+                f"which is not the picture of any graphics file: a picture goes "
+                f"at its file's own path under {ASSETS_NAME}/, with "
+                f"{PICTURE_SUFFIX} in place of .bin"
             )
         if file.relative in every:
             raise BuildError(
-                f"{project.name}'s overlay holds both {relative.as_posix()} and "
-                f"{file.relative.as_posix()}: remove one"
+                f"{project.name}'s overlay folder holds both "
+                f"{relative.as_posix()} and {file.relative.as_posix()}: remove one"
             )
         found[relative] = file
     return found
@@ -717,7 +750,7 @@ def merge(project: Project, on_progress: Callable[[str], None] | None = None) ->
     the tree; one that does replaces each file whole
     (:func:`~yi_tools.paths.replace_file`)."""
     if on_progress:
-        on_progress("merging the project over the disassembly")
+        on_progress("gathering the project's files with the game's")
     tree = project.root / TREE_DIR
     with _TREE:
         overlay = _overlay(project)
@@ -857,7 +890,7 @@ def _songs_built(rom: Path, placed: Sequence, in_file: bool) -> dict[str, dict]:
     try:
         tables = built_audio.read(rom).tables
     except (AudioError, OSError) as error:
-        raise BuildError(f"the songs' audio cannot be read back: {error}") from error
+        raise BuildError(f"the built songs cannot be read: {error}") from error
     found = {}
     for one in placed:
         song = one.song
@@ -1054,6 +1087,7 @@ def _assemble(
         if on_progress:
             on_progress("the ROM is already up to date")
         return Build(rom=rom, rebuilt=False)
+    _check_added_levels(project)
     # Forgotten before assembling: a build that fails part-way must not leave
     # a record vouching for whatever is on disk.
     _state_file(project).unlink(missing_ok=True)

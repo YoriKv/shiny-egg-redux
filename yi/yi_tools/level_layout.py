@@ -18,11 +18,13 @@ two share one object stream, one has an object stream whose exit list is the
 next file's first byte, two have a sprite pointer into another level's
 sprite list's ``$FFFF``, two (``$DA``, ``$DB``) are empty slots whose
 pointers land in free bytes, and the cartridge has no row for those
-Expandable levels adds (:data:`yi_tools.level_data.ADDED_LEVELS`).
+Additional level IDs adds (:data:`yi_tools.level_data.ADDED_LEVELS`).
 Extraction derives a file for each, which the stock build does not read;
 with Expandable levels on, the pointer table names them instead, and
 :func:`plan` places each in its level's run, or, for a file that belongs to
-no run, as it places a file a run gives up.
+no run, as it places a file a run gives up. An added level's files are
+placed only with Additional level IDs on too, and a build without it refuses
+one that holds data (:func:`lay_out`).
 
 **A level file of no bytes is blank** (:data:`yi_tools.level_data.
 BLANK_OBJECTS`, :data:`~yi_tools.level_data.BLANK_SPRITES`): with Expandable
@@ -92,7 +94,11 @@ from yi_tools.assets import (
     free_bytes_span,
     missing_text,
 )
-from yi_tools.features import EXPANDABLE_GRAPHICS, EXPANDABLE_LEVELS
+from yi_tools.features import (
+    ADDITIONAL_LEVEL_IDS,
+    EXPANDABLE_GRAPHICS,
+    EXPANDABLE_LEVELS,
+)
 from yi_tools.level_data import (
     ADDED_LEVELS,
     BLANK_OBJECTS,
@@ -186,7 +192,7 @@ DERIVED: tuple[Derived, ...] = (
     # Its sprite pointer is the $FFFF that ends level $C4's sprite list.
     Derived(0xCB, "spr", None, SPRITE_TERMINATOR, joins="DATA_level_CB_obj"),
     # Empty slots, whose pointers land in free bytes, and the levels
-    # Expandable levels adds: blank.
+    # Additional level IDs adds: blank.
     *(
         Derived(level, kind, None, b"")
         for level in (0xDA, 0xDB, *ADDED_LEVELS)
@@ -551,14 +557,17 @@ def file_sizes(assets_dir: Path) -> Sizer:
 
 
 def _with_derived(
-    found: Sequence[Pool],
+    found: Sequence[Pool], added: bool
 ) -> tuple[list[tuple[Pool, list[Entry]]], list[Entry]]:
     """Each pool's entries as a build with Expandable levels has them: a
     superseded file replaced, a joining one added at its run's end; and the
-    derived files that belong to no run."""
+    derived files that belong to no run, an added level's only if
+    ``added``."""
     entries = [(pool, list(pool.entries)) for pool in found]
     loose: list[Entry] = []
     for derived in DERIVED:
+        if derived.level in ADDED_LEVELS and not added:
+            continue
         if derived.anchor is None:
             loose.append(Entry(derived.label))
             continue
@@ -586,13 +595,13 @@ def _with_derived(
 
 
 def _homes(
-    found: Sequence[Pool], expandable: bool
+    found: Sequence[Pool], expandable: bool, added: bool = False
 ) -> tuple[list[tuple[Pool, list[Entry]]], list[Entry]]:
     """Each of ``found`` with its entries, and the files of no run: as a build
-    with Expandable levels has them if ``expandable``, else as the
-    cartridge's."""
+    with Expandable levels has them if ``expandable``, with Additional level
+    IDs' too if ``added``, else as the cartridge's."""
     if expandable:
-        return _with_derived(found)
+        return _with_derived(found, added)
     return [(pool, list(pool.entries)) for pool in found], []
 
 
@@ -604,10 +613,13 @@ def home_runs(found: Sequence[Pool], expandable: bool) -> dict[str, str]:
     return {entry.label: pool.name for pool, held in homes for entry in held}
 
 
-def placed_labels(found: Sequence[Pool], expandable: bool) -> tuple[str, ...]:
+def placed_labels(
+    found: Sequence[Pool], expandable: bool, *, added: bool = False
+) -> tuple[str, ...]:
     """The label of every level file a build places, in source order: the
-    runs' files, and with Expandable levels the derived files of no run."""
-    homes, loose = _homes(found, expandable)
+    runs' files, and with Expandable levels the derived files of no run, an
+    added level's only with Additional level IDs (``added``)."""
+    homes, loose = _homes(found, expandable, added)
     return tuple(entry.label for _pool, held in homes for entry in held) + tuple(
         entry.label for entry in loose
     )
@@ -625,7 +637,8 @@ def plan(
     ``features`` reserve of them (:func:`pools`), and with ``expandable``
     its tails, bank ``$51``'s less what its text grew by and ``claim``
     (:func:`with_text`), then those ``after`` the compressed graphics, each
-    file's size read from the assets root ``assets_dir``."""
+    file's size read from the assets root ``assets_dir``; the added levels'
+    files with Additional level IDs among ``features``."""
     rooms = {}
     if expandable:
         rooms = with_text(tail_rooms(src_dir), text_growth(src_dir), claim)
@@ -636,6 +649,7 @@ def plan(
         expandable,
         claim,
         after,
+        added=ADDITIONAL_LEVEL_IDS.on(features),
     )
 
 
@@ -646,20 +660,23 @@ def arrange(
     expandable: bool,
     claim: Claim = NO_CLAIM,
     after: AfterGraphics | None = None,
+    *,
+    added: bool = False,
 ) -> Plan:
     """Where every level file goes in a build whose pools are ``found``, less
     what ``claim`` takes of them, and whose tails have ``rooms``
     (:func:`tail_rooms`, less the text's; the cartridge's plan reads none),
     then ``after``'s, each file's size asked of ``size``: Expandable levels'
     layout if ``expandable``, else the cartridge's, whose pools may be over
-    their room (:attr:`Plan.over`) or hold a blank file (:attr:`Plan.blank`).
-    Reads nothing.
+    their room (:attr:`Plan.over`) or hold a blank file (:attr:`Plan.blank`);
+    Expandable levels' places the added levels' files only if ``added``,
+    with Additional level IDs on. Reads nothing.
 
     Expandable levels' plan raises :class:`LayoutError` saying by how many bytes
     the level data is over when the runs' free bytes and the tails cannot take
     what the pools give up.
     """
-    homes, loose = _homes(found, expandable)
+    homes, loose = _homes(found, expandable, added)
     every = [entry for _pool, held in homes for entry in held] + loose
     sizes = {entry.label: size(entry.relative) for entry in every}
     blank = tuple(entry for entry in every if not sizes[entry.label])
@@ -1010,6 +1027,23 @@ def stock_blank(assets_dir: Path) -> list[str]:
         )
 
 
+def unbuilt_added(assets_dir: Path) -> list[str]:
+    """The labels of ``assets_dir``'s added levels' files
+    (:data:`yi_tools.level_data.ADDED_LEVELS`) that hold data, which only a
+    build with Additional level IDs reads. A file missing holds none."""
+    held = []
+    for derived in DERIVED:
+        if derived.level not in ADDED_LEVELS:
+            continue
+        try:
+            size = (assets_dir / derived.relative).stat().st_size
+        except FileNotFoundError:
+            continue
+        if size:
+            held.append(derived.label)
+    return held
+
+
 def bytes_text(count: int) -> str:
     """``count`` bytes, in words."""
     return f"{count:,} byte" if count == 1 else f"{count:,} bytes"
@@ -1053,7 +1087,15 @@ def lay_out(
     :class:`LayoutError` has refused by name a blank file there, which the
     stock pointer table would point into the next file, a run over its
     room, and bank ``$51``'s text past its tail, which asar would refuse
-    less plainly."""
+    less plainly. Either refuses by name, without Additional level IDs, an
+    added level's file that holds data (:func:`unbuilt_added`), which the
+    build would leave out."""
+    if not ADDITIONAL_LEVEL_IDS.on(features) and (held := unbuilt_added(assets_dir)):
+        raise LayoutError(
+            f"{', '.join(held)}: an added level, "
+            f"${ADDED_LEVELS.start:02X}-${ADDED_LEVELS.stop - 1:02X}, is built "
+            f"only with {ADDITIONAL_LEVEL_IDS.name} on"
+        )
     if not EXPANDABLE_LEVELS.on(features):
         with_text(tail_rooms(src_dir), text_growth(src_dir), claim)
         if blank := stock_blank(assets_dir):

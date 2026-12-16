@@ -72,11 +72,11 @@ DELETE = "Delete Tiles"
 CUT = "Cut Tiles"
 EDIT = "Edit Tiles"
 INERT = (
-    "The layers together are a view only: press Ctrl+1, Ctrl+2 or Ctrl+3 to edit "
-    "a layer."
+    "All layers together are for viewing only: press Ctrl+1, Ctrl+2 or Ctrl+3 "
+    "to edit one."
 )
 NOTHING_IN_HAND = (
-    "Take a tile in hand first: click one in Tiles or right-click one on the tilemap."
+    "Pick a tile first: click one in the picker or right-click one on the tilemap."
 )
 #: Said for a paste once something else was copied since the tiles were.
 NO_TILES = "The clipboard holds no tiles to paste."
@@ -111,20 +111,19 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         Tool.PENCIL,
         "Pencil",
-        "Click or drag to lay what is in hand.",
+        "Click or drag to place the picked tiles.",
         "2",
     ),
     ToolSpec(
         Tool.FILL,
         "Fill",
-        "Lay what is in hand over the cells joined to the one clicked that "
-        "hold its word.",
+        "Fill the area of matching tiles around the cell you click.",
         "3",
     ),
     ToolSpec(
         Tool.REPLACE,
         "Replace",
-        "Lay what is in hand over every cell that holds the clicked one's word.",
+        "Replace every tile on the layer that matches the one you click.",
         "4",
     ),
 )
@@ -460,7 +459,7 @@ class Tools:
         self.arm(
             Stamp.taken(self.surface.word, box.left, box.top, box.width, box.height)
         )
-        self._say(f"In hand: {box.width}×{box.height} cells.")
+        self._say(f"Picked up {box.width}×{box.height} cells.")
 
     def pick(self, cell: Cell) -> None:
         word = self.surface.word(cell)
@@ -468,9 +467,9 @@ class Tools:
         what = (
             f"tile ${word & TILE_NUMBER:03X}"
             if self.surface.attributes
-            else f"character ${word:02X}"
+            else f"tile ${word:02X}"
         )
-        self._say(f"In hand: {what} from cell {cell[0]}, {cell[1]}.")
+        self._say(f"Picked up {what} from cell {cell[0]}, {cell[1]}.")
 
     # -- the hand ------------------------------------------------------------------
 

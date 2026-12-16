@@ -263,6 +263,36 @@ def level_tilemaps(reads: Reads, level: int) -> Tilemaps | None:
     return None if held is None else held.tilemaps
 
 
+def loaded_tilemaps(reads: Reads, level: int) -> Tilemaps | None:
+    """The tilemaps setting a load of ``level`` lays over its tilesets'
+    files (:func:`shiny_egg.tilemap_catalog.level_tilemap_files`): its own
+    while the project's feature is on, else ``None``."""
+    return level_tilemaps(reads, level) if feature_on(reads) else None
+
+
+def shown_tilemaps(reads: Reads | None, level: int | None) -> Tilemaps | None:
+    """:func:`loaded_tilemaps` for a reader beside the canvas, as
+    :func:`shown_graphics` is."""
+    if reads is None or level is None:
+        return None
+    try:
+        return loaded_tilemaps(reads, level)
+    except LevelSettingsError:
+        return None
+
+
+def every_loaded_tilemaps(reads: Reads) -> dict[int, Tilemaps]:
+    """Each level's tilemaps setting a load of it lays over its tilesets'
+    files, by level: none while the project's feature is off."""
+    if not feature_on(reads):
+        return {}
+    return {
+        level: one.tilemaps
+        for level, one in read_settings(reads).items()
+        if one.tilemaps is not None
+    }
+
+
 def with_tilemaps(reads: Reads, level: int, tilemaps: Sequence[int | None]) -> bytes:
     """The records file's bytes with ``level``'s tilemaps setting made
     ``tilemaps``, Layer 2's file then Layer 3's, its other settings and

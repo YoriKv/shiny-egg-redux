@@ -39,9 +39,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from yi_tools.features import CUSTOM_TILES
 from yi_tools.level_data import PROPERTIES_READER, pattern_words
 from yi_tools.paths import DEFAULTS, GAME_FOLDER
-from yi_tools.sites import CannotLocate, Holding, Identified, Site, agreed
+from yi_tools.sites import CannotLocate, Holding, Identified, Site, agreed, listed
 
 if TYPE_CHECKING:
     from yi_tools.foreign import Rom
@@ -567,8 +568,6 @@ BLOCK_READERS: tuple[tuple[Site, int], ...] = (
     (Site("CODE_0681A6", 0x2D), 6),
 )
 
-_NAME = "Custom tiles"
-
 
 def _moved(rom: Rom, sites: Iterable[Site], what: str) -> None:
     """:class:`CannotLocate` where one of ``sites`` names stock's ``what``."""
@@ -580,7 +579,7 @@ def _moved(rom: Rom, sites: Iterable[Site], what: str) -> None:
     ]
     if stock:
         raise CannotLocate(
-            f"{_NAME}' objects are in the image, but {', '.join(stock)} "
+            f"{CUSTOM_TILES.name}' objects are in the image, but {', '.join(stock)} "
             f"still read{'s' if len(stock) == 1 else ''} the stock {what}"
         )
 
@@ -618,7 +617,7 @@ def identify(rom: Rom) -> Identified:
         agreed(words, OFFSETS_LABEL)
         bank = rom.address(BG_TYPES_LABEL) & 0xFF0000
         bg_types = agreed(
-            _listed((bank | rom.operand(site), str(site)) for site in BG_TYPES_READERS),
+            listed((bank | rom.operand(site), str(site)) for site in BG_TYPES_READERS),
             BG_TYPES_LABEL,
         )
         template = rom.offset(_agreed_at(rom, TEMPLATE_READERS, TEMPLATE_LABEL))
@@ -642,17 +641,10 @@ def identify(rom: Rom) -> Identified:
     return Identified(Holding.HELD, "", sites, ranges, places)
 
 
-def _listed(found: Iterable[tuple[int, str]]) -> dict[int, list[str]]:
-    out: dict[int, list[str]] = {}
-    for address, where in found:
-        out.setdefault(address, []).append(where)
-    return out
-
-
 def _agreed_at(rom: Rom, readers: Iterable[tuple[Site, int]], name: str) -> int:
     """The bus address of ``name`` its ``readers`` agree on."""
     return agreed(
-        _listed((rom.target(site) - byte, str(site)) for site, byte in readers), name
+        listed((rom.target(site) - byte, str(site)) for site, byte in readers), name
     )
 
 

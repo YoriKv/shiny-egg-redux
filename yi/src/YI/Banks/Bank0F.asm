@@ -1617,7 +1617,8 @@ init_nipper_spore:
 ; See docs/yi/sprites/piranhas.md for the full Piranha family. Note the
 ; $165 Nipper Spore -> $164 Nipper Plant in-slot transmutation: the
 ; spore's Main calls CODE_spawn_sprite on its own slot to morph into
-; a plant on ground-collide (only sprite in family using this pattern).
+; a plant when it is tongued (status $08) after landing, which clears
+; bit 15 of $6FA2 (CODE_0F8C1B). Only sprite in family using this pattern.
 ;---------------------------------------------------------------------------
 YI_NorSpr164_NipperPlant_Init:
 init_nipper_plant:

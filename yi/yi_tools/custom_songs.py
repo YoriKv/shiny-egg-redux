@@ -17,10 +17,10 @@ have. :func:`read` and :func:`write` keep the keys they do not know.
 
 **A track** is a song whose ``source`` is not a package's (:attr:`CustomSong.
 track`): a recording, which the MSU-1 device plays in the sound chip's song's
-place with MSU-1 music on (:mod:`yi_tools.msu_music`). It replaces a stock
-setting's song, ``$00``-``$0D``; ``loop`` is the sample it goes back to at
+place with MSU-1 music on (:mod:`yi_tools.msu_music`). Its ``setting`` and
+``set`` follow a package's rule; ``loop`` is the sample it goes back to at
 its end (0 when absent) or ``"none"`` for a track that plays once, and
-``volume`` 0-255 (255 when absent). ``set``, ``echo`` and ``samples`` are a
+``volume`` 0-255 (255 when absent). ``echo`` and ``samples`` are a
 package's and are refused on a track, as ``loop`` and ``volume`` are on a
 package.
 
@@ -47,6 +47,9 @@ SUFFIX = ".json"
 OWN_SETTINGS = (0x0E, 0x0F)
 #: The settings a level header names: four bits.
 SETTINGS = range(0x10)
+#: The settings stock levels use: those a song may replace, and the sets a
+#: song of its own may play in.
+STOCK_SETTINGS = tuple(s for s in SETTINGS if s not in OWN_SETTINGS)
 #: The set a song of its own plays in when its file names none: 1-1's.
 DEFAULT_SET = 0x00
 #: The sources a package may be, by suffix.
@@ -59,10 +62,10 @@ ECHO_DELAYS = range(16)
 NO_LOOP = "none"
 VOLUMES = range(256)
 #: The keys a package has and a track has not, and the other way round.
-PACKAGE_KEYS = ("set", "echo", "samples")
+PACKAGE_KEYS = ("echo", "samples")
 TRACK_KEYS = ("loop", "volume")
 #: The keys this module reads.
-KEYS = ("name", "source", "setting", *PACKAGE_KEYS, *TRACK_KEYS)
+KEYS = ("name", "source", "setting", "set", *PACKAGE_KEYS, *TRACK_KEYS)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 _HEX = re.compile(r"^\$([0-9A-Fa-f]{2})$")
@@ -124,6 +127,12 @@ def spelled(setting: int) -> str:
     return f"${setting:02X}"
 
 
+def set_for(setting: int, base: int) -> int:
+    """The set a song on ``setting`` plays in: ``base``'s for a setting of
+    its own, the setting's own for a stock one."""
+    return base if setting in OWN_SETTINGS else setting
+
+
 def song_id(path: Path) -> str:
     """The id a file's name says, refused by name when it is not letters,
     digits, ``-`` and ``_`` before ``.json``."""
@@ -152,11 +161,11 @@ def parse(path: Path, text: str) -> CustomSong:
     """The song ``text`` holds, ``path`` its file: refused by name for a
     file that is not a JSON object, a name that is not one line of text, a
     source that is not a file name, a setting past the header's four bits, a
-    set beside a setting it replaces or a set no level header names, an echo
-    that is neither word nor a delay, and samples that are not a folder's
-    name; for a track, a setting of its own, a loop that is neither a sample
-    nor "none", a volume past 0-255, and a package's key; for a package, a
-    track's key."""
+    set beside a setting it replaces or a set that is not a stock setting
+    (:func:`_set`), an echo that is neither word nor a delay, and samples
+    that are not a folder's name; for a track, a loop that is neither a
+    sample nor "none", a volume past 0-255, and a package's key; for a
+    package, a track's key."""
     id = song_id(path)
     try:
         held = json.loads(text)
@@ -181,23 +190,7 @@ def parse(path: Path, text: str) -> CustomSong:
             f"{path.name}: {' and '.join(found)} belong to a track, and "
             f"{source} is a package"
         )
-    replaceable = [s for s in SETTINGS if s not in OWN_SETTINGS]
-    if setting in OWN_SETTINGS:
-        written = held.get("set")
-        set_ = (
-            DEFAULT_SET
-            if written is None
-            else _setting(path, "set", written, replaceable)
-        )
-    else:
-        written = held.get("set")
-        if written is not None and _setting(path, "set", written, SETTINGS) != setting:
-            raise CustomSongError(
-                f"{path.name}: a song for setting {spelled(setting)} replaces "
-                f"that setting's song in its own set: set is {spelled(setting)} "
-                "or absent"
-            )
-        set_ = setting
+    set_ = _set(path, setting, held)
     echo = held.get("echo", AS_WRITTEN)
     if not (
         echo in (AS_WRITTEN, NO_ECHO) or (type(echo) is int and echo in ECHO_DELAYS)
@@ -223,6 +216,24 @@ def parse(path: Path, text: str) -> CustomSong:
     )
 
 
+def _set(path: Path, setting: int, held: dict) -> int:
+    """The set a song of ``setting`` plays in: for a setting of its own,
+    ``set``, a stock setting, :data:`DEFAULT_SET` when absent; for a stock
+    setting, the setting itself, ``set`` absent or naming it."""
+    written = held.get("set")
+    if setting in OWN_SETTINGS:
+        if written is None:
+            return DEFAULT_SET
+        return _setting(path, "set", written, STOCK_SETTINGS)
+    if written is not None and _setting(path, "set", written, SETTINGS) != setting:
+        raise CustomSongError(
+            f"{path.name}: a song for setting {spelled(setting)} replaces "
+            f"that setting's song in its own set: set is {spelled(setting)} "
+            "or absent"
+        )
+    return setting
+
+
 def _track(
     path: Path, id: str, name: str, source: str, setting: int, held: dict
 ) -> CustomSong:
@@ -232,12 +243,7 @@ def _track(
             f"{path.name}: {' and '.join(found)} belong to a package, and "
             f"{source} is a track's recording"
         )
-    if setting in OWN_SETTINGS:
-        raise CustomSongError(
-            f"{path.name}: a track plays in place of a stock setting's song, and "
-            f"{spelled(setting)} has none: give a setting from $00 to "
-            f"{spelled(OWN_SETTINGS[0] - 1)}"
-        )
+    set_ = _set(path, setting, held)
     loop = held.get("loop", 0)
     if not (loop == NO_LOOP or (type(loop) is int and loop >= 0)):
         raise CustomSongError(
@@ -254,7 +260,7 @@ def _track(
         name,
         source,
         setting,
-        setting,
+        set_,
         extra={key: value for key, value in held.items() if key not in KEYS},
         loop=None if loop == NO_LOOP else loop,
         volume=volume,
@@ -273,13 +279,13 @@ def text(song: CustomSong) -> str:
         "source": song.source,
         "setting": spelled(song.setting),
     }
+    if not song.replaces:
+        held["set"] = spelled(song.set)
     if song.track:
         held["loop"] = NO_LOOP if song.loop is None else song.loop
         held["volume"] = song.volume
         held.update(song.extra)
         return json.dumps(held, indent=2, ensure_ascii=False) + "\n"
-    if not song.replaces:
-        held["set"] = spelled(song.set)
     held["echo"] = song.echo
     if song.samples is not None:
         held["samples"] = song.samples

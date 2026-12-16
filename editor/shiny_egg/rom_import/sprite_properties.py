@@ -202,14 +202,16 @@ class SpritePropertiesKind:
         for table in model.TABLES:
             other = built[table.key]  # type: ignore[index]
             if isinstance(other, str):
-                lines.append(f"{table.title}: the build's cannot be located: {other}")
+                lines.append(
+                    f"{table.title}: the built cartridge's cannot be located: {other}"
+                )
                 continue
             for sprite, (word, made) in enumerate(
                 zip(wanted[table.key], other, strict=True)
             ):
                 if word != made and not _derived(table, sprite):
                     lines.append(
-                        f"{subject(sprite)}, {table.title}: the build has "
+                        f"{subject(sprite)}, {table.title}: the built cartridge has "
                         f"${made:04X}, not ${word:04X}"
                     )
         return tuple(lines)

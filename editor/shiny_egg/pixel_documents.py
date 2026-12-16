@@ -430,7 +430,7 @@ class AreaDocument(_TiledDocument):
         kind = "row" if self.picked.colors == ROW_COLORS else "palette"
         where = f"{at}, {kind} {cell.row}, color {surface.get(x, y)}"
         if cell.tile is None:
-            return f"{where}: in no graphics file, so not painted here"
+            return f"{where}: in no graphics file, so it cannot be painted"
         file, index = cell.tile
         return f"{where}: {file.name}, {cell_text(file, index, False)}"
 
@@ -503,7 +503,7 @@ class IconsDocument(_TiledDocument):
             f"color {surface.get(x, y)}"
         )
         if picture.file is None:
-            return f"{where}: {picture.unresolved}, so not painted here"
+            return f"{where}: {picture.unresolved}, so it cannot be painted"
         nibble = "high" if picture.high else "low"
         half = picture.file.shape[1] // 2 if picture.high else 0
         return (

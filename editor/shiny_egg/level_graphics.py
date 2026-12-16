@@ -55,7 +55,7 @@ from shiny_egg.graphics_catalog import (
     LZ16_TABLE,
     GraphicsFile,
     by_slot,
-    catalogue,
+    catalogue_in,
     table_of,
 )
 from shiny_egg.graphics_layouts import PLANAR_2BPP, PLANAR_4BPP, Layout
@@ -194,8 +194,7 @@ def slot_fit(files: Sequence[GraphicsFile], read: Loading, slot: int) -> Fit:
     named = [known[(table, number)] for number in numbers if (table, number) in known]
     if not named:
         raise GraphicsError(
-            f"no file the tileset tables name for {info.name.lower()} is in "
-            f"the catalogue"
+            f"no file the tileset tables name for {info.name.lower()} is in the catalog"
         )
     return Fit(
         table,
@@ -312,7 +311,7 @@ def drawn_graphics(
 OTHER_VRAM = (
     (0x3400, 0x3800, "Layer 3's tilemap"),
     (0x3800, 0x4000, "Layer 2's tilemap"),
-    (0x5C00, 0x6000, "sprite tiles the game streams as the level runs"),
+    (0x5C00, 0x6000, "sprite tiles the game loads as the level runs"),
     (0x6800, 0x7000, "Layer 1's tilemap"),
 )
 #: A run of VRAM nothing here accounts for.
@@ -864,7 +863,7 @@ def read(reads: Reads, asked: Asked) -> Reading:
     """What the window shows for ``asked``, read through ``reads``: run off
     the UI thread."""
     project = reads.project
-    files = catalogue(project)
+    files = catalogue_in(reads)
     load = loading(project)
     fits = tuple(slot_fit(files, load, slot) for slot in range(GRAPHICS_SLOTS))
     program, now = placed(files, load, asked.fields, asked.world, asked.graphics)
@@ -883,7 +882,7 @@ def read(reads: Reads, asked: Asked) -> Reading:
         return held[file]
 
     vram = compose(captured, was, now, file_bytes)
-    maps = level_tilemaps.read(project, asked.fields, asked.tilemaps)
+    maps = level_tilemaps.read(reads, asked.fields, asked.tilemaps)
     loaded = {
         layer.address: NONE_LOADED
         if number is None

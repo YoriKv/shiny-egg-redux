@@ -180,10 +180,10 @@ def reread_question(
     if more > 0:
         lines.append(f"+{more} more")
     return (
-        f"The width of {len(changes)} {noun} would be read differently.",
-        "Under BG1 tileset $02 a width byte is 1 to 256 cells rightwards; under"
-        " any other, a byte of $80 or more is leftwards. The bytes stay as they"
-        " are.\n\n" + "\n".join(lines),
+        f"This changes the width of {len(changes)} {noun}.",
+        "Under BG1 tileset $02 a width reaches 1 to 256 cells to the right;"
+        " under any other, a width of $80 or more reaches left. The stored"
+        " widths stay the same, so these objects change:\n\n" + "\n".join(lines),
     )
 
 

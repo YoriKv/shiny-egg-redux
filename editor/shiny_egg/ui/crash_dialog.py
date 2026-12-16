@@ -52,8 +52,8 @@ class CrashDialog(QDialog):
         if how == AT_BREAK:
             layout.addWidget(
                 note(
-                    "The run is stopped before it. Continue executes it, and "
-                    "the cartridge's own vector takes it from there."
+                    "The game is paused just before it. Continue runs it, and "
+                    "the game's own handler takes over from there."
                 )
             )
         state = QLabel("\n".join([*report.registers(), "", *report.game()]))

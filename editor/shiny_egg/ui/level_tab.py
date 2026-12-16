@@ -301,15 +301,15 @@ class LevelTab(QWidget):
         name = label(snapshot.level)
         if snapshot.off_grid is not None:
             self.say(
-                f"Level {name}: object {snapshot.off_grid} leaves the level's grid, "
-                f"and the loader stops there. The picture is of the objects before it.",
+                f"Level {name}: object {snapshot.off_grid} is outside the level, so "
+                f"the game stops loading there. Only the objects before it are shown.",
                 Kind.ERROR,
             )
         elif snapshot.pages_spent is not None:
             self.say(
-                f"Level {name} has used up its screen pages, and the loader stops at "
-                f"object {snapshot.pages_spent}. The picture is of the objects "
-                f"before it.",
+                f"Level {name} has run out of screen pages, so the game stops loading "
+                f"at object {snapshot.pages_spent}. Only the objects before it are "
+                f"shown.",
                 Kind.ERROR,
             )
         else:
@@ -330,9 +330,8 @@ class LevelTab(QWidget):
         no picture takes no gesture."""
         self._read(stream, sprites, tables)
         self.say(
-            f"Level {label(self.level)} is not drawn: the canvas does not draw "
-            f"level mode {mode}. Level Header, Level Graphics and Test Level "
-            f"work on it."
+            f"Level {label(self.level)} cannot be drawn here (level mode {mode}). "
+            f"Level Header, Level Graphics and Test Level still work on it."
         )
 
     def _read(self, stream: bytes, sprites: bytes | None, tables: LevelTables) -> None:

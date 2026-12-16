@@ -9,10 +9,10 @@ into its output directory, which the include path searches first.
 ``docs/yi/advanced-level-settings.md`` has the format.
 
 :class:`LevelSettings` is one level's settings and :func:`checked` refuses a
-set of them by name; :func:`check_declared` refuses a graphics slot naming an
-added file the build does not declare. :func:`fragment` is the text the
-assembler reads, written with the source's macros so that it counts every
-length itself, :func:`parse` reads it back and :func:`read` reads the
+set of them by name; :func:`check_declared` refuses a graphics slot or a
+tilemap naming an added file the build does not declare. :func:`fragment` is
+the text the assembler reads, written with the source's macros so that it
+counts every length itself, :func:`parse` reads it back and :func:`read` reads the
 source's own; :func:`encode` is the bytes the assembler makes of it, which
 the editor writes over a built list in place: the list is the last block of
 its freespace region, so its start never moves and it may grow to
@@ -28,7 +28,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from yi_tools.added_graphics import LZ2, LZ16, AddedFile
+from yi_tools.added_graphics import LZ2, LZ16, TILEMAP, AddedFile
+from yi_tools.features import (
+    ADDITIONAL_LEVEL_IDS,
+    ADVANCED_LEVEL_SETTINGS,
+    EXPANDABLE_GRAPHICS,
+)
 from yi_tools.level_data import ADDED_LEVELS, ANY_LEVEL, LEVELS, built_levels
 from yi_tools.paths import DEFAULTS, GAME_FOLDER, write_overlay
 from yi_tools.sites import (
@@ -63,8 +68,10 @@ FILES = range(0x00, 0xFF)
 ARRIVALS = range(0x00, 0x0A)
 #: The file numbers a tilemap may name: the rows of
 #: ``DATA_lz2_compressed_gfx_ptrs``, which ``CODE_lz2_decompress_to_sram``
-#: reads a 16-bit number from; ``$FFFF`` in the list is "the tileset's".
-TILEMAP_FILES = range(0x0000, 0x0109)
+#: reads a 16-bit number from, and the added tilemaps' numbers, which
+#: continue them (:data:`yi_tools.added_graphics.TILEMAP`); ``$FFFF`` in the
+#: list is "the tileset's".
+TILEMAP_FILES = range(0x0000, TILEMAP.last + 1)
 #: The tilemaps setting's layers: Layer 2's file, then Layer 3's.
 TILEMAP_LAYERS = 2
 #: The middle rings a checkpoints setting may hold: six bytes each in a
@@ -235,10 +242,10 @@ def _check_checkpoints(name: str, checkpoints: tuple[Checkpoint, ...]) -> None:
 
 
 def _spelled(levels: tuple[int, ...]) -> str:
-    """``levels``, the cartridge's and those Expandable levels adds, as a
+    """``levels``, the cartridge's and those Additional level IDs adds, as a
     refusal names them."""
     return (
-        f"${LEVELS[0]:02X}-${LEVELS[-1]:02X} or with Expandable levels "
+        f"${LEVELS[0]:02X}-${LEVELS[-1]:02X} or with {ADDITIONAL_LEVEL_IDS.name} "
         f"${ADDED_LEVELS[0]:02X}-${levels[-1]:02X}"
     )
 
@@ -246,31 +253,49 @@ def _spelled(levels: tuple[int, ...]) -> str:
 def check_built(settings: Iterable[LevelSettings], features: Iterable[str]) -> None:
     """Refuses, by level, a setting of a level, or a checkpoint restarting in
     one, that a build with ``features`` on does not have
-    (:func:`yi_tools.level_data.built_levels`)."""
+    (:func:`yi_tools.level_data.built_levels`), and a tilemap naming an added
+    tilemap without Expandable graphics."""
+    features = tuple(features)
     have = built_levels(features)
+    tilemaps = EXPANDABLE_GRAPHICS.on(features)
     for one in settings:
         restarts = {ring.level for ring in one.checkpoints or ()}
         if missing := sorted(({one.level} | restarts) - set(have)):
             raise SettingsError(
                 f"level ${one.level:02X}'s settings name levels "
                 f"{', '.join(f'${level:02X}' for level in missing)}, which only a "
-                f"build with Expandable levels has"
+                f"build with {ADDITIONAL_LEVEL_IDS.name} has"
             )
+        for layer, file in zip((2, 3), one.tilemaps or (), strict=False):
+            if not tilemaps and file in TILEMAP.numbers:
+                raise SettingsError(
+                    f"level ${one.level:02X}'s Layer {layer} tilemap names "
+                    f"{TILEMAP.file_name(file)}, which only a build with "
+                    f"{EXPANDABLE_GRAPHICS.name} on carries"
+                )
 
 
 def check_declared(
     settings: Iterable[LevelSettings], declared: Iterable[AddedFile]
 ) -> None:
-    """Refuses, by level and slot, a graphics slot naming a number of its
-    kind's added range (``docs/yi/added-graphics.md``) that ``declared`` does
-    not hold: the game would read a gap row, or past the rows."""
+    """Refuses, by level and slot or layer, a graphics slot or a tilemap
+    naming a number of its kind's added range (``docs/yi/added-graphics.md``)
+    that ``declared`` does not hold: the game would read a gap row, or past
+    the rows."""
     held = {(one.kind, one.number) for one in declared}
     for one in settings:
-        for slot, file in enumerate(one.graphics or ()):
-            kind = LZ16 if slot in LZ16_SLOTS else LZ2
+        named = [
+            (f"graphics slot {slot}", LZ16 if slot in LZ16_SLOTS else LZ2, file)
+            for slot, file in enumerate(one.graphics or ())
+        ]
+        named += [
+            (f"Layer {layer} tilemap", TILEMAP, file)
+            for layer, file in zip((2, 3), one.tilemaps or (), strict=False)
+        ]
+        for where, kind, file in named:
             if file in kind.numbers and (kind, file) not in held:
                 raise SettingsError(
-                    f"level ${one.level:02X}'s graphics slot {slot} names "
+                    f"level ${one.level:02X}'s {where} names "
                     f"{kind.file_name(file)}, which the project does not declare"
                 )
 
@@ -554,7 +579,7 @@ LIST_READS: tuple[tuple[Step, int], ...] = (
     (Step(FIND.name, 0x22, LDA_LONG_X), 2),
 )
 
-_NAME = "Advanced level settings"
+_NAME = ADVANCED_LEVEL_SETTINGS.name
 
 
 def carries_tilemaps(rom: Rom) -> bool:

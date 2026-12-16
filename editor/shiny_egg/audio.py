@@ -37,7 +37,7 @@ from pathlib import Path
 from yi_tools import audio, audio_layout, spc
 from yi_tools.audio import Aram, AudioError, Tables
 from yi_tools.audio_plan import read_rom
-from yi_tools.custom_songs import spelled
+from yi_tools.custom_songs import SETTINGS, spelled
 from yi_tools.rom_map import labels_beside, rom_offset
 from yi_tools.song_names import song_name
 
@@ -49,8 +49,6 @@ SOUND_IDS = Path("YI/Constants/SoundIDs.asm")
 #: songs' copy of it, which it reads instead.
 ENTRY_SONGS = ("DATA_01B24B", "CODE_01B25E")
 CUSTOM_ENTRY_SONGS = "CustomAudio_EntrySongs"
-#: The settings a level header holds.
-LEVEL_SETTINGS = range(0x10)
 #: The route a sound effect is played after: 1-1's, whose level pack holds
 #: the one effect sample past the global pack.
 SOUND_ROUTE = (audio.RESET, audio.EVENT_NAMES["map"], 0x00)
@@ -294,7 +292,7 @@ def entry_songs(built: Built) -> dict[int, EntrySong | None]:
     none (``$00`` in ``DATA_01B24B``). One whose ID its route leaves no song
     at raises :class:`~yi_tools.audio.AudioError`."""
     found: dict[int, EntrySong | None] = {}
-    for setting in LEVEL_SETTINGS:
+    for setting in SETTINGS:
         song = built.entry_songs[setting]
         if song == 0:
             found[setting] = None

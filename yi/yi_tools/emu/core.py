@@ -1565,7 +1565,8 @@ class MesenCore:
         absolute memory, and return the writing instruction's address with the
         range as that instruction left it. A 16-bit store is one stop, and a
         debugger :meth:`write` is not a write. The machine stops before the
-        next instruction.
+        next instruction. A DMA's write into VRAM stops it too, the address
+        the instruction after the one that started the DMA.
 
         Returns ``None`` when ``max_frames`` frame boundaries pass without a
         write: the machine is then before the first instruction after the
@@ -1589,13 +1590,17 @@ class MesenCore:
             )
 
         before = writes()
+        limit = self.frame + max_frames
         self._run_to_breakpoint(
             [watch, self._frame_limit(max_frames)],
             lambda: False,
             max(60.0, max_frames / 2),
             f"neither a write nor {max_frames} frames within the time allowed",
         )
-        if writes() == before:
+        # The core counts a 65816 write before its breakpoint stops, and a
+        # write into the PPU's memories (a DMA to VRAM) after: a stop before
+        # the frame limit is the watch's either way.
+        if writes() == before and self.frame >= limit:
             self._mid_instruction = False
             return None
         # The breakpoint stops before the byte lands.

@@ -28,11 +28,13 @@ does not parse is :class:`~yi_tools.foreign.CannotLocate`.
 
 **The plan** makes the project's settings the image's: a level the image has
 no entry for loses the project's, the cartridge having none. A graphics
-setting naming an added file the project, as the kinds planned before leave
-it, does not declare is skipped for that level by the build's own rule
+setting or a tilemaps setting naming an added file the project, as the kinds
+planned before leave it, does not declare is skipped for that level by the
+build's own rule
 (:func:`yi_tools.advanced_level_settings.check_declared`). Any setting
-landing asks for Advanced level settings, and one of a level Expandable
-levels adds, or a checkpoint restarting in one, for that feature too
+landing asks for Advanced level settings, and one of a level Additional
+level IDs adds, or a checkpoint restarting in one, for that feature too,
+with Expandable levels it is built on
 (:func:`yi_tools.advanced_level_settings.check_built`). It writes through
 :func:`shiny_egg.level_settings.set_settings`. An image whose code reads no
 checkpoints restarts every ring as the stock game does: with the feature
@@ -49,7 +51,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from shiny_egg import level_settings
-from shiny_egg.graphics_added import declared_in
+from shiny_egg.added_files import declared_in
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.level_settings import (
     MAP_ARRIVALS,
@@ -57,10 +59,11 @@ from shiny_egg.level_settings import (
     LevelSettingsError,
     read_settings,
 )
+from shiny_egg.levels import added_features
 from shiny_egg.levels import label as level_name
 from shiny_egg.rom_import.identify import held, identity
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
-from shiny_egg.tilemap_catalog import lz2_name
+from shiny_egg.tilemap_catalog import tilemap_name
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.advanced_level_settings import (
@@ -84,7 +87,7 @@ from yi_tools.advanced_level_settings import (
     check_declared,
     checked,
 )
-from yi_tools.features import ADVANCED_LEVEL_SETTINGS, EXPANDABLE_LEVELS
+from yi_tools.features import ADVANCED_LEVEL_SETTINGS
 from yi_tools.foreign import CannotLocate, Rom
 from yi_tools.level_data import ADDED_LEVELS, ANY_LEVEL
 
@@ -96,9 +99,9 @@ MAP_ARRIVAL = "map arrival"
 TILEMAPS = "tilemaps"
 CHECKPOINTS = "checkpoints"
 #: Why a tilemaps entry of an image built before the setting is skipped.
-NOT_READ = "tilemaps, which the cartridge's code does not read"
+NOT_READ = "tilemaps, which the original game does not use"
 #: Why a checkpoints entry of an image built before the setting is skipped.
-CHECKPOINTS_NOT_READ = "checkpoints, which the cartridge's code does not read"
+CHECKPOINTS_NOT_READ = "checkpoints, which the original game does not use"
 THE_TILESETS = "the tileset's"
 
 
@@ -261,7 +264,7 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
         if before.get(part) == after.get(part):
             continue
         if part not in after:
-            said.append(f"{part} {PUT_BACK}: the cartridge has none")
+            said.append(f"{part} {PUT_BACK}: the original game has none")
         elif part == GRAPHICS:
             slots = sum(file is not None for file in after[part])  # type: ignore[attr-defined]
             said.append(f"{GRAPHICS} of {quantity(slots, 'slot')}")
@@ -279,7 +282,7 @@ def _tilemap_files(files: tuple[int | None, ...]) -> str:
     """A tilemaps setting in words: ``Layer 2 LZ2 $E5, Layer 3 the
     tileset's``."""
     return ", ".join(
-        f"Layer {layer} {THE_TILESETS if file is None else lz2_name(file)}"
+        f"Layer {layer} {THE_TILESETS if file is None else tilemap_name(file)}"
         for layer, file in zip((2, 3), files, strict=True)
     )
 
@@ -322,15 +325,22 @@ class LevelSettingsKind:
         ]
         target: dict[int, LevelSettings] = {}
         for level, one in mine.levels.items():
-            graphics = one.graphics
-            try:
-                check_declared((one,), declared)
-            except SettingsError as error:
-                skipped.append(
-                    Item(_subject(level), f"{GRAPHICS} not imported: {error}")
-                )
-                graphics = None
-            kept = replace(one, graphics=graphics)
+            kept = one
+            for field, label in (("graphics", GRAPHICS), ("tilemaps", TILEMAPS)):
+                try:
+                    check_declared(
+                        (
+                            replace(
+                                LevelSettings(level), **{field: getattr(one, field)}
+                            ),
+                        ),
+                        declared,
+                    )
+                except SettingsError as error:
+                    skipped.append(
+                        Item(_subject(level), f"{label} not imported: {error}")
+                    )
+                    kept = replace(kept, **{field: None})
             if kept != LevelSettings(level):
                 target[level] = kept
         lands = [
@@ -346,12 +356,12 @@ class LevelSettingsKind:
             if target and ADVANCED_LEVEL_SETTINGS.id not in state
             else ()
         )
-        if EXPANDABLE_LEVELS.id not in state and any(
+        if any(
             {one.level, *(ring.level for ring in one.checkpoints or ())}
             & set(ADDED_LEVELS)
             for one in target.values()
         ):
-            features += (EXPANDABLE_LEVELS.id,)
+            features += added_features(state)
         return KindPlan(
             lands=tuple(lands),
             skipped=tuple(skipped),
@@ -375,7 +385,7 @@ class LevelSettingsKind:
             # kinds were applied: no part of the image's list.
             target, found = _without_checkpoints(target), _without_checkpoints(found)
         return tuple(
-            f"{_subject(level)}: the build has "
+            f"{_subject(level)}: the built cartridge has "
             + _detail(target.get(level), found.get(level))
             for level in sorted(target.keys() | found.keys())
             if target.get(level) != found.get(level)

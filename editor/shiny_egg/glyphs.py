@@ -243,18 +243,18 @@ ENTRANCES: dict[int, StandIn] = {
     0x042: StandIn(INTO_DOWN, "An exit Yoshi takes pressing down on it"),
     0x0D1: StandIn(
         INTO_DOWN,
-        "An exit Yoshi takes pressing down on it, only while the ! switch runs",
+        "An exit Yoshi takes pressing down on it, only while the ! switch is active",
         DORMANT_ALPHA,
     ),
     0x0D0: StandIn(
         INTO_RIGHT,
-        "An exit Yoshi takes pressing right into it; left, where the cell to"
-        " its right is solid",
+        "An exit Yoshi takes pressing right into it, or left where the tile"
+        " to its right is solid",
     ),
     0x147: StandIn(
         INTO_LEFT,
-        "An exit Yoshi takes pressing left into it; right, where the cell to"
-        " its left is solid",
+        "An exit Yoshi takes pressing left into it, or right where the tile"
+        " to its left is solid",
     ),
     0x084: StandIn(PORTAL, "An exit Yoshi takes touching it"),
 }

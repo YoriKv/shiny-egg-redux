@@ -1,12 +1,13 @@
-"""What Project > Graphics asks before it adds, duplicates or describes a
-file: a number, what the file is for, where it starts and its description.
+"""What Project > Graphics and Project > Tilemaps ask before they add,
+duplicate or describe a file: a number, what the file is for, where it
+starts and its description.
 
 Each ask is fields that each know one rule and a form around them
 (:class:`_Ask`); an accepted ask hands back an answer the project may take.
 **One rule in one place, and it is the project's**: a number is one
-:func:`shiny_egg.graphics_added.free_numbers` lists for the file's kind, the
+:func:`shiny_egg.added_files.free_numbers` lists for the file's kind, the
 shapes are :func:`shiny_egg.graphics_added.shapes`, and a description is one
-:func:`yi_tools.added_graphics.description_refusal` takes, so OK is greyed on
+:func:`yi_tools.added_graphics.description_refusal` takes, so OK is grayed on
 the fields' reading rather than the project refusing after the typing.
 
 ``docs/editor/graphics.md`` is the design.
@@ -47,40 +48,48 @@ def range_note(kind: AddedKind) -> str:
     field's tooltip, and the note under a form that asks for the number
     alone."""
     return (
-        f"Hex, ${kind.first:02X} to ${kind.last:02X}, a number no added "
-        f"{kind.format} file of the project has and the added files' rows "
-        f"still fit. The lowest free number is offered."
+        f"A hex number, {kind.spelled(kind.first)} to {kind.spelled(kind.last)}, "
+        f"that no other added {kind.format} file uses, while there is room for "
+        f"more added files. The lowest free number is filled in."
     )
 
 
 ADD_TITLE = "Add a Graphics File"
 ADD_HINT = (
-    "A new file the cartridge does not ship, LZ16 or LZ2 as the slots that "
-    "load it are. Nothing loads it until Level > Level Graphics gives it to "
-    "a level."
+    "A new graphics file, in the format of the slots that load it. Nothing "
+    "uses it until you give it to a level in Level > Level Graphics."
 )
 #: Said under the add form when the sprite shape is chosen
 #: (``docs/yi/graphics-assets.md`` §5.2).
 SPRITE_NOTE = (
-    "A stock sprite looks for its own file number among the sprite slots, "
-    "so only custom sprite code draws from a new sprite file."
+    "The game's own sprites only draw from their own files, so only custom "
+    "sprites can use a new sprite file."
 )
 #: The heading whose shape :data:`SPRITE_NOTE` is said for.
 SPRITES = SLOTS[-1].group
-DUPLICATE_TITLE = "Duplicate a Graphics File"
-DUPLICATE_HINT = "{name}'s picture is copied into the number typed here."
+#: What the window's files are, in each title: ``Graphics File``,
+#: ``Tilemap``.
+GRAPHICS_NOUN = "Graphics File"
+TILEMAP_NOUN = "Tilemap"
+DUPLICATE_TITLE = "Duplicate a {noun}"
+DUPLICATE_HINT = "{name} is copied to a new file with the number typed here."
 #: What the duplicate's description starts as.
 COPY_OF = "Copy of {name}"
-DESCRIBE_TITLE = "Describe a Graphics File"
+DESCRIBE_TITLE = "Describe a {noun}"
 DESCRIBE_HINT = (
-    "What {name} is for, in your words: its Purpose in the list and in Level "
-    "> Level Graphics. Empty says only that the project added it."
+    "What {name} is for, shown as its Purpose here and in Level > Level "
+    "Graphics. Left empty, it says only that this project added it."
+)
+ADD_TILEMAP_TITLE = "Add a Tilemap"
+ADD_TILEMAP_HINT = (
+    "A new blank tilemap for a level's Layer 2 or Layer 3. Nothing uses it "
+    "until you give it to a level in Level > Level Graphics."
 )
 #: The description field's placeholder, and its tooltip.
 DESCRIPTION_PLACEHOLDER = "Optional: shown in the Purpose column"
 DESCRIPTION_TIP = (
-    f"What the file is for, in your words, up to {DESCRIPTION_LENGTH} "
-    f"characters: its Purpose in the list and in Level > Level Graphics."
+    f"What the file is for, up to {DESCRIPTION_LENGTH} characters, shown as "
+    f"its Purpose here and in Level > Level Graphics."
 )
 
 
@@ -118,7 +127,7 @@ class FileNumberEdit(QLineEdit):
         self._free = tuple(sorted(free))
         self.setToolTip(range_note(kind))
         lowest = min(self._free, default=None)
-        self.setText("" if lowest is None else f"${lowest:02X}")
+        self.setText("" if lowest is None else kind.spelled(lowest))
         self._sync()
 
     @property
@@ -215,8 +224,8 @@ class _Ask(QDialog):
 
 class DuplicateDialog(_Ask):
     """Ask for the number and the description of a copy of the file named
-    ``name``, an added file of ``kind``: the description starts as
-    :data:`COPY_OF`."""
+    ``name``, an added file of ``kind``, a ``noun`` in the title: the
+    description starts as :data:`COPY_OF`."""
 
     def __init__(
         self,
@@ -224,9 +233,13 @@ class DuplicateDialog(_Ask):
         kind: AddedKind,
         free: Iterable[int],
         parent: QWidget | None = None,
+        noun: str = GRAPHICS_NOUN,
     ) -> None:
         super().__init__(
-            DUPLICATE_TITLE, DUPLICATE_HINT.format(name=name), range_note(kind), parent
+            DUPLICATE_TITLE.format(noun=noun),
+            DUPLICATE_HINT.format(name=name),
+            range_note(kind),
+            parent,
         )
         self.number = FileNumberEdit(kind, free)
         self.form.addRow("&Number:", self.number)
@@ -244,13 +257,22 @@ class DuplicateDialog(_Ask):
 
 
 class DescribeDialog(_Ask):
-    """Ask for the description of the added file named ``name``, starting
-    from its ``description``."""
+    """Ask for the description of the added file named ``name``, a ``noun``
+    in the title, starting from its ``description``."""
 
     def __init__(
-        self, name: str, description: str, parent: QWidget | None = None
+        self,
+        name: str,
+        description: str,
+        parent: QWidget | None = None,
+        noun: str = GRAPHICS_NOUN,
     ) -> None:
-        super().__init__(DESCRIBE_TITLE, DESCRIBE_HINT.format(name=name), "", parent)
+        super().__init__(
+            DESCRIBE_TITLE.format(noun=noun),
+            DESCRIBE_HINT.format(name=name),
+            "",
+            parent,
+        )
         self.description = DescriptionEdit(description)
         self.form.addRow("&Description:", self.description)
         self.follow(self.description)
@@ -316,3 +338,40 @@ class AddGraphicsFileDialog(_Ask):
         sprites = self.chosen_shape.heading == SPRITES
         self.said.setText(SPRITE_NOTE if sprites else "")
         self.said.setVisible(sprites)
+
+
+class AddTilemapDialog(_Ask):
+    """Choose the layer a new tilemap is for (each of ``lengths``, by the
+    layer a level loads a tilemap of that length on), a number of ``kind``
+    (``free``) and its description. It only chooses: writing the file is
+    the window's."""
+
+    def __init__(
+        self,
+        kind: AddedKind,
+        lengths: Mapping[int, int],
+        free: Iterable[int],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(ADD_TILEMAP_TITLE, ADD_TILEMAP_HINT, "", parent)
+        self.layer = QComboBox()
+        for length, layer in sorted(lengths.items(), key=lambda item: item[1]):
+            self.layer.addItem(f"Layer {layer} tilemap, {length:,} bytes", length)
+        self.form.addRow("&For:", self.layer)
+        self.number = FileNumberEdit(kind, free)
+        self.form.addRow("&Number:", self.number)
+        self.description = DescriptionEdit()
+        self.form.addRow("&Description:", self.description)
+        self.follow(self.number, self.description)
+
+    @property
+    def chosen_length(self) -> int:
+        return self.layer.currentData()
+
+    @property
+    def chosen_number(self) -> int | None:
+        return self.number.number
+
+    @property
+    def chosen_description(self) -> str:
+        return self.description.description

@@ -63,7 +63,7 @@ SECTION_ORDER = (GFX_FILE, PRIORITY, COLLISION, TERRAIN, RENDER, GRAVITY, SPIT_G
 #: Where each section is remembered open or closed, by its key.
 FOLD_KEY = "sprites-window/{}"
 #: Said in an unverified field's tooltip.
-UNVERIFIED = "No reader of it is known: changing it may do nothing."
+UNVERIFIED = "Nothing in the game is known to use it: changing it may do nothing."
 #: An unsigned number this wide or wider is shown in hex.
 HEX_BITS = 8
 #: The space a spin box keeps past its widest value.
@@ -75,21 +75,21 @@ OWN_GRAPHICS = -1
 #: The stock Graphics file dropdown's first entry, number 0.
 COMMON_ENTRY = "Common sprite page"
 #: The heading of the files offered, and of a number that is none of them.
-FITS = "Files a spriteset slot takes"
-KEPT = "Kept: not in any spriteset"
+FITS = "Files a spriteset can load"
+KEPT = "Current value: not in any spriteset"
 #: A graphics file dropdown's widest entry, as it is sized.
 GRAPHICS_SAMPLE = "LZ16 $AB  Sprite tiles, and more MM"
 #: What graphics number 0 is called where a file's name would be.
 COMMON_NAME = "the common sprite page"
 COMMON_SAID = "Draws from the common sprite page, no graphics file of its own."
 PALETTE_TIP = (
-    "Its colors as a level with the plain settings loads them. Rows 5 to 7 "
+    "Shown in the colors of a level with default settings. Rows 5 to 7 "
     "change with the level and Yoshi's color."
 )
-RAW_TIP = "The word as the table will hold it."
+RAW_TIP = "This section's settings as one value, as the game stores it."
 #: Said under a section's summary, by its table.
 SECTION_NOTES = {
-    PRIORITY: "The picture updates as the game draws it: some sprites ignore these.",
+    PRIORITY: "Some sprites ignore these settings in play, as the picture shows.",
 }
 #: How many times the spit-out picture is enlarged, by its side: both 64 px.
 SPIT_ZOOM = {16: 4, 32: 2}

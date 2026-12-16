@@ -579,7 +579,7 @@ def enter_through_exit(
     player arrives). Returns the frame the player has control on, or the
     frame ``until`` is reached on (:func:`take_exit`).
 
-    This reaches the rooms no map slot enters (:func:`leave_for`).
+    This reaches the levels no map slot enters (:func:`leave_for`).
     """
     leave_for(core, level, x, y, state)
     return _arrive(core, until)

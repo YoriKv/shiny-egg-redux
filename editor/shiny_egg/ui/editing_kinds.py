@@ -70,5 +70,5 @@ class Editors(Protocol):
         """Stop Play Autoscroll as Escape does."""
         ...
 
-    #: The stages the project's levels are rooms of.
+    #: The stages the project's levels are sorted into.
     stage_map: StageMap

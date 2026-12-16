@@ -461,7 +461,7 @@ class StringsKind:
                     if back:
                         if found.skipped:
                             raise ValueError(
-                                f"the cartridge's text cannot be put back in "
+                                f"the original game's text cannot be put back in "
                                 f"{document.as_posix()}: {found.skipped[0].subject}: "
                                 f"{found.skipped[0].detail}"
                             )

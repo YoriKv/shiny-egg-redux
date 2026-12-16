@@ -29,7 +29,7 @@ from yi_tools.patches import SPRITE
 #: A patch's status, by whether it is on.
 ON, OFF = "On", "Off"
 #: Said after On while the cartridge does not hold it yet.
-UNBUILT = "Not in current build."
+UNBUILT = "In the cartridge at the next build."
 BROKEN = "Won't build"
 NO_SLOT = "Make it custom first: no sprite has this ID."
 UNREADABLE = "Its file can't be read."

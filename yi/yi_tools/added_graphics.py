@@ -1,25 +1,29 @@
-"""Added graphics files: LZ16 and LZ2 files the cartridge does not ship.
+"""Added files: LZ16 files, LZ2 graphics files and LZ2 tilemaps the
+cartridge does not ship.
 
 With Expandable graphics on (:data:`yi_tools.features.EXPANDABLE_GRAPHICS`),
-a source tree may declare graphics files of two kinds (:class:`AddedKind`):
-LZ16 files numbered past the LZ16 table's last row (:data:`LZ16`), and LZ2
-files numbered past the highest number a stock loader passes the LZ2 branch
-of ``CODE_decompress_gfx_file`` (:data:`LZ2`). They are declared in one
-file, :data:`RECORDS`: the source's own holds none, and an editor project's
+a source tree may declare files of three kinds (:class:`AddedKind`): LZ16
+files numbered past the LZ16 table's last row (:data:`LZ16`), LZ2 files
+numbered past the highest number a stock loader passes the LZ2 branch of
+``CODE_decompress_gfx_file`` (:data:`LZ2`), and tilemaps numbered past the
+LZ2 table's last row (:data:`TILEMAP`). They are declared in one file,
+:data:`RECORDS`: the source's own holds none, and an editor project's
 overlay replaces it at the same path. ``Banks/Bank06.asm`` and
 ``Banks/Bank57.asm`` both include it: the first writes each kind's rows, for
 every number up to the highest of that kind declared, a number no line
 declares naming the kind's gap stream; the second places each file's
-stream at the end of the run of compressed streams. The two kinds' rows
-share the patch freespace after the LZ16 table, :data:`ROWS_ROOM` rows. The
+stream at the end of the run of compressed streams. The kinds' rows share
+the patch freespace after the LZ16 table, :data:`ROWS_ROOM` rows. The
 compile step encodes each file from its raw file (:mod:`yi_tools.packed`).
 ``docs/yi/added-graphics.md`` has the format.
 
-**With MSU-1 data on too** (:func:`in_file`) the files are parts of the data
-file instead (:mod:`yi_tools.msu`), stored decoded (:func:`parts`), and no
-stream is compiled or placed: each file's row is a file row,
-:data:`FILE_ROW` over the part's offset, which the build hands the assembler
-as :data:`OFFSETS` (:func:`write_offsets`).
+**With MSU-1 data on too** (:func:`in_file`) the files of a kind not
+:attr:`AddedKind.streamed` are parts of the data file instead
+(:mod:`yi_tools.msu`, :func:`filed`), stored decoded (:func:`parts`), and
+their streams are not compiled or placed: each such file's row is a file
+row, :data:`FILE_ROW` over the part's offset, which the build hands the
+assembler as :data:`OFFSETS` (:func:`write_offsets`). A tilemap is a stream
+either way (:func:`in_run`).
 
 A file's name, paths and label follow from its kind and number
 (:class:`AddedFile`); its description, the project's words for it, is the
@@ -57,6 +61,7 @@ from yi_tools.sites import (
     Step,
     agreed,
     hooked,
+    listed,
 )
 from yi_tools.unused_assets import LZ2_TABLE, LZ16_TABLE
 
@@ -85,7 +90,7 @@ ROW_BYTES = 3
 OFFSETS = PurePosixPath("AddedGraphics/Offsets.asm")
 DEFAULT_OFFSETS = PurePosixPath(GAME_FOLDER, DEFAULTS) / OFFSETS
 OFFSETS_DIR = ".added-graphics"
-#: The rows both kinds together may take: the patch freespace after the LZ16
+#: The rows the kinds together may take: the patch freespace after the LZ16
 #: table, 342 bytes (``%PATCH_FREESPACE($06FEAA, 342, $FF)`` in
 #: ``Banks/Bank06.asm``), which gives way to them.
 ROWS_ROOM = 114
@@ -94,9 +99,10 @@ ROWS_ROOM = 114
 @dataclass(frozen=True)
 class AddedKind:
     """One kind of added file: what its number continues, the lengths its
-    raw file may be, and how its name, paths and label are spelled."""
+    raw file may be, how its name, paths and label are spelled, and whether
+    MSU-1 data may keep it in its data file."""
 
-    #: As a name and a refusal say it: ``LZ16``, ``LZ2``.
+    #: As a name and a refusal say it: ``LZ16``, ``LZ2``, ``tilemap``.
     format: str
     #: The numbers a file of the kind may take, ``first`` to ``last``.
     first: int
@@ -105,28 +111,48 @@ class AddedKind:
     lengths: tuple[int, ...]
     lengths_text: str
     #: The stock table whose numbers the kind's continue: what a level's
-    #: graphics slot of this format loads through.
+    #: graphics slot of this format, or its tilemaps setting, loads through.
     table: str
     #: The label the kind's rows follow in the build, and the key of
     #: :attr:`yi_tools.packed.RunLayout.tables` they are under: the LZ16
-    #: table itself, whose rows they continue, or the added LZ2 files' own
-    #: table, whose first row is :attr:`first`'s.
+    #: table itself, whose rows they continue, or the added LZ2 files' or
+    #: tilemaps' own table, whose first row is :attr:`first`'s.
     rows_table: str
     #: The label each row no line declares names: number ``$00``'s stream of
     #: the kind, so every row up to the highest decodes.
     gap: str
-    #: The records file's macro for a line of the kind.
+    #: The records file's macro for a line of the kind, and the key it
+    #: passes ``Features/AddedGraphics.asm``, which names the kind's
+    #: ``!AddedGraphics_<key>...`` defines.
     macro: str
+    key: str
     #: How :attr:`AddedFile.name` starts.
     name_prefix: str
     #: How the stream's file name starts, and its suffix (the format's
     #: extension, :class:`yi_tools.packed.Format`'s value).
     stem: str
     suffix: str
+    #: What the label says after ``DATA_added_``.
+    label_stem: str
+    #: The folder of the raw file and the stream, and the hex digits a
+    #: number is spelled with.
+    folder: str = "Graphics"
+    digits: int = 2
+    #: Whether a file of the kind is a stream in the ROM with MSU-1 data on
+    #: too: never a part of the data file, its row never a file row.
+    streamed: bool = False
+    #: A kind the data file keeps: its offset define's stem after
+    #: ``AddedGraphics_Offset_`` (:func:`offsets_fragment`).
+    offset_stem: str | None = None
 
     @property
     def numbers(self) -> range:
         return range(self.first, self.last + 1)
+
+    def spelled(self, number: int) -> str:
+        """``number`` as the records file, a name and a refusal write it:
+        ``$BB``, ``$0109``."""
+        return f"${number:0{self.digits}X}"
 
     def legal_length(self, length: int) -> bool:
         """Whether a raw file of ``length`` bytes is one of the kind's."""
@@ -137,8 +163,8 @@ class AddedKind:
 
     def file_name(self, number: int) -> str:
         """As a window names the kind's file ``number``: ``LZ16 $BB``,
-        ``Added LZ2 $BE``."""
-        return f"{self.name_prefix} ${number:02X}"
+        ``Added LZ2 $BE``, ``Added tilemap $0109``."""
+        return f"{self.name_prefix} {self.spelled(number)}"
 
 
 _TILE_ROW = lz16.ROW_BYTES * lz16.TILE_ROWS
@@ -160,9 +186,12 @@ LZ16 = AddedKind(
     rows_table=LZ16_TABLE,
     gap="DATA_5CBA89",
     macro="ADDED_GRAPHICS",
+    key="LZ16",
     name_prefix="LZ16",
     stem="GFX_LZ16_",
     suffix="lz16",
+    label_stem="lz16",
+    offset_stem="LZ16_",
 )
 #: Added LZ2 files: numbers no stock path passes the LZ2 branch of
 #: ``CODE_decompress_gfx_file``, read from their own table through the hook
@@ -180,13 +209,43 @@ LZ2 = AddedKind(
     rows_table="DATA_added_lz2_gfx_ptrs",
     gap="DATA_573C00",
     macro="ADDED_LZ2_GRAPHICS",
+    key="LZ2",
     name_prefix="Added LZ2",
     stem="GFX_LZ2_ADDED_",
     suffix="lz2",
+    label_stem="lz2",
+    offset_stem="LZ2_ADDED_",
+)
+#: Added tilemaps: the rows of ``DATA_lz2_compressed_gfx_ptrs`` past the
+#: cartridge's last, which ``CODE_lz2_decompress_to_sram`` reads a 16-bit
+#: number from through the hook ``CODE_AddedGraphics_TilemapSource``; a
+#: level's tilemaps setting names them. Up to the last the rows' room holds
+#: when every row is a tilemap's. A raw length is Layer 2's, 4,096 bytes of
+#: 32x64 words, or Layer 3's, 2,048 bytes of 32x32 words: the length of every
+#: file the tileset tables of those layers name. A tilemap is a stream in the
+#: ROM with MSU-1 data on too.
+TILEMAP = AddedKind(
+    format="tilemap",
+    first=0x0109,
+    last=0x0109 + ROWS_ROOM - 1,
+    lengths=(0x800, 0x1000),
+    lengths_text="2,048 or 4,096 bytes",
+    table=LZ2_TABLE,
+    rows_table="DATA_added_tilemap_ptrs",
+    gap="DATA_573C00",
+    macro="ADDED_TILEMAP",
+    key="Tilemap",
+    name_prefix="Added tilemap",
+    stem="TILEMAP_ADDED_",
+    suffix="lz2",
+    folder="Tilemaps",
+    label_stem="tilemap",
+    digits=4,
+    streamed=True,
 )
 #: The kinds, in the order the records file, the rows and the streams hold
 #: them.
-KINDS = (LZ16, LZ2)
+KINDS = (LZ16, LZ2, TILEMAP)
 
 #: The longest description a file may have, in characters.
 DESCRIPTION_LENGTH = 80
@@ -242,7 +301,9 @@ class AddedFile:
         """The stream's path, as the build ``incbin``\\ s it from the compile
         cache."""
         kind = self.kind
-        return PurePosixPath(f"Graphics/{kind.stem}{self.number:02X}.{kind.suffix}")
+        return PurePosixPath(
+            f"{kind.folder}/{kind.stem}{self.number:0{kind.digits}X}.{kind.suffix}"
+        )
 
     @property
     def raw_relative(self) -> PurePosixPath:
@@ -252,7 +313,8 @@ class AddedFile:
     @property
     def label(self) -> str:
         """The label the stream is placed under, which its row names."""
-        return f"DATA_added_{self.kind.suffix}_{self.number:02X}"
+        kind = self.kind
+        return f"DATA_added_{kind.label_stem}_{self.number:0{kind.digits}X}"
 
     @property
     def sizes(self) -> Sizes:
@@ -268,8 +330,9 @@ def refusal(one: AddedFile) -> str | None:
     kind = one.kind
     if one.number not in kind.numbers:
         return (
-            f"file ${one.number:02X} is not a number an added {kind.format} "
-            f"file takes, ${kind.first:02X}-${kind.last:02X}"
+            f"file {kind.spelled(one.number)} is not a number an added "
+            f"{kind.format} file takes, {kind.spelled(kind.first)}-"
+            f"{kind.spelled(kind.last)}"
         )
     if not kind.legal_length(one.length):
         return (
@@ -300,7 +363,8 @@ def rows_refusal(files: Iterable[AddedFile]) -> str | None:
     if total <= ROWS_ROOM:
         return None
     held = " and ".join(
-        f"{count} for {kind.format} ${kind.first:02X}-${kind.first + count - 1:02X}"
+        f"{count} for {kind.format} {kind.spelled(kind.first)}-"
+        f"{kind.spelled(kind.first + count - 1)}"
         for kind, count in counts.items()
         if count
     )
@@ -312,7 +376,7 @@ def rows_refusal(files: Iterable[AddedFile]) -> str | None:
 
 def highest_fitting(files: Iterable[AddedFile], kind: AddedKind) -> int:
     """The highest number a new file of ``kind`` may take beside ``files``
-    with the rows still in :data:`ROWS_ROOM`: the other kind's rows as they
+    with the rows still in :data:`ROWS_ROOM`: the other kinds' rows as they
     are. Below ``kind.first`` when no number fits."""
     others = [one for one in files if one.kind != kind]
     spare = ROWS_ROOM - sum(row_counts(others).values())
@@ -345,10 +409,11 @@ def rows(
     number of ``kind`` in ``files``: each file's own, and the label of the
     kind's gap for a number between that none takes. A file's own is its
     stream's label, or with ``offsets``, the parts' offsets in the MSU-1 data
-    file by :func:`part_name`, the file row as a number: :data:`FILE_ROW`
-    over its offset."""
+    file by :func:`part_name`, for a kind not :attr:`AddedKind.streamed` the
+    file row as a number: :data:`FILE_ROW` over its offset."""
+    filed_rows = offsets is not None and not kind.streamed
     given: dict[int, str | int] = {
-        one.number: one.label if offsets is None else FILE_ROW | offsets[part_name(one)]
+        one.number: FILE_ROW | offsets[part_name(one)] if filed_rows else one.label
         for one in checked(files)
         if one.kind == kind
     }
@@ -360,10 +425,27 @@ def rows(
 
 
 def in_file(features: Iterable[str]) -> bool:
-    """Whether a build with ``features`` keeps the added files in the MSU-1
-    data file: Expandable graphics and MSU-1 data both on."""
+    """Whether a build with ``features`` keeps the added files of a kind not
+    :attr:`AddedKind.streamed` in the MSU-1 data file: Expandable graphics
+    and MSU-1 data both on."""
     features = tuple(features)
     return EXPANDABLE_GRAPHICS.on(features) and MSU1.on(features)
+
+
+def filed(files: Iterable[AddedFile]) -> tuple[AddedFile, ...]:
+    """Those of ``files`` the MSU-1 data file may keep: of a kind not
+    :attr:`AddedKind.streamed`."""
+    return tuple(one for one in files if not one.kind.streamed)
+
+
+def in_run(
+    files: Iterable[AddedFile], features: Iterable[str]
+) -> tuple[AddedFile, ...]:
+    """Those of ``files`` a build with ``features`` compiles and places in
+    the run of compressed streams: every one, or with :func:`in_file` those
+    of a :attr:`AddedKind.streamed` kind."""
+    keep = in_file(features)
+    return tuple(one for one in files if not keep or one.kind.streamed)
 
 
 def part_name(one: AddedFile) -> str:
@@ -382,10 +464,12 @@ def is_part(name: str) -> bool:
     return name in _PART_NAMES
 
 
-#: Every name :func:`part_name` gives, for every number of each kind.
+#: Every name :func:`part_name` gives, for every number of each kind the
+#: data file may keep.
 _PART_NAMES = frozenset(
     part_name(kind.file(number, kind.lengths[0]))
     for kind in KINDS
+    if not kind.streamed
     for number in kind.numbers
 )
 
@@ -410,12 +494,12 @@ def part(one: AddedFile, raw: bytes) -> Part:
 
 
 def parts(files: Iterable[AddedFile], assets_dir: Path) -> tuple[Part, ...]:
-    """The parts of ``files``, read from ``assets_dir``, in the records
-    file's order: the LZ16 files, then the LZ2 files. A raw file missing, or
-    of another length than its line declares, is refused by name
-    (:class:`~yi_tools.assets.AssetError`)."""
+    """The parts of ``files`` the data file keeps (:func:`filed`), read from
+    ``assets_dir``, in the records file's order: the LZ16 files, then the LZ2
+    files. A raw file missing, or of another length than its line declares,
+    is refused by name (:class:`~yi_tools.assets.AssetError`)."""
     found = []
-    for one in checked(files):
+    for one in filed(checked(files)):
         path = assets_dir / one.raw_relative
         try:
             raw = path.read_bytes()
@@ -448,19 +532,22 @@ def offsets(files: Iterable[AddedFile]) -> dict[str, int]:
     """Each part's offset in the MSU-1 data file of ``files`` alone, by
     :func:`part_name`, which their lengths decide: what :func:`parts` laid
     out answers, without reading a raw file."""
-    return dict(lay_out(part(one, bytes(one.length)) for one in checked(files)).offsets)
+    return dict(
+        lay_out(part(one, bytes(one.length)) for one in filed(checked(files))).offsets
+    )
 
 
 def offsets_fragment(files: Iterable[AddedFile], laid: MsuFile) -> str:
-    """:data:`OFFSETS` for ``files`` in ``laid``: a define a file, its
-    part's offset."""
+    """:data:`OFFSETS` for ``files`` in ``laid``: a define a file the data
+    file keeps (:func:`filed`), its part's offset."""
     lines = [
         "; Written by yi_tools.added_graphics: each added graphics file's offset",
         "; in the MSU-1 data file (docs/yi/added-graphics.md).",
     ]
-    for one in checked(files):
+    for one in filed(checked(files)):
         lines.append(
-            f"!AddedGraphics_Offset_{one.kind.stem[4:]}{one.number:02X} = "
+            f"!AddedGraphics_Offset_{one.kind.offset_stem}"
+            f"{one.number:0{one.kind.digits}X} = "
             f"${laid.offsets[part_name(one)]:06X}"
         )
     return "\n".join(lines) + "\n"
@@ -471,29 +558,31 @@ def write_offsets(
 ) -> Path | None:
     """Write :data:`OFFSETS` for ``files`` in ``laid`` into
     ``output_dir``/:data:`OFFSETS_DIR` and return that root for the include
-    path, ahead of the source's; with no file or no ``laid``, clear the
-    folder and return ``None``."""
-    files = tuple(files)
+    path, ahead of the source's; with no file the data file keeps
+    (:func:`filed`) or no ``laid``, clear the folder and return ``None``."""
+    files = filed(files)
     text = None if laid is None or not files else offsets_fragment(files, laid)
     return write_overlay(output_dir, OFFSETS_DIR, OFFSETS, text)
 
 
 def fragment(files: Iterable[AddedFile]) -> str:
-    """The records file for ``files``: a line a file, the LZ16 files then
-    the LZ2 files, each ascending by number, written with its kind's macro
-    and, where it has one, its description as a comment. :func:`parse` reads
-    it back."""
+    """The records file for ``files``: a line a file, the LZ16 files, the
+    LZ2 files, then the tilemaps, each ascending by number, written with its
+    kind's macro, the number in its kind's digits, and, where it has one,
+    its description as a comment. :func:`parse` reads it back."""
     lines = [
         "; Written by yi_tools.added_graphics: the graphics files a build",
         "; with Expandable graphics adds (docs/yi/added-graphics.md).",
     ]
     for one in checked(files):
-        line = f"%{one.kind.macro}(${one.number:02X}, ${one.length:04X})"
+        line = f"%{one.kind.macro}({one.kind.spelled(one.number)}, ${one.length:04X})"
         lines.append(f"{line} ; {one.description}" if one.description else line)
     return "\n".join(lines) + "\n"
 
 
-_LINE = re.compile(r"^%([A-Z0-9_]+)\(\$([0-9A-F]{2}), \$([0-9A-F]{4})\)(?: ; (.+))?$")
+_LINE = re.compile(
+    r"^%([A-Z0-9_]+)\(\$([0-9A-F]{2}|[0-9A-F]{4}), \$([0-9A-F]{4})\)(?: ; (.+))?$"
+)
 _BY_MACRO = {kind.macro: kind for kind in KINDS}
 
 
@@ -511,7 +600,7 @@ def parse(text: str) -> tuple[AddedFile, ...]:
             continue
         given = _LINE.match(line)
         kind = _BY_MACRO.get(given[1]) if given else None
-        if given is None or kind is None:
+        if given is None or kind is None or len(given[2]) != kind.digits:
             raise AddedGraphicsError(
                 f"line {number} is not a line of the added graphics files as "
                 f"yi_tools writes them: {line.strip()!r}"
@@ -524,8 +613,8 @@ def parse(text: str) -> tuple[AddedFile, ...]:
         if found and one.order < found[-1].order:
             raise AddedGraphicsError(
                 f"line {number} gives {one.name} after {found[-1].name}; the "
-                f"LZ16 files come first, then the LZ2 files, each in "
-                f"ascending order"
+                f"LZ16 files come first, then the LZ2 files, then the "
+                f"tilemaps, each in ascending order"
             )
         found.append(one)
         if (refused := rows_refusal(found)) is not None:
@@ -571,6 +660,23 @@ ADDED_READS: tuple[tuple[Step, int], ...] = (
     (Step(LZ2_SOURCE, 0x1E, LDA_LONG_X), 2),
 )
 
+#: The tilemaps' hook (``docs/yi/added-graphics.md``): a ``JSL`` to
+#: :data:`TILEMAP_SOURCE` in place of ``CODE_lz2_decompress_to_sram``'s two
+#: reads of the LZ2 table and the code between them, after its ``TAX``.
+TILEMAP_HOOK = Hook(Site("CODE_lz2_decompress_to_sram", 0x0E), 17)
+#: The hook's routine and its bytes.
+TILEMAP_SOURCE = "CODE_AddedGraphics_TilemapSource"
+TILEMAP_SOURCE_LENGTH = 41
+#: The routine's ``.Added`` branch's reads of an added tilemap's row, each
+#: with the byte of a row it names: its operands are :data:`TILEMAP`'s rows
+#: table less the rows of the numbers below the first.
+TILEMAP_READS: tuple[tuple[Step, int], ...] = (
+    # .Added: LDA.l DATA_added_tilemap_ptrs-(!AddedGraphics_TilemapFirst*3),x
+    (Step(TILEMAP_SOURCE, 0x17, LDA_LONG_X), 0),
+    # LDA.l DATA_added_tilemap_ptrs-(!AddedGraphics_TilemapFirst*3)+$02,x
+    (Step(TILEMAP_SOURCE, 0x1E, LDA_LONG_X), 2),
+)
+
 
 #: The file rows' hook, with MSU-1 data on too (``docs/yi/added-graphics.md``):
 #: a ``JML`` to :data:`FILE_ROW_CODE` in place of the six instructions
@@ -581,35 +687,76 @@ FILE_ROW_CODE = "CODE_AddedGraphics_FileRow"
 FILE_ROW_LENGTH = 112
 
 
+def carries_added_tilemaps(rom: Rom) -> bool:
+    """Whether :data:`TILEMAP_HOOK` holds its ``JSL`` in ``rom``: an image
+    :func:`identify` finds holding the feature with stock's bytes there was
+    built before the added tilemaps, and reads none."""
+    at = rom.site_offset(TILEMAP_HOOK.site)
+    return rom.image[at] == TILEMAP_HOOK.opcode
+
+
+def _rows_table(
+    rom: Rom, hook: Hook, reads: tuple[tuple[Step, int], ...], kind: AddedKind
+) -> tuple[int, int]:
+    """The routine ``hook`` reaches, as an image offset, and the address of
+    ``kind``'s rows table its ``reads`` agree on; :class:`CannotLocate`
+    saying why where they cannot be found."""
+    routine = rom.hook(hook.site, JSL)
+    tables = listed(
+        (rom.step_operand(routine, step) - byte + kind.first * ROW_BYTES, str(step))
+        for step, byte in reads
+    )
+    return rom.offset(routine), agreed(tables, kind.rows_table)
+
+
 def identify(rom: Rom) -> Identified:
     """Whether ``rom`` holds the feature: a ``JSL`` at the LZ2 hook to a
     routine whose two reads of the added LZ2 rows agree. Its own: the hook
-    and the routine, and with MSU-1 data the file rows' hook and its routine
-    where :data:`FILE_ROW_HOOK` holds a ``JML``. Its place: :data:`LZ2`'s
-    rows table, whose rows the reader of the added files claims."""
-    found = hooked(rom, (LZ2_HOOK,), _NAME)
+    and the routine; the tilemaps' hook and its routine where
+    :data:`TILEMAP_HOOK` holds a ``JSL`` (:func:`carries_added_tilemaps`;
+    stock's bytes there are a build before the added tilemaps, anything else
+    part of the feature); and with MSU-1 data the file rows' hook and its
+    routine where :data:`FILE_ROW_HOOK` holds a ``JML``. Its place:
+    :data:`LZ2`'s rows table, and :data:`TILEMAP`'s with its hook, whose rows
+    the readers of the added files claim."""
+    found = hooked(rom, (LZ2_HOOK,), EXPANDABLE_GRAPHICS.name)
     if found is not None:
         return found
     at = rom.site_offset(LZ2_HOOK.site)
     sites = ((at, at + LZ2_HOOK.displaced),)
+    tilemap_at = rom.site_offset(TILEMAP_HOOK.site)
+    tilemap_site = (tilemap_at, tilemap_at + TILEMAP_HOOK.displaced)
+    tilemaps = carries_added_tilemaps(rom)
+    if not tilemaps and (
+        rom.image[slice(*tilemap_site)] != rom.stock_image[slice(*tilemap_site)]
+    ):
+        sites = (*sites, tilemap_site)
+        return Identified(
+            Holding.PARTLY,
+            f"the code at {TILEMAP_HOOK.site} is neither the stock cartridge's "
+            f"nor {EXPANDABLE_GRAPHICS.name}' hook: its opcode is "
+            f"${rom.image[tilemap_at]:02X}",
+            sites,
+            sites,
+        )
     try:
-        routine = rom.hook(LZ2_HOOK.site, JSL)
-        tables: dict[int, list[str]] = {}
-        for step, byte in ADDED_READS:
-            address = rom.step_operand(routine, step) - byte + LZ2.first * ROW_BYTES
-            tables.setdefault(address, []).append(str(step))
-        rows = agreed(tables, LZ2.rows_table)
-        start = rom.offset(routine)
+        start, rows = _rows_table(rom, LZ2_HOOK, ADDED_READS, LZ2)
+        places = {LZ2.rows_table: rows}
+        ranges: tuple[tuple[int, int], ...] = (
+            *sites,
+            (start, start + LZ2_SOURCE_LENGTH),
+        )
+        if tilemaps:
+            sites = (*sites, tilemap_site)
+            start, rows = _rows_table(rom, TILEMAP_HOOK, TILEMAP_READS, TILEMAP)
+            places[TILEMAP.rows_table] = rows
+            ranges = (*ranges, tilemap_site, (start, start + TILEMAP_SOURCE_LENGTH))
     except CannotLocate as error:
         return Identified(Holding.PARTLY, str(error), sites, sites)
-    ranges = (*sites, (start, start + LZ2_SOURCE_LENGTH))
     file_hook = rom.site_offset(FILE_ROW_HOOK.site)
     if rom.image[file_hook] == FILE_ROW_HOOK.opcode:
         file_site = (file_hook, file_hook + FILE_ROW_HOOK.displaced)
         file_code = rom.offset(rom.hook(FILE_ROW_HOOK.site, FILE_ROW_HOOK.opcode))
         sites = (*sites, file_site)
         ranges = (*ranges, file_site, (file_code, file_code + FILE_ROW_LENGTH))
-    return Identified(Holding.HELD, "", sites, ranges, {LZ2.rows_table: rows})
-
-
-_NAME = "Expandable graphics"
+    return Identified(Holding.HELD, "", sites, ranges, places)

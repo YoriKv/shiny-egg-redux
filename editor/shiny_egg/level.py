@@ -67,6 +67,12 @@ def screen_box(screen: int) -> tuple[int, int, int, int]:
     return (*screen_corner(screen), SCREEN_SIDE, SCREEN_SIDE)
 
 
+def cell_box(cell: tuple[int, int]) -> tuple[int, int, int, int]:
+    """``cell`` in picture pixels, as x, y, width and height."""
+    x, y = cell
+    return x * CELL_SIDE, y * CELL_SIDE, CELL_SIDE, CELL_SIDE
+
+
 def used_screens(snapshot: LevelSnapshot) -> tuple[int, ...]:
     """The screens the level has a page for, as row × 16 + column."""
     return tuple(

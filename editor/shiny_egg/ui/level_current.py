@@ -5,11 +5,10 @@ level in the pane's current tab.
 :func:`level_current` is that level as a
 :class:`~shiny_egg.level_colors.LevelCurrent`, its CGRAM as the tab's capture
 has it, each color the blob's where :func:`shiny_egg.palettes.level_swatches`
-traces it, headed by the level's long name after any nickname
-(:func:`shiny_egg.nicknames.long_name`). :class:`ColorFollower` follows a
-workspace and the pane, reads both again once a burst of staging has settled,
-the level changed or a nickname did, shows the note about unreadable sources,
-and tells its window.
+traces it, headed as :func:`shiny_egg.nicknames.heading` heads it.
+:class:`ColorFollower` follows a workspace and the pane, reads both again
+once a burst of staging has settled, the level changed or a nickname did,
+shows the note about unreadable sources, and tells its window.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ from PySide6.QtWidgets import QLabel
 from shiny_egg import nicknames, palettes, raster
 from shiny_egg.header import fields
 from shiny_egg.level_colors import LevelCurrent, WorkspaceColors
-from shiny_egg.level_settings import shown_graphics
+from shiny_egg.level_settings import shown_graphics, shown_tilemaps
 from shiny_egg.preview import PALETTE_BLOB
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
@@ -32,10 +31,10 @@ from shiny_egg.workspace import Workspace
 def level_current(
     pane: LevelPane, colors: WorkspaceColors, workspace: Workspace | None
 ) -> LevelCurrent | None:
-    """The pane's current tab's level, its graphics setting as ``workspace``
-    holds it, or ``None`` with no tab or one whose level is not read yet: a
-    tab just opened is current before its first load reads it, and the
-    picture's landing announces the level again."""
+    """The pane's current tab's level, its graphics and tilemaps settings as
+    ``workspace`` holds them, or ``None`` with no tab or one whose level is
+    not read yet: a tab just opened is current before its first load reads
+    it, and the picture's landing announces the level again."""
     tab = pane.tab
     document = None if tab is None else tab.editor.document
     if document is None:
@@ -64,12 +63,13 @@ def level_current(
             offsets = tuple(swatch.offset for swatch in swatches)
     return LevelCurrent(
         tab.level,
-        f"Level {nicknames.long_name(stages, pane.nicknames, tab.level)}",
+        nicknames.heading(stages, pane.nicknames, tab.level),
         tuple(fields(document.header, document.header_bits)),
         world,
         words,
         offsets,
         shown_graphics(workspace, tab.level),
+        shown_tilemaps(workspace, tab.level),
     )
 
 

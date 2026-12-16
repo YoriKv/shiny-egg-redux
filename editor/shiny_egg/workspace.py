@@ -2,11 +2,12 @@
 
 A :class:`Workspace` holds the **pending changes** as overlay files and the
 editor's own (:data:`shiny_egg.project.Changes`): an editor stages into it,
-reads a file as Save would leave it, and Save writes some or all of it. Two
+reads a file as Save would leave it, and Save writes some or all of it. Three
 kinds of listener hear of it, as plain callables: the pending set changed,
-and something the ROM is built from changed on disk; each subscription
-answers the callable that ends it. Either notice finds the workspace and the disk as
-they now are: a save tells the disk's listeners before the pending set's.
+something the ROM is built from changed on disk, and a save succeeded; each
+subscription answers the callable that ends it. Each notice finds the
+workspace and the disk as they now are: a save tells the disk's listeners,
+then the pending set's, then the save's.
 It also holds the project's undo history and the clock every level's
 history ticks by (:mod:`shiny_egg.project_history`), which a save leaves
 alone.
@@ -107,6 +108,7 @@ class Workspace:
         self._on_disk: dict[Path, bytes] = {}
         self._changed: list[Callable[[], None]] = []
         self._inputs: list[Callable[[], None]] = []
+        self._saved: list[Callable[[], None]] = []
         #: Raised before the listeners of either kind of change are told:
         #: what is derived from the files as Save would leave them is kept
         #: by it, whatever the listeners' order.
@@ -183,7 +185,8 @@ class Workspace:
         """Write the pending changes, or only those of ``paths``, and hold
         them no longer. A :class:`ProjectError` or ``OSError`` leaves them
         pending. The disk's listeners are told first, so a pending-set
-        listener finds every cache of the disk already dropped."""
+        listener finds every cache of the disk already dropped; the save's
+        last."""
         chosen = (
             dict(self._pending)
             if paths is None
@@ -194,6 +197,8 @@ class Workspace:
             del self._pending[relative]
         self.inputs_changed()
         self._tell(self._changed)
+        for listener in tuple(self._saved):
+            listener()
 
     def save_staged(self, paths: Iterable[Path], stage: Callable[[], None]) -> None:
         """A window's own Save of a document: ``stage``, which stages
@@ -236,6 +241,11 @@ class Workspace:
         """Call ``listener`` whenever :meth:`inputs_changed` is; the callable
         answered stops it."""
         return self._listen(self._inputs, listener)
+
+    def on_saved(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call ``listener`` after every :meth:`save` that succeeds; the
+        callable answered stops it."""
+        return self._listen(self._saved, listener)
 
     @staticmethod
     def _listen(

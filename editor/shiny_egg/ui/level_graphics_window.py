@@ -37,8 +37,9 @@ band (:func:`~shiny_egg.graphics_rows.rows_for`,
 sheets'. The characters the pane's selected records draw are ringed on
 their cells, and a gap's line counts those in it
 (:func:`~shiny_egg.level_graphics.marks`), as the selection, a new picture
-and a selected sprite's art change. ``docs/editor/level-graphics.md`` is
-the design.
+and a selected sprite's art change. Along the foot, Import Image… opens
+:class:`~shiny_egg.ui.image_import_dialog.ImportImageDialog` for the
+current level. ``docs/editor/level-graphics.md`` is the design.
 """
 
 from __future__ import annotations
@@ -112,19 +113,27 @@ from shiny_egg.level_settings import (
 from shiny_egg.level_settings import level_tilemaps as level_tilemaps_of
 from shiny_egg.level_tilemaps import LAYERS, TilemapLayer, edit_slot, tilemap_file
 from shiny_egg.tilemap_layers import EditRequest, Slot
-from shiny_egg.tilemaps import Sources, sources
+from shiny_egg.tilemaps import STAGED_INPUTS, Sources, sources_in
 from shiny_egg.ui.file_list import GRAPHICS_READING, GRAPHICS_UNREAD, ROW_SAMPLE
 from shiny_egg.ui.files_window import REFUSALS
 from shiny_egg.ui.header_fields import HeaderFields
+from shiny_egg.ui.image_import_dialog import (
+    IMPORT_IMAGE,
+    ImportImageDialog,
+    enable_import,
+    import_dialog,
+)
 from shiny_egg.ui.level_current import ColorFollower
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.level_window import LevelWindow
 from shiny_egg.ui.messages import (
     NO_LEVEL_LOADED,
-    close_box,
+    answered,
+    button_row,
     confirm,
     failure_text,
     note,
+    push_button,
 )
 from shiny_egg.ui.picture_view import PictureArea
 from shiny_egg.ui.reader import Reader
@@ -146,19 +155,20 @@ from yi_tools.advanced_level_settings import LevelSettings
 TITLE = "Level Graphics"
 #: Said above the slot rows, each while it holds.
 FEATURE_OFF = (
-    "A level's own files need Advanced level settings, which this project "
-    "does not have on: the slots load the tileset's files."
+    "Choosing a level's own files needs Advanced level settings, which this "
+    "project does not have on: each slot loads the tileset's file."
 )
 OTHER_LOADER = (
-    "The cartridge loads levels of level mode $09 and $0A another way: they "
-    "load no files of their own, and the VRAM on the right is their loader's."
+    "Levels in level mode $09 and $0A load their graphics another way: they "
+    "have no files of their own, and the VRAM on the right is what the game "
+    "loads for them."
 )
 #: Said under the VRAM where the level's usage cannot be counted.
-UNCOUNTED = "Which rows the level draws each file with cannot be found: {reason}"
+UNCOUNTED = "Which palette rows the level uses for each file cannot be found: {reason}"
 #: The first entry of a slot's dropdown, the file the header gives it, and
 #: a tilemap row's where the tileset gives none.
-TILESET = "Tileset's: {file}"
-TILESET_NONE = "Tileset's: no tilemap"
+TILESET = "From tileset: {file}"
+TILESET_NONE = "From tileset: no tilemap"
 #: The headings of a slot's dropdown, and of a tilemap row's.
 FITS = "Files that fit this slot"
 TILEMAP_FITS = "Tilemaps that fit this layer"
@@ -169,14 +179,14 @@ NO_LAYER_3 = (
 )
 #: A tilemap row's tooltip.
 TILEMAP_TIP = (
-    "{name}: the level's loader decompresses this file and copies it whole "
-    "to VRAM ${address:04X}. The tileset's is the one its {field} row gives."
+    "{name}: the level loads this file whole into VRAM ${address:04X}. The "
+    "tileset's file is the one its {field} picks."
 )
 #: A slot's tooltip.
 SLOT_TIP = (
-    "{name}: the level's scene program decompresses this slot's file "
-    "({compression}) to VRAM ${address:04X}. The tileset's is the {ordinal} "
-    "of the files its {field} row gives."
+    "{name}: the level loads this slot's file ({compression}) into VRAM "
+    "${address:04X}. The tileset's file is the {ordinal} of those its {field} "
+    "picks."
 )
 ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth")
 FIELD_NAMES = {
@@ -208,8 +218,8 @@ CHANGE = "Change"
 #: A slot's Edit button: its tooltip, and why it is disabled.
 EDIT = "Edit"
 EDIT_TIP = (
-    "Edit {name}'s pixels in the Pixel Editor, in the colors the Palette "
-    "picker over VRAM gives"
+    "Edit {name}'s pixels in the Pixel Editor, in the colors picked in the "
+    "Palette box above VRAM"
 )
 EDIT_UNREAD = "The level's graphics files have not been read."
 EDIT_MISSING = f"{{name}} cannot be edited: {NO_SUCH_FILE}."
@@ -220,9 +230,9 @@ TILEMAP_NONE = "No {name} is loaded: there is none to edit."
 TILEMAP_UNDRAWN = "{name} cannot be edited: {reason}."
 TILEMAP_UNSOURCED = "The tilemaps cannot be read: {reason}"
 #: A slot dropdown's width, by a typical entry.
-SLOT_SAMPLE = "Tileset's: LZ16 $5E  sprite sets $04, $0B (file 5)"
+SLOT_SAMPLE = "From tileset: LZ16 $5E  sprite sets $04, $0B (file 5)"
 #: A gap's line where the selection draws characters in it.
-IN_GAP = "{text} · {count} of the selection's tiles"
+IN_GAP = "{text} · {count} of the selected tiles"
 #: A line under a band's caption per run of it the tile animation writes
 #: over: its words, and what writes them.
 ANIMATED_NOTE = "Animated ${start:04X}-${last:04X}: {what}"
@@ -373,6 +383,9 @@ class LevelGraphicsWindow(LevelWindow):
         #: a tilemap row's Edit hands the Tilemap Editor.
         self._sourcing = Reader(self)
         self._known: Sources | None = None
+        #: :data:`~shiny_egg.tilemaps.STAGED_INPUTS` as the sources last
+        #: asked for read them.
+        self._sourced: tuple[bytes, ...] = ()
         #: Why a tilemap row's Edit opens nothing while there are no sources.
         self._unsourced = TILEMAP_UNREAD
         self._counting = UsageCounter(
@@ -532,7 +545,8 @@ class LevelGraphicsWindow(LevelWindow):
         outer = QVBoxLayout(self)
         outer.addWidget(self.nothing)
         outer.addWidget(self.body, 1)
-        outer.addWidget(close_box(self))
+        self.import_button = push_button(IMPORT_IMAGE, self.import_image)
+        outer.addLayout(button_row(self, [self.import_button]))
         self.resize(*WINDOW_SIZE)
         self._rows_area = left_scroll
         #: The palette rows of each layout, and what they were built from.
@@ -597,14 +611,17 @@ class LevelGraphicsWindow(LevelWindow):
         self._read_sources()
 
     def _read_sources(self) -> None:
-        """Read the tilemaps' sources again, off the UI thread: the saved
-        levels and the source may have moved while the window was hidden."""
+        """Read the tilemaps' sources again, off the UI thread, of the
+        workspace as it stands: at each showing, as the saved levels and the
+        source may have moved while the window was hidden, and when the
+        files they read as staged move."""
         workspace = self._workspace
         if workspace is None:
             return
-        project = workspace.project
+        view = workspace.view()
+        self._sourced = tuple(view.read_file(path) for path in STAGED_INPUTS)
         self._sourcing.ask(
-            lambda: sources(project), self._sources_read, self._sources_unread
+            lambda: sources_in(view), self._sources_read, self._sources_unread
         )
 
     def _sources_read(self, known: Sources) -> None:
@@ -638,12 +655,20 @@ class LevelGraphicsWindow(LevelWindow):
         document = None if editor is None else editor.document
         self.nothing.setVisible(document is None)
         self.body.setVisible(document is not None)
+        enable_import(
+            self.import_button, document is not None and self._workspace is not None
+        )
         if document is None or not self.isVisible() or self._workspace is None:
             return
         unread = self.fields.unread_text
         self.unread.setText(unread)
         self.unread.setVisible(bool(unread))
         self.fields.show_document(document)
+        if self._sourced != tuple(
+            self._workspace.read_file(path) for path in STAGED_INPUTS
+        ):
+            # An added file or a setting staged, as an import, or undone.
+            self._read_sources()
         if self._follower.level_current is None or (
             self._follower.level_current.level != self._pane.level
         ):
@@ -994,6 +1019,24 @@ class LevelGraphicsWindow(LevelWindow):
         slot = self.tilemap_slots[at]
         assert isinstance(slot, Slot)  # the button is enabled only for one
         self.tilemap_requested.emit(EditRequest(self._known, slot, AUTOMATIC))
+
+    def import_image(self) -> None:
+        """Ask Import Image for the current level, unsaved header edits
+        included; the windows follow the step it stages, and the level's
+        tab is made anew where the step set its header."""
+        self._run_import(
+            import_dialog(
+                self._workspace,
+                self._pane,
+                self._follower.colors,
+                self.features_requested.emit,
+                self,
+            )
+        )
+
+    def _run_import(self, dialog: ImportImageDialog) -> None:
+        """Run ``dialog``; a method so a test can drive it."""
+        answered(dialog, lambda: None)
 
     # -- VRAM ---------------------------------------------------------------------
 

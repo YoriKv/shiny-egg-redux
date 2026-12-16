@@ -179,8 +179,8 @@ PENDING_QUESTION = "Apply the changes to {sprite}?"
 #: How long after the last change the draft picture is asked for.
 DRAFT_DELAY_MS = 250
 #: The Undo and Redo buttons' tooltips with no step to take.
-NO_UNDO = "Nothing pending to undo."
-NO_REDO = "Nothing pending to redo."
+NO_UNDO = "Nothing to undo."
+NO_REDO = "Nothing to redo."
 
 
 def tag(id: int, files: frozenset[int], coded: frozenset[int]) -> str:
@@ -423,13 +423,15 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         layout.addWidget(split, 1)
 
         self.advanced = QCheckBox("Show &advanced")
-        self.advanced.setToolTip("Show the fields only a debugger makes sense of.")
+        self.advanced.setToolTip(
+            "Also show technical fields, which take knowledge of the game's code."
+        )
         self.advanced.setChecked(load_bool_setting(ADVANCED_KEY, False))
         self.advanced.toggled.connect(self._advanced_toggled)
         self.reset_button = push_button(
             "&Reset Sprite",
             self.reset_sprite,
-            "Put this sprite's properties back to the stock ones, once applied.",
+            "Set this sprite's properties back to stock. Takes effect on Apply.",
         )
         self.folder_button = push_button(
             "Open &Folder", self.open_folder, "Show the project's sprites folder."
@@ -438,7 +440,7 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
             "A&pply", self.apply, "Write this sprite's changes to the project."
         )
         self.discard_button = push_button(
-            "&Discard", self.discard, "Drop this sprite's changes."
+            "&Discard", self.discard, "Throw away this sprite's changes."
         )
         self.undo_button = push_button("Undo", self.undo, NO_UNDO)
         self.redo_button = push_button("Redo", self.redo, NO_REDO)

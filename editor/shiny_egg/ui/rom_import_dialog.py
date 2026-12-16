@@ -72,22 +72,21 @@ REFUSALS = (ForeignError, BuildError, WriteFailed, OSError)
 
 #: Under the plan: the import is one step that Undo does not take back.
 NOT_UNDONE = (
-    "Import writes this into the project, saves it, builds it and checks the "
-    "build against the image. Undo does not take an import back: the project "
-    "opens again with its undo history empty."
+    "Import writes these changes into the project, saves and builds it, then "
+    "checks the result against the ROM. An import cannot be undone: the "
+    "project reopens with an empty undo history."
 )
 #: Under the tree: what importing a kind does, and what unticking it does.
 KIND_OFF = (
-    "A kind imported replaces the project's content of that kind: each entry "
-    "becomes the image's, or the cartridge's where it is not imported. "
-    "Unticked, a kind is left out entirely and the project keeps its own; the "
-    "kinds after it are planned again without it. The changes no kind imports, "
-    "a hack's code among them, are listed and left out."
+    "A checked kind replaces the project's content of that kind with the "
+    "ROM's, or with the original game's where something is not imported. An "
+    "unchecked kind is left out, and the project keeps its own. Changes no "
+    "kind covers, such as a hack's own code, are listed but not imported."
 )
 #: While the plan is made again for the kinds ticked.
-REPLANNING = "Planning again for the kinds ticked..."
+REPLANNING = "Updating the plan for the checked kinds..."
 #: When that failed: the reason follows.
-UNPLANNED = "The plan could not be made again for the kinds ticked: {reason}"
+UNPLANNED = "The plan could not be updated for the checked kinds: {reason}"
 
 #: The data role that holds a top-level row's key, by which its expansion is
 #: kept when the plan is made again.
@@ -170,10 +169,10 @@ class PlanDialog(QDialog):
         self._kinds: list[tuple[QTreeWidgetItem, KindResult]] = []
 
         lead = QLabel(
-            f"{plan.name} holds nothing {project} has not got already."
+            f"{plan.name} has nothing that {project} does not have already."
             if plan.empty
-            else f"What importing {plan.name} does to {project}. Nothing is "
-            f"written until Import."
+            else f"What importing {plan.name} changes in {project}. Nothing "
+            f"changes until you click Import."
         )
         lead.setWordWrap(True)
         #: The features of this editor the image was built with.
@@ -230,7 +229,7 @@ class PlanDialog(QDialog):
         if unclaimed.spans:
             self._add_row(
                 "unclaimed",
-                f"Not imported, no kind reads them: "
+                f"Not imported, as no kind covers them: "
                 f"{report.unclaimed_summary(unclaimed)}",
                 report.places(unclaimed),
             )
@@ -417,17 +416,18 @@ def read_plan(
         planner = read_import(
             rom, found, saved(project), path.name, on_progress=on_progress
         )
-        on_progress(f"planning {path.name}")
+        on_progress(f"working out what {path.name} changes")
         return found, planner, planner.plan()
 
     def heading(error: Exception) -> str:
         if isinstance(error, BuildError):
-            return "The stock cartridge could not be built."
+            return "The original game could not be built."
         return f"{path.name} cannot be imported."
 
     return ImportJob(  # type: ignore[return-value]
         f"Reading {path.name}",
-        f"Reading {path.name} against the stock cartridge, built the first time.",
+        f"Comparing {path.name} with the original game. The first time, the "
+        f"original game is built first, which takes longer.",
         work,
         heading,
         parent,
@@ -461,7 +461,7 @@ def check_build(
 
     return ImportJob(  # type: ignore[return-value]
         f"Checking {project.name}",
-        f"Reading {project.name}'s cartridge and comparing it with {plan.name}.",
+        f"Reading {project.name}'s built cartridge and comparing it with {plan.name}.",
         work,
         lambda _error: "The built cartridge could not be read.",
         parent,
@@ -490,17 +490,17 @@ class ResultDialog(QDialog):
         self.tree = SectionTree()
         if found is None:
             verdict = QLabel(
-                f"{project} was not built, so the import is not checked against "
-                f"{name}: File > Build builds it."
+                f"{project} was not built, so the import was not checked against "
+                f"{name}. Build it with File > Build."
             )
         else:
             failed = sum(not one.ok for one in found)
             verdict = QLabel(
-                f"The build reads as {name} for every kind imported, and as the "
-                f"cartridge where an entry was not imported."
+                f"The built cartridge matches {name} for every kind imported, and "
+                f"the original game wherever something was not imported."
                 if not failed
-                else f"The build differs from what the import of {name} wrote in "
-                f"{failed} {'kind' if failed == 1 else 'kinds'}."
+                else f"The built cartridge differs from what the import of {name} "
+                f"wrote in {failed} {'kind' if failed == 1 else 'kinds'}."
             )
             paint_error(verdict, bool(failed))
             for one in found:

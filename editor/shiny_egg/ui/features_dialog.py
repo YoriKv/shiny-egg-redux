@@ -74,7 +74,7 @@ class FeaturesDialog(QDialog):
         self._reader = Reader(self)
 
         self._hint = QLabel(
-            "A ticked feature is built into the cartridge at the next build."
+            "A checked feature is added to the cartridge at the next build."
         )
         self._hint.setWordWrap(True)
         self._list = QListWidget()

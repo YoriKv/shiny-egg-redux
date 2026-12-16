@@ -83,7 +83,7 @@ CONFLICT_MARK = "(conflicts)"
 #: The pane, while the last build no longer describes what applies.
 UNCHECKED = "Which patches write the same bytes is checked at the next build."
 #: Why an ``.ips`` whose header question was cancelled is not imported.
-UNANSWERED = "not imported: whether it was made for a headered ROM was not answered"
+UNANSWERED = "not imported: no answer to whether it was made for a headered ROM"
 #: The header question's buttons, in :meth:`PatchesDialog._ask_header`'s order.
 HEADER_ACTIONS = ("Headered", "No header")
 
@@ -101,7 +101,7 @@ def conflict_line(conflict: PatchConflict, chosen: str, names: dict[str, str]) -
     built = "this patch's" if winner == chosen else f"{names.get(winner, winner)}'s"
     return (
         f"Writes the same bytes as {others} at {conflict.place}, "
-        f"{quantity(conflict.length, 'byte')}: {built} are built."
+        f"{quantity(conflict.length, 'byte')}: {built} are used."
     )
 
 
@@ -136,8 +136,8 @@ class PatchesDialog(WriteThroughDialog):
         self._reader = Reader(self)
 
         hint = QLabel(
-            "A ticked patch is assembled into the cartridge at the next build, "
-            "top to bottom: a later patch's writes win."
+            "Checked patches are added to the cartridge at the next build, top "
+            "to bottom: where two change the same bytes, the lower one wins."
         )
         hint.setWordWrap(True)
         self._list = QListWidget()
@@ -261,8 +261,8 @@ class PatchesDialog(WriteThroughDialog):
             self._list.setCurrentRow(0)
         strays = patches.strays(self._project)
         self._strays.setText(
-            f"Not patches, since a patch's file name is lowercase letters, digits, "
-            f"'-' and '_': {', '.join(strays)}"
+            f"Not used as patches, as a patch's file name may only hold "
+            f"lowercase letters, digits, '-' and '_': {', '.join(strays)}"
             if strays
             else ""
         )
@@ -307,7 +307,7 @@ class PatchesDialog(WriteThroughDialog):
         if header.kind:
             lines += self._typed(row)
         elif row.problem:
-            lines.append(f"A build would refuse it: {row.problem}")
+            lines.append(f"A build fails with it: {row.problem}")
         if header.description:
             lines.append(header.description)
         if header.imports:
@@ -341,13 +341,13 @@ class PatchesDialog(WriteThroughDialog):
             patches.entries_text(row),
         ]
         if row.problem:
-            lines.append(f"A build would refuse it: {row.problem}")
+            lines.append(f"A build fails with it: {row.problem}")
         customs = sprite_catalog.customs()
         if patches.foreign_sprite(row, customs):
             lines.append(
-                "A stub with no custom sprite of this project: a build with it on "
-                "is refused. Make the sprite in Project > Sprites, or "
-                "change Targets."
+                "No custom sprite in this project has this ID, so a build with "
+                "this patch checked fails. Make the sprite in Project > Sprites, "
+                "or change Targets."
             )
         elif kind == SPRITE and targets[0] in NEW_SPECIAL_SPRITE_IDS:
             lines.append(
@@ -356,8 +356,8 @@ class PatchesDialog(WriteThroughDialog):
             )
         elif kind == SPRITE and targets[0] not in customs:
             lines.append(
-                "The stock sprite's own code: each entry point replaces its "
-                "routine, and the rest stay stock."
+                "Code for a stock sprite: each entry point replaces that part of "
+                "its code, and the rest stays as in the game."
             )
         if foreign := patches.foreign_levels(row, self._levels):
             lines.append(
@@ -388,7 +388,7 @@ class PatchesDialog(WriteThroughDialog):
         try:
             patches.set_enabled(self._project, patch_id, on)
         except REFUSALS as error:
-            self._alert(f"{patch_id} could not be switched.", str(error))
+            self._alert(f"{patch_id} could not be turned on or off.", str(error))
         else:
             self.applied_changed = True
         self.refill(select=patch_id)
@@ -448,7 +448,7 @@ class PatchesDialog(WriteThroughDialog):
         try:
             patches.retarget(self._project, row.id, targets)
         except REFUSALS as error:
-            self._alert(f"{row.name} could not be retargeted.", str(error))
+            self._alert(f"The targets of {row.name} could not be changed.", str(error))
         else:
             if row.enabled:
                 self.applied_changed = True

@@ -169,8 +169,9 @@ is available from the upstream above at the version `uv.lock` records.
 
 PyInstaller bundles the shared libraries Qt and the Mesen core link that are
 not part of the base system, among them SDL2 (zlib licence) and the X11 and
-XCB client libraries (MIT) on Linux. They are unmodified copies of the build
-machine's distribution packages.
+XCB client libraries (MIT) on Linux. On macOS, SDL2 is sdl2-compat, and the
+build adds the SDL3 it loads; both are under the zlib license. They are
+unmodified copies of the build machine's distribution packages.
 
 ## CPython
 

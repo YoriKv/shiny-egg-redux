@@ -75,7 +75,7 @@ def show_folder(folder: Path, noun: str, warn: Callable[[str, str], None]) -> No
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        warn(f"The {noun} could not be made.", str(error))
+        warn(f"The {noun} could not be created.", str(error))
         return
     if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
         warn(f"The {noun} could not be shown.", str(folder))
@@ -179,7 +179,7 @@ def ok_cancel_box(dialog: QDialog, ok_text: str | None = None) -> QDialogButtonB
 #: The button of a settings dialog's :meth:`SettingsDialog.reset_all`.
 RESET_ALL = "&Reset All"
 RESET_QUESTION = "Reset all settings to their defaults?"
-RESET_DETAIL = "Nothing is stored until OK."
+RESET_DETAIL = "Nothing changes until you click OK."
 RESET_ACTION = "Reset All"
 
 

@@ -93,7 +93,7 @@ def bitmap_files(reads: Reads) -> tuple[GraphicsFile, GraphicsFile]:
     missing = [name for name in FILES if name not in named]
     if missing:
         raise GraphicsError(
-            f"the spit-out pictures' bitmap {', '.join(missing)} is not in "
+            f"the spit-out picture sheet {', '.join(missing)} is missing from "
             f"{reads.project.name}'s assets"
         )
     first, second = (named[name] for name in FILES)

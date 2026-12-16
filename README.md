@@ -2,6 +2,8 @@
 
 **Shiny Egg Redux** is a cross-platform Yoshi's Island romhack editor.
 
+Edit every aspect of Yoshi's Island with built in tools for graphics and tilemap editing as well as automatic memory management for graphics, levels, strings, etc.
+
 This editor is a version 2, built from the ground up, significantly improved version of my
 earlier project [Shiny Egg](https://github.com/YoriKv/shiny-egg). I learned a lot while working
 on [celPix](https://github.com/YoriKv/celpix/) and [Shiny Mushroom](https://github.com/YoriKv/shiny-mushroom/) 
@@ -35,9 +37,11 @@ Shiny Egg is built on Python + Qt (PySide6) and runs on Windows, macOS, and Linu
 - **Custom tiles** - Paint new tiles from a level's or custom graphics with your choice of behavior.
 - **Strings** - Edit messages, level names, the intro story, the ending, and the credits.
 - **ASM Features** - Expandable levels, graphics, and strings can be enabled to automatically manage
-  their memory. Advanced level settings and custom tiles can be enabled per project.
+  their memory. Advanced level settings, custom tiles and 22 additional level IDs ($EA-$FF)
+  can be enabled per project.
 - **Patches** - Write/import custom patches and store them in a list that gets automatically
   applied on build. Patches can use symbols instead of raw memory locations.
+- **MSU-1 Support** - Additional ROM storage and custom music via the MSU-1 chip.
 - **Import a ROM** - Import the contents of an existing Yoshi's Island romhack into a project.
 - **Playtesting** - Instant in-editor level and world map testing, or launch the same
   test in Mesen or BizHawk.

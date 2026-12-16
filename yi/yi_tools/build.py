@@ -124,6 +124,7 @@ from yi_tools.custom_songs import checked as checked_songs
 from yi_tools.custom_songs import read_folder as read_songs
 from yi_tools.custom_sprites import (
     CustomSprite,
+    CustomSpriteError,
     check_command_sprites,
     patch_entries,
     with_stand_ins,
@@ -133,6 +134,7 @@ from yi_tools.custom_tiles import read as read_custom_tiles
 from yi_tools.features import (
     ADVANCED_LEVEL_SETTINGS,
     CUSTOM_AUDIO,
+    CUSTOM_SPRITES,
     CUSTOM_TILES,
     MSU1,
     MSU1_MUSIC,
@@ -679,10 +681,12 @@ def build_rom(
     ``workers`` is how many independent passes :func:`assemble` runs at once.
 
     ``sprites`` are the custom sprites (:mod:`yi_tools.custom_sprites`),
-    refused by name when one cannot be built; their rows are derived from
-    ``src_dir``'s tables and the sprite patches among ``patches``. A sprite
-    patch for a stock sprite's ID none of them holds is built as if one that
-    is its own base held it; one for a stub none holds is refused by name.
+    which only a build with custom-sprites on carries: refused by name
+    before anything runs without it, and when one cannot be built. Their
+    rows are derived from ``src_dir``'s tables and the sprite patches among
+    ``patches``. A sprite patch for a stock sprite's ID none of them holds
+    is built as if one that is its own base held it, with the feature or
+    without; one for a stub none holds is refused by name.
 
     ``music`` is a music folder of songs (:mod:`yi_tools.custom_songs`).
     An imported song only a build with custom-audio on carries: each is
@@ -695,6 +699,13 @@ def build_rom(
     """
     rom_version(version_id)
     held = checked(features)
+    sprites = tuple(sprites)
+    if sprites and not CUSTOM_SPRITES.on(held):
+        names = ", ".join(sorted(sprite.filename for sprite in sprites))
+        raise CustomSpriteError(
+            f"{names}: a custom sprite is carried only by a build with "
+            f"{CUSTOM_SPRITES.name} on"
+        )
     applied = checked_patches(patches)
     check_built_patches(applied, held)
     settings = checked_settings(level_settings)
@@ -857,7 +868,7 @@ def _lay_out_and_assemble(
     records = write_records(output_dir, settings)
     rows = write_rows(output_dir, sprites, src_dir, patches)
     stamp = write_stamp(output_dir, laid)
-    table = write_table(output_dir, tracks)
+    table = write_table(output_dir, tracks, src_dir)
     offsets = added_graphics.write_offsets(
         output_dir,
         added(src_dir, features) if added_graphics.in_file(features) else (),

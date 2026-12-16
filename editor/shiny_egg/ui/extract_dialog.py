@@ -53,12 +53,12 @@ class ExtractDialog(JobDialog):
         self._cart: Path | None = None
 
         explanation = QLabel(
-            f"{APP_NAME} builds Yoshi's Island from its disassembly. The game's "
-            f"graphics, levels and music are not distributed with it: they are "
-            f"extracted from your own cartridge image.\n\n"
+            f"{APP_NAME} does not come with the game's graphics, levels and "
+            f"music. It copies them from your own Yoshi's Island cartridge "
+            f"image (ROM file).\n\n"
             f"Choose an unmodified image of the {TARGET.label} release, with "
-            f"or without a copier header. It is read, never written, and is "
-            f"needed only this once."
+            f"or without a copier header. It is only read, never changed, and "
+            f"is needed just this once."
         )
         explanation.setWordWrap(True)
 

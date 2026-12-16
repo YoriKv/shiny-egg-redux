@@ -52,7 +52,7 @@ class WriteFailed(Exception):
         self.written = written
         done = written.lines()
         lost = (
-            f"some or all of the {quantity(files, 'file')} it staged"
+            f"some or all of the {quantity(files, 'file')} it was saving"
             if saving
             else "the kinds' files"
         )

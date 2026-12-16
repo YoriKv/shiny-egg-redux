@@ -21,6 +21,12 @@ reads it (and with :mod:`shiny_egg.asset_loading`'s readers):
 - **What is not a tilemap**: the Mode 7 character sets
   :data:`MODE7_CHARACTERS` sit in the same table and folder and are left
   out: they are graphics files, in the graphics catalogue.
+- **A tilemap the project added** (:data:`yi_tools.added_graphics.TILEMAP`)
+  is listed from the records file
+  (:data:`~shiny_egg.graphics_catalog.ADDED_RECORDS`) as the workspace or
+  its view has it, as the graphics catalogue lists the added graphics
+  files (:func:`catalogue_in`), after the cartridge's files
+  (:func:`added_tilemap`).
 
 Qt-free; ``docs/editor/tilemaps.md`` is the design.
 """
@@ -38,6 +44,7 @@ from shiny_egg.asset_loading import (
     LOADER_FILES,
     MODE_PROGRAMS,
     TABLES_FILE,
+    Joined,
     Loading,
     Reading,
     direct_byte,
@@ -53,17 +60,22 @@ from shiny_egg.asset_loading import (
     text_from,
 )
 from shiny_egg.graphics_catalog import (
+    ADDED_PURPOSE,
+    ADDED_RECORDS,
     FIXED_PLACE,
     LZ2_TABLE,
     MINI_BATTLES,
     MODE7_CHARACTERS,
+    added_records,
     file_name,
 )
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.header import BG2_TILESET, BG3_TILESET, MODE_FIELD
 from shiny_egg.palette_map import PaletteTables
 from shiny_egg.project import ASSETS_NAME, Project
+from shiny_egg.workspace import Reads, saved
 from yi_tools import asm_lex
+from yi_tools.added_graphics import TILEMAP, AddedFile
 
 #: The folder the catalogue lists, within the assets root.
 FOLDER = PurePosixPath("Tilemaps")
@@ -71,7 +83,7 @@ FOLDER = PurePosixPath("Tilemaps")
 #: The banks the catalogue reads, within the game folder.
 BANKS = tuple(
     PurePosixPath(f"Banks/Bank{bank}.asm")
-    for bank in ("00", "01", "02", "06", "0C", "0F", "10", "11", "17", "57")
+    for bank in ("00", "01", "02", "04", "06", "0C", "0F", "10", "11", "17", "57")
 )
 BANK00, BANK01 = BANKS[0], BANKS[1]
 
@@ -320,8 +332,8 @@ SCENES: tuple[SceneSpec, ...] = (
 
 _FRAMES = (
     Group.CUTSCENES,
-    "a story cutscene's frames, one loaded at a time (the old Shiny Egg says "
-    "the giant Baby Bowser finale; unverified)",
+    "a story cutscene's frames, one loaded at a time (possibly the giant Baby "
+    "Bowser finale)",
 )
 #: What the tilemaps each caller of the decompressors names
 #: (:func:`shiny_egg.asset_loading.file_loaders`) are, by the label it is
@@ -334,7 +346,7 @@ LOADERS: dict[str, tuple[Group, str] | None] = {
     "CODE_gm38_load_intro_cutscene": None,
     "CODE_01E88F": (
         Group.LEVEL_SCENE,
-        "level mode $0A's BG2, by a branch no level reaches",
+        "level mode $0A's BG2, loaded by code no level reaches",
     ),
     "CODE_key_from_boss_state_02_post_pickup_glow": (
         Group.BOSSES,
@@ -344,7 +356,7 @@ LOADERS: dict[str, tuple[Group, str] | None] = {
     "CODE_0181FB": (Group.BOSSES, "Hookbill the Koopa's fight, BG3"),
     "DATA_0CDA9A": (
         Group.BOSSES,
-        "a boss room's overlay as Kamek appears (unverified)",
+        "possibly shown over a boss room as Kamek appears",
     ),
     **dict.fromkeys(
         (
@@ -416,6 +428,9 @@ class TilemapFile:
     bg3_tilesets: tuple[int, ...] = ()
     #: The screens other than levels whose loads place it.
     scenes: tuple[Scene, ...] = ()
+    #: The project added it (:func:`added_tilemap`): the cartridge has no
+    #: stock file of it, and the overlay's raw form is the file.
+    added: bool = False
 
     @property
     def relative(self) -> Path:
@@ -434,19 +449,103 @@ class TilemapFile:
 @dataclass(frozen=True)
 class LevelTables:
     """What a level's tilemap loaders read: the BG2 file and its entry type
-    by BG2 tileset, and the BG3 file by BG3 tileset (0 for none; tileset 0
-    loads none)."""
+    by BG2 tileset, and the BG3 file and its action byte by BG3 tileset (0
+    for none; tileset 0 loads none and has no action)."""
 
     bg2: tuple[tuple[int, int], ...]
     bg3: tuple[int, ...]
+    bg3_actions: tuple[int, ...] = ()
+    #: ``DATA_04FB6E`` to ``DATA_04FC6E``: the BG2 X, BG2 Y, BG3 X and BG3 Y
+    #: scroll rates of each BG scroll setting
+    #: (:func:`shiny_egg.parallax.rates`).
+    scroll_rates: bytes = b""
+
+    def bg3_off(self, tileset: int) -> bool:
+        """Whether BG3 tileset ``tileset`` takes BG3 off the main and sub
+        screens as the level loads: its row loads a file, so
+        ``CODE_load_bg3_tilemap`` reaches its action byte (but for tileset
+        :data:`BG3_COPIED`, which never does), and the byte sends it to
+        ``CODE_01EAA0``: ``$FF``, or ``$88`` up, past the special routines."""
+        return (
+            bool(self.bg3[tileset])
+            and tileset != BG3_COPIED
+            and self.bg3_actions[tileset] >= BG3_OFF_ACTIONS
+        )
+
+    def bg3_behavior(self, tileset: int) -> str | None:
+        """What BG3 tileset ``tileset`` does to a level's Layer 3 file
+        besides drawing it, a phrase a person reads; ``None`` for a plain
+        one, which draws the file as it is, scrolled by the BG scroll
+        setting alone, once the level's tilemaps setting names it. Tileset
+        0 loads no file. Else its row's action byte decides (``0`` leaves
+        the screens, the scroll and the HDMA as the level mode has them),
+        then :data:`BG3_BEHAVIORS`, what the code decides. A row whose file
+        is 0 loads the setting's file, so it is plain where its action is
+        (``docs/yi/advanced-level-settings.md``)."""
+        if tileset == 0:
+            return "draws no Layer 3 file"
+        action = self.bg3_actions[tileset]
+        if self.bg3_off(tileset):
+            return "takes Layer 3 off the screen"
+        if action >= BG3_SPECIAL_ACTIONS:
+            return "runs a Layer 3 effect of its own"
+        if action:
+            return "splits Layer 3 into bands that scroll and show by their own rule"
+        return BG3_BEHAVIORS.get(tileset)
+
+    def bg3_plainest(self) -> int:
+        """The lowest plain BG3 tileset (:meth:`bg3_behavior`): every plain
+        one draws the same."""
+        return next(
+            one for one in range(len(self.bg3)) if self.bg3_behavior(one) is None
+        )
+
+
+#: The BG3 tileset whose tilemap ``CODE_load_bg3_tilemap`` copies to work
+#: RAM and queues, skipping its action byte.
+BG3_COPIED = 0x16
+#: The least action byte of ``DATA_bg3_tilemap_table`` that takes BG3 off:
+#: ``$80``-``$87`` are ``DATA_bg3_special_routine``'s.
+BG3_OFF_ACTIONS = 0x88
+#: The least action byte that runs a routine of
+#: ``DATA_bg3_special_routine`` (water, mist, the sun) rather than an offset
+#: into ``DATA_01E9AE``'s bands.
+BG3_SPECIAL_ACTIONS = 0x80
+#: The BG3 tilesets the code, not their row of ``DATA_bg3_tilemap_table``,
+#: gives a behavior of their own, each a phrase a person reads
+#: (``docs/yi/bg23-rendering.md``). Tileset ``$01`` has one too, and an
+#: action byte besides.
+BG3_BEHAVIORS = {
+    0x01: "moves Layer 3 by itself as the level runs",
+    # CODE_01C1D7 shakes BG3 with Layer 1.
+    0x09: "shakes Layer 3 with Layer 1",
+    # CODE_108C9A mirrors Layer 1 into BG3's tilemap as the camera moves.
+    0x0A: "writes Layer 1 over Layer 3's tilemap as the camera moves",
+    # CODE_load_bg3_tilemap copies the file to work RAM, not to VRAM.
+    BG3_COPIED: "does not load the Layer 3 file to the screen",
+    # CODE_04FE43: a frame count and an offset taken at the load.
+    0x1A: "moves Layer 3 by itself as the level runs",
+    # CODE_04FF06: BG3's position from $60B0 and $60B2.
+    0x1C: "sets Layer 3's position by its own rule",
+    # CODE_04FE43: BG3 on the camera plus an eighth of a frame count.
+    0x2D: "moves Layer 3 by itself as the level runs",
+}
 
 
 def catalogue(project: Project) -> tuple[TilemapFile, ...]:
-    """Every file under ``assets/Tilemaps/`` of ``project``'s assets root:
-    the compressed ones by slot, then the uncompressed by name. A file the
-    source and the tables here do not account for is refused by name.
-    Read again only when the extraction or a source file it reads moves."""
-    return _read(project)[0]
+    """:func:`catalogue_in` of ``project`` as saved."""
+    return catalogue_in(saved(project))
+
+
+def catalogue_in(reads: Reads) -> tuple[TilemapFile, ...]:
+    """Every file under ``assets/Tilemaps/`` of the project's assets root:
+    the compressed ones by slot, then the uncompressed by name, then the
+    tilemaps the records file declares as ``reads`` has it, a staged change
+    included, by number (:func:`added_tilemap`). A file the source and the
+    tables here do not account for is refused by name. The cartridge's
+    files are read again only when the extraction or a source file they
+    come from moves, the added ones only when the records do."""
+    return _with_added(_read(reads.project)[0], reads.read_file(ADDED_RECORDS))
 
 
 def level_tables(project: Project) -> LevelTables:
@@ -460,22 +559,61 @@ def _read_catalogue(
     return _catalogue(listing(project.assets / FOLDER), texts, loading(project))
 
 
+def _join_added(
+    files: tuple[TilemapFile, ...], records: str
+) -> tuple[TilemapFile, ...]:
+    added = tuple(
+        added_tilemap(one) for one in added_records(records) if one.kind is TILEMAP
+    )
+    return (*files, *added)
+
+
+#: The cartridge's files and the level tables, and the files joined with
+#: the added tilemaps.
 _read = Reading((*BANKS, TABLES_FILE, *LOADER_FILES), _read_catalogue)
+_with_added = Joined(_join_added)
+
+#: The group an added tilemap is listed in, by its length: Layer 2's 32x64
+#: words, Layer 3's 32x32 (``docs/yi/added-graphics.md``).
+ADDED_GROUPS = {0x1000: Group.LEVEL_BG2, 0x800: Group.LEVEL_BG3}
+assert set(ADDED_GROUPS) == set(TILEMAP.lengths)
+
+
+def added_tilemap(one: AddedFile) -> TilemapFile:
+    """The catalog's entry for the added tilemap ``one``: screen words of
+    its length, at its number, named and pathed by
+    :data:`~yi_tools.added_graphics.TILEMAP`, in the group of the layer its
+    length is (:data:`ADDED_GROUPS`), its purpose its description or, with
+    none, :data:`~shiny_egg.graphics_catalog.ADDED_PURPOSE`."""
+    return TilemapFile(
+        path=one.raw_relative,
+        name=one.name,
+        id=one.number,
+        kind=Kind.SCREEN,
+        size=one.length,
+        group=ADDED_GROUPS[one.length],
+        purpose=one.description or ADDED_PURPOSE,
+        added=True,
+    )
 
 
 def by_name(files: Sequence[TilemapFile]) -> dict[str, TilemapFile]:
     return {one.name: one for one in files}
 
 
-def lz2_name(number: int) -> str:
+def tilemap_name(number: int) -> str:
+    """Tilemap ``number`` as the catalog names it: ``LZ2 $D9`` for a row
+    of the cartridge's table, ``Added tilemap $0109`` for an added one."""
+    if number in TILEMAP.numbers:
+        return TILEMAP.file_name(number)
     return file_name(LZ2_TABLE, number)
 
 
 def not_deletable(file: TilemapFile) -> str | None:
     """Why Delete does not take ``file``, or ``None`` where it does: an LZ2
-    file, whose stream a blank file shrinks to a few bytes. The title
-    screen's uncompressed files sit at fixed places, so blanking one frees
-    nothing."""
+    file, whose stream a blank file shrinks to a few bytes, and a tilemap the
+    project added, which Delete takes away. The title screen's uncompressed
+    files sit at fixed places, so blanking one frees nothing."""
     return None if file.id is not None else FIXED_PLACE
 
 
@@ -501,7 +639,9 @@ def _level_tables(texts: Mapping[PurePosixPath, str]) -> LevelTables:
         bg2.append((entries[offset + 1], entries[offset]))
     rows = _data(texts, "DATA_bg3_tilemap_table", "DATA_01E9AE")
     bg3 = [0] + [rows[at] | rows[at + 1] << 8 for at in range(0, len(rows) - 2, 3)]
-    return LevelTables(tuple(bg2), tuple(bg3))
+    actions = [0] + [rows[at + 2] for at in range(0, len(rows) - 2, 3)]
+    rates = _data(texts, "DATA_04FB6E", "DATA_04FC6E")
+    return LevelTables(tuple(bg2), tuple(bg3), tuple(actions), rates)
 
 
 def scene_row(texts: Mapping[PurePosixPath, str], routine: str) -> int:
@@ -673,7 +813,7 @@ def level_placements(
     :func:`level_tilemap_files` gives them."""
     bg2, bg3 = level_tilemap_files(levels, fields, tilemaps)
     return tuple(
-        (lz2_name(number), address)
+        (tilemap_name(number), address)
         for number, address in ((bg2, BG2_TILEMAP), (bg3, BG3_TILEMAP))
         if number is not None
     )
@@ -715,19 +855,21 @@ def level_tilemaps(
     read: Loading,
     levels: LevelTables,
     fields: Sequence[int],
+    tilemaps: Sequence[int | None] | None = None,
 ) -> frozenset[TilemapFile]:
     """The files of ``files`` (:func:`catalogue`) a level whose header holds
-    ``fields`` loads: its BG2 and BG3 tilemaps, or its mode's own (level mode
+    ``fields`` loads under its tilemaps setting ``tilemaps``: its BG2 and BG3
+    tilemaps (:func:`level_placements`), or its mode's own (level mode
     ``$0A``'s BG2 file and program, ``$09``'s Mode 7 map)."""
     mode = fields[MODE_FIELD]
-    names = {name for name, _ in level_placements(levels, fields)}
+    names = {name for name, _ in level_placements(levels, fields, tilemaps)}
     offset = MODE_PROGRAMS.get(mode)
     if offset is not None:
         for lz16, numbers in program_files(
             read, offset, loader_direct_page(read, offset)
         ):
             if not lz16:
-                names.update(lz2_name(number) for number in numbers)
+                names.update(tilemap_name(number) for number in numbers)
     return frozenset(one for one in files if one.name in names)
 
 
@@ -765,15 +907,15 @@ def _catalogue(
         phrase = _tilesets("BG2 tileset", tilesets) + (
             ", scrolled in waves" if wavy else ""
         )
-        use(lz2_name(number), Group.LEVEL_BG2, f"a level's BG2: {phrase}")
+        use(tilemap_name(number), Group.LEVEL_BG2, f"a level's BG2: {phrase}")
     for number, tilesets in bg3.items():
         use(
-            lz2_name(number),
+            tilemap_name(number),
             Group.LEVEL_BG3,
             f"a level's BG3: {_tilesets('BG3 tileset', tilesets)}",
         )
     for scene in every:
-        names = [lz2_name(n) for n, _ in program_tilemaps(scene, read, ids)]
+        names = [tilemap_name(n) for n, _ in program_tilemaps(scene, read, ids)]
         names += [name for name, _ in scene.placements]
         for name in dict.fromkeys(names):
             # An island is said as itself, not as the screen.
@@ -789,17 +931,17 @@ def _catalogue(
         key = loader_key(one)
         if key not in LOADERS:
             raise GraphicsError(
-                f"{key} loads {lz2_name(mine[0])} ({one.where}), and the "
-                f"tilemap catalogue does not say what it is"
+                f"{key} loads {tilemap_name(mine[0])} ({one.where}), and the "
+                f"tilemap catalog does not say what it is"
             )
         if LOADERS[key] is None:
             continue
         group, phrase = LOADERS[key]
         for number in mine:
-            if phrase not in [said[1] for said in uses.get(lz2_name(number), [])]:
-                use(lz2_name(number), group, phrase)
+            if phrase not in [said[1] for said in uses.get(tilemap_name(number), [])]:
+                use(tilemap_name(number), group, phrase)
     for number, phrase in UNUSED.items():
-        use(lz2_name(number), Group.UNUSED, phrase)
+        use(tilemap_name(number), Group.UNUSED, phrase)
 
     files = []
     for path, size in held:
@@ -811,17 +953,17 @@ def _catalogue(
             if known is None:
                 raise GraphicsError(
                     f"{path} is in the assets root, and nothing in the source or "
-                    f"the tilemap catalogue says what it is"
+                    f"the tilemap catalog says what it is"
                 )
             name, kind = path.stem, known[0]
         else:
-            name = lz2_name(number)
+            name = tilemap_name(number)
             kind = Kind.MODE7 if number == MODE7_MAP else Kind.SCREEN
         said = uses.get(name)
         if not said:
             raise GraphicsError(
                 f"{path} ({name}): nothing in the source or the tilemap "
-                f"catalogue loads it"
+                f"catalog loads it"
             )
         files.append(
             TilemapFile(

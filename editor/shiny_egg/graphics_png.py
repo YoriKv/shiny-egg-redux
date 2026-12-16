@@ -151,7 +151,7 @@ def read_png(data: bytes) -> Png:
         raise GraphicsError("the PNG has no header")
     width, height, depth, color_type, compression, filter_method, interlace = header
     if color_type not in _CHANNELS:
-        raise GraphicsError(f"PNG colour type {color_type} is not one this reads")
+        raise GraphicsError(f"PNG color type {color_type} is not one this reads")
     if compression or filter_method:
         raise GraphicsError("the PNG uses a compression or filter this does not read")
     if interlace:

@@ -105,5 +105,5 @@ def probe(path: Path) -> Recording:
         found = rate, channels
         total += frames
     if found is None:
-        raise DecodeError("it holds no audio")
+        raise DecodeError("it has no audio")
     return Recording(*found, total)

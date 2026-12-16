@@ -8,10 +8,11 @@ stage has the cartridge's name (:mod:`shiny_egg.stage_names`).
 
 Extraction also derives a file for each level the cartridge has none for
 (:data:`yi_tools.level_layout.DERIVED`), which only a build with Expandable
-levels reads: among them the levels that feature adds
-(:data:`yi_tools.level_data.ADDED_LEVELS`), blank as extracted. A level whose
-object file is one of them is listed only while the project has that feature
-on: the stock build would not read its edits.
+levels reads: among them the levels Additional level IDs adds
+(:data:`yi_tools.level_data.ADDED_LEVELS`), blank as extracted, which only a
+build with that feature too reads. A level whose object file is one of them
+is listed only while the project has the feature that reads it on
+(:func:`unread_names`): the build would not read its edits.
 
 **A deleted level is blank: both its files are no bytes**, which only a
 build with Expandable levels places (Project > Levels deletes a level so).
@@ -25,12 +26,12 @@ Qt-free.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 
 from shiny_egg.project import ASSETS_NAME, Project
 from yi_tools import level_data
-from yi_tools.features import EXPANDABLE_LEVELS
+from yi_tools.features import ADDITIONAL_LEVEL_IDS, EXPANDABLE_LEVELS, Feature
 from yi_tools.level_data import (
     BLANK_OBJECTS,
     BLANK_SPRITES,
@@ -58,7 +59,7 @@ def file_level(name: str) -> tuple[int, str] | None:
 
 def level_ids(project: Project) -> tuple[int, ...]:
     """Every level of ``project`` its next build reads, ascending."""
-    unread = () if expandable(project) else derived_names()
+    unread = unread_names(project.feature_state)
     return tuple(
         found[0]
         for name in project.names(LEVEL_FOLDER)
@@ -68,14 +69,44 @@ def level_ids(project: Project) -> tuple[int, ...]:
 
 def expandable(project: Project) -> bool:
     """Whether ``project``'s next build has Expandable levels, and so reads the
-    derived level files."""
+    derived level files other than the added levels'."""
     return EXPANDABLE_LEVELS.id in project.feature_state
 
 
-def derived_names() -> frozenset[str]:
-    """The names of the derived level files, which only a build with Expandable
-    levels reads."""
-    return frozenset(derived.relative.name for derived in DERIVED)
+def unread_names(features: Iterable[str]) -> frozenset[str]:
+    """The names of the derived level files a build with ``features`` on does
+    not read: every one without Expandable levels, and the added levels'
+    without Additional level IDs."""
+    features = tuple(features)
+    if not EXPANDABLE_LEVELS.on(features):
+        return frozenset(derived.relative.name for derived in DERIVED)
+    if ADDITIONAL_LEVEL_IDS.on(features):
+        return frozenset()
+    return frozenset(
+        derived.relative.name
+        for derived in DERIVED
+        if derived.level in level_data.ADDED_LEVELS
+    )
+
+
+def reading_feature(level: int) -> Feature:
+    """The feature whose build reads ``level``'s derived files: Additional
+    level IDs for an added level, else Expandable levels."""
+    if level in level_data.ADDED_LEVELS:
+        return ADDITIONAL_LEVEL_IDS
+    return EXPANDABLE_LEVELS
+
+
+def added_features(features: Iterable[str]) -> tuple[str, ...]:
+    """The features a project with ``features`` on needs switched on to have
+    the added levels, in the order they switch on: Expandable levels and
+    Additional level IDs, which is built on it, each that is off."""
+    held = set(features)
+    return tuple(
+        one
+        for one in (EXPANDABLE_LEVELS.id, ADDITIONAL_LEVEL_IDS.id)
+        if one not in held
+    )
 
 
 def object_file(level: int) -> Path:

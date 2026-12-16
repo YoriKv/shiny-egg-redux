@@ -186,7 +186,7 @@ def rooms(levels: LevelData, changes: Mapping[Path, bytes | None]) -> Rooms:
             return _fits(levels, size, growth, Claim(claim.tail, moved))
 
         left = most(0, run.room, credits_fit) or 0
-    problem = "" if shared else f"The level data does not fit {tail_name(TEXT_BANK)}"
+    problem = "" if shared else "The level data leaves no room for the text in bank $51"
     return Rooms(on, shared, problem, left, **stand)
 
 
@@ -195,7 +195,13 @@ def _fits(levels: LevelData, size, growth: int, claim: Claim) -> bool:
     block ``growth`` bytes over the cartridge's and ``claim`` taken."""
     try:
         arrange(
-            levels.pools, levels.rooms(growth, claim), size, True, claim, levels.after
+            levels.pools,
+            levels.rooms(growth, claim),
+            size,
+            True,
+            claim,
+            levels.after,
+            added=levels.added,
         )
     except LayoutError:
         return False

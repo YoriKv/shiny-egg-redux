@@ -26,9 +26,9 @@ from shiny_egg.ui.theme import error_color, follow_theme
 TITLE = "Status Log"
 #: The status bar button's face and tooltip.
 BUTTON_TEXT = "Log"
-BUTTON_TIP = "Status Log: what the status bar has said"
+BUTTON_TIP = "Status Log: past status bar messages"
 #: The tooltip while an error has arrived since the log was last opened.
-UNSEEN_TIP = f"{BUTTON_TIP}. An error has been said since it was last opened."
+UNSEEN_TIP = f"{BUTTON_TIP}. There are new errors since you last opened it."
 
 
 class StatusLogWindow(QDialog):
@@ -43,9 +43,9 @@ class StatusLogWindow(QDialog):
         self.lines.setReadOnly(True)
         self.lines.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.copy_button = push_button(
-            "&Copy", self.copy, "Copy every line, with its time, as plain text"
+            "&Copy", self.copy, "Copy all messages, with their times"
         )
-        self.clear_button = push_button("C&lear", self.clear, "Empty the log")
+        self.clear_button = push_button("C&lear", self.clear, "Clear the log")
         layout = QVBoxLayout(self)
         layout.addWidget(self.lines)
         layout.addLayout(button_row(self, [self.copy_button, self.clear_button]))

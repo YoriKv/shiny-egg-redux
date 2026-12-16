@@ -102,11 +102,11 @@ MENUS: tuple[tuple[str, tuple[Row | None, ...]], ...] = (
             Row(
                 "restart_action",
                 RESTART_KEY,
-                "Restart the run with the edits held now",
+                "Restart with your latest edits",
             ),
-            Row("pause_action", PAUSE_KEY, "Pause or resume the run"),
-            Row("advance_action", ADVANCE_KEY, "Pause and run one frame"),
-            Row("mute_action", MUTE_KEYS, "Mute or unmute the run"),
+            Row("pause_action", PAUSE_KEY, "Pause or resume"),
+            Row("advance_action", ADVANCE_KEY, "Pause and advance one frame"),
+            Row("mute_action", MUTE_KEYS, "Mute or unmute"),
             None,
             Row("close_action", QKeySequence.StandardKey.Close, "Close the window"),
         ),
@@ -114,12 +114,12 @@ MENUS: tuple[tuple[str, tuple[Row | None, ...]], ...] = (
     (
         "&Debug",
         (
-            Row("egg_action", GIVE_EGG_KEY, "Give Yoshi one more green egg"),
-            Row("key_action", GIVE_KEY_KEY, "Give Yoshi one more key"),
+            Row("egg_action", GIVE_EGG_KEY, "Give Yoshi a green egg"),
+            Row("key_action", GIVE_KEY_KEY, "Give Yoshi a key"),
             Row(
                 "invincible_action",
                 INVINCIBLE_KEY,
-                "Keep enemies from hurting Yoshi, or not",
+                "Turn invincibility on or off",
             ),
             Row("stars_action", STARS_KEY, "Fill the star counter to 30"),
             None,
@@ -235,15 +235,13 @@ class PlayWindow(QMainWindow):
         self.restart_action = self._action(
             "&Restart",
             RESTART_KEY,
-            "Restart the run with the edits held now",
+            "Restart with your latest edits",
             self.restart,
         )
-        self.pause_action = self._action("&Pause", PAUSE_KEY, "Pause the run", None)
+        self.pause_action = self._action("&Pause", PAUSE_KEY, "Pause or resume", None)
         self.pause_action.setCheckable(True)
         self.pause_action.toggled.connect(self._set_paused)
-        self.mute_action = self._action(
-            "M&ute", MUTE_KEYS, "Mute or unmute the run", None
-        )
+        self.mute_action = self._action("M&ute", MUTE_KEYS, "Mute or unmute", None)
         self.mute_action.setCheckable(True)
         self.mute_action.setChecked(load_bool_setting(MUTED_KEY, False))
         self._name_mute()
@@ -251,25 +249,25 @@ class PlayWindow(QMainWindow):
         self.advance_action = self._action(
             "&Frame Advance",
             ADVANCE_KEY,
-            "Pause the run and run one frame of it",
+            "Pause and advance one frame",
             self._advance,
         )
         self.egg_action = self._action(
             "&Egg",
             GIVE_EGG_KEY,
-            "Give Yoshi one more green egg",
+            "Give Yoshi a green egg",
             lambda: self._control(self._session.give, Item.EGG),
         )
         self.key_action = self._action(
             "&Key",
             GIVE_KEY_KEY,
-            "Give Yoshi one more key",
+            "Give Yoshi a key",
             lambda: self._control(self._session.give, Item.KEY),
         )
         self.invincible_action = self._action(
             "&Invincible",
             INVINCIBLE_KEY,
-            "Keep enemies from hurting Yoshi",
+            "Make Yoshi invincible",
             None,
         )
         self.invincible_action.setCheckable(True)
@@ -295,7 +293,7 @@ class PlayWindow(QMainWindow):
         self.ram_watch_action.setText("&RAM Watch")
         self.ram_watch_action.setShortcut(QKeySequence(RAM_WATCH_KEY))
         self.ram_watch_action.setToolTip(
-            keyed("Watch and view RAM as the run goes", self.ram_watch_action)
+            keyed("Watch RAM values while the game runs", self.ram_watch_action)
         )
         self.close_action = QAction("&Close", self)
         self.close_action.setShortcuts(QKeySequence.StandardKey.Close)
@@ -303,12 +301,14 @@ class PlayWindow(QMainWindow):
         self.close_action.triggered.connect(self.close)
         self.options_action = QAction("Test &Options...", self)
         self.options_action.setToolTip(
-            "Change the test options: what the run does when the window loses "
-            "focus at once, the rest from the next entry"
+            "Change the test options. Window loses focus applies right away; "
+            "the rest apply on the next restart."
         )
         self.options_action.triggered.connect(lambda: self.options_requested.emit())
         self.controls_action = QAction("Edit Test &Controls...", self)
-        self.controls_action.setToolTip("Change what drives the pad")
+        self.controls_action.setToolTip(
+            "Change the keys and gamepad buttons used to play"
+        )
         self.controls_action.triggered.connect(lambda: self.controls_requested.emit())
 
     def _build_toolbar(self) -> None:
@@ -458,7 +458,9 @@ class PlayWindow(QMainWindow):
             self.close()
             return
         if how == AT_BREAK and report.place in self._passed:
-            self.statusBar().showMessage(f"Passed {report.headline} again", DECLINED_MS)
+            self.statusBar().showMessage(
+                f"Continued past {report.headline} again", DECLINED_MS
+            )
             self._session.pass_break()
             return
         self._release_keys()
@@ -477,7 +479,7 @@ class PlayWindow(QMainWindow):
         self._set_in_level(False)
         self._readout.setText("stopped")
         self.statusBar().showMessage(
-            f"The run is stopped at {report.headline}. Restart to test again."
+            f"The game stopped at {report.headline}. Restart to test again."
         )
 
     def _ask(self, report: CrashReport, how: str) -> str | None:
@@ -556,18 +558,28 @@ class PlayWindow(QMainWindow):
         self._set_pad_polling(not self._closing and self.isActiveWindow())
 
     def _set_pad_polling(self, on: bool) -> None:
-        if on == (self._pads is not None):
+        """Start or stop asking the reader. It is opened the first time the
+        window is in front and kept while the window is behind: a reader
+        takes each axis' rest as it opens, so one opened again on every
+        return would take a direction held then as the rest, and hold the
+        opposite one from there on."""
+        if on == self._pad_timer.isActive():
             return
         if on:
-            self._pads = open_pads(int(self.winId()), stored_deadzone())
+            if self._pads is None:
+                self._pads = open_pads(int(self.winId()), stored_deadzone())
             self._pad_timer.start(PAD_POLL_MS)
             return
         self._pad_timer.stop()
-        self._pads.close()
-        self._pads = None
         if self._pad:
             self._pad = frozenset()
             self._send()
+
+    def _close_pads(self) -> None:
+        self._set_pad_polling(False)
+        if self._pads is not None:
+            self._pads.close()
+            self._pads = None
 
     def reload_controls(self) -> None:
         """Take up bindings stored while the window was open; what was down
@@ -575,7 +587,7 @@ class PlayWindow(QMainWindow):
         self._bindings = stored_bindings()
         self._keys.clear()
         # Reopened: the deadzone came with the bindings.
-        self._set_pad_polling(False)
+        self._close_pads()
         self._sync_pads()
         self._send()
 
@@ -649,7 +661,7 @@ class PlayWindow(QMainWindow):
         signals first so a picture in flight lands nowhere."""
         if not self._closing:
             self._closing = True
-            self._set_pad_polling(False)
+            self._close_pads()
             session = self._session
             session.entered.disconnect(self._entered)
             session.frame.disconnect(self.picture.set_frame)

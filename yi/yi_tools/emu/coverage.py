@@ -7,7 +7,8 @@ counts the passes through it and a label nothing reached is absent. A SuperFX
 label counts twice its passes: the core counts an opcode as it is prefetched
 and again as it runs. Code the
 game runs from work RAM (the block at ``!RAM_YI_Global_MainRAMCodeBlock``)
-is counted against RAM and is not listed.
+is counted against RAM and is not listed; :func:`copied_from` names an
+address in it.
 
 A savestate load zeroes the counters, as :func:`start` does.
 """
@@ -28,6 +29,23 @@ from yi_tools.symbols import SymbolTable
 
 #: Counters read per call: one bank of the image.
 _CHUNK = 0x8000
+
+#: The reset copies the ROM from this label to the end of its bank into work
+#: RAM bank ``$7E`` at the same 16-bit address (``!RAM_YI_Global_MainRAMCodeBlock``):
+#: the NMI and IRQ handlers and the DMA queue run from the copy.
+RAM_CODE_BLOCK = "YI_MainRAMCodeBlock"
+_RAM_CODE_BANK = 0x7E0000
+
+
+def copied_from(symbols: SymbolTable, address: int) -> int:
+    """The ROM address of the instruction at 65816 ``address``: for one in
+    the work-RAM copy of :data:`RAM_CODE_BLOCK`, the byte it was copied
+    from, which the labels name; any other address is itself."""
+    block = symbols.resolve(RAM_CODE_BLOCK)
+    copy = _RAM_CODE_BANK | block & 0xFFFF
+    if copy <= address <= _RAM_CODE_BANK | 0xFFFF:
+        return block + address - copy
+    return address
 
 
 def start(core: MesenCore) -> None:

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.2.1 - 2026-12-16
+
+- Project > Tilemaps > Import Image… turns a picture into a level's Layer 2 or Layer 3 background including cell compression
+- Import Image stays responsive while it tests a large picture
+- Import Image can make new files instead of replacing the last import's
+- Tilemaps, Graphics and Level Graphics list and draw the files an unsaved Import Image added, and the level view says they show once saved and built, in place of an error
+- Project > Tilemaps can now add, duplicate, and delete Layer 2 and Layer 3 tilemaps
+- Level > Statistics language and formatting fixes
+- Panels > Validation: a dock listing Level > Statistics' findings beside the level, a tab behind the Minimap
+- Properties shows the object or sprite held in hand about to be placed
+- Backups are now split into short and long term
+- Separated out extra level IDs into its own feature, now a new project contains no custom ASM
+- Migration for older project versions
+- Fixed loading SDL3 on macOS
+- Lots of fixes and cleanup
+
 ## v0.2.0 - 2026-12-14
 
 - Project > Sprites, edit existing sprite properties or create custom sprites in unused slots

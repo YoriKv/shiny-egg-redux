@@ -15,7 +15,7 @@ from collections.abc import Iterable
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from yi_tools.features import EXPANDABLE_LEVELS
+from yi_tools.features import ADDITIONAL_LEVEL_IDS
 from yi_tools.sites import JSL, CannotLocate, Holding, Hook, Identified, Site, hooked
 
 if TYPE_CHECKING:
@@ -68,8 +68,8 @@ LEVELS = range(0x00, 0xDE)
 #: The bandit mini-battles' IDs, which a screen exit names in place of a
 #: level: ``CODE_apply_screen_exit_destination`` sends each to its minigame.
 MINI_BATTLES = range(LEVELS.stop, 0xEA)
-#: The level-data IDs Expandable levels adds past the mini-battles' (the
-#: source's ``!ExpandableLevels_FirstAdded`` up), each a row of its pointer
+#: The level-data IDs Additional level IDs adds past the mini-battles' (the
+#: source's ``!AdditionalLevelIDs_First`` up), each a row of its pointer
 #: table and a level of its own.
 ADDED_LEVELS = range(MINI_BATTLES.stop, 0x100)
 #: Every level-data ID a build may have.
@@ -78,8 +78,8 @@ ANY_LEVEL = (*LEVELS, *ADDED_LEVELS)
 
 def built_levels(features: Iterable[str]) -> tuple[int, ...]:
     """The level-data IDs a build with ``features`` on has: the cartridge's,
-    and with Expandable levels :data:`ADDED_LEVELS`."""
-    if EXPANDABLE_LEVELS.on(features):
+    and with Additional level IDs :data:`ADDED_LEVELS`."""
+    if ADDITIONAL_LEVEL_IDS.on(features):
         return ANY_LEVEL
     return tuple(LEVELS)
 
@@ -233,9 +233,9 @@ def record_offsets(stream: bytes, properties: bytes) -> tuple[list[int], int]:
     return records, at
 
 
-# -- identifying Expandable levels in an image -----------------------------------
+# -- identifying Additional level IDs in an image ------------------------------
 
-#: Expandable levels' hook (``docs/yi/building.md``): in
+#: Additional level IDs' hook (``docs/yi/building.md``): in
 #: ``CODE_apply_screen_exit_destination``, a ``JSL`` to
 #: :data:`EXIT_DESTINATION` then :data:`EXIT_HOOK_TAIL` in place of the
 #: cartridge's ``CMP.w #$00DE : BCC : SBC.w #$00DE``.
@@ -246,7 +246,7 @@ EXIT_HOOK = Hook(Site("CODE_apply_screen_exit_destination", 0x0A), 8)
 EXIT_HOOK_TAIL = bytes((0x90, 0x21, 0xEA, 0xEA))
 #: The hook's routine, and where in it the ``CMP.w`` operand that names the
 #: first added level is.
-EXIT_DESTINATION = "CODE_ExpandableLevels_ExitDestination"
+EXIT_DESTINATION = "CODE_AdditionalLevelIDs_ExitDestination"
 EXIT_DESTINATION_FIRST = 6
 
 
@@ -264,12 +264,10 @@ EXIT_DESTINATION_LENGTH = len(exit_destination_code(0))
 
 
 def identify(rom: Rom) -> Identified:
-    """Whether ``rom`` holds Expandable levels' added levels: the hook, and
-    at its ``JSL``'s target :data:`EXIT_DESTINATION`'s bytes naming
-    :data:`ADDED_LEVELS`' first. Its own: the hook and the routine. A build
-    made before the feature added levels has no hook and reads as not
-    holding it; it has no added level either."""
-    found = hooked(rom, (EXIT_HOOK,), EXPANDABLE_LEVELS.name)
+    """Whether ``rom`` holds Additional level IDs: the hook, and at its
+    ``JSL``'s target :data:`EXIT_DESTINATION`'s bytes naming
+    :data:`ADDED_LEVELS`' first. Its own: the hook and the routine."""
+    found = hooked(rom, (EXIT_HOOK,), ADDITIONAL_LEVEL_IDS.name)
     if found is not None:
         return found
     at = rom.site_offset(EXIT_HOOK.site)

@@ -3,7 +3,7 @@
 on.
 
 :func:`stock_equivalent` is where the stock game restarts a ring: the
-midway record of the stage its room belongs to, at the page its room's
+midway record of the stage its level belongs to, at the page its level's
 header gives. :func:`populated` gives every ring the records file holds no
 checkpoint for that one, once a project: the project records that it was
 done (``Project.rings_populated``) and it is :func:`owed` until then.
@@ -47,8 +47,8 @@ from yi_tools.level_data import HEADER_LENGTH
 
 #: What the status bar says when the rings were given them.
 POPULATED = (
-    "Each middle ring was given the stock game's checkpoint, which "
-    f"{ADVANCED_LEVEL_SETTINGS.name} keeps per ring"
+    "Each middle ring now has the original game's checkpoint, which "
+    f"{ADVANCED_LEVEL_SETTINGS.name} lets you set per ring"
 )
 
 
@@ -56,10 +56,10 @@ def stock_equivalent(
     level: int, cell: Cell, stages: StageMap, found: WorldMap, page: int
 ) -> Checkpoint:
     """Where the stock game restarts a ring of ``level`` on ``cell``, its
-    room's header giving ``page``: the midway record at that page of the
-    stage the room belongs to; of several, the first whose record there
-    enters the room itself, else the first. :func:`default` for a room of no
-    stage, or a page that stage does not use."""
+    level's header giving ``page``: the midway record at that page of the
+    stage the level belongs to; of several, the first whose record there
+    enters the level itself, else the first. :func:`default` for a level of
+    no stage, or a page that stage does not use."""
     records = [_record(found, stage.slot, page) for stage in stages.stages_of(level)]
     record = next(
         (one for one in records if one is not None and one.plays == level),

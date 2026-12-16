@@ -39,7 +39,7 @@ NO_EXITS = 0x80
 #: ``CODE_apply_screen_exit_destination`` sends each to game mode ``$2E``
 #: with ``(byte - $DE) * 2``, an index of ``DATA_bandit_minigame_init_ptrs``'s
 #: twelve rows. In the cartridge every byte from ``$DE`` up is sent so, past
-#: the rows too; with Expandable levels on, those past them are levels.
+#: the rows too; with Additional level IDs on, those past them are levels.
 MINI_BATTLES = level_data.MINI_BATTLES
 #: The levels a warp may lead to: every level-data ID a build may have
 #: (:data:`yi_tools.level_data.ANY_LEVEL`). Which of them a project's build

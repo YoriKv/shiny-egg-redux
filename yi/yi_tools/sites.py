@@ -164,6 +164,15 @@ def _possessive(name: str) -> str:
     return f"{name}'" if name.endswith("s") else f"{name}'s"
 
 
+def listed(found: Iterable[tuple[int, str]]) -> dict[int, list[str]]:
+    """``found``, pairs of an address and a reader of it, as :func:`agreed`
+    takes them: each address's readers, in order."""
+    out: dict[int, list[str]] = {}
+    for address, where in found:
+        out.setdefault(address, []).append(where)
+    return out
+
+
 def agreed(found: Mapping[int, list[str]], name: str) -> int:
     """The one address of ``name`` its readers found, each listed under the
     address it found; :class:`CannotLocate` naming them where they disagree."""

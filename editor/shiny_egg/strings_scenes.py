@@ -137,7 +137,7 @@ def parse_intro(text: str, font: Font) -> tuple[IntroItem, ...]:
                     items.append(Code(byte, values[0]))
                     break
             else:
-                raise MarkupError(f"line {number}: [{piece}] is no token")
+                raise MarkupError(f"line {number}: [{piece}] is not a token")
     return tuple(items)
 
 
@@ -254,7 +254,7 @@ def parse_ending(text: str, font: Font) -> tuple[EndingItem, ...]:
             elif (glyphs := font.codec.glyphs_named(piece)) is not None:
                 items += [Glyph(code) for code in glyphs]
             else:
-                raise MarkupError(f"line {number}: [{piece}] is no token")
+                raise MarkupError(f"line {number}: [{piece}] is not a token")
     return tuple(items)
 
 
@@ -397,22 +397,24 @@ def parse_credits(text: str, font: Font) -> tuple[CreditsLine, ...]:
                 continue
             if (values := _numbers(piece, AT_WORD, 2, number)) is not None:
                 if codes or at is not None:
-                    raise MarkupError(f"line {number}: [{AT_WORD} x y] goes first")
+                    raise MarkupError(f"line {number}: [{AT_WORD} x y] must come first")
                 at = values
             elif (gap := _numbers(piece, GAP_WORD, 1, number)) is not None:
                 if gap[0] == 0:
-                    raise MarkupError(f"line {number}: [{GAP_WORD} 0] adds nothing")
+                    raise MarkupError(f"line {number}: [{GAP_WORD} 0] adds no space")
                 _gap(extras, gap[0], number)
             elif (glyphs := font.codec.glyphs_named(piece)) is not None:
                 codes += glyphs
                 extras += [0] * len(glyphs)
             else:
-                raise MarkupError(f"line {number}: [{piece}] is no token")
+                raise MarkupError(f"line {number}: [{piece}] is not a token")
         letters = []
         for code, extra in zip(codes, extras, strict=True):
             advance = font.widths[code] + extra
             if not 0 <= advance <= 0xFF:
-                raise MarkupError(f"line {number}: an advance of {advance} pixels")
+                raise MarkupError(
+                    f"line {number}: an advance of {advance} pixels, past 255"
+                )
             letters.append(Letter(code, advance))
         if at is None:
             if not lines:

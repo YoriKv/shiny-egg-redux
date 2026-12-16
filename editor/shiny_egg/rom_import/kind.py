@@ -24,7 +24,7 @@ from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.foreign import Range, Rom
 
 #: What a plan says of what the import puts back to the cartridge's.
-PUT_BACK = "the cartridge's, replacing the edit"
+PUT_BACK = "the original game's, replacing the edit"
 
 
 @dataclass(frozen=True)
