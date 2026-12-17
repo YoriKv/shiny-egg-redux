@@ -13,7 +13,8 @@ files and settings staged as one step.
   characters, where the colors go, the added files' numbers and rows, and
   the streams' room, priced without saving; and says what the level does
   to the layer as it runs (:attr:`Plan.warnings`). A palette made from the
-  picture goes to the palette entry :func:`destination` finds.
+  picture goes to the palette entry :func:`destination` finds, or over the
+  level's own where the person asks for it.
 - :func:`apply` stages a :class:`Plan` that passes as one step of the
   project's history: the added files (the graphics files and a tilemap),
   the level's graphics and tilemaps settings naming them, a made
@@ -79,12 +80,13 @@ from shiny_egg.level_settings import (
     with_graphics,
     with_tilemaps,
 )
-from shiny_egg.levels import level_ids, object_file, read_objects
+from shiny_egg.levels import level_ids, object_file, read_objects, read_sprites
 from shiny_egg.objects import HEADER_LENGTH
 from shiny_egg.palette_map import PaletteTables, scene_layers
 from shiny_egg.parallax import rates
 from shiny_egg.project_history import content, put_content, record_files
 from shiny_egg.raster import rgb
+from shiny_egg.sprites import parse as parse_sprites
 from shiny_egg.tilemap_catalog import WAVY, LevelTables, added_tilemap, level_tables
 from shiny_egg.tilemap_rows import YOSHI, cgram
 from shiny_egg.tiles import VRAM_BYTES
@@ -314,22 +316,75 @@ def _loaded(reads: Reads, tables: PaletteTables, level: LevelCurrent) -> bytes:
 # -- the verdict ------------------------------------------------------------------
 
 
-#: What turning Layer 3 off loses, and what may still write over its slots
-#: (``docs/yi/layer-characters.md``).
+#: What turning Layer 3 off loses.
 LAYER3_HIDDEN = "Layer 3's picture is no longer drawn in this level"
-LAYER3_WARNINGS = (
-    "While the game is paused, the characters taken from Layer 3 may show the "
-    "pause screen's graphics",
-    "The goal's and a boss's graphics may load over the characters taken from Layer 3",
-)
-#: What a Layer 3 picture meets as the level runs
+#: What every Layer 3 picture meets as the level runs
 #: (``docs/yi/layer-characters.md``).
-LAYER3_IMAGE_WARNINGS = (
-    "A message box writes over rows of Layer 3 while it is open, and puts them back",
-    "While the game is paused, Layer 3 shows the pause screen; the picture "
-    "comes back after",
-    "The goal's and a boss's graphics may load over Layer 3's characters",
+LAYER3_MESSAGE_BOX = (
+    "A message box writes over rows of Layer 3 while it is open, and puts them back"
 )
+
+#: The sprites whose boss fight loads its own graphics over Layer 3 while
+#: the level is shown (``docs/yi/layer-characters.md``): Hookbill
+#: (``CODE_hookbill_init_graphics``, ``CODE_0181FB``), Salvo
+#: (``CODE_06833D``, ``CODE_068362``) and Baby Bowser, whom the Kamek of
+#: his room (``YI_NorSpr08E_BowserRoomKamek_Init``) spawns.
+HOOKBILL, SALVO, BIGGER_BOO, NAVAL_PIRANHA = 0x0AE, 0x02D, 0x016, 0x171
+BOWSER_ROOM_KAMEK, BABY_BOWSER = 0x08E, 0x134
+#: Each boss's sprites, with what its fight loads over Layer 2 with Layer
+#: 3's characters and over a Layer 3 picture.
+BOSS_WARNINGS = (
+    (
+        frozenset({HOOKBILL}),
+        "Hookbill's fight loads his graphics over the cells taken from Layer 3",
+        "Hookbill's fight loads his graphics and Kamek's message board over Layer 3",
+    ),
+    (
+        frozenset({SALVO}),
+        "Salvo's fight loads its graphics over the cells taken from Layer 3",
+        "Salvo's fight loads its graphics and tilemap over Layer 3",
+    ),
+    (
+        frozenset({BOWSER_ROOM_KAMEK, BABY_BOWSER}),
+        "Baby Bowser's fight loads his graphics over the cells taken from Layer 3",
+        "Baby Bowser's fight loads Kamek's message board and his graphics over Layer 3",
+    ),
+)
+
+#: Kamek before a boss fight (``YI_NorSpr048_CutsceneKamek_Init``).
+KAMEK = 0x048
+#: The bosses that spawn :data:`KAMEK`, with bit 4 of the X they give him
+#: (a placed Kamek's is his column's lowest bit). Naval Piranha's Kamek comes
+#: from the Piranha Plant its init spawns.
+KAMEK_SPAWNERS = {
+    SALVO: 1,
+    HOOKBILL: 1,
+    BIGGER_BOO: 0,
+    NAVAL_PIRANHA: 1,
+    BOWSER_ROOM_KAMEK: 1,
+    BABY_BOWSER: 1,
+}
+#: Where Kamek's spell (``CODE_0CDF4B``) writes the giant boss's tilemap,
+#: by 2 x (world - 1) + that bit: ``DATA_0CDAB2``'s VRAM words, LZ2 ``$D8``
+#: to :data:`KAMEK_BG2` and ``$FA`` to :data:`KAMEK_BG3` (``DATA_0CDA9A``).
+KAMEK_BG2, KAMEK_BG3 = 0x3E00, 0x3600
+KAMEK_SPELL = (
+    KAMEK_BG2,
+    KAMEK_BG2,
+    KAMEK_BG2,
+    KAMEK_BG2,
+    KAMEK_BG3,
+    KAMEK_BG3,
+    KAMEK_BG2,
+    KAMEK_BG3,
+    KAMEK_BG2,
+    KAMEK_BG3,
+    KAMEK_BG3,
+    KAMEK_BG3,
+)
+#: What the spell draws over: BG2's tilemap rows 48-63, BG3's rows 16-31.
+KAMEK_LAYER2 = "Kamek's spell draws the giant boss over the bottom quarter of Layer 2"
+KAMEK_LAYER3 = "Kamek's spell draws the giant boss over the lower half of Layer 3"
 
 
 def plan(
@@ -341,6 +396,7 @@ def plan(
     result: Result | None = None,
     *,
     new_files: bool = False,
+    own_palette: bool = False,
     sizer: Sizer = compressed_sizes,
 ) -> Plan:
     """``picture`` imported into ``level``'s layer of ``spec`` as
@@ -348,7 +404,9 @@ def plan(
     the engine's run of them where it was made already (:attr:`Converted.result`),
     else it is run as :func:`converted` runs it. With ``new_files`` every
     file of the import is a new one, and the files an earlier import for the
-    level made stay as they are (:func:`_files`). ``sizer`` compresses the
+    level made stay as they are (:func:`_files`). With ``own_palette`` a
+    made palette is written over the level's own entry
+    (:func:`destination`). ``sizer`` compresses the
     import's own files to price the room. A records file that cannot be
     read is a :class:`~shiny_egg.level_settings.LevelSettingsError`."""
     home = HOMES[spec]
@@ -356,7 +414,11 @@ def plan(
     if result is None:
         result = _convert(_loaded(reads, tables, level), level, spec, picture, settings)
     project = reads.project
-    going = destination(reads, tables, level, home) if settings.make_palette else None
+    going = (
+        destination(reads, tables, level, home, own_palette)
+        if settings.make_palette
+        else None
+    )
     limits = [
         _mode(level.fields, tables, home),
         _feature(
@@ -377,14 +439,14 @@ def plan(
         if off is not None:
             header[BG3_TILESET] = off
             warnings += (LAYER3_HIDDEN,)
-        warnings += LAYER3_WARNINGS
     elif spec is LAYER3:
         limits.append(_slots_free(reads, level.level, HOMES[LAYER2_LAYER3]))
         limit, plain = _bg3_tileset(level_tables(project), level.fields)
         limits.append(limit)
         if plain is not None:
             header[BG3_TILESET] = plain
-        warnings += _screens(level.fields, tables) + LAYER3_IMAGE_WARNINGS
+        warnings += (*_screens(level.fields, tables), LAYER3_MESSAGE_BOX)
+    warnings += bosses(read_sprites(reads.read_file, level.level), level.world, spec)
     fields = list(level.fields)
     for at, value in header.items():
         fields[at] = value
@@ -393,7 +455,7 @@ def plan(
         + warnings
     )
     if going is not None and (going.levels or going.shares):
-        warnings += (_shared(going, home),)
+        warnings += (_shared(going, home, own_palette),)
     base = Plan(level.level, result, (), warnings)
     unset, released_files = released(reads, level.level, home)
     if new_files:
@@ -404,11 +466,9 @@ def plan(
     if refused:
         limits += [Limit("Files", False, refused), _unmeasured("the files")]
         return replace(base, limits=tuple(limits))
-    names = ", ".join(one.name for one in files)
-    reused = f"; {', '.join(one.name for one in replaced)} replaced" if replaced else ""
-    limits.append(Limit("Files", True, f"{names}{reused}"))
+    limits.append(Limit("Files", True, _counted(len(files), len(replaced))))
     if not result.fits:
-        limits.append(_unmeasured("the characters"))
+        limits.append(_unmeasured("the cells"))
         return replace(base, limits=tuple(limits))
     raws = dict(zip(files, (*result.sheets, result.tilemap), strict=True))
     limits.append(_room(reads, files, raws, released_files, sizer))
@@ -481,14 +541,14 @@ def _slots_free(reads: Reads, level: int, other: Home) -> Limit:
             "Layer 3's slots",
             False,
             "they hold this level's Layer 3 picture: import Layer 2 without "
-            "Use Layer 3's characters, or set the slots back in Level > Level "
+            "Use Layer 3's cells, or set the slots back in Level > Level "
             "Graphics",
         )
     return Limit(
         "Layer 3's slots",
         False,
         "they hold this level's Layer 2 picture, imported with Use Layer 3's "
-        "characters: import Layer 2 again without it first",
+        "cells: import Layer 2 again without it first",
     )
 
 
@@ -571,6 +631,33 @@ def _screens(fields: Sequence[int], tables: PaletteTables) -> tuple[str, ...]:
     return ()
 
 
+def bosses(sprites: bytes, world: int, spec: LayerSpec) -> tuple[str, ...]:
+    """What the boss fights of a level whose sprite file is ``sprites``,
+    played in ``world`` (1 to 6), load over the layer of ``spec``:
+    :data:`BOSS_WARNINGS` by the sprites it holds, and where Kamek's spell
+    draws the giant boss (:data:`KAMEK_SPELL`), for each Kamek placed or
+    spawned (:data:`KAMEK_SPAWNERS`)."""
+    if not 1 <= world <= len(KAMEK_SPELL) // 2:
+        raise ValueError(f"there is no world {world}")
+    placed = parse_sprites(sprites).sprites
+    held = {one.id for one in placed}
+    found: list[str] = []
+    if spec is not LAYER2:
+        found += [
+            both if spec is LAYER2_LAYER3 else layer3
+            for ids, both, layer3 in BOSS_WARNINGS
+            if ids & held
+        ]
+    bits = {one.x & 1 for one in placed if one.id == KAMEK}
+    bits |= {bit for one, bit in KAMEK_SPAWNERS.items() if one in held}
+    drawn = {KAMEK_SPELL[2 * (world - 1) + bit] for bit in bits}
+    if KAMEK_BG2 in drawn and spec is not LAYER3:
+        found.append(KAMEK_LAYER2)
+    if KAMEK_BG3 in drawn and spec is LAYER3:
+        found.append(KAMEK_LAYER3)
+    return tuple(found)
+
+
 def characters(result: Result) -> Limit:
     """Whether ``result``'s distinct cells fit the layer's characters, at
     what Detail, and how far the colors drawn are from the picture's
@@ -578,21 +665,21 @@ def characters(result: Result) -> Limit:
     report = result.report
     if report.fits:
         text = (
-            f"{report.distinct} different cells in {report.characters} characters "
+            f"{report.distinct} different tiles use {report.characters} cells "
             f"of {report.available}, detail {report.detail}"
         )
     elif report.characters > report.available:
         text = (
-            f"{report.distinct} different cells need {report.characters} "
-            f"characters at detail {report.detail}; {result.spec.name} has "
+            f"{report.distinct} different tiles need {report.characters} "
+            f"cells at detail {report.detail}; {result.spec.name} has "
             f"{report.available}"
         )
     else:
         text = (
-            f"{report.distinct} different cells do not fit {result.spec.name}'s "
-            f"{report.available} characters at detail {report.detail}"
+            f"{report.distinct} different tiles do not fit {result.spec.name}'s "
+            f"{report.available} cells at detail {report.detail}"
         )
-    return Limit("Characters", report.fits, f"{text}; {colors_off(report.error)}")
+    return Limit("Cells", report.fits, f"{text}; {colors_off(report.error)}")
 
 
 #: A step of ``d`` in each channel, a gray's, is a
@@ -613,26 +700,30 @@ def colors_off(error: float) -> str:
 
 
 def destination(
-    reads: Reads, tables: PaletteTables, level: LevelCurrent, home: Home
+    reads: Reads,
+    tables: PaletteTables,
+    level: LevelCurrent,
+    home: Home,
+    own: bool = False,
 ) -> Destination:
     """Where a palette made for ``level``'s layer of ``home`` is written:
     the entry the level selects already, where no other level's header
-    selects it and no other palette of the catalog reads its colors;
-    else the lowest free one, which no header selects and no other palette
-    reads, with the header set to it; else, with none free, the level's own
-    entry, the others that read it named. Every level's header is read as
-    ``reads`` has it, ``level``'s as its document holds it."""
+    selects it and no other palette of the catalog reads its colors, or
+    with ``own`` whoever else reads it; else the lowest free one, which no
+    header selects and no other palette reads, with the header set to it;
+    else, with none free, the level's own entry. The others that read the
+    level's own entry are named. Every level's header is read as ``reads``
+    has it, ``level``'s as its document holds it."""
     entries = _entries(tables, home)
     selecting = _selecting(reads, tables, level, home)
     current = level.fields[home.palette_field]
-    own = entries[current]
-    if selecting[current] == {level.level} and not own.shares:
-        return Destination(current, None)
-    for value, entry in enumerate(entries):
-        if not selecting.get(value) and not entry.shares:
-            return Destination(value, value)
+    held = entries[current]
+    if not own and (selecting[current] != {level.level} or held.shares):
+        for value, entry in enumerate(entries):
+            if not selecting.get(value) and not entry.shares:
+                return Destination(value, value)
     others = tuple(sorted(selecting[current] - {level.level}))
-    return Destination(current, None, others, own.shares)
+    return Destination(current, None, others, held.shares)
 
 
 def _entries(tables: PaletteTables, home: Home) -> tuple[palettes.Entry, ...]:
@@ -691,12 +782,19 @@ def _readers(going: Destination) -> str:
     return " and ".join(said)
 
 
-def _shared(going: Destination, home: Home) -> str:
-    """The warning that a made palette changes what else reads its entry."""
+def _shared(going: Destination, home: Home, chosen: bool) -> str:
+    """The warning that a made palette changes what else reads the level's
+    own entry, written over as the person ``chosen`` it, else as no entry is
+    free."""
+    written = (
+        f"written over the level's own {_entry_name(going.value, home)}, "
+        f"{_readers(going)}: their colors change too"
+    )
+    if chosen:
+        return f"The made palette is {written}"
     return (
         f"No {header_field(home.palette_field).label} entry is free, so the made "
-        f"palette is written over the level's own {_entry_name(going.value, home)}, "
-        f"{_readers(going)}: their colors change too"
+        f"palette is {written}"
     )
 
 
@@ -733,6 +831,16 @@ def _edits(
     return edits
 
 
+def _counted(files: int, replaced: int) -> str:
+    """The passed Files limit's text: how many files the import writes and
+    how many of them replace the last import's."""
+    if not replaced:
+        return f"{files} new files"
+    if replaced == files:
+        return f"{files} files, all replaced"
+    return f"{files} files, {replaced} of them replaced"
+
+
 def _unmeasured(what: str) -> Limit:
     return Limit("Room", False, f"not measured: {what} do not fit")
 
@@ -755,7 +863,7 @@ def _mode(fields: Sequence[int], tables: PaletteTables, home: Home) -> Limit:
         return Limit(
             "Level mode",
             False,
-            f"level mode ${mode:02X} does not draw {name} in 16 x 16 cells",
+            f"level mode ${mode:02X} does not draw {name} in 16 x 16 tiles",
         )
     if home.layer == 3 and not (layers.on_main(3) or layers.on_sub(3)):
         return Limit(

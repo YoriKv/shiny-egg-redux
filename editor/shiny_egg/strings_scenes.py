@@ -46,7 +46,7 @@ from yi_tools.scene_text import (
 _NUMBERS = re.compile(r"(\w+)((?: +\d+)*)")
 
 
-def _numbers(name: str, word: str, count: int, number: int) -> list[int] | None:
+def token_numbers(name: str, word: str, count: int, number: int) -> list[int] | None:
     """The ``count`` numbers of ``[word n ...]``, ``None`` for another token."""
     found = _NUMBERS.fullmatch(name)
     if found is None or found[1].lower() != word:
@@ -133,7 +133,7 @@ def parse_intro(text: str, font: Font) -> tuple[IntroItem, ...]:
                 items += [Glyph(code) for code in glyphs]
                 continue
             for byte, word in INTRO_WORDS.items():
-                if (values := _numbers(piece, word, 1, number)) is not None:
+                if (values := token_numbers(piece, word, 1, number)) is not None:
                     items.append(Code(byte, values[0]))
                     break
             else:
@@ -395,11 +395,11 @@ def parse_credits(text: str, font: Font) -> tuple[CreditsLine, ...]:
                         codes += found
                         extras += [0] * len(found)
                 continue
-            if (values := _numbers(piece, AT_WORD, 2, number)) is not None:
+            if (values := token_numbers(piece, AT_WORD, 2, number)) is not None:
                 if codes or at is not None:
                     raise MarkupError(f"line {number}: [{AT_WORD} x y] must come first")
                 at = values
-            elif (gap := _numbers(piece, GAP_WORD, 1, number)) is not None:
+            elif (gap := token_numbers(piece, GAP_WORD, 1, number)) is not None:
                 if gap[0] == 0:
                     raise MarkupError(f"line {number}: [{GAP_WORD} 0] adds no space")
                 _gap(extras, gap[0], number)

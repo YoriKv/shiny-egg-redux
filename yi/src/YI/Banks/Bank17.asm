@@ -3374,7 +3374,19 @@ DATA_179AEA:
 	dw CODE_179B30
 	dw CODE_179B4F
 
+;-------------------------------------------------------------------------
+; The file select's menu titles, one a menu ($1129): FILE MENU, COPY MENU,
+; ERASE MENU. CODE_179A92 hands FXCODE_09EB9E a title through this table, the
+; bodies' bank in $6022 (DATA_179AF6's), and the GSU draws it with the message
+; font into the title's 16-row box: $FF x y moves to column x and row y (an x
+; of $80 or more leaves the routine for FXCODE_09EC41's start), $FF $FF ends
+; it, any other byte is a glyph (docs/yi/text.md). The titles' home is fixed
+; in size (%TEXT_FILL), so CODE_179B21 stays where it is.
+;-------------------------------------------------------------------------
+table "Tables/Fonts/Main.txt"
+
 DATA_179AF0:
+DATA_file_select_title_ptrs:
 	dw DATA_179AF6,DATA_179B04,DATA_179B12
 
 DATA_179AF6:
@@ -3385,6 +3397,11 @@ DATA_179B04:
 
 DATA_179B12:
 	db $FF,$10,$04,$AE,$BB,$AA,$BC,$AE,$D0,$B6,$AE,$B7,$BE,$FF,$FF
+
+DATA_file_select_titles_end:
+	%TEXT_FILL(FileSelectTitles, $179AF6, 43)
+
+cleartable
 
 CODE_179B21:
 	LDA.w #$0000
@@ -3463,7 +3480,20 @@ CODE_179B6E:
 	SEP.b #$30
 	RTS
 
+;-------------------------------------------------------------------------
+; The file select's prompts, a slot a word, by the byte offset in $1132:
+; 0 PLAY WHICH FILE?, 1 COPY WHICH FILE?, 2 and 7 NO SAVED FILE (one body),
+; 3 COPYING COMPLETED, 4 COPY IT TO WHERE?, 5 NO EMPTY FILE?, 6 ERASE WHICH
+; FILE?, 8 SURE? YES NO, 9-11 FILE 1-3 WAS ERASED. CODE_179B6E hands FXCODE_09EC41 a prompt through this table,
+; the bodies' bank in $6022 (DATA_179BCF's): $FF x y moves to column x and
+; row y, $FF $FF ends it, any other byte is a glyph of the message font
+; (docs/yi/text.md). The prompts' home is fixed in size (%TEXT_FILL), so
+; CODE_179CB7 stays where it is.
+;-------------------------------------------------------------------------
+table "Tables/Fonts/Main.txt"
+
 DATA_179BB7:
+DATA_file_select_prompt_ptrs:
 	dw DATA_179BCF,DATA_179BE4,DATA_179BF9,DATA_179C0B,DATA_179C21,DATA_179C37,DATA_179C4A,DATA_179BF9
 	dw DATA_179C60,DATA_179C75,DATA_179C8B,DATA_179CA1
 
@@ -3510,6 +3540,11 @@ DATA_179C8B:
 DATA_179CA1:
 	db $FF,$09,$12,$AF,$B2,$B5,$AE,$D0,$A3,$D0,$C0,$AA,$BC,$D0,$AE,$BB
 	db $AA,$BC,$AE,$AD,$FF,$FF
+
+DATA_file_select_prompts_end:
+	%TEXT_FILL(FileSelectPrompts, $179BCF, 232)
+
+cleartable
 
 CODE_179CB7:
 	REP.b #$20

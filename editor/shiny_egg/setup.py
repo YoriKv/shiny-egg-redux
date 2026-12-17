@@ -21,7 +21,7 @@ from enum import Enum
 from pathlib import Path
 
 from shiny_egg.project import assets_root, projects
-from yi_tools.assets import AssetError, read_state
+from yi_tools.assets import AssetError, read_state, upgrade
 from yi_tools.extract import Extracted, ExtractError, extract, read_cart
 from yi_tools.paths import SRC_DIR
 
@@ -40,8 +40,10 @@ class SetupError(Exception):
 
 def assets_ready() -> bool:
     """Whether :func:`~shiny_egg.project.assets_root` holds an extraction a
-    build accepts."""
+    build accepts, once one of an older layout is brought forward
+    (:func:`yi_tools.assets.upgrade`)."""
     try:
+        upgrade(assets_root())
         read_state(assets_root())
     except AssetError:
         return False

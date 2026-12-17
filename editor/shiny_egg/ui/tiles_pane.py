@@ -72,7 +72,7 @@ class LayerSurface:
         read: Callable[[Path], bytes],
         picture: LayerPicture,
         repaint: Callable[[LayerPicture, list[Cell]], None],
-        commit: Callable[[Path, bytes, str], None],
+        commit: Callable[[Path, bytes, str], bool],
     ) -> None:
         self._read = read
         self._picture = picture
@@ -96,10 +96,13 @@ class LayerSurface:
     def show(self, words: Mapping[Cell, int]) -> None:
         self._repaint(self._picture, self._picture.set_words(words))
 
-    def commit(self, words: Mapping[Cell, int], label: str) -> None:
+    def commit(self, words: Mapping[Cell, int], label: str) -> bool:
         path = self._picture.slot.file.relative
-        self._commit(path, self._picture.codec.written(self._read(path), words), label)
+        made = self._commit(
+            path, self._picture.codec.written(self._read(path), words), label
+        )
         self.restore()
+        return made
 
     def restore(self) -> None:
         relative = self._picture.slot.file.relative

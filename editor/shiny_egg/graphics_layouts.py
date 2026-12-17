@@ -323,7 +323,7 @@ PLANAR_2BPP: Layout = _Planar("planar-2bpp", "2bpp tiles", 4, (8, 8), depth=2)
 CHUNKY: Layout = _Chunky("superfx-chunky", "SuperFX bitmap", 16, (8, 8))
 FONT_1BPP: Layout = _OneBit("font-1bpp", "1bpp glyphs", 2, (8, 12), glyph=12)
 BITMAP_1BPP: Layout = _OneBit("bitmap-1bpp", "1bpp bitmap", 2, (8, 8), width=128)
-MODE7: Layout = _Mode7("mode7-4bpp", "Mode 7 characters", 16, (8, 8))
+MODE7: Layout = _Mode7("mode7-4bpp", "Mode 7 tiles", 16, (8, 8))
 
 #: Every layout, by the name a picture's record gives it.
 LAYOUTS: dict[str, Layout] = {

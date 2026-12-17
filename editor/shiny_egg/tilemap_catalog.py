@@ -15,9 +15,11 @@ reads it (and with :mod:`shiny_egg.asset_loading`'s readers):
   ``DATA_bg3_tilemap_table``; and the scene programs of
   ``DATA_scene_gfx_layout`` that name a tilemap, directly or by a
   direct-page byte their loader or a per-variant table fills
-  (:data:`SCENES`). The code that passes a file number itself
-  (:func:`shiny_egg.asset_loading.file_loaders`) names a file and nothing
-  of where it lands, said in the words of :data:`LOADERS`.
+  (:data:`SCENES`), and the states their own code brings them to after
+  (:class:`Ending`: a mini-battle's result wallpaper). The code that passes
+  a file number itself (:func:`shiny_egg.asset_loading.file_loaders`) names
+  a file and nothing of where it lands, said in the words of
+  :data:`LOADERS`.
 - **What is not a tilemap**: the Mode 7 character sets
   :data:`MODE7_CHARACTERS` sit in the same table and folder and are left
   out: they are graphics files, in the graphics catalogue.
@@ -36,7 +38,7 @@ from __future__ import annotations
 import enum
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 from shiny_egg import palettes
@@ -59,12 +61,12 @@ from shiny_egg.asset_loading import (
     stream_slots,
     text_from,
 )
+from shiny_egg.code_tilemaps import InCode
 from shiny_egg.graphics_catalog import (
     ADDED_PURPOSE,
     ADDED_RECORDS,
     FIXED_PLACE,
     LZ2_TABLE,
-    MINI_BATTLES,
     MODE7_CHARACTERS,
     added_records,
     file_name,
@@ -161,12 +163,29 @@ class Scene:
     #: (:data:`shiny_egg.palettes.MODE7_FAMILY`), which its map is drawn
     #: under.
     colors: str = ""
+    #: For a screen whose palette program the catalogue does not run here,
+    #: the palette catalogue's entry of its whole CGRAM, which its layers
+    #: are drawn under.
+    screen_colors: str = ""
+    #: What the screen's own code writes over its register row once it is
+    #: loaded, each register with its value (:class:`Ending`).
+    registers: tuple[tuple[int, int], ...] = ()
+    #: The tilemaps in code (:mod:`shiny_egg.code_tilemaps`) it shows, by
+    #: label.
+    shows: tuple[str, ...] = ()
+    #: For an :class:`Ending`, the screen a file's description says in its
+    #: place: the variant's own.
+    described: str = ""
 
     def byte(self, number: int) -> int:
         """The file number program entry ``number`` names: itself, or the
         direct-page byte's for ``$F0`` up."""
         byte = direct_byte(number)
         return number if byte is None else dict(self.direct_page)[byte]
+
+
+#: The screen ``CODE_gm05_load_cutscene`` loads.
+OPENING = "the opening cutscene"
 
 
 @dataclass(frozen=True)
@@ -204,6 +223,70 @@ class SceneSpec:
     bands: tuple[tuple[str, str, int, int], ...] = ()
     #: :attr:`Scene.colors`.
     colors: str = ""
+    #: :attr:`Scene.screen_colors`.
+    screen_colors: str = ""
+    #: The states its own code brings some variants to as the screen ends.
+    endings: tuple[Ending, ...] = ()
+
+
+@dataclass(frozen=True)
+class Ending:
+    """A state a screen's code brings it to after its load, for the variants
+    that reach it: a :class:`Scene` of its own for each
+    (:func:`scenes`), the load's with its tilemaps placed and its registers
+    set."""
+
+    #: Said after the variant's screen: "as Yoshi wins".
+    words: str
+    variants: tuple[int, ...]
+    placements: tuple[tuple[str, int], ...]
+    #: :attr:`Scene.registers`.
+    registers: tuple[tuple[int, int], ...]
+    #: :attr:`Scene.shows`.
+    shows: tuple[str, ...]
+
+
+#: The mini-battles that are fought, by their entry of
+#: ``DATA_bandit_minigame_init_ptrs``: against the Bandit, and between two
+#: players, whose setup sets ``$10F2`` (``CODE_11810A`` for ``$0B``,
+#: ``CODE_init_mini_battle_watermelon_spit_2p`` for ``$0A``). Entries 3, 7
+#: and 8 start no battle (``docs/yi/level-data-engine.md``).
+ONE_PLAYER_BATTLES = (0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x09)
+TWO_PLAYER_BATTLES = (0x0A, 0x0B)
+#: A mini-battle's end (``CODE_bonus_game_state_dispatcher``):
+#: ``CODE_119169`` writes the result wallpaper, LZ2 ``$9D`` when the winner
+#: (``$10E6``) is Yoshi or player 1 and ``$9E`` otherwise, at VRAM word
+#: ``$3C00``; ``CODE_1192B6`` then points BG2 at it, 32 by 32
+#: (BG2SC ``$3C``); ``CODE_119305`` queues the banner
+#: (``DATA_mini_battle_banner_offsets``).
+RESULT_WALLPAPER = 0x3C00
+_RESULT_BG2 = ((0x2108, 0x3C),)
+MINI_BATTLE_ENDINGS = tuple(
+    Ending(
+        words, battles, ((f"LZ2 ${file:02X}", RESULT_WALLPAPER),), _RESULT_BG2, (label,)
+    )
+    for words, battles, file, label in (
+        ("as Yoshi wins", ONE_PLAYER_BATTLES, 0x9D, "DATA_mini_battle_banner_you_win"),
+        (
+            "as the Bandit wins",
+            ONE_PLAYER_BATTLES,
+            0x9E,
+            "DATA_mini_battle_banner_you_lose",
+        ),
+        (
+            "as player 1 wins",
+            TWO_PLAYER_BATTLES,
+            0x9D,
+            "DATA_mini_battle_banner_player_1_wins",
+        ),
+        (
+            "as player 2 wins",
+            TWO_PLAYER_BATTLES,
+            0x9E,
+            "DATA_mini_battle_banner_player_2_wins",
+        ),
+    )
+)
 
 
 #: The title screen's two versions: ``CODE_load_title_screen_gfx``,
@@ -241,7 +324,7 @@ SCENES: tuple[SceneSpec, ...] = (
         colors=palettes.TITLE_ISLAND_FINAL,
     ),
     SceneSpec(
-        "the opening cutscene",
+        OPENING,
         Group.CUTSCENES,
         0x0079,
         "CODE_gm05_load_cutscene",
@@ -303,6 +386,8 @@ SCENES: tuple[SceneSpec, ...] = (
             ("DATA_00B486", "DATA_00B492", 0x12, 1),
             ("DATA_00B492", "CODE_load_per_world_variant_gfx", 0x13, 1),
         ),
+        screen_colors=palettes.MINI_BATTLES,
+        endings=MINI_BATTLE_ENDINGS,
     ),
     SceneSpec(
         "the credits",
@@ -330,11 +415,10 @@ SCENES: tuple[SceneSpec, ...] = (
     ),
 )
 
-_FRAMES = (
-    Group.CUTSCENES,
-    "a story cutscene's frames, one loaded at a time (possibly the giant Baby "
-    "Bowser finale)",
-)
+#: The opening cutscene's frames, which its stork loads one at a time. The
+#: phrase names the screen, so a frame the screen's program places too is not
+#: said as the screen as well.
+_FRAMES = (Group.CUTSCENES, "opening cutscene frames")
 #: What the tilemaps each caller of the decompressors names
 #: (:func:`shiny_egg.asset_loading.file_loaders`) are, by the label it is
 #: said by (:func:`~shiny_egg.asset_loading.loader_key`): its routine where it
@@ -371,10 +455,7 @@ LOADERS: dict[str, tuple[Group, str] | None] = {
         _FRAMES,
     ),
     "DATA_10E5F6": (Group.CREDITS, "the credits' scenery, swapped in as they roll"),
-    "CODE_119169": (
-        Group.MINI_BATTLES,
-        "a mini-battle's result screen, one for each winner",
-    ),
+    "CODE_119169": None,
     "DATA_mini_battle_score_tilemaps": (
         Group.MINI_BATTLES,
         "a mini-battle's score screen, BG3 in 8x8 tiles",
@@ -431,10 +512,16 @@ class TilemapFile:
     #: The project added it (:func:`added_tilemap`): the cartridge has no
     #: stock file of it, and the overlay's raw form is the file.
     added: bool = False
+    #: For a tilemap in code (:mod:`shiny_egg.code_tilemaps`), what it is;
+    #: :attr:`path` is then its document's and its label, and no file.
+    code: InCode | None = None
 
     @property
     def relative(self) -> Path:
-        """Its path relative to the overlay: ``assets/Tilemaps/...bin``."""
+        """Its path relative to the overlay: ``assets/Tilemaps/...bin``; for
+        a tilemap in code, :attr:`InCode.key`, which is no file."""
+        if self.code is not None:
+            return self.code.key
         return Path(ASSETS_NAME, *self.path.parts)
 
     @property
@@ -613,8 +700,15 @@ def not_deletable(file: TilemapFile) -> str | None:
     """Why Delete does not take ``file``, or ``None`` where it does: an LZ2
     file, whose stream a blank file shrinks to a few bytes, and a tilemap the
     project added, which Delete takes away. The title screen's uncompressed
-    files sit at fixed places, so blanking one frees nothing."""
+    files sit at fixed places, so blanking one frees nothing, and a tilemap
+    in code is no file."""
+    if file.code is not None:
+        return IN_CODE
     return None if file.id is not None else FIXED_PLACE
+
+
+#: Why a tilemap in code is not deleted, duplicated or copied.
+IN_CODE = "it is part of the game's code, not a file: edit its tiles instead"
 
 
 # -- reading the source --------------------------------------------------------
@@ -736,28 +830,49 @@ def scenes(texts: Mapping[PurePosixPath, str], read: Loading) -> tuple[Scene, ..
                 f"{spec.palette_slots[0][0]} fills the palette of {len(slots)} "
                 f"variants of {spec.screen.format('...')}, not {len(variants)}"
             )
+        # Variants that load alike are one scene, said together.
+        alike: dict[tuple, list[int]] = {}
         for number, variant in enumerate(variants):
-            if spec.group is Group.MINI_BATTLES:
-                words = MINI_BATTLES.get(number, f"${number:02X}")
-            else:
-                words = str(number + 1)
-            screen = spec.screen.format(words)
-            found.append(
-                Scene(
-                    screen,
-                    spec.group,
-                    spec.program,
-                    tuple(sorted({**base, **variant}.items())),
-                    row // 2,
-                    spec.placements,
-                    spec.palette,
-                    spec.plural,
-                    words if spec.variants else "",
-                    bands=bands,
-                    palette_slots=() if slots is None else slots[number],
-                    colors=spec.colors,
-                )
+            loads = (
+                tuple(sorted({**base, **variant}.items())),
+                () if slots is None else slots[number],
+                tuple(number in ending.variants for ending in spec.endings),
             )
+            alike.setdefault(loads, []).append(number)
+        for (direct_page, palette_slots, ends), numbers in alike.items():
+            if spec.group is Group.MINI_BATTLES:
+                words = ", ".join(f"${number:02X}" for number in numbers)
+            else:
+                words = ", ".join(str(number + 1) for number in numbers)
+            screen = (spec.screen if len(numbers) == 1 else spec.plural).format(words)
+            loaded = Scene(
+                screen,
+                spec.group,
+                spec.program,
+                direct_page,
+                row // 2,
+                spec.placements,
+                spec.palette,
+                spec.plural,
+                words if spec.variants else "",
+                bands=bands,
+                palette_slots=palette_slots,
+                colors=spec.colors,
+                screen_colors=spec.screen_colors,
+            )
+            found.append(loaded)
+            found += [
+                replace(
+                    loaded,
+                    screen=f"{screen} {ending.words}",
+                    placements=loaded.placements + ending.placements,
+                    registers=ending.registers,
+                    shows=ending.shows,
+                    described=screen,
+                )
+                for ending, reached in zip(spec.endings, ends, strict=True)
+                if reached
+            ]
     return tuple(found)
 
 
@@ -920,7 +1035,13 @@ def _catalogue(
         for name in dict.fromkeys(names):
             # An island is said as itself, not as the screen.
             if name not in ISLANDS:
-                use(name, scene.group, scene.screen, scene.family, scene.variant)
+                use(
+                    name,
+                    scene.group,
+                    scene.described or scene.screen,
+                    scene.family,
+                    scene.variant,
+                )
             placed_in.setdefault(name, []).append(scene)
     for name, phrase in ISLANDS.items():
         use(name, Group.TITLE, phrase)
@@ -938,6 +1059,9 @@ def _catalogue(
             continue
         group, phrase = LOADERS[key]
         for number in mine:
+            if LOADERS[key] is _FRAMES:
+                said = uses.get(tilemap_name(number), [])
+                said[:] = [one for one in said if one[1] != OPENING]
             if phrase not in [said[1] for said in uses.get(tilemap_name(number), [])]:
                 use(tilemap_name(number), group, phrase)
     for number, phrase in UNUSED.items():
@@ -997,7 +1121,7 @@ def _purpose(said: list[tuple[Group, str, str, str]]) -> str:
             families.setdefault(family, []).append(variant)
     phrases = []
     for _, phrase, family, _ in said:
-        if family and len(families[family]) > 1:
+        if family and len(set(families[family])) > 1:
             phrase = family.format(", ".join(dict.fromkeys(families[family])))
         phrases.append(phrase)
     return "; ".join(dict.fromkeys(phrases))

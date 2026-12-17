@@ -10,7 +10,8 @@ into its output directory, which the include path searches first.
 
 :class:`LevelSettings` is one level's settings and :func:`checked` refuses a
 set of them by name; :func:`check_declared` refuses a graphics slot or a
-tilemap naming an added file the build does not declare. :func:`fragment` is
+tilemap naming an added file (:func:`added_named`) the build does not
+declare. :func:`fragment` is
 the text the assembler reads, written with the source's macros so that it
 counts every length itself, :func:`parse` reads it back and :func:`read` reads the
 source's own; :func:`encode` is the bytes the assembler makes of it, which
@@ -28,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from yi_tools.added_graphics import LZ2, LZ16, TILEMAP, AddedFile
+from yi_tools.added_graphics import LZ2, LZ16, TILEMAP, AddedFile, AddedKind
 from yi_tools.features import (
     ADDITIONAL_LEVEL_IDS,
     ADVANCED_LEVEL_SETTINGS,
@@ -284,20 +285,27 @@ def check_declared(
     the rows."""
     held = {(one.kind, one.number) for one in declared}
     for one in settings:
-        named = [
-            (f"graphics slot {slot}", LZ16 if slot in LZ16_SLOTS else LZ2, file)
-            for slot, file in enumerate(one.graphics or ())
-        ]
-        named += [
-            (f"Layer {layer} tilemap", TILEMAP, file)
-            for layer, file in zip((2, 3), one.tilemaps or (), strict=False)
-        ]
-        for where, kind, file in named:
-            if file in kind.numbers and (kind, file) not in held:
+        for where, kind, file in added_named(one):
+            if (kind, file) not in held:
                 raise SettingsError(
                     f"level ${one.level:02X}'s {where} names "
                     f"{kind.file_name(file)}, which the project does not declare"
                 )
+
+
+def added_named(one: LevelSettings) -> list[tuple[str, AddedKind, int]]:
+    """Each graphics slot and tilemap of ``one`` naming a number of its
+    kind's added range, a slot's kind by :data:`LZ16_SLOTS`: where, as a
+    refusal says it, the kind and the number."""
+    named = [
+        (f"graphics slot {slot}", LZ16 if slot in LZ16_SLOTS else LZ2, file)
+        for slot, file in enumerate(one.graphics or ())
+    ]
+    named += [
+        (f"Layer {layer} tilemap", TILEMAP, file)
+        for layer, file in zip((2, 3), one.tilemaps or (), strict=False)
+    ]
+    return [(where, kind, file) for where, kind, file in named if file in kind.numbers]
 
 
 #: The graphics setting's tag.

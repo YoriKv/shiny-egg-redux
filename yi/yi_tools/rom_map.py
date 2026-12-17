@@ -40,15 +40,24 @@ def labels_beside(
     ``[labels]`` section alone, a fraction of the time :func:`symbols_beside`
     takes. A ``KeyError`` names a label it lacks."""
     wanted = set(names)
+    found = labels_held_beside(rom, wanted, superfx)
+    return {name: found[name] for name in wanted}
+
+
+def labels_held_beside(
+    rom: Path, names: Iterable[str], superfx: bool = False
+) -> dict[str, int]:
+    """:func:`labels_beside` of those of ``names`` the symbol file has."""
+    wanted = set(names)
     text = symbol_files(rom)[superfx].read_text(encoding="latin-1")
     start = text.index("[labels]")
     end = text.find("\n[", start)
-    found = {}
+    found: dict[str, int] = {}
     for line in text[start:end].splitlines()[1:]:
         address, _, name = line.strip().partition(" ")
         if name in wanted and name not in found:
             found[name] = int(address.replace(":", ""), 16)
-    return {name: found[name] for name in wanted}
+    return found
 
 
 def rom_offset(address: int) -> int | None:

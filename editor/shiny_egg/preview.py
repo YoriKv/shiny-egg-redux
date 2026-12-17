@@ -13,9 +13,10 @@ leaves them out, so a patch's bytes are shown as built. :class:`Gather`
 keeps one project's set between gathers. :func:`layer` merges two sets. The
 tables are the palette blob, the world map's Yoshi colors, map positions,
 walk points, and entrance and midway tables, the sprites' property
-tables, and the autoscroll tracks, the tail's only in a ROM built with
-Expandable levels (:func:`tables`). A change only to tables no level's
-picture depends on (:data:`UNDRAWN`) loads no level again.
+tables, the mini-battles' result banners, and the autoscroll tracks, the
+tail's only in a ROM built with Expandable levels (:func:`tables`). A
+change only to tables no level's picture depends on (:data:`UNDRAWN`) loads
+no level again.
 ``docs/editor/preview.md`` is the design.
 
 Qt-free.
@@ -226,10 +227,18 @@ AUTOSCROLL_TAIL = _table_file(
     "DATA_autoscroller_tail",
     "DATA_autoscroller_tail_end",
 )
+# The mini-battles' result banners, tilemaps in code that bank $11 includes
+# (``docs/editor/tilemaps.md``), up to the routine after the include.
+MINI_BATTLE_BANNERS = _table_file(
+    "MiniBattle/ResultBanners.asm",
+    _BANKS / "Bank11.asm",
+    "DATA_mini_battle_result_banners",
+    "CODE_11942C",
+)
 #: The tables a level's picture does not depend on: a set that moves only
 #: their bytes is carried by a test run and loads no level again.
 UNDRAWN: frozenset[SourceTable] = frozenset(
-    (AUTOSCROLL_STARTS, AUTOSCROLL_CHECKPOINTS, AUTOSCROLL_TAIL)
+    (AUTOSCROLL_STARTS, AUTOSCROLL_CHECKPOINTS, AUTOSCROLL_TAIL, MINI_BATTLE_BANNERS)
 )
 
 #: The source data the layer previews in every ROM.
@@ -248,6 +257,7 @@ TABLES: tuple[SourceTable, ...] = (
     *SPRITE_TABLES,
     AUTOSCROLL_STARTS,
     AUTOSCROLL_CHECKPOINTS,
+    MINI_BATTLE_BANNERS,
 )
 #: Every table some ROM holds: :data:`TABLES`, and those of a feature.
 EVERY_TABLE: tuple[SourceTable, ...] = (*TABLES, AUTOSCROLL_TAIL)

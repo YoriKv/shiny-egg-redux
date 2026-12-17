@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from shiny_egg import sprite_catalog
+from shiny_egg.bg1_regions import CHANGERS
 from shiny_egg.sprites import LevelSprite
 
 
@@ -347,7 +348,7 @@ VARIANTS: dict[int, Entry] = {
         id: _entry(
             X, ("changes the BG1 tileset", "T"), ("changes the BG1 palette", "P")
         )
-        for id in range(0x1BA, 0x1CA)
+        for id in CHANGERS
     },
     0x01C: _entry(
         XY,

@@ -725,7 +725,7 @@ class EditorWindow(DocumentWindow):
             if painted:
                 pixels.stage()
 
-        written = (*paths, *(pixels.saving() if painted else ()))
+        written = (*session.written(paths), *(pixels.saving() if painted else ()))
         if not self._save_staged(written, stage, names):
             return False
         for path in paths:

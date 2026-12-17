@@ -26,7 +26,7 @@ WIDTHS_FILE = Path(GAME_FOLDER, "SuperFX", "Banks", "Bank09.asm")
 WIDTHS = ("DATA_09BC2F", "DATA_09BD2F")
 #: The font's 256 glyphs, and the pictures control ``$60`` draws from.
 GLYPHS = Path(ASSETS_NAME, "Graphics", f"GFX_1BPPFont_{TARGET.romid}.bin")
-PICTURES = Path(ASSETS_NAME, "Graphics", "GFX_1BPPMesaageBoxPictures.bin")
+PICTURES = Path(ASSETS_NAME, "Graphics", "GFX_1BPPMsgBoxPictures.bin")
 
 #: A glyph's rows and the bytes of one.
 GLYPH_ROWS = 12

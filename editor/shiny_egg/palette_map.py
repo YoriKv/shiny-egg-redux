@@ -99,6 +99,7 @@ BANK01 = Path("YI/Banks/Bank01.asm")
 BANK0D = Path("YI/Banks/Bank0D.asm")
 BANK0F = Path("YI/Banks/Bank0F.asm")
 BANK10 = Path("YI/Banks/Bank10.asm")
+BANK11 = Path("YI/Banks/Bank11.asm")
 BANK17 = Path("YI/Banks/Bank17.asm")
 #: ``!Define_YI_BonusID_*``: each bonus game's ``CurrentBonusGame``.
 BONUS_IDS = Path("YI/Constants/BonusIDs.asm")
@@ -110,6 +111,7 @@ SOURCES = (
     BANK0D,
     BANK0F,
     BANK10,
+    BANK11,
     BANK17,
     BONUS_IDS,
     PALETTE_BLOB.path,
@@ -139,13 +141,15 @@ MODE7_COPIES = {
 #: own: the boss intro's message box (``CODE_0181FB``), the giant Baby
 #: Bowser's colors as his room sets them on a return
 #: (``init_bowser_room_kamek``), the storybook's sprite half
-#: (``CODE_gm38_load_intro_cutscene``'s loop ``CODE_10DAF8``) and the pause screen's
-#: (``CODE_pause_generate_tilemap``).
+#: (``CODE_gm38_load_intro_cutscene``'s loop ``CODE_10DAF8``), the pause screen's
+#: (``CODE_pause_generate_tilemap``) and the mini-battles' colors 1-15 once
+#: the opening message closes (``CODE_118216``'s loop ``CODE_11823C``).
 OWN_COPIES = {
     "message_box": (BANK01, "CODE_0181FB"),
     "bowser_room": (BANK0D, "init_bowser_room_kamek"),
     "storybook": (BANK10, "CODE_10DAF8"),
     "pause": (BANK01, "CODE_pause_generate_tilemap"),
+    "mini_battle": (BANK11, "CODE_11823C"),
 }
 
 #: The routines that run a program of ``DATA_scene_palette_layout`` for a
@@ -159,16 +163,20 @@ SCREEN_LOADS = {
     "cutscene": (BANK0F, "CODE_gm05_load_cutscene"),
     "world_map": (BANK00, "CODE_load_world_map_palettes"),
     "bonus": (BANK10, "CODE_gm2a_load_bonus_game"),
+    "mini_battle": (BANK00, "CODE_load_yoshi_color_palette"),
 }
 #: The routines that write colors not from the blob over a screen's load
 #: every few frames, and how many colors each of their stores to the
 #: palette mirror writes, in order, from reading each: the title logo's
-#: shimmer (``CODE_178809``) and the bonus games' rotation of
-#: ``DATA_10A20A`` and ``DATA_10A202`` (``CODE_10A21C``). The colors they
-#: write over are no screen's (:func:`run_over`).
+#: shimmer (``CODE_178809``), the bonus games' rotation of
+#: ``DATA_10A20A`` and ``DATA_10A202`` (``CODE_10A21C``), and the number a
+#: mini-battle's setup puts at CGRAM ``$C5`` (``CODE_118194``), which
+#: ``CODE_1182DF`` steps as the battle runs. The colors they write over are
+#: no screen's (:func:`run_over`).
 RUN_OVER = {
     "title": (BANK17, "CODE_178809", (1,)),
     "bonus": (BANK10, "CODE_10A21C", (9, 4)),
+    "mini_battle": (BANK11, "CODE_118194", (1,)),
 }
 #: The interpreter's two entries a screen's routine reaches it by.
 _INTERPRETER = re.compile(
@@ -186,6 +194,9 @@ MAP_SLOTS = (0x10, 0x12, 0x14, 0x16, 0x18)
 #: ``CurrentBonusGame``, and the one from ``DATA_yoshi_palette_ptrs``.
 BONUS_SLOTS = (0x10, 0x12, 0x14, 0x16)
 BONUS_YOSHI = 0x18
+#: ``CODE_load_yoshi_color_palette``'s one slot, from
+#: ``DATA_yoshi_palette_ptrs``: the mini-battles' Yoshi row.
+MINI_BATTLE_YOSHI = 0x10
 
 #: ``DATA_map_active_yoshi_color_ptr``, a label of the blob each map Yoshi
 #: palette, and the label after it: ``CODE_17C6EC`` copies

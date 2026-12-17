@@ -117,6 +117,25 @@ def confirm(parent: QWidget | None, message: str, detail: str, action: str) -> b
     return box.clickedButton() is go
 
 
+def offer(
+    parent: QWidget | None, message: str, detail: str, action: str, decline: str
+) -> bool:
+    """Offer a step the person may take now or later. ``True`` for the
+    button ``action``, the default; ``decline`` is the escape button and
+    changes nothing."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(APP_NAME)
+    box.setText(message)
+    box.setInformativeText(detail)
+    go = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
+    later = box.addButton(decline, QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(go)
+    box.setEscapeButton(later)
+    box.exec()
+    return box.clickedButton() is go
+
+
 def choose(
     parent: QWidget | None, message: str, detail: str, actions: Sequence[str]
 ) -> int | None:

@@ -228,7 +228,7 @@ AT_HOME: dict[PurePosixPath, int] = {
     PurePosixPath("Graphics/GFX_56E800.bin"): 0x1800,
     PurePosixPath("Graphics/SuperFX/DATA_570000.bin"): 0x3C00,
     PurePosixPath(f"Graphics/GFX_1BPPFont_{TARGET.romid}.bin"): 0xC00,
-    PurePosixPath("Graphics/GFX_1BPPMesaageBoxPictures.bin"): 0x2000,
+    PurePosixPath("Graphics/GFX_1BPPMsgBoxPictures.bin"): 0x2000,
 }
 
 
@@ -826,7 +826,9 @@ class _Kind:
         mine: Files = theirs.content  # type: ignore[assignment]
         cartridge: Files = stock.content  # type: ignore[assignment]
         gone = frozenset(one.path for one in left_out(view.project))
-        for relative in sorted(self._dead()):
+        # A dead file the build leaves out is in no catalogue, and the
+        # project cannot hold an edit of it.
+        for relative in sorted(self._dead() - gone):
             held = [path for path in self._paths(view, relative) if view.holds(path)]
             if held:
                 staged.update(dict.fromkeys(held))

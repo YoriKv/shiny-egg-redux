@@ -8,11 +8,11 @@ in ``DATA_lz2_compressed_gfx_ptrs`` or ``DATA_lz16_compressed_gfx_ptrs``.
 
 **Nothing is renumbered.** A removed compressed file keeps its row in its
 pointer table, and the row names a **stand-in**: a slot of the same table
-whose stream the decompressor reads in its place. A group's stand-in is the
-file the removed one translates or repeats, so it is a stream of the right
-format by construction, it decodes to the removed file's length, and it
-costs no byte; a loader that ever asked for a removed slot would draw the
-English file.
+whose stream the decompressor reads in its place, a kept file that costs no
+byte. A removed file that translates or repeats another names that one, so
+a loader that ever asked for it would draw the English file; one with no
+counterpart names LZ2 ``$00``, the stream an added graphics file's gap row
+names too. Either decodes to the removed file's length.
 
 Stdlib-only and Qt-free.
 """
@@ -84,8 +84,17 @@ FRENCH_AND_GERMAN = Group(
     ),
 )
 
+#: The four LZ16 streams in the LZ2 table's slots ``$2C``-``$2F``
+#: (:data:`yi_tools.packed.LZ16_NAMED_LZ2`), an X-pattern filler no loader
+#: reaches. Nothing is their counterpart, so each names LZ2 ``$00``.
+LZ16_IN_LZ2 = Group(
+    name="the LZ16 streams in LZ2 slots",
+    files=(),
+    slots=_slots(LZ2_TABLE, ((slot, 0x00) for slot in range(0x2C, 0x30))),
+)
+
 #: Every group, in the order a person reads them.
-GROUPS: tuple[Group, ...] = (FRENCH_AND_GERMAN,)
+GROUPS: tuple[Group, ...] = (FRENCH_AND_GERMAN, LZ16_IN_LZ2)
 
 
 def removed(features: Iterable[str]) -> tuple[Group, ...]:

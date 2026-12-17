@@ -77,7 +77,7 @@ DUPLICATE_HINT = "{name} is copied to a new file with the number typed here."
 COPY_OF = "Copy of {name}"
 DESCRIBE_TITLE = "Describe a {noun}"
 DESCRIBE_HINT = (
-    "What {name} is for, shown as its Purpose here and in Level > Level "
+    "What {name} is for, shown as its Description here and in Level > Level "
     "Graphics. Left empty, it says only that this project added it."
 )
 ADD_TILEMAP_TITLE = "Add a Tilemap"
@@ -86,10 +86,10 @@ ADD_TILEMAP_HINT = (
     "until you give it to a level in Level > Level Graphics."
 )
 #: The description field's placeholder, and its tooltip.
-DESCRIPTION_PLACEHOLDER = "Optional: shown in the Purpose column"
+DESCRIPTION_PLACEHOLDER = "Optional: shown in the Description column"
 DESCRIPTION_TIP = (
     f"What the file is for, up to {DESCRIPTION_LENGTH} characters, shown as "
-    f"its Purpose here and in Level > Level Graphics."
+    f"its Description here and in Level > Level Graphics."
 )
 
 

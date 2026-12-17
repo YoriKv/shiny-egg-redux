@@ -45,11 +45,14 @@ class Member:
 class Family:
     """A run of IDs one routine reads as a setting: what the thing is, the
     setting's name (the panel's row), and its members in the order of the
-    value the routine makes of the ID."""
+    value the routine makes of the ID. A ``numbered`` family's members are
+    the numbers 0 to n-1 in order, so the panel shows a number box in place
+    of the choice."""
 
     name: str
     parameter: str
     members: tuple[Member, ...]
+    numbered: bool = False
 
     def __post_init__(self) -> None:
         ids = [member.id for member in self.members]
@@ -64,11 +67,17 @@ class Family:
         return next(at for at, member in enumerate(self.members) if member.id == id)
 
 
-def _family(name: str, parameter: str, *members: tuple[int, str] | Member) -> Family:
+def _family(
+    name: str,
+    parameter: str,
+    *members: tuple[int, str] | Member,
+    numbered: bool = False,
+) -> Family:
     return Family(
         name,
         parameter,
         tuple(each if isinstance(each, Member) else Member(*each) for each in members),
+        numbered,
     )
 
 
@@ -95,6 +104,7 @@ FAMILIES: tuple[Family, ...] = (
         "Graphic/Palette Changer",
         "Index",
         *((0x1BA + index, str(index)) for index in range(16)),
+        numbered=True,
     ),
     _family(
         "Falling Stone",

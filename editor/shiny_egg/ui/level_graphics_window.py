@@ -230,7 +230,7 @@ TILEMAP_NONE = "No {name} is loaded: there is none to edit."
 TILEMAP_UNDRAWN = "{name} cannot be edited: {reason}."
 TILEMAP_UNSOURCED = "The tilemaps cannot be read: {reason}"
 #: A slot dropdown's width, by a typical entry.
-SLOT_SAMPLE = "From tileset: LZ16 $5E  sprite sets $04, $0B (file 5)"
+SLOT_SAMPLE = "From tileset: LZ16 $5E  sprite sets $04, $0B, $1C, $2A"
 #: A gap's line where the selection draws characters in it.
 IN_GAP = "{text} · {count} of the selected tiles"
 #: A line under a band's caption per run of it the tile animation writes
@@ -374,6 +374,9 @@ class LevelGraphicsWindow(LevelWindow):
     #: :class:`~shiny_egg.tilemap_layers.EditRequest` on the file it shows,
     #: as Project > Tilemaps' Edit asks.
     tilemap_requested = Signal(object)
+    #: An Import Image the level shows only after a build was staged: the
+    #: main window offers to save and build.
+    build_offered = Signal()
 
     def __init__(self, pane: LevelPane, parent: QWidget | None = None) -> None:
         super().__init__(pane, parent)
@@ -1030,6 +1033,7 @@ class LevelGraphicsWindow(LevelWindow):
                 self._pane,
                 self._follower.colors,
                 self.features_requested.emit,
+                self.build_offered.emit,
                 self,
             )
         )

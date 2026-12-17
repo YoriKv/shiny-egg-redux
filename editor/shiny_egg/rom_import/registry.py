@@ -6,6 +6,7 @@ Qt-free.
 
 from __future__ import annotations
 
+from shiny_egg.rom_import.code_tilemaps import CODE_TILEMAPS
 from shiny_egg.rom_import.custom_tiles import CUSTOM_TILES
 from shiny_egg.rom_import.graphics import GRAPHICS, TILEMAPS
 from shiny_egg.rom_import.kind import Kind
@@ -24,6 +25,7 @@ from shiny_egg.rom_import.world_map import WORLD_MAP
 KINDS: tuple[Kind, ...] = (
     GRAPHICS,
     TILEMAPS,
+    CODE_TILEMAPS,
     LEVELS,
     LEVEL_SETTINGS,
     CUSTOM_TILES,

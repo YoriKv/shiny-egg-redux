@@ -535,9 +535,10 @@ class SheetSurface:
             changed.add(place)
         self._show(changed)
 
-    def commit(self, words: Mapping[Cell, int], label: str) -> None:
+    def commit(self, words: Mapping[Cell, int], label: str) -> bool:
         self.stroke = {}
         self._commit(cells_batch(self.held, words, self._behaviour()), label)
+        return True
 
     def restore(self) -> None:
         changed = set(self.stroke)

@@ -184,8 +184,9 @@ class Surface(Protocol):
     def show(self, words: Mapping[Cell, int]) -> None:
         """Draw ``words`` before they are committed: a stroke under way."""
 
-    def commit(self, words: Mapping[Cell, int], label: str) -> None:
-        """Make ``words`` the file's, as one undo step called ``label``."""
+    def commit(self, words: Mapping[Cell, int], label: str) -> bool:
+        """Make ``words`` the file's, as one undo step called ``label``;
+        ``False`` where the file refuses them, having said why."""
 
     def restore(self) -> None:
         """Draw the file as it reads again, dropping what :meth:`show` drew."""
@@ -390,8 +391,8 @@ class Tools:
             word = self.hand.tiled(cell, at)
             if self.surface.word(at) != word:
                 words[at] = word
-        if words:
-            self.surface.commit(words, FILL if joined else REPLACE)
+        if words and not self.surface.commit(words, FILL if joined else REPLACE):
+            return
         self._say(f"{'Filled' if joined else 'Replaced'} {_cells(len(words))}.")
 
     def _joined(self, start: Cell, target: int) -> set[Cell]:
@@ -610,9 +611,10 @@ class Tools:
                 f"{box.top} ({_cells(box.count)})."
             )
 
-    def _commit_selection(self, words: Mapping[Cell, int], label: str) -> None:
-        self.surface.commit(words, label)
+    def _commit_selection(self, words: Mapping[Cell, int], label: str) -> bool:
+        made = self.surface.commit(words, label)
         self._describe(attributes(self._held().values()))
+        return made
 
     # -- the keys ----------------------------------------------------------------------
 
@@ -646,8 +648,8 @@ class Tools:
         if self._inert() or self.selection is None:
             return
         self.copy()
-        self._blank(CUT)
-        self._say(f"Cut {_cells(self.selection.count)}.")
+        if self._blank(CUT):
+            self._say(f"Cut {_cells(self.selection.count)}.")
 
     def delete(self) -> None:
         """Blank the selection to the surface's blank word."""
@@ -655,9 +657,11 @@ class Tools:
             return
         self._blank(DELETE)
 
-    def _blank(self, label: str) -> None:
+    def _blank(self, label: str) -> bool:
         blank = self.surface.blank
-        self._commit_selection(dict.fromkeys(self.selection.cells(), blank), label)
+        return self._commit_selection(
+            dict.fromkeys(self.selection.cells(), blank), label
+        )
 
     def paste(self, middle: Cell) -> None:
         """Land the clipboard at the selection's corner, else under the
@@ -685,7 +689,8 @@ class Tools:
                 max(min(middle[1] - held.height // 2, tall - held.height), 0),
             )
         words = {at: word for at, word in held.placed(corner).items() if self.holds(at)}
-        self.surface.commit(words, PASTE)
+        if not self.surface.commit(words, PASTE):
+            return
         right = max(x for x, _ in words)
         bottom = max(y for _, y in words)
         self.selection = None

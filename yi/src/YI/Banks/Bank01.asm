@@ -7225,6 +7225,19 @@ CODE_01B7CB:
 	BCC.b CODE_01B7CB
 	RTS
 
+;-------------------------------------------------------------------------
+; The score rows: each byte a byte offset into DATA_score_char_tiles, whose
+; word is the row's upper tile and DATA_score_char_tiles_lower's its lower
+; (CODE_01B785). A letter is 2 * (letter - 'A'), $36 the filler dot, $4E a
+; space, $50 + 2 * n the digit n (DATA_score_digit_tiles, which follows); the
+; rest are icons and units. Each row is read for a fixed count of bytes:
+; DATA_score_strings 22, the stage clear's high score row, the high score's
+; two digits written over its bytes 17-18 (CODE_01B6C9); the stars, red coins
+; and flowers rows 24, on the stage clear (CODE_01B7A1, CODE_01B7B3,
+; CODE_01B7C5) and the pause screen (CODE_pause_show_stars and its kin); the
+; total points row 21, on both (CODE_01B6C9, CODE_pause_generate_tilemap);
+; the pause screen's high score row 21 (CODE_pause_generate_tilemap).
+;-------------------------------------------------------------------------
 DATA_01B7D7:
 DATA_score_strings:
 	dw $3C3A,$0E4E,$0C10,$4E0E,$0424,$221C,$3608,$3636

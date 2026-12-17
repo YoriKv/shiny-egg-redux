@@ -65,6 +65,7 @@ from PySide6.QtWidgets import QLabel, QTabWidget, QWidget
 
 from shiny_egg import (
     autoscroll,
+    bg1_regions,
     custom_sprites,
     level_settings,
     parallax,
@@ -187,6 +188,11 @@ CANVAS_COLOR = QColor(Qt.GlobalColor.black)
 #: What a gesture refused while Render Only or Camera Preview is on says.
 RENDER_ONLY_SAID = f"Render Only is on: press {RENDER_ONLY_KEY} to edit"
 CAMERA_PREVIEW_SAID = f"Camera Preview is on: press {CAMERA_PREVIEW_KEY} to edit"
+
+
+def _changers(document: Level) -> tuple[bg1_regions.Changer, ...]:
+    """The Graphic/Palette Changers among ``document``'s sprites."""
+    return bg1_regions.changers(placed.sprite for placed in document.sprites)
 
 
 def shown_key(group: Group) -> str:
@@ -1120,29 +1126,32 @@ class LevelPane(QTabWidget):
         if document.ring_targets is not None:
             self._stage_checkpoints(document)
         self._title(tab)
+        changers = _changers(document)
         if (
             tab.snapshot is not None
             and tab.drawn_stream is not None
             and document.draws_as(tab.drawn_stream)
+            and tab.drawn_changers == changers
             and tab.level not in self.loading
         ):
-            # The header and the records are as drawn, whatever the exits:
-            # the picture stands.
+            # The header, the records and the changers are as drawn,
+            # whatever the exits and the other sprites: the picture stands.
             tab.previewed = None
             self._pump(tab)
             return
         previewed, tab.previewed = tab.previewed, None
         if (
             previewed is not None
-            and previewed[0] == stream
+            and previewed[:2] == (stream, changers)
             and tab.level not in self.loading
         ):
             # The gesture ended where the loader last looked: no load.
             self._loader.forget(tab.level)
-            if self._refused(tab, previewed[1]):
+            if self._refused(tab, previewed[2]):
                 return
-            tab.show_picture(previewed[1], previewed[2], stream, document)
+            tab.show_picture(previewed[2], previewed[3], stream, document)
             tab.drawn_stream = stream
+            tab.drawn_changers = changers
             # A preview of another set was dropped when the set changed.
             self._previews.drew(tab.level, self.patches)
             self._pump(tab)
@@ -1190,10 +1199,11 @@ class LevelPane(QTabWidget):
         """Ask the loader to draw ``stream`` as ``level``: ``document``'s, or
         its file's when ``None``, with ``sprites``, its sprite stream.
         ``check`` asks first whether the ROM is current."""
-        self._tabs[level].drawn_stream = stream
-        self._loader.request(
-            self._asking(level, stream, document, check=check, sprites=sprites)
-        )
+        request = self._asking(level, stream, document, check=check, sprites=sprites)
+        tab = self._tabs[level]
+        tab.drawn_stream = stream
+        tab.drawn_changers = request.changers
+        self._loader.request(request)
 
     def _redraw(self, document: Level) -> None:
         """Ask the loader to draw ``document`` as it stands, of a ROM known
@@ -1219,7 +1229,15 @@ class LevelPane(QTabWidget):
         wanted: tuple[int, ...] = (),
     ) -> Request:
         """A request for ``level`` of the project, with its seed and its
-        world: :class:`~shiny_egg.ui.level_loader.Request` says the rest."""
+        world, and for a picture the changers of ``document``, else of
+        ``sprites``: :class:`~shiny_egg.ui.level_loader.Request` says the
+        rest."""
+        if art:
+            changers = ()
+        elif document is not None:
+            changers = _changers(document)
+        else:
+            changers = bg1_regions.stream_changers(sprites)
         return Request(
             self._project,
             level,
@@ -1234,6 +1252,7 @@ class LevelPane(QTabWidget):
             wanted=wanted,
             patches=self.patches,
             collision=self.shown(Group.COLLISION),
+            changers=changers,
         )
 
     def _basis(self, tab: LevelTab) -> Basis:
@@ -2148,7 +2167,7 @@ class LevelPane(QTabWidget):
     ) -> None:
         tab = self._tabs[request.level]
         if request.preview:
-            tab.previewed = (request.stream, snapshot, picture)
+            tab.previewed = (request.stream, request.changers, snapshot, picture)
             tab.editor.show_reached(request.document, snapshot.footprints)
             return
         if request.check:

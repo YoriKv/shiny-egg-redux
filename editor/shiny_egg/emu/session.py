@@ -43,6 +43,8 @@ from shiny_egg.emu.guards import superfx_guards
 from shiny_egg.emu.warm_cache import WARM_CACHE_SUFFIX, WARM_VERSION, Warm
 from shiny_egg.header import (
     BACKGROUND_COLOR,
+    BG1_PALETTE,
+    BG1_TILESET,
     BG3_TILESET,
     GRADIENT_COLORS,
     MODE_FIELD,
@@ -126,6 +128,26 @@ GRADIENT_LENGTH = 0x522
 #: ``DATA_bg3_tilemap_table``'s row of a BG3 tileset: its tilemap file, a
 #: word, then its special action. Tileset N has row N - 1.
 BG3_TILEMAP_ROW = 3
+#: What a Graphic/Palette Changer's swap is captured through
+#: (``docs/editor/emulator-worker.md``, the BG1 variants): the BG1 tileset
+#: field, each tileset's three graphics files and the VRAM word of each part,
+#: the routine that decodes one to :data:`DECODED` in the SuperFX RAM.
+BG1_TILESET_FIELD = ram.wram("RAM_YI_Level_LevelHeaderBG1TilesetLo")
+TILESET_FILES = "DATA_bg1_tileset_files"
+TILESET_PARTS = 3
+PART_WORDS = "DATA_03D60F"
+DECODE = "CODE_lz2_decompress_to_sram_6800"
+DECODED = 0x6800
+#: The changers' Init, a word of the special-sprite table it runs for (the
+#: changer's index + 1, and 8 bytes on, its record's spawn flag), and the
+#: record's column it reads at ``$7960``, odd for a palette swap.
+PALETTE_INIT = "CODE_init_palette_spr"
+SPECIAL_SLOT = ram.wram("RAM_YI_Level_NorSpr_ActiveSpecialSpritesTable")
+SPAWN_FLAG = 8
+SPAWN_COLUMN = 0x1960
+#: The colors the Init rewrites, a copy of CGRAM's 512 bytes.
+PALETTE_MIRROR = ram.gsuram("EXRAM_YI_Global_PaletteMirror")
+CGRAM_LENGTH = 0x200
 
 
 class LoaderHangs(Refused):
@@ -169,6 +191,10 @@ class Session:
         #: Where each level is entered, under the set asked for.
         self._entries: dict[int, tuple[int, int, int]] = {}
         self._warm: dict[int, Warm] = {}
+        #: Each level's BG1 variants captured from its warm state, VRAM by
+        #: tileset and CGRAM by palette: dropped with that state, and kept
+        #: in no file.
+        self._variants: dict[int, tuple[dict[int, bytes], dict[int, bytes]]] = {}
         #: Each warm state's file and key, ``None`` for one entered with its
         #: stream, which is kept in no file.
         self._kept: dict[int, tuple[Path, bytes] | None] = {}
@@ -246,6 +272,7 @@ class Session:
         self._patches = patches
         self._show()
         self._warm.clear()
+        self._variants.clear()
         self._kept.clear()
         self._art.show(patch_digest(patches))
 
@@ -556,8 +583,21 @@ class Session:
 
     # -- load ------------------------------------------------------------------
 
-    def load(self, level: int, world: int, stream: bytes, seed: int) -> LevelSnapshot:
+    def load(
+        self,
+        level: int,
+        world: int,
+        stream: bytes,
+        seed: int,
+        tilesets: Sequence[int] = (),
+        palettes: Sequence[int] = (),
+    ) -> LevelSnapshot:
+        """``level`` loaded from ``stream``, with the BG1 variants of
+        ``tilesets`` and ``palettes`` (:meth:`_capture_variants`)."""
         warm, records, terminator = self._prepare(level, world, stream, seed)
+        tileset_vrams, palette_cgrams = self._capture_variants(
+            level, warm, tilesets, palettes
+        )
         self._core.restore(warm.state)
         try:
             stamped, stopped = self._stamp(level, stream, records, terminator, seed)
@@ -593,11 +633,78 @@ class Session:
                 _cells(record)
                 for record in objects.screen_cells(stream, records, stamped, screens)
             ),
+            entrance=self._entries.get(level, DEFAULT_ENTRY)[:2],
             off_grid=stopped.record if isinstance(stopped, objects.OffGrid) else None,
             pages_spent=(
                 stopped.record if isinstance(stopped, objects.PagesSpent) else None
             ),
+            tileset_vrams=tileset_vrams,
+            palette_cgrams=palette_cgrams,
         )
+
+    def _capture_variants(
+        self,
+        level: int,
+        warm: Warm,
+        tilesets: Sequence[int],
+        palettes: Sequence[int],
+    ) -> tuple[dict[int, bytes], dict[int, bytes]]:
+        """The VRAM of each of ``tilesets`` and the CGRAM of each of
+        ``palettes`` that ``warm``'s header does not name, as a
+        Graphic/Palette Changer's swap leaves them; each captured from the
+        warm state once and kept with it. The machine is left changed."""
+        vrams, cgrams = self._variants.setdefault(level, ({}, {}))
+        header = fields(warm.header, self._header_bits)
+        for index in tilesets:
+            if index != header[BG1_TILESET] and index not in vrams:
+                vrams[index] = self._tileset_vram(warm, index)
+        for index in palettes:
+            if index != header[BG1_PALETTE] and index not in cgrams:
+                cgrams[index] = self._palette_cgram(warm, index)
+        return (
+            {index: vrams[index] for index in tilesets if index in vrams},
+            {index: cgrams[index] for index in palettes if index in cgrams},
+        )
+
+    def _tileset_vram(self, warm: Warm, index: int) -> bytes:
+        """VRAM as a changer's swap to BG1 tileset ``index`` leaves it,
+        its animation pinned: what ``CODE_main_palette_spr`` sends over
+        frames, sent at once from ``warm``'s state."""
+        core, names = self._core, self._symbols.names
+        core.restore(warm.state)
+        core.silence_interrupts()
+        core.write_word("wram", BG1_TILESET_FIELD, index)
+        for part in range(TILESET_PARTS):
+            number = core.read_byte(
+                "bus", names[TILESET_FILES] + index * TILESET_PARTS + part
+            )
+            size = core.call(names[DECODE], a=number, p=0x00, dbr=0x00).a
+            (word,) = struct.unpack(
+                "<H", core.read("bus", names[PART_WORDS] + 2 * part, 2)
+            )
+            core.write("vram", word * 2, core.read("gsuram", DECODED, size))
+        return tile_animation.first_frames(core, self._symbols)
+
+    def _palette_cgram(self, warm: Warm, index: int) -> bytes:
+        """CGRAM as a changer's swap to BG1 palette ``index`` leaves it:
+        ``warm``'s, with the colors the changers' Init rewrites in the
+        palette mirror."""
+        core = self._core
+        core.restore(warm.state)
+        core.silence_interrupts()
+        before = core.read("gsuram", PALETTE_MIRROR, CGRAM_LENGTH)
+        core.write_word("gsuram", SPAWN_COLUMN, 1)
+        core.write_word("wram", SPECIAL_SLOT, index + 1)
+        core.write_word("wram", SPECIAL_SLOT + SPAWN_FLAG, 0)
+        core.call(
+            self._symbols.names[PALETTE_INIT], y=0, p=0x00, dbr=0x03, returns="rts"
+        )
+        after = core.read("gsuram", PALETTE_MIRROR, CGRAM_LENGTH)
+        cgram = bytearray(warm.cgram)
+        for at, (old, new) in enumerate(zip(before, after, strict=True)):
+            if old != new:
+                cgram[at] = new
+        return bytes(cgram)
 
     def _prepare(
         self, level: int, world: int, stream: bytes, seed: int
@@ -649,6 +756,7 @@ class Session:
                 elif self._keeps(level):
                     _say(f"level ${level:02X}: {warm_cache.write(*kept, warm)}")
             self._warm[level] = warm
+            self._variants.pop(level, None)
             self._kept[level] = kept
             self._art.forget(level)
         return warm, records, terminator

@@ -41,6 +41,7 @@ from shiny_egg import APP_ID
 from yi_tools.assets import STATE_FILE
 from yi_tools.build import symbol_files
 from yi_tools.features import EXPANDABLE_LEVELS, FeatureError, checked
+from yi_tools.migrations import Migration, migrate
 from yi_tools.patches import ID_PATTERN as PATCH_ID_PATTERN
 from yi_tools.paths import ASSETS_DIR, GAME_FOLDER, GLOBAL_FOLDER, SRC_DIR
 from yi_tools.rom_versions import DEFAULT_VERSION, ROM_VERSIONS, RomVersion
@@ -88,9 +89,15 @@ SOURCE_ROOTS = (GAME_FOLDER, GLOBAL_FOLDER)
 #: others byte-exact; the editor edits this one.
 TARGET: RomVersion = ROM_VERSIONS[DEFAULT_VERSION]
 
-#: The ``project.json`` layout this build writes and reads. A file written by a
-#: newer one is refused rather than read as if it were this layout.
+
+#: The ``project.json`` layout this build writes and reads, and the numbered
+#: steps that bring an older project forward as it is opened for use
+#: (:func:`upgrade_format`), each producing the next; none while this is the
+#: first. A file written by a newer one is refused rather than read as if it
+#: were this layout. The steps that change no format are
+#: :data:`shiny_egg.project_upgrade.DETECTED_STEPS`.
 FORMAT_VERSION = 1
+FORMAT_STEPS: tuple[Migration, ...] = ()
 
 #: What a project folder may be called: the safe intersection of what Windows,
 #: macOS and Linux accept. The folder name is the project's identity.
@@ -277,9 +284,10 @@ def json_bytes(metadata: dict) -> bytes:
     return (json.dumps(metadata, indent=2) + "\n").encode("utf-8")
 
 
-def _read_metadata(folder: Path) -> dict:
-    """``project.json`` under ``folder``, checked; :class:`ProjectError` naming
-    the folder and the problem otherwise."""
+def _read_object(folder: Path) -> tuple[dict, str, int]:
+    """``project.json`` under ``folder``, how a refusal names it, and its
+    format, checked to be one this build reads or brings forward;
+    :class:`ProjectError` naming the folder and the problem otherwise."""
     path = folder / PROJECT_FILE
     if not path.is_file():
         raise ProjectError(f"{folder} is not a project: it has no {PROJECT_FILE}")
@@ -298,6 +306,30 @@ def _read_metadata(folder: Path) -> dict:
             f"{where} is format {held}, written by a newer Shiny Egg; this one "
             f"reads format {FORMAT_VERSION}"
         )
+    return found, where, held
+
+
+def upgrade_format(folder: Path) -> tuple[Migration, ...]:
+    """Bring the project at ``folder`` to :data:`FORMAT_VERSION` by
+    :data:`FORMAT_STEPS`, recording each step's format in ``project.json``
+    as it finishes; the steps applied."""
+    _, _, held = _read_object(folder)
+
+    def store(version: int) -> None:
+        found, _, _ = _read_object(folder)
+        write_atomic(folder / PROJECT_FILE, json_bytes({**found, "format": version}))
+
+    return migrate(folder, held, FORMAT_STEPS, store)
+
+
+def _read_metadata(folder: Path) -> dict:
+    """``project.json`` under ``folder``, checked; :class:`ProjectError` naming
+    the folder and the problem otherwise. A file of an older format is
+    checked for its format alone: the rest is checked against this format
+    once :func:`upgrade_format` has brought it here."""
+    found, where, held = _read_object(folder)
+    if held < FORMAT_VERSION:
+        return found
     asked = found.get(FEATURES_KEY, [])
     if not isinstance(asked, list) or not all(type(held) is str for held in asked):
         raise ProjectError(f"{where} does not hold its features as a list of ids")
@@ -572,7 +604,9 @@ class Project:
     ) -> Project:
         """Open the project at ``folder``, refusing one whose ``project.json``
         is missing, unreadable, from a newer format or asking for a feature
-        this build does not declare.
+        this build does not declare. One of an older format is opened as it
+        is: :func:`shiny_egg.project_upgrade.upgrade` brings it forward as it
+        is opened for use.
 
         The folder is the identity: a stored ``name`` that has drifted from it
         (the folder renamed outside the editor) is not an error.

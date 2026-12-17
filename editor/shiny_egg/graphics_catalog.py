@@ -38,8 +38,8 @@ the tilemap catalog's.
 
 **A file the project's features leave out is not listed**
 (:func:`left_out`, :mod:`yi_tools.unused_assets`): with Remove unused assets
-on, the French and German files are in no catalogue, so no window offers to
-show, edit, import or export one.
+on, the French and German files and the LZ16 streams in LZ2 slots are in no
+catalogue, so no window offers to show, edit, import or export one.
 
 Qt-free; ``docs/editor/graphics.md`` is the design.
 """
@@ -140,37 +140,39 @@ LOADERS: dict[str, str | dict[int, str] | None] = {
     "CODE_hookbill_init_graphics": "Hookbill the Koopa's body",
     "CODE_hookbill_init_graphics_2": "Hookbill the Koopa's body",
     "DATA_019D0B": {
-        0xB7 + at: f"the giant Hookbill the Koopa: Mode 7 characters "
+        0xB7 + at: f"the giant Hookbill the Koopa: Mode 7 tiles "
         f"{64 * at}-{64 * at + 63}"
         for at in range(2)
     },
     "DATA_0DD2F2": {
         **dict.fromkeys(
             (0x5D, 0x5F, 0x60),
-            "a giant boss's cutscene tiles (perhaps the giant Baby Bowser "
-            "finale; unverified)",
+            "a giant boss's cutscene tiles (unverified)",
         ),
         **{
-            0xB3 + at: f"the giant Baby Bowser: Mode 7 characters "
-            f"{64 * at}-{64 * at + 63}"
+            0xB3 + at: f"the giant Baby Bowser: Mode 7 tiles {64 * at}-{64 * at + 63}"
             for at in range(4)
         },
     },
     "DATA_0DF19B": "the giant Baby Bowser's room (unverified)",
     "CODE_0DF383": "the ending scene's tiles (unverified)",
-    "CODE_0FC3C5": "a story cutscene's scenery",
-    "CODE_0FC430": "a story cutscene's scenery",
-    "CODE_intro_kamek_racing_main": "a story cutscene's frames (unverified)",
+    "CODE_0FC3C5": "opening cutscene scenery",
+    "CODE_0FC430": "opening cutscene scenery",
+    # Loaded again over the scaled Kamek; the scene's program names it first.
+    "CODE_intro_kamek_racing_main": (
+        "the stork's wings and Kamek on his broom in the opening cutscene"
+    ),
     "CODE_intro_falling_baby_main": {
-        0x09: "a story cutscene's frames (unverified)",
-        0x4B: "Kamek's frames in a story cutscene",
+        # Also BG1 tileset $02's second file, which is what its purpose says.
+        0x09: "the pot in Kamek's castle in the opening cutscene",
+        0x4B: "Kamek's opening cutscene frames",
     },
     "DATA_10E588": "the credits' swapped-in tiles",
     "DATA_10E59E": "the credits' swapped-in tiles",
 }
 
 #: Said first in the purpose of a file nothing loads (:attr:`GraphicsFile.unused`).
-UNUSED = "Unused, safe to replace"
+UNUSED = "Unused"
 #: The purpose of a file the project added (:attr:`GraphicsFile.added`) that
 #: has no description.
 ADDED_PURPOSE = "Added by this project"
@@ -194,7 +196,7 @@ PHRASES: dict[tuple[str, int], str] = {
     (LZ2_TABLE, 0x70): "a variant of the GOAL! ring's lettering",
     (LZ2_TABLE, 0x71): "the mini-battles' panel in French",
     (LZ2_TABLE, 0x72): "the mini-battles' panel in German",
-    (LZ2_TABLE, 0xB2): "128 Mode 7 characters of flat color",
+    (LZ2_TABLE, 0xB2): "128 Mode 7 tiles of flat color",
     (LZ16_TABLE, 0x0F): "a large rock texture",
     (LZ16_TABLE, 0x69): "sprite pieces no sprite set names",
     **{(LZ16_TABLE, number): "an X-pattern filler" for number in range(0x91, 0x95)},
@@ -732,7 +734,7 @@ _UNCOMPRESSED: dict[str, tuple[Kind, Layout, str]] = {
         "the message font: 256 glyphs the SuperFX draws text with",
     ),
     # Drawn by CODE_09BA2C.
-    "GFX_1BPPMesaageBoxPictures": (
+    "GFX_1BPPMsgBoxPictures": (
         Kind.PICTURES,
         BITMAP_1BPP,
         "the pictures message boxes show, drawn by the SuperFX",
@@ -834,7 +836,9 @@ def _phrases(uses: Uses, space: str, number: int) -> list[str]:
             ("bg3", "BG3 tileset"),
         )
     phrases = [
-        _rows_phrase(noun, uses[(key, number)])
+        _sets_phrase(uses[(key, number)])
+        if key == "sprites"
+        else _rows_phrase(noun, uses[(key, number)])
         for key, noun in tables
         if (key, number) in uses
     ]
@@ -875,9 +879,7 @@ def _mode7_phrases(uses: Uses, number: int, size: int) -> list[str]:
         loader, where = one.split(":")
         first = int(where.lstrip("$"), 16) // MODE7_PIXELS
         last = first + size // MODE7_CHARACTER - 1
-        phrases.append(
-            f"{MODE7_PLANES[programs[loader]]}: Mode 7 characters {first}-{last}"
-        )
+        phrases.append(f"{MODE7_PLANES[programs[loader]]}: Mode 7 tiles {first}-{last}")
     return list(dict.fromkeys(phrases))
 
 
@@ -908,6 +910,22 @@ def _named_by(uses: Uses, space: str, number: int) -> frozenset[Use]:
     if (space, number) in uses:
         named.add(Use.SCENE)
     return frozenset(named)
+
+
+#: The most sprite sets a purpose lists; a file more of them name is said
+#: as shared, with their count.
+LISTED_SETS = 20
+
+
+def _sets_phrase(rows: list[str]) -> str:
+    """The sprite sets naming a file, whichever of a set's six files it is:
+    ``sprite sets $04, $0B``, or ``shared by 55 sprite sets`` past
+    :data:`LISTED_SETS`."""
+    sets = sorted({int(one.split(":")[0]) for one in rows})
+    if len(sets) > LISTED_SETS:
+        return f"shared by {len(sets)} sprite sets"
+    plural = "s" if len(sets) > 1 else ""
+    return f"sprite set{plural} {', '.join(f'${one:02X}' for one in sets)}"
 
 
 def _rows_phrase(noun: str, rows: list[str]) -> str:

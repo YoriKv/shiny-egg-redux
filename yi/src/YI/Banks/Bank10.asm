@@ -8,9 +8,10 @@
 ;#   $10810A-$1081DC   LoadSaveFile  -- pulls SRAM into !RAM mirror; reads lives, world, scores, items
 ;#   $108279-$108381   SaveGame      -- writes lives, world, scores, items + tutorial flags back to SRAM
 ;#   $10838B-$1083E6   Game mode $00/$01/$03 -- "Nintendo presents" splash prep/load/show
-;#   $1083E7-$10888F   GSU 'Nintendo Presents' text tables + helper routines
+;#   $1083F0-$10888F   The PAL console screen's text, its tilemap rows + helper routines
 ;#   $1088FB-$108A99   Game mode $44 unknown; $01 ninpresents load helpers
-;#   $108A9A-$108B02   Game mode $42 -- controller-error screen ("PLEASE TURN OFF THE POWER")
+;#   $1089DC-$108A6C   The controller-error screen's text
+;#   $108A9A-$108B02   Game mode $42 -- controller-error screen
 ;#   $108B05-$108B14   HeaderBitLengthTable -- 15 field-width bytes + $00 terminator for level header unpack
 ;#   $108B15-$108D4B   UnpackLevelHeader + CheckCrossSectionSpawn
 ;#   $108D4C-$108E85   Game mode $0E -- in-level fade-in to player control
@@ -531,22 +532,45 @@ CODE_1083E7:
 	JML.l CODE_increment_gamemode
 
 ;-------------------------------------------------------------------------
-; DATA_ninpresents_text_stream..DATA_1086EB -- GSU plot-stream tables for the "Nintendo
-; presents" and "(c) 1995 designed for you by..." text. Format is variable-
-; length records of (xpos, ypos, attr, tile_id...) ending in $FFFF terminators.
-; The GSU draws each character row to BG1 via FXCODE plot routines.
+; The PAL console screen's text: game mode $00 (CODE_gm00_ninpresents_prep)
+; finds $213F bit 4 set, a 50 Hz console, and CODE_1086EC draws these two
+; pages with FXCODE_09E9AF, the intro story's renderer and format
+; (docs/yi/text.md), into the GSU buffer at $70:4C00: the first to VRAM
+; $6000, "THIS GAME PAK IS NOT DESIGNED FOR YOUR SUPER FAMICOM OR", the
+; second to $6400, "SUPER NES." / "NINTENDO CO.,LTD.". It then moves to game
+; mode $43. The home is fixed in size (%TEXT_FILL), so DATA_10846A stays
+; where it is.
 ;-------------------------------------------------------------------------
-DATA_ninpresents_text_stream:
-DATA_1083F0:
-	dw $00FE,$00FD,$30FC,$B1BD,$BCB2,$B0D0,$B6AA,$D0AE
-	dw $AAB9,$D0B4,$BCB2,$B7D0,$BDB8,$01FE,$08FD,$28FC
-	dw $AEAD,$B2BC,$B7B0,$ADAE,$AFD0,$BBB8,$C2D0,$BEB8
-	dw $FEBB,$FD02,$FC10,$BC4C,$B9BE,$BBAE,$AFD0,$B6AA
-	dw $ACB2,$B6B8,$03FE,$18FD,$74FC,$BBB8,$FEFF,$FD00
-	dw $FC00,$BC14,$B9BE,$BBAE,$B7D0,$BCAE,$FEF3,$FD01
-	dw $FC08,$B710,$B7B2,$AEBD,$ADB7,$D0B8,$B8AC,$FCF3
-	dw $CF64,$FCD0,$B574,$ADBD,$FFF3
+table "Tables/Fonts/Main.txt"
 
+DATA_pal_console_text:
+DATA_1083F0:
+	db $FE,$00,$FD,$00,$FC,$30,$BD,$B1,$B2,$BC,$D0,$B0,$AA,$B6,$AE,$D0
+	db $B9,$AA,$B4,$D0,$B2,$BC,$D0,$B7,$B8,$BD,$FE,$01,$FD,$08,$FC,$28
+	db $AD,$AE,$BC,$B2,$B0,$B7,$AE,$AD,$D0,$AF,$B8,$BB,$D0,$C2,$B8,$BE
+	db $BB,$FE,$02,$FD,$10,$FC,$4C,$BC,$BE,$B9,$AE,$BB,$D0,$AF,$AA,$B6
+	db $B2,$AC,$B8,$B6,$FE,$03,$FD,$18,$FC,$74,$B8,$BB,$FF
+
+DATA_pal_console_text_page2:
+	db $FE,$00,$FD,$00,$FC,$14,$BC,$BE,$B9,$AE,$BB,$D0,$B7,$AE,$BC,$F3
+	db $FE,$01,$FD,$08,$FC,$10,$B7,$B2,$B7,$BD,$AE,$B7,$AD,$B8,$D0,$AC
+	db $B8,$F3,$FC,$64,$CF,$D0,$FC,$74,$B5,$BD,$AD,$F3,$FF
+
+DATA_pal_console_text_end:
+	%TEXT_FILL(PalConsoleText, $1083F0, 122)
+
+cleartable
+
+;-------------------------------------------------------------------------
+; The BG tilemap rows that lay the text buffer out on screen, a word each:
+; DATA_10846A's first word, $004F, fills the whole map (a blank tile), then
+; each line of the buffer is two rows of the map, the line's tiles over the
+; same tiles in palette 1 (bit 10), as the intro story's lines are.
+; CODE_1087C4 writes the first page's four lines (DATA_10846A+2 to
+; DATA_108606), which the controller-error screen shares; CODE_1086EC the
+; second page's two (DATA_108644 to DATA_1086BC, tiles $80 on). A line shows
+; only the tiles its rows name: the stock text's extent.
+;-------------------------------------------------------------------------
 DATA_10846A:
 	dw $004F,$0000,$0001,$0002,$0003,$0004,$0005,$0006
 	dw $0007,$0008,$0009,$000A,$000B,$000C,$000D,$000E
@@ -624,20 +648,20 @@ CODE_1086EC:
 	STA.w $012E
 	LDA.b #$13
 	STA.w $012D
-	LDA.b #DATA_ninpresents_text_stream>>16
+	LDA.b #DATA_pal_console_text>>16
 	STA.w $60AA
 	REP.b #$20
-	LDA.w #DATA_ninpresents_text_stream
+	LDA.w #DATA_pal_console_text
 	STA.w $60A8
 	LDX.b #FXCODE_09E9AF>>16
 	LDA.w #FXCODE_09E9AF
 	JSL.l !RAM_YI_Global_BeginSuperFXProcessingRt
 	SEP.b #$20
 	JSR.w CODE_1087C4
-	LDA.b #$10
+	LDA.b #DATA_pal_console_text_page2>>16
 	STA.w $60AA
 	REP.b #$20
-	LDA.w #$843D
+	LDA.w #DATA_pal_console_text_page2
 	STA.w $60A8
 	LDX.b #FXCODE_09E9AF>>16
 	LDA.w #FXCODE_09E9AF
@@ -842,8 +866,8 @@ CODE_10890A:
 ; then sanity-checks them: a floating/disconnected pad reads $FF, and
 ; impossible D-pad states ($01 / $0F = multiple opposing directions) are
 ; rejected. On pass it plays the coin SFX and INCs to $02. On fail it sets
-; gamemode $41 -> $42 (the "PLEASE TURN OFF THE POWER" controller-error
-; screen). Despite the "ninpresents" label it does NOT plot text -- the
+; gamemode $41 -> $42 (the controller-error screen,
+; DATA_controller_error_text). Despite the "ninpresents" label it does NOT plot text -- the
 ; "(c) 1995 Nintendo presents" splash gfx is loaded in gm$00 and held during
 ; gm$03 (the 128-frame $011A display timer).
 ;-------------------------------------------------------------------------
@@ -954,6 +978,18 @@ CODE_1089C0:
 	BPL.b CODE_1089C0
 	RTS
 
+;-------------------------------------------------------------------------
+; The controller-error screen's text, "THIS GAME IS DESIGNED ONLY TO PLAY /
+; WITH A NORMAL CONTROLLER. / PLEASE DISCONNECT MOUSE, / SUPER SCOPE, ETC. TO
+; START PLAYING.": game mode $00 on a 60 Hz console draws it with
+; FXCODE_09E9AF (CODE_108A6D), the intro story's renderer and format
+; (docs/yi/text.md), to VRAM $6000, where game modes $41-$42 show it when
+; game mode $01 finds a pad that is not a standard controller. The home is
+; fixed in size (%TEXT_FILL), so CODE_108A6D stays where it is.
+;-------------------------------------------------------------------------
+table "Tables/Fonts/Main.txt"
+
+DATA_controller_error_text:
 DATA_1089DC:
 	db $FE,$00,$FD,$00,$FC,$00,$BD,$B1,$B2,$BC,$D0,$B0,$AA,$B6,$AE,$D0
 	db $B2,$BC,$D0,$AD,$AE,$BC,$B2,$B0,$B7,$AE,$AD,$D0,$B8,$B7,$B5,$C2
@@ -966,6 +1002,11 @@ DATA_1089DC:
 	db $B8,$D0,$BC,$BD,$AA,$BB,$BD,$D0,$B9,$B5,$AA,$C2,$B2,$B7,$B0,$F3
 	db $FF
 
+DATA_controller_error_text_end:
+	%TEXT_FILL(ControllerErrorText, $1089DC, 145)
+
+cleartable
+
 CODE_108A6D:
 	STZ.b !RAM_YI_Global_Layer3XPosLo
 	STZ.b !RAM_YI_Global_Layer3XPosHi
@@ -974,10 +1015,10 @@ CODE_108A6D:
 	STA.w $012E
 	LDA.b #$13
 	STA.w $012D
-	LDA.b #DATA_1089DC>>16
+	LDA.b #DATA_controller_error_text>>16
 	STA.w $60AA
 	REP.b #$20
-	LDA.w #DATA_1089DC
+	LDA.w #DATA_controller_error_text
 	STA.w $60A8
 	LDX.b #FXCODE_09E9AF>>16
 	LDA.w #FXCODE_09E9AF
@@ -988,7 +1029,7 @@ CODE_108A6D:
 
 ;-------------------------------------------------------------------------
 ; CODE_gm42_controller_error -- Game mode $42: ControllerErrorScreen.
-; "PLEASE TURN OFF THE POWER" red-text screen shown when the manual controller
+; DATA_controller_error_text's screen, shown when the manual controller
 ; handshake (CODE_108987) / D-pad sanity check fails. Each frame ramps palette
 ; entries $01/$03/$06/$07 toward white AND re-runs the controller check; on a
 ; now-valid controller it does STZ CurrentGameMode (soft-reboot to gm$00),

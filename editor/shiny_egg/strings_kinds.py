@@ -1,5 +1,6 @@
 """The kinds of text Project > Strings lists and edits as bodies: bank
-``$51``'s messages, the intro story, the ending and the credits.
+``$51``'s messages, the intro story, the ending, the credits, the file
+select's text, the boot screens and the score rows.
 
 Each kind is a document, read once into a :class:`Reading` (its catalogue
 and each body's bytes, :meth:`Kind.read`) with any file read beside it (a
@@ -14,17 +15,20 @@ cartridge gives them, which the build fills to its end
 (:class:`FixedKind`, :mod:`yi_tools.strings_layout`). What room each kind
 has depends on Expandable strings and the level data, and is the window's
 to work out (:func:`shiny_egg.strings_budget.rooms`); a kind's reading carries only
-its bytes and its home. ``docs/editor/strings.md`` is the design. Qt-free.
+its bytes and its home. The file select, the boot screens and the score rows
+stay in the rooms the cartridge gives them in the bank that reads them
+(:class:`RoomsKind`), and an edit counts against its body's room.
+``docs/editor/strings.md`` is the design. Qt-free.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from shiny_egg import strings, strings_scenes
+from shiny_egg import strings, strings_scenes, strings_screens
 from shiny_egg.raster import Raster
 from shiny_egg.strings_font import (
     GLYPHS_GROUP,
@@ -36,8 +40,8 @@ from shiny_egg.strings_font import (
     Token,
 )
 from shiny_egg.strings_slots import slot_owner
-from yi_tools import asm_text, scene_text, strings_layout
-from yi_tools.asm_text import TextError
+from yi_tools import asm_text, scene_text, screen_text, strings_layout
+from yi_tools.asm_text import Body, TextError
 from yi_tools.paths import GAME_FOLDER
 from yi_tools.strings_layout import Home
 
@@ -59,6 +63,18 @@ class Entry:
 
 
 @dataclass(frozen=True)
+class Room:
+    """A room of a kind whose bodies stay in their bank (:class:`RoomsKind`):
+    its bodies by key, and the bytes they may take."""
+
+    #: Its name: its home's, or for a body that is its own room its key.
+    name: str
+    what: str
+    keys: tuple[str, ...]
+    size: int
+
+
+@dataclass(frozen=True)
 class Reading:
     """A kind's document as read: worked out once, when the document is."""
 
@@ -70,10 +86,22 @@ class Reading:
     #: with none.
     used: int
     home: int | None = None
+    #: A :class:`RoomsKind`'s rooms, which hold every body.
+    rooms: tuple[Room, ...] = ()
 
     def used_with(self, key: str, size: int) -> int:
         """The kind's bytes with the body ``key`` of ``size`` bytes."""
         return self.used - self.sizes[key] + size
+
+    def room_of(self, key: str) -> Room:
+        """The room the body ``key`` is in."""
+        return next(room for room in self.rooms if key in room.keys)
+
+    def room_used(self, key: str, size: int | None = None) -> int:
+        """The bytes of the room the body ``key`` is in, with that body of
+        ``size`` bytes when given."""
+        held = sum(self.sizes[one] for one in self.room_of(key).keys)
+        return held if size is None else held - self.sizes[key] + size
 
     def sizes_with(self, key: str, size: int) -> list[int]:
         """Each body's bytes, in order, with the body ``key`` of ``size``."""
@@ -437,6 +465,264 @@ class CreditsKind(FixedKind):
         return strings_scenes.credits_picture(model, font)
 
 
+# -- the kinds that stay in their banks -----------------------------------------
+
+
+class RoomsKind(Kind):
+    """A kind of text whose document is the bank file whose code reads it:
+    its bodies are edited in place there, and stay in the rooms the
+    cartridge gives them (:attr:`homes`, each closed by its ``%TEXT_FILL``;
+    a kind of fixed-length bodies has none, each body its own room). No
+    feature moves them."""
+
+    bank: PurePosixPath
+    homes: tuple[Home, ...] = ()
+    encode: Callable[[Any], bytes]
+
+    @property
+    def document(self) -> Path:  # type: ignore[override]
+        return Path(GAME_FOLDER) / self.bank
+
+    def bodies(
+        self, text: str, font: Font
+    ) -> tuple[tuple[Room, tuple[Body, ...]], ...]:
+        """Each room of ``text``, the bank's, and its bodies."""
+        found = []
+        for home in self.homes:
+            bodies = screen_text.room_bodies(text, home, font.table)
+            room = Room(
+                home.name,
+                home.what[:1].upper() + home.what[1:],
+                tuple(body.labels[0] for body in bodies),
+                strings_layout.home_room(text, home),
+            )
+            found.append((room, bodies))
+        return tuple(found)
+
+    def read(self, texts: Mapping[Path, str], font: Font) -> Reading:
+        text = texts[self.document]
+        rooms = self.bodies(text, font)
+        sizes: dict[str, int] = {}
+        entries = []
+        for room, bodies in rooms:
+            for key, body in zip(room.keys, bodies, strict=True):
+                sizes[key] = len(body.data)
+                entries.append(self.entry(key, body, room, font))
+        return Reading(
+            text,
+            tuple(entries),
+            sizes,
+            sum(sizes.values()),
+            rooms=tuple(room for room, _bodies in rooms),
+        )
+
+    def entry(self, key: str, body: Body, room: Room, font: Font) -> Entry:
+        """The list's entry for ``body``, by ``key``, in ``room``."""
+        raise NotImplementedError
+
+    def rows(self, model: Any, font: Font) -> list[str]:
+        raise NotImplementedError
+
+    def parse(self, markup: str, font: Font) -> Any:
+        raise NotImplementedError
+
+    def problems(self, room: Room, model: Any, font: Font) -> list[str]:
+        """Why the game would not draw ``model``, a body of ``room``."""
+        raise NotImplementedError
+
+    def picture(self, room: Room, model: Any, font: Font) -> Raster:
+        raise NotImplementedError
+
+    def with_body(self, text: str, key: str, model: Any, font: Font) -> str:
+        """``text`` with the body ``key`` heads made ``model``; every other
+        character stays."""
+        body = asm_text.body(text, key, font.table, self.document.as_posix())
+        return strings.rewritten(text, body, self.encode(model), self.rows(model, font))
+
+    def edit(self, reading: Reading, key: str, markup: str, font: Font) -> Edit:
+        try:
+            model = self.parse(markup, font)
+            size = len(self.encode(model))
+            room = reading.room_of(key)
+            problems = self.problems(room, model, font)
+        except (MarkupError, TextError) as error:
+            return Edit(None, (str(error),))
+        picture = self.picture(room, model, font)
+        return Edit(model, tuple(problems), picture, size, reading.room_used(key, size))
+
+    def made(self, reading: Reading, key: str, model: Any, font: Font) -> str:
+        return self.with_body(reading.text, key, model, font)
+
+
+class FileSelectKind(RoomsKind):
+    """The file select's menu titles and prompts, each with the slots that
+    show it."""
+
+    name = "File Select"
+    noun = "file select text"
+    bank = screen_text.FILE_SELECT_BANK
+    homes = (screen_text.TITLES, screen_text.PROMPTS)
+    encode = staticmethod(screen_text.menu_text_bytes)
+    controls = (
+        Token(
+            strings_screens.AT_WORD,
+            label="Draw from column x, row y",
+            group=LINES_GROUP,
+        ),
+    )
+    templates = {strings_screens.AT_WORD: "[at 0 18]"}
+
+    def read(self, texts, font):
+        found = super().read(texts, font)
+        text = texts[self.document]
+        shows = {
+            home.first: [one.target for one in asm_text.pointers(text, table)]
+            for home, table in (
+                (screen_text.TITLES, screen_text.TITLE_POINTERS),
+                (screen_text.PROMPTS, screen_text.PROMPT_POINTERS),
+            )
+        }
+        entries = []
+        for entry in found.entries:
+            room = found.room_of(entry.key)
+            first = room.keys[0]
+            noun = "Title" if first == screen_text.TITLES.first else "Prompt"
+            body = asm_text.body(text, entry.key, font.table, self.document.as_posix())
+            slots = [at for at, one in enumerate(shows[first]) if one in body.labels]
+            listed = _listed(slots) or "-"
+            entries.append(
+                replace(
+                    entry,
+                    title=f"{noun} {listed}",
+                    detail=f"{entry.key}: {noun.lower()} "
+                    + (f"slot {listed}" if slots else "of no slot")
+                    + (": an edit changes all of them" if len(slots) > 1 else ""),
+                )
+            )
+        return replace(found, entries=tuple(entries))
+
+    def entry(self, key, body, room, font):
+        items = screen_text.menu_text(body.data)
+        words = font.codec.plain(
+            [one.code for one in items if isinstance(one, scene_text.Glyph)]
+        ).strip()
+        return Entry(
+            key,
+            "",
+            words,
+            "",
+            strings_screens.menu_markup(items, font.codec),
+            " ".join(body.labels),
+        )
+
+    def rows(self, model, font):
+        return screen_text.menu_text_rows(model, font.names)
+
+    def parse(self, markup, font):
+        return strings_screens.parse_menu(markup, font)
+
+    def problems(self, room, model, font):
+        title = room.name == screen_text.TITLES.name
+        return strings_screens.menu_problems(model, font, title)
+
+    def picture(self, room, model, font):
+        title = room.name == screen_text.TITLES.name
+        return strings_screens.menu_picture(model, font, title)
+
+
+class BootScreensKind(RoomsKind):
+    """The PAL console screen's two pages and the controller-error screen,
+    in the intro story's format."""
+
+    name = "Boot Screens"
+    noun = "boot screen text"
+    bank = screen_text.BOOT_BANK
+    homes = (screen_text.PAL_CONSOLE_ROOM, screen_text.CONTROLLER_ERROR_ROOM)
+    encode = staticmethod(scene_text.intro_bytes)
+    controls = IntroKind.controls
+    templates = IntroKind.templates
+    #: What each body is, by the label the code names it by.
+    TITLES = {
+        screen_text.PAL_CONSOLE: "PAL console, page 1",
+        screen_text.PAL_CONSOLE_PAGE2: "PAL console, page 2",
+        screen_text.CONTROLLER_ERROR: "Controller error",
+    }
+    DETAILS = {
+        screen_text.PAL_CONSOLE: "the first page of the screen a 50 Hz console "
+        "shows in place of the game",
+        screen_text.PAL_CONSOLE_PAGE2: "the second page of the screen a 50 Hz "
+        "console shows, its first two lines",
+        screen_text.CONTROLLER_ERROR: "the screen shown when a pad is not a "
+        "standard controller",
+    }
+
+    def entry(self, key, body, room, font):
+        items = scene_text.intro(body.data)
+        words = " ".join(
+            font.codec.plain(run).strip() for run in strings_scenes.intro_runs(items)
+        )
+        return Entry(
+            key,
+            self.TITLES[key],
+            words,
+            f"{key}: {self.DETAILS[key]}",
+            strings_scenes.intro_markup(items, font.codec),
+            " ".join(body.labels),
+        )
+
+    def rows(self, model, font):
+        return scene_text.intro_rows(model, font.names)
+
+    def parse(self, markup, font):
+        return strings_scenes.parse_intro(markup, font)
+
+    def problems(self, room, model, font):
+        return strings_scenes.intro_problems(model, font)
+
+    def picture(self, room, model, font):
+        return strings_scenes.intro_picture(model, font)
+
+
+class ScoreRowsKind(RoomsKind):
+    """The rows of the pause screen and the stage clear's score, each read
+    for a fixed count of tiles: a body is its own room."""
+
+    name = "Score Rows"
+    noun = "score row"
+    bank = screen_text.SCORE_BANK
+    encode = staticmethod(bytes)
+
+    def tokens(self, codec: Codec) -> tuple[Token, ...]:
+        """None: a row is spelled with :data:`strings_screens.SCORE_CHARACTERS`
+        and ``[$XX]``, not the character table."""
+        return ()
+
+    def bodies(self, text, font):
+        found = []
+        for row in screen_text.SCORE_ROWS:
+            body = asm_text.body(text, row.label, font.table, self.document.as_posix())
+            found.append(
+                (Room(row.label, row.title, (row.label,), row.length), (body,))
+            )
+        return tuple(found)
+
+    def entry(self, key, body, room, font):
+        markup = strings_screens.score_markup(body.data)
+        return Entry(key, room.what, markup, f"{key}: {room.size} tiles", markup)
+
+    def rows(self, model, font):
+        return screen_text.score_row_rows(model)
+
+    def parse(self, markup, font):
+        return strings_screens.parse_score(markup)
+
+    def problems(self, room, model, font):
+        return strings_screens.score_problems(model, room.size)
+
+    def picture(self, room, model, font):
+        return strings_screens.score_picture(model, font)
+
+
 def _listed(numbers: Sequence[int]) -> str:
     return " and ".join(", ".join(map(str, numbers)).rsplit(", ", 1))
 
@@ -447,5 +733,10 @@ INTRO = IntroKind()
 ENDING = EndingKind()
 CREDITS = CreditsKind()
 SCENES = (INTRO, ENDING, CREDITS)
-KINDS = (MESSAGES, *SCENES)
+FILE_SELECT = FileSelectKind()
+BOOT_SCREENS = BootScreensKind()
+SCORE_ROWS = ScoreRowsKind()
+#: The kinds that stay in their banks' rooms.
+PINNED = (FILE_SELECT, BOOT_SCREENS, SCORE_ROWS)
+KINDS = (MESSAGES, *SCENES, *PINNED)
 GROUPS = (GLYPHS_GROUP, LINES_GROUP, OTHERS_GROUP)

@@ -191,7 +191,11 @@ class ReportSource(QObject):
         }
         for level, key in self._wanted.items():
             counted = self._counts.get(level)
-            if (counted is None or counted[0] != key) and self._asked.get(level) != key:
+            if counted is not None and counted[0] == key:
+                # A count still asked for is of what the level no longer is:
+                # landing, it would take the place of this one.
+                self._asked.pop(level, None)
+            elif self._asked.get(level) != key:
                 self._asked[level] = key
                 measured = partial(
                     measure,

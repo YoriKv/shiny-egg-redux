@@ -22,7 +22,8 @@ body a slot names in the project takes the slot's text. So:
   skipped by its slots; a slot whose body another message takes shows that
   one. Several slots showing one text share one body, whatever bodies the
   image gave them.
-- **Level names and credits pages**: the body a slot names takes its text;
+- **Level names, credits pages, the file select's text, the boot screens
+  and the score rows**: the body a slot names takes its text;
   slots sharing a body in the project that the image shows differently keep
   the first slot's text, and the others are skipped, showing that text. The
   level names' sentinel is never edited.
@@ -32,10 +33,13 @@ body a slot names in the project takes the slot's text. So:
 - **What is skipped is not imported**: its bytes lie in text the build
   relocates, and are claimed (``strings_read``).
 
-**Room**: a plan that lands any of the image's text asks for Expandable
-strings, and is measured with it on: text past the room it then has, or
-bank ``$51``'s block past its own, is a problem
-(:func:`shiny_egg.strings_budget.rooms`). A message the window
+**Room**: a plan that lands any of the image's text Expandable strings
+moves asks for the feature, and is measured with it on: text past the room
+it then has, or bank ``$51``'s block past its own, is a problem
+(:func:`shiny_egg.strings_budget.rooms`). The text that stays in its bank
+(:class:`~shiny_egg.strings_kinds.RoomsKind`) asks for nothing: a room that
+cannot hold the image's text skips its grown bodies, the last first
+(:func:`_fits`). A message the window
 would refuse for how it draws (a line past the wrap column) is imported as
 the image has it.
 
@@ -49,7 +53,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from shiny_egg import strings as model
-from shiny_egg import strings_budget, strings_scenes
+from shiny_egg import strings_budget, strings_scenes, strings_screens
 from shiny_egg.level_budget import read_level_data, read_scene_data
 from shiny_egg.project_history import put
 from shiny_egg.rom_import import strings_read
@@ -57,10 +61,19 @@ from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.rom_import.strings_read import Strings
 from shiny_egg.stages import slot_label
 from shiny_egg.strings_font import Font, MarkupError
-from shiny_egg.strings_kinds import CREDITS, ENDING, INTRO, FixedKind
+from shiny_egg.strings_kinds import (
+    BOOT_SCREENS,
+    CREDITS,
+    ENDING,
+    FILE_SELECT,
+    INTRO,
+    SCORE_ROWS,
+    FixedKind,
+    RoomsKind,
+)
 from shiny_egg.strings_table import read_font
 from shiny_egg.workspace import Workspace, WorkspaceView
-from yi_tools import asm_text, scene_text, strings_layout
+from yi_tools import asm_text, scene_text, screen_text, strings_layout
 from yi_tools.asm_text import TextError
 from yi_tools.features import EXPANDABLE_STRINGS
 from yi_tools.foreign import Rom
@@ -258,18 +271,21 @@ def _by_body(
     write: Callable[[str, str, bytes], str],
     fixed: frozenset[str] = frozenset(),
     refuse: Callable[[bytes], str] = lambda _: "",
+    fits: Callable[[Mapping[str, bytes]], Mapping[str, str]] | None = None,
 ) -> _Part:
     """Each body ``slots`` name, made what the first of its slots shows in
     ``found``; the slots that show other text, text ``refuse`` gives a
-    reason for, and those of a ``fixed`` body, skipped. A slot skipped on a
-    body that takes another slot's text shows that text."""
-    lands: list[Item] = []
-    skipped: list[Item] = []
-    edits: list[Edit] = []
-    unchecked: list[str] = []
+    reason for, and those of a ``fixed`` body, skipped: one of a ``fixed``
+    body that cannot be read without a word. ``fits``, given the text each
+    changed body would take, names the bodies whose text its room cannot
+    hold, and why: their slots are skipped. A slot skipped on a body that
+    takes another slot's text shows that text."""
     bodies: dict[str, list[int]] = {}
     for slot, label in enumerate(slots):
         bodies.setdefault(label, []).append(slot)
+    decided: list[
+        tuple[str, bytes, bytes | None, list[int], list[tuple[int, str]]]
+    ] = []
     for label, shown in bodies.items():
         now = held(label)
         wanted: bytes | None = None
@@ -277,13 +293,14 @@ def _by_body(
         left: list[tuple[int, str]] = []
         for slot in shown:
             text = found[slot]
-            if isinstance(text, str):
+            if label in fixed:
+                # No text there is no loss: the game shows no such slot.
+                if not isinstance(text, str) and text != now:
+                    left.append((slot, "not imported: the editor never edits it"))
+            elif isinstance(text, str):
                 left.append((slot, f"cannot be read: {text}"))
             elif text != now and (reason := refuse(text)):
                 left.append((slot, f"not imported: {reason}"))
-            elif label in fixed:
-                if text != now:
-                    left.append((slot, "not imported: the editor never edits it"))
             elif wanted is None or text == wanted:
                 wanted = text
                 landing.append(slot)
@@ -295,6 +312,26 @@ def _by_body(
                         "the project, and the editor does not re-point it",
                     )
                 )
+        decided.append((label, now, wanted, landing, left))
+    over: Mapping[str, str] = {}
+    if fits is not None:
+        over = fits(
+            {
+                label: wanted
+                for label, now, wanted, _landing, _left in decided
+                if wanted is not None and wanted != now
+            }
+        )
+    lands: list[Item] = []
+    skipped: list[Item] = []
+    edits: list[Edit] = []
+    unchecked: list[str] = []
+    for label, now, wanted, landing, left in decided:
+        if label in over:
+            left = sorted(
+                [*((slot, f"not imported: {over[label]}") for slot in landing), *left]
+            )
+            wanted, landing = None, []
         changed = wanted is not None and wanted != now
         for slot, detail in left:
             if changed:
@@ -325,7 +362,9 @@ def _names(theirs: Strings, text: str, font: Font) -> _Part:
     )
 
 
-def _fixed(kind: FixedKind, font: Font, decode) -> Callable[[str, str, bytes], str]:
+def _fixed(
+    kind: FixedKind | RoomsKind, font: Font, decode
+) -> Callable[[str, str, bytes], str]:
     return lambda text, label, data: kind.with_body(text, label, decode(data), font)
 
 
@@ -333,7 +372,7 @@ def _refuse(decode, markup, parse) -> Callable[[bytes], str]:
     return lambda data: _refused(data, decode, markup, parse)
 
 
-def _body(text: str, label: str, font: Font, kind: FixedKind) -> bytes:
+def _body(text: str, label: str, font: Font, kind: FixedKind | RoomsKind) -> bytes:
     return asm_text.body(text, label, font.table, kind.document.as_posix()).data
 
 
@@ -411,6 +450,97 @@ def _intro(theirs: Strings, text: str, font: Font, bank: str) -> _Part:
     )
 
 
+def _fits(kind: RoomsKind, text: str, font: Font):
+    """What :func:`_by_body`'s ``fits`` asks of ``kind``'s rooms in
+    ``text``: a room that cannot hold its changed bodies' text skips the
+    text of its grown bodies, the last first, until it can."""
+    reading = kind.read({kind.document: text}, font)
+
+    def fits(wanted: Mapping[str, bytes]) -> dict[str, str]:
+        over: dict[str, str] = {}
+        for room in reading.rooms:
+            sizes = {
+                key: len(wanted[key]) if key in wanted else reading.sizes[key]
+                for key in room.keys
+            }
+            for key in reversed(room.keys):
+                total = sum(sizes.values())
+                if total <= room.size:
+                    break
+                if sizes[key] > reading.sizes[key]:
+                    over[key] = (
+                        f"the cartridge has {room.size:,} bytes for "
+                        f"{room.what[:1].lower()}{room.what[1:]}, and with it they "
+                        f"would take {total:,}"
+                    )
+                    sizes[key] = reading.sizes[key]
+        return over
+
+    return fits
+
+
+def _menus(theirs: Strings, text: str, font: Font) -> _Part:
+    where = FILE_SELECT.document.as_posix()
+
+    def key(label: str) -> str:
+        return asm_text.body(text, label, font.table, where).labels[0]
+
+    refuse = _refuse(
+        screen_text.menu_text,
+        lambda items: strings_screens.menu_markup(items, font.codec),
+        lambda markup: strings_screens.parse_menu(markup, font),
+    )
+    fits = _fits(FILE_SELECT, text, font)
+    parts = [
+        _by_body(
+            [key(one.target) for one in asm_text.pointers(text, table)],  # type: ignore[arg-type]
+            found,
+            lambda label: _body(text, label, font, FILE_SELECT),
+            subject,
+            _fixed(FILE_SELECT, font, screen_text.menu_text),
+            refuse=refuse,
+            fits=fits,
+        )
+        for table, found, subject in (
+            (screen_text.TITLE_POINTERS, theirs.titles, strings_read.title_subject),
+            (screen_text.PROMPT_POINTERS, theirs.prompts, strings_read.prompt_subject),
+        )
+    ]
+    return _Part(
+        *(
+            [item for part in parts for item in getattr(part, name)]
+            for name in ("lands", "skipped", "edits", "unchecked")
+        )
+    )
+
+
+def _boot(theirs: Strings, text: str, font: Font) -> _Part:
+    return _by_body(
+        screen_text.BOOT_BODIES,
+        theirs.boot,
+        lambda label: _body(text, label, font, BOOT_SCREENS),
+        lambda slot: strings_read.BOOT_SUBJECTS[slot],
+        _fixed(BOOT_SCREENS, font, scene_text.intro),
+        refuse=_refuse(
+            scene_text.intro,
+            lambda items: strings_scenes.intro_markup(items, font.codec),
+            lambda markup: strings_scenes.parse_intro(markup, font),
+        ),
+        fits=_fits(BOOT_SCREENS, text, font),
+    )
+
+
+def _score_rows(theirs: Strings, text: str, font: Font) -> _Part:
+    rows = screen_text.SCORE_ROWS
+    return _by_body(
+        [row.label for row in rows],
+        theirs.score_rows,
+        lambda label: _body(text, label, font, SCORE_ROWS),
+        lambda slot: strings_read.score_subject(rows[slot]),
+        _fixed(SCORE_ROWS, font, bytes),
+    )
+
+
 def _counts(shape: Sequence[int]) -> str:
     return ", ".join(map(str, shape))
 
@@ -418,13 +548,17 @@ def _counts(shape: Sequence[int]) -> str:
 # -- the kind --------------------------------------------------------------------------
 
 #: Each document, the bank file whose text its parts read beside it (the
-#: intro's timeline, the credits' page table) and never write, and what
-#: plans it, in the order a plan lists them.
+#: intro's timeline, the credits' page table) and never write, what plans
+#: it, in the order a plan lists them, and whether its text landing asks for
+#: Expandable strings: the kinds that stay in their banks' rooms do not.
 _PARTS = (
-    (model.DOCUMENT, None, (_messages, _names)),
-    (INTRO.document, INTRO.bank, (_intro,)),
-    (ENDING.document, None, (_ending,)),
-    (CREDITS.document, CREDITS.bank, (_credits,)),
+    (model.DOCUMENT, None, (_messages, _names), True),
+    (INTRO.document, INTRO.bank, (_intro,), True),
+    (ENDING.document, None, (_ending,), True),
+    (CREDITS.document, CREDITS.bank, (_credits,), True),
+    (FILE_SELECT.document, None, (_menus,), False),
+    (BOOT_SCREENS.document, None, (_boot,), False),
+    (SCORE_ROWS.document, None, (_score_rows,), False),
 )
 
 
@@ -448,7 +582,10 @@ class StringsKind:
         edits: dict[Path, list[Edit]] = {}
         made: dict[Path, str] = {}
         own: set[Path] = set()
-        for document, bank, parts in _PARTS:
+        # The image's text lands where it needs Expandable strings, not only
+        # the cartridge's put back.
+        landing = False
+        for document, bank, parts, expands in _PARTS:
             text = view.read_file(document).decode("utf-8")
             beside = (
                 {} if bank is None else {"bank": view.read_file(bank).decode("utf-8")}
@@ -469,6 +606,7 @@ class StringsKind:
                         own |= {document} if found.edits else set()
                     else:
                         lands += found.lands
+                        landing |= expands and bool(found.lands)
                         skipped += found.skipped
                         unchecked += found.unchecked
                     steps += found.edits
@@ -476,8 +614,6 @@ class StringsKind:
                 edits[document] = steps
                 made[document] = _made(text, steps)
         landed = {item.subject for item in lands}
-        # The image's text lands, not only the cartridge's put back.
-        landing = bool(lands)
         lands += [
             Item(one.subject, PUT_BACK) for one in put_back if one.subject not in landed
         ]

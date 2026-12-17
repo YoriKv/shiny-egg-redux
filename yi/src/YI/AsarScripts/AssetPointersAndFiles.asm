@@ -33,7 +33,7 @@ MainPointerTableEnd:
 
 GFXPointersStart:
 	dl $09BD2F,$09C92F,GFX_1BPPFont,GFX_1BPPFontEnd
-	dl $09C92F,$09E92F,GFX_1BPPMesaageBoxPictures,GFX_1BPPMesaageBoxPicturesEnd
+	dl $09C92F,$09E92F,GFX_1BPPMsgBoxPictures,GFX_1BPPMsgBoxPicturesEnd
 	dl $248000,$268000,GFX_520000,GFX_520000End
 	dl $27C000,$288000,GFX_53C000,GFX_53C000End
 	dl $2D8000,$2DE800,GFX_568000,GFX_568000End
@@ -1270,9 +1270,9 @@ else
 	db "GFX_1BPPFont_YI_U1.bin"
 endif
 GFX_1BPPFontEnd:
-GFX_1BPPMesaageBoxPictures:
-	db "GFX_1BPPMesaageBoxPictures.bin"
-GFX_1BPPMesaageBoxPicturesEnd:
+GFX_1BPPMsgBoxPictures:
+	db "GFX_1BPPMsgBoxPictures.bin"
+GFX_1BPPMsgBoxPicturesEnd:
 GFX_520000:
 	db "GFX_520000.bin"
 GFX_520000End:

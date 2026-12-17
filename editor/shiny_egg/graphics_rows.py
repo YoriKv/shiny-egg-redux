@@ -22,7 +22,7 @@ from types import MappingProxyType
 
 from shiny_egg import palette_map, palettes
 from shiny_egg.graphics import GraphicsFile, Status, grey_ramp
-from shiny_egg.graphics_catalog import Use
+from shiny_egg.graphics_catalog import Kind, Use
 from shiny_egg.graphics_layouts import FONT_1BPP, MODE7, PLANAR_2BPP, PLANAR_4BPP
 from shiny_egg.graphics_png import BLACK, Color, GraphicsError, read_png
 from shiny_egg.header import BG1_PALETTE, BG2_PALETTE, BG3_PALETTE, SPRITE_PALETTE
@@ -383,7 +383,7 @@ def matches(file: GraphicsFile, query: str, status: Status | None = None) -> boo
     return holds_words(f"{file.name} {file.purpose} {said}", query)
 
 
-#: What the Purpose cell's tooltip adds for a file nothing loads, by
+#: What the Description cell's tooltip adds for a file nothing loads, by
 #: whether a Level Graphics slot offers it.
 REPLACEABLE = (
     "Nothing in the game shows it, so its picture can be replaced with "
@@ -400,11 +400,14 @@ NOT_OFFERED = (
 
 
 def purpose_tip(file: GraphicsFile, groups: Sequence[str]) -> str:
-    """The Purpose cell's tooltip: the purpose, and for a file nothing
+    """The Description cell's tooltip: the purpose, and for a file nothing
     loads what replacing it means, ``groups`` the Level Graphics headings
-    whose slots offer it."""
+    whose slots offer it. An LZ16 stream in an LZ2 slot is no picture to
+    replace, so its tooltip is its purpose alone."""
     if not file.unused:
         return file.purpose
+    if file.kind is Kind.LZ16_IN_LZ2:
+        return f"{file.purpose}."
     if groups:
         then = OFFERED.format(groups=" or ".join(groups))
     else:

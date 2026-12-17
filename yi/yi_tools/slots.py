@@ -28,6 +28,7 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from yi_tools.file_lock import try_lock, unlock
@@ -95,9 +96,9 @@ class Slots:
     def held(self) -> bool:
         return self._fd is not None
 
-    def acquire(self) -> None:
+    def acquire(self, waiting: Callable[[], None] | None = None) -> None:
         """Hold a free slot, waiting for one first; a no-op when one is held or
-        there are none."""
+        there are none. ``waiting`` is called once, when no slot is free."""
         if self._fd is not None or not self.total:
             return
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -106,6 +107,8 @@ class Slots:
             time.sleep(POLL * 1.5)
         fd = self._try_all()
         if fd is None:
+            if waiting is not None:
+                waiting()
             marker = self._mark_waiting()
             try:
                 while (fd := self._try_all()) is None:

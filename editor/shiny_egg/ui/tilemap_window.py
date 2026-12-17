@@ -68,6 +68,7 @@ from shiny_egg.level_colors import LevelCurrent
 from shiny_egg.raster import Raster, colors
 from shiny_egg.tilemap_catalog import (
     FOLDER,
+    IN_CODE,
     Group,
     Scene,
     TilemapFile,
@@ -98,11 +99,13 @@ from shiny_egg.tilemaps import (
     NotDrawn,
     Shown,
     Sources,
+    code_files,
     describe,
     placement,
     render,
     scenes,
     sources_in,
+    tilemap_data,
 )
 from shiny_egg.ui.file_list import PALETTE_SAMPLE, cells
 from shiny_egg.ui.files_window import (
@@ -150,6 +153,8 @@ HINT = (
 )
 EDIT = "Edit..."
 EDIT_TIP = "Edit the file in the Tilemap Editor, on this screen and in these colors"
+#: Said by Copy to Project Overlay on a tilemap in code.
+IN_CODE_SAID = "{name} cannot be copied: " + IN_CODE
 DELETE_TIP = (
     "Make each selected game file blank, freeing nearly all of its space in "
     "the cartridge once the project is saved, and remove each tilemap this "
@@ -170,7 +175,7 @@ ADD_FILE = "A&dd Tilemap..."
 ADD_TIP = "Add a new blank tilemap for a level's Layer 2 or Layer 3."
 DUPLICATE_FILE = "D&uplicate..."
 DUPLICATE_TIP = "Add a new tilemap that is a copy of this one."
-DESCRIBE_TIP = "Write what this added tilemap is for, shown in the Purpose column."
+DESCRIBE_TIP = "Write what this added tilemap is for, shown in the Description column."
 ONE_TO_DESCRIBE = "Select one added tilemap to describe it."
 #: Asked when Add or Duplicate finds Expandable graphics off.
 FEATURE_NEEDED = (
@@ -192,8 +197,8 @@ LEVEL_ONLY = "Only the tilemaps this level loads"
 LEVEL_ONLY_TIP = (
     "The BG2 and BG3 tilemaps the level's header picks, or its level mode's own."
 )
-COLUMNS = ("File", "Purpose", "Group", "Size", "Status")
-PURPOSE_COLUMN = COLUMNS.index("Purpose")
+COLUMNS = ("File", "Description", "Group", "Size", "Status")
+PURPOSE_COLUMN = COLUMNS.index("Description")
 SIZE_COLUMN = COLUMNS.index("Size")
 STATUS_COLUMN = COLUMNS.index("Status")
 #: What each column of the list is opened wide enough for: the longest name,
@@ -222,6 +227,8 @@ class Reading:
     """The catalogue as one reading off the UI thread found it."""
 
     known: Sources
+    #: The files, then the tilemaps in code (:func:`code_files`).
+    files: tuple[TilemapFile, ...]
     statuses: dict[Path, Status]
     sizes: dict[Path, str]
     stamps: dict[Path, Stamp]
@@ -235,10 +242,12 @@ def read(view: WorkspaceView) -> Reading:
     thread."""
     project = view.project
     known = sources_in(view)
+    files = (*known.files, *code_files(known, view))
     return Reading(
         known,
-        {file.relative: status(view, file) for file in known.files},
-        {file.relative: cell_text(file, known) for file in known.files},
+        files,
+        {file.relative: status(view, file) for file in files},
+        {file.relative: cell_text(file, known) for file in files},
         stamps(project, known.files),
         graphics.stamps(project),
     )
@@ -258,10 +267,7 @@ def draw(
 ) -> Drawing:
     """``file`` drawn as ``shown`` places it, under ``cgram``, its tilemaps
     as ``view`` reads them: run on the drawing reader's thread."""
-    return Drawing(
-        render(view, known, file, shown, cgram),
-        view.read_file(file.relative),
-    )
+    return Drawing(render(view, known, file, shown, cgram), tilemap_data(view, file))
 
 
 def _picture(raster: Raster, cgram: bytes) -> tuple[QImage, QRegion]:
@@ -283,7 +289,7 @@ class TilemapWindow(FilesWindow):
     LEVEL_ONLY = LEVEL_ONLY
     LEVEL_ONLY_TIP = LEVEL_ONLY_TIP
     COLUMNS = COLUMNS
-    # Purpose takes the stretch; Size, which says a guess at length, and
+    # Description takes the stretch; Size, which says a guess at length, and
     # Status, whose reason is beside the drawing, elide to the tooltip.
     STRETCH = PURPOSE_COLUMN
     NARROWED = {SIZE_COLUMN: SIZE_SAMPLE, STATUS_COLUMN: STATUS_SAMPLE}
@@ -300,6 +306,9 @@ class TilemapWindow(FilesWindow):
 
     #: Edit was asked for: an :class:`~shiny_egg.tilemap_layers.EditRequest`.
     edit_requested = Signal(object)
+    #: An Import Image the level shows only after a build was staged: the
+    #: main window offers to save and build.
+    build_offered = Signal()
 
     def __init__(self, pane: LevelPane, parent: QWidget | None = None) -> None:
         super().__init__(pane, parent)
@@ -420,7 +429,7 @@ class TilemapWindow(FilesWindow):
     def _read(self, reading: Reading) -> None:
         kept = {file.relative for file in self.selected}
         self.known = reading.known
-        self.files = reading.known.files
+        self.files = reading.files
         self.statuses = dict(reading.statuses)
         self._stamps = reading.stamps
         self._graphics = reading.graphics
@@ -652,6 +661,12 @@ class TilemapWindow(FilesWindow):
         """The buttons both windows have, then Delete while a selected file
         is compressed and Import Image with a current level."""
         super()._sync_buttons()
+        files = [file for file in self.selected if file.code is None]
+        self.copy_button.setEnabled(
+            any(self.statuses[file.relative].state is State.STOCK for file in files)
+        )
+        if self.selected and not files:
+            self.copy_button.setToolTip(IN_CODE_SAID.format(name=self.selected[0].name))
         enable_import(
             self.import_button,
             self._workspace is not None and self._level_current is not None,
@@ -667,7 +682,7 @@ class TilemapWindow(FilesWindow):
         stock = [
             file
             for file in self.selected
-            if self.statuses[file.relative].state is State.STOCK
+            if self.statuses[file.relative].state is State.STOCK and file.code is None
         ]
         if not stock:
             return
@@ -756,6 +771,7 @@ class TilemapWindow(FilesWindow):
                 self._pane,
                 self._colors,
                 self.features_requested.emit,
+                self.build_offered.emit,
                 self,
             ),
             lambda: None,
@@ -818,6 +834,11 @@ class TilemapWindow(FilesWindow):
             self._refused(source, "duplicated", error)
             return
         self._land(made.name, f"Duplicated {source.name} into {made.name}.", made)
+
+    def _paths_of(self, file: TilemapFile) -> tuple[Path, ...]:
+        if file.code is not None:
+            return (file.code.declared.document,)
+        return super()._paths_of(file)
 
     def _describe(self, file: TilemapFile, description: str) -> TilemapFile:
         return tilemap_added.describe(self.project, file, description)

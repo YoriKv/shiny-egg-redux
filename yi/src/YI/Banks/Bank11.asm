@@ -1928,6 +1928,12 @@ CODE_119134:
 CODE_119168:
 	RTS
 
+;-------------------------------------------------------------------------
+; CODE_119169: The mini-battle's result wallpaper: LZ2 $9D when $10E6 (the
+; winner) is 0, Yoshi or player 1, else $9E, decompressed by the GSU to
+; $70:4E00 and queued to VRAM word $3C00, the second screen of BG2's tilemap
+; (docs/yi/graphics-assets.md section 11.6).
+;-------------------------------------------------------------------------
 CODE_119169:
 	REP.b #$30
 	LDA.w $10E6
@@ -1964,12 +1970,15 @@ CODE_119178:
 	SEP.b #$30
 	RTS
 
-; Bonus-game state-machine dispatcher. Jumps via DATA_1191D9 (3-entry
-; pointer table) indexed by $10E2 to one of: CODE_11922A / CODE_1192B6 /
-; CODE_1191DF. Called from the AmbSpr $22D popup-tail handler on first
-; frame to advance the minigame scene. Does NOT itself award the 1up
-; -- the 1up SFX was queued earlier by CODE_009A96 (=
-; CODE_ambient_helper_init_1up_popup_state) at $22B's spawn site.
+; The mini-battle's end, a state a call: jumps through DATA_1191D9 by $10E2,
+; which a battle's end sets to 1 with the winner in $10E6. 1, CODE_11922A:
+; the result wallpaper, music and banner queued; 2, CODE_1192B6: BG2 moved
+; onto the wallpaper; 3, CODE_1191DF: the wallpaper drifting until the
+; battle leaves. A battle's main calls it each frame once it has ended
+; (gather coins' CODE_11AEAC); so does the AmbSpr $22D popup tail on its first
+; frame. Does NOT itself award the 1up -- the 1up SFX was queued earlier by
+; CODE_009A96 (= CODE_ambient_helper_init_1up_popup_state) at $22B's spawn
+; site.
 CODE_1191B8:
 CODE_bonus_game_state_dispatcher:
 	SEP.b #$20
@@ -2092,6 +2101,9 @@ CODE_1192AB:
 DATA_1192B3:
 	db $05,$07,$06
 
+; State 2 of the end: $10E0 steps 8 a frame while HDMA channel 5 carries
+; BG2's change-over; at $100 the HDMA is off, BG2 reads its tilemap at
+; $3C00, 32 by 32 (BG2SC $3C): the wallpaper CODE_119169 wrote.
 CODE_1192B6:
 	REP.b #$20
 	LDA.w $10E0
@@ -2132,9 +2144,14 @@ CODE_119302:
 	SEP.b #$20
 	RTS
 
+;-------------------------------------------------------------------------
+; CODE_119305: Queues the mini-battle's result banner: the one
+; DATA_mini_battle_banner_offsets picks by $10F2 and $10E6, copied a word at a
+; time up to and including its $FFFF onto the end of the tilemap DMA queue.
+;-------------------------------------------------------------------------
 CODE_119305:
 	REP.b #$30
-	LDA.l $7E4000
+	LDA.l !RAM_YI_Global_TilemapDMAQueueBytesUntilFree
 	TAX
 	LDA.w $10F2
 	BEQ.b CODE_119314
@@ -2144,11 +2161,11 @@ CODE_119314:
 	ADC.w $10E6
 	ASL
 	TAY
-	LDA.w DATA_119336,y
+	LDA.w DATA_mini_battle_banner_offsets,y
 	TAY
 CODE_11931E:
-	LDA.w DATA_119340,y
-	STA.l $7E4002,x
+	LDA.w DATA_mini_battle_result_banners,y
+	STA.l !RAM_YI_Global_TilemapDMAQueueBuffer,x
 	INX
 	INX
 	INY
@@ -2158,29 +2175,26 @@ CODE_11931E:
 	DEX
 	DEX
 	TXA
-	STA.l $7E4000
+	STA.l !RAM_YI_Global_TilemapDMAQueueBytesUntilFree
 	SEP.b #$30
 	RTS
 
+; The result banner of each outcome, by $10F2 (two players) times three plus
+; $10E6 (the winner: Yoshi or player 1 is 0, the Bandit or player 2 is 1): a
+; byte offset into DATA_mini_battle_result_banners. $10E6 is never 2, so the
+; third entry is never read; it holds the banners' end.
 DATA_119336:
-	dw $0000,$00BA,$00EC,$002E,$0074
+DATA_mini_battle_banner_offsets:
+	dw DATA_mini_battle_banner_you_win-DATA_mini_battle_result_banners
+	dw DATA_mini_battle_banner_you_lose-DATA_mini_battle_result_banners
+	dw CODE_11942C-DATA_mini_battle_result_banners
+	dw DATA_mini_battle_banner_player_1_wins-DATA_mini_battle_result_banners
+	dw DATA_mini_battle_banner_player_2_wins-DATA_mini_battle_result_banners
 
+; The banners: a table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_119340:
-	db $AC,$35,$11,$00,$20,$25,$21,$25,$22,$25,$7F,$21,$23,$25,$24,$25
-	db $32,$E5,$7F,$25,$30,$A5,$CC,$35,$11,$00,$30,$25,$21,$A5,$21,$A5
-	db $7F,$21,$33,$25,$34,$25,$32,$25,$7F,$25,$29,$25,$FF,$FF,$A9,$35
-	db $1D,$00,$27,$25,$25,$25,$21,$25,$20,$25,$26,$25,$27,$25,$7F,$21
-	db $4E,$25,$7F,$21,$23,$25,$24,$25,$32,$E5,$31,$E5,$7F,$21,$30,$A5
-	db $C9,$35,$1D,$00,$39,$25,$35,$25,$36,$25,$30,$25,$35,$25,$37,$25
-	db $7F,$21,$5E,$25,$7F,$21,$33,$25,$34,$25,$32,$25,$31,$25,$7F,$21
-	db $29,$25,$FF,$FF,$AA,$35,$1D,$00,$27,$2D,$25,$2D,$21,$2D,$20,$2D
-	db $26,$2D,$27,$2D,$7F,$21,$4F,$2D,$7F,$21,$23,$2D,$24,$2D,$32,$ED
-	db $31,$ED,$7F,$21,$30,$AD,$CA,$35,$1D,$00,$39,$2D,$35,$2D,$36,$2D
-	db $30,$2D,$35,$2D,$37,$2D,$7F,$21,$5F,$2D,$7F,$21,$33,$2D,$34,$2D
-	db $32,$2D,$31,$2D,$7F,$21,$29,$2D,$FF,$FF,$AC,$35,$13,$00,$20,$2D
-	db $21,$2D,$22,$2D,$7F,$21,$25,$2D,$21,$2D,$31,$ED,$26,$2D,$7F,$21
-	db $30,$AD,$CC,$35,$13,$00,$30,$2D,$21,$AD,$21,$AD,$7F,$21,$35,$2D
-	db $21,$AD,$31,$2D,$35,$2D,$7F,$21,$29,$2D,$FF,$FF
+	incsrc "Tables/MiniBattle/ResultBanners.asm"
 
 CODE_11942C:
 	LDA.w $1170

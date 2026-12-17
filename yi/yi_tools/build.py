@@ -118,6 +118,7 @@ from yi_tools.advanced_level_settings import (
 from yi_tools.advanced_level_settings import checked as checked_settings
 from yi_tools.advanced_level_settings import read as read_settings
 from yi_tools.asar import AsarError, asar_binary, run_asar
+from yi_tools.assets import upgrade as upgrade_assets
 from yi_tools.build_lock import build_lock
 from yi_tools.custom_songs import CustomSongError
 from yi_tools.custom_songs import checked as checked_songs
@@ -698,6 +699,9 @@ def build_rom(
     those an earlier build left.
     """
     rom_version(version_id)
+    # Before anything reads the root: one of an older layout is brought
+    # forward rather than refused.
+    upgrade_assets(assets_dir)
     held = checked(features)
     sprites = tuple(sprites)
     if sprites and not CUSTOM_SPRITES.on(held):

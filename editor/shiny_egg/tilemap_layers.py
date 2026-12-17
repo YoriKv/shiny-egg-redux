@@ -64,6 +64,15 @@ MODE7_ROW = 16
 #: BG3's priority bit clear: BG3's low words and its high, BG2's low,
 #: BG1's low, BG2's high, BG1's high.
 ORDER = ((3, False), (3, True), (2, False), (1, False), (2, True), (1, True))
+#: The same with BGMODE's BG3 priority bit set: BG3's high words in front.
+ORDER_BG3_ON_TOP = (
+    (3, False),
+    (2, False),
+    (1, False),
+    (2, True),
+    (1, True),
+    (3, True),
+)
 
 
 @dataclass(frozen=True)
@@ -80,6 +89,21 @@ class Slot:
     @property
     def scene(self) -> Scene:
         return self.shown.scene
+
+    @property
+    def bg3_on_top(self) -> bool:
+        """Whether its scene shows BG3's high words over every layer, as a
+        tilemap in code declares
+        (:attr:`~shiny_egg.code_tilemaps.Declared.bg3_on_top`)."""
+        code = self.file.code
+        return code is not None and code.declared.bg3_on_top
+
+    @property
+    def origin(self) -> Cell:
+        """The cell of the layer's tilemap its first cell is: a tilemap in
+        code's box's top-left, else the tilemap's own."""
+        code = self.file.code
+        return (0, 0) if code is None else (code.box.left, code.box.top)
 
 
 @dataclass(frozen=True)
@@ -377,17 +401,46 @@ def _padded(plane: Raster, width: int, height: int) -> bytes:
     return bytes(out)
 
 
-def layered(backdrop: bytes, render: Mapping[int, Callable[[bool], Raster]]) -> Raster:
+def layered(
+    backdrop: bytes,
+    render: Mapping[int, Callable[[bool], Raster]],
+    bg3_on_top: bool = False,
+) -> Raster:
     """The layers ``render`` holds, by number, each drawn a priority at a
-    time, laid over ``backdrop`` in :data:`ORDER`."""
+    time, laid over ``backdrop`` in :data:`ORDER`, or
+    :data:`ORDER_BG3_ON_TOP`."""
+    order = ORDER_BG3_ON_TOP if bg3_on_top else ORDER
     return composite(
         backdrop,
-        [render[layer](priority) for layer, priority in ORDER if layer in render],
+        [render[layer](priority) for layer, priority in order if layer in render],
     )
 
 
 def pictures_layered(backdrop: bytes, pictures: Sequence[LayerPicture]) -> Raster:
-    """The pictures of the filled slots laid together."""
+    """The pictures of the filled slots laid together, each at its slot's
+    :attr:`~Slot.origin`, BG3's high words in front where a slot says so
+    (:attr:`Slot.bg3_on_top`)."""
     return layered(
-        backdrop, {picture.slot.layer: picture.render for picture in pictures}
+        backdrop,
+        {picture.slot.layer: _placed(picture) for picture in pictures},
+        any(picture.slot.bg3_on_top for picture in pictures),
     )
+
+
+def _placed(picture: LayerPicture) -> Callable[[bool], Raster]:
+    """``picture``'s render, moved to its slot's origin."""
+    column, row = picture.slot.origin
+    if (column, row) == (0, 0):
+        return picture.render
+    x, y = column * picture.side, row * picture.side
+
+    def render(priority: bool) -> Raster:
+        drawn = picture.render(priority)
+        moved = Raster.blank(x + drawn.width, y + drawn.height)
+        span = drawn.stride
+        for line in range(drawn.height):
+            at = (y + line) * moved.stride + x * BYTES_PER_PIXEL
+            moved.pixels[at : at + span] = drawn.pixels[line * span : (line + 1) * span]
+        return moved
+
+    return render

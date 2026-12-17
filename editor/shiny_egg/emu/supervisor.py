@@ -266,12 +266,17 @@ class EmulatorSupervisor(Supervisor):
         stream: bytes,
         seed: int,
         patches: Mapping[int, bytes] = protocol.NO_PATCHES,
+        tilesets: Iterable[int] = (),
+        palettes: Iterable[int] = (),
     ) -> LevelSnapshot:
         """Level-data ID ``level``, entered in ``world``, as the game's loader
         leaves the whole object stream ``stream``, its decorations drawn from
-        ``seed``, over the built ROM with ``patches`` shown.
+        ``seed``, over the built ROM with ``patches`` shown, with the BG1
+        variants of ``tilesets`` and ``palettes``.
         :class:`UndrawnError` for a level mode the worker does not draw."""
-        request = protocol.LoadLevel(level, world, seed, stream)
+        request = protocol.LoadLevel(
+            level, world, seed, stream, tuple(tilesets), tuple(palettes)
+        )
         with self._lock:
             return protocol.decode_snapshot(
                 *self._surviving(request, self.load_deadline, patches)

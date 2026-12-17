@@ -6,14 +6,15 @@ one object's catalog entry, cell, sizes, the cell word a direct tile places,
 place in the stream, record bytes and collision, or the one sprite's name,
 ID, cell, place, record bytes and what its level makes of it
 (:mod:`shiny_egg.sprite_facts`), with either's setting where its ID is one
-of a family (:mod:`shiny_egg.sprite_families`) as a choice of the members,
-or the screen exit's fields, or an arrival marker's: the warp's level and
-screen and its landing and arrival, which edit that exit, or a landmark's:
-the world map's slot and record, its cell and a checkpoint's arrival, which
-edit that record, and an entrance's map arrival, a level setting; or an
-autoscroll checkpoint's, and an autoscroller's track under its sprite's
-(:mod:`shiny_egg.ui.autoscroll_page`). A field
-edit is the gesture's own operation on the tab's
+of a family (:mod:`shiny_egg.sprite_families`) as a choice of the members
+or, for a numbered family, a number beside the ID, or the screen exit's fields, or an
+arrival marker's: the warp's level and screen and its landing and arrival,
+which edit that exit, or a landmark's: the world map's slot and record, its
+cell and a checkpoint's arrival, which edit that record, and an entrance's
+map arrival, a level setting; or an autoscroll checkpoint's, and an
+autoscroller's track under its sprite's
+(:mod:`shiny_egg.ui.autoscroll_page`). A field edit is the gesture's own
+operation on the tab's
 :class:`~shiny_egg.ui.level_editing.LevelEditor`, so it is bounded as the
 gesture is and is one undo step: a cell is a move, a size a pull of its far
 end, a tile a change of the word, the place a reorder, a sprite's ID or a
@@ -39,6 +40,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QFrame,
+    QHBoxLayout,
+    QLabel,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -215,13 +218,24 @@ def _show_family(
     form: QFormLayout,
     box: QComboBox,
     found: tuple[sprite_families.Family, int] | None,
+    number: tuple[QLabel, QSpinBox] | None = None,
 ) -> None:
-    """Show ``box``'s row for ``found``, labelled with its parameter and its
-    member chosen, or hide it for none."""
-    form.setRowVisible(box, found is not None)
+    """Show ``found``'s setting, named for its parameter and its member
+    chosen: for a numbered family in ``number``'s label and box, else in
+    ``box``'s row; hide them all for none."""
+    numbered = found is not None and found[0].numbered and number is not None
+    form.setRowVisible(box, found is not None and not numbered)
+    if number is not None:
+        for part in number:
+            part.setVisible(numbered)
     if found is None:
         return
     family, index = found
+    if numbered:
+        label, spin = number
+        label.setText(family.parameter)
+        show_value(spin, index, 0, len(family.members) - 1)
+        return
     form.labelForField(box).setText(family.parameter)
     words = [member.said() for member in family.members]
     box.blockSignals(True)
@@ -382,6 +396,21 @@ class PropertiesPanel(QScrollArea):
             "Which version of this sprite this is; another choice changes its ID."
         )
         self.sprite_family.activated.connect(lambda _row: self._sprite_family_changed())
+        number_tip = (
+            "Which version of this sprite this is; another value changes its ID."
+        )
+        self.sprite_number = spin_box(
+            number_tip, self._sprite_number_changed, lambda: HexBox(1)
+        )
+        self.sprite_number_label = QLabel()
+        self.sprite_number_label.setToolTip(number_tip)
+        # The ID and, for a numbered family, its number beside it.
+        self.sprite_id_row = QWidget()
+        id_row = QHBoxLayout(self.sprite_id_row)
+        id_row.setContentsMargins(0, 0, 0, 0)
+        id_row.addWidget(self.sprite_id_box, 1)
+        id_row.addWidget(self.sprite_number_label)
+        id_row.addWidget(self.sprite_number, 1)
         moved = lambda: self._moved(self.sprite_x_box, self.sprite_y_box)  # noqa: E731
         self.sprite_x_box = spin_box(
             "Across, in cells from the level's left edge.", moved
@@ -416,7 +445,7 @@ class PropertiesPanel(QScrollArea):
         for text, field in (
             ("Name", self.sprite_name),
             ("Kind", self.sprite_kind),
-            ("ID", self.sprite_id_box),
+            ("ID", self.sprite_id_row),
             (SETTING, self.sprite_family),
             ("X", self.sprite_cell),
             ("Variant", self.sprite_variant),
@@ -758,7 +787,10 @@ class PropertiesPanel(QScrollArea):
         highest = max(sprite_catalog.offered()[-1], sprite.id)
         show_value(self.sprite_id_box, sprite.id, 0, highest)
         _show_family(
-            self.sprite_form, self.sprite_family, sprite_families.family(sprite)
+            self.sprite_form,
+            self.sprite_family,
+            sprite_families.family(sprite),
+            (self.sprite_number_label, self.sprite_number),
         )
         count = sprite_caps.caps(document).get(sprite.id)
         does = sprite_spawns.said(sprite.id)
@@ -1022,6 +1054,12 @@ class PropertiesPanel(QScrollArea):
     def _sprite_family_changed(self) -> None:
         """Rewrite the sprite's ID to the member chosen."""
         index = self.sprite_family.currentIndex()
+        sprite = sprite_families.switched(self._shown(), index)
+        self._changed(sprite, self._editors.editor.replace_sprite)
+
+    def _sprite_number_changed(self) -> None:
+        """Rewrite the sprite's ID to the member numbered."""
+        index = self.sprite_number.value()
         sprite = sprite_families.switched(self._shown(), index)
         self._changed(sprite, self._editors.editor.replace_sprite)
 

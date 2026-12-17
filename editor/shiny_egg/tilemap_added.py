@@ -37,6 +37,7 @@ from shiny_egg.level_settings import LevelSettingsError, read_settings
 from shiny_egg.project import Project
 from shiny_egg.tilemap_catalog import (
     ADDED_GROUPS,
+    IN_CODE,
     Group,
     Kind,
     TilemapFile,
@@ -86,6 +87,8 @@ def not_duplicable(source: TilemapFile) -> str | None:
     """Why :func:`duplicate` refuses ``source``, or ``None`` where it takes
     it: a compressed tilemap of screen words, stock or added, of a length
     an added tilemap has."""
+    if source.code is not None:
+        return IN_CODE
     if source.id is None:
         return "it is one of the title screen's uncompressed files"
     if source.kind is not Kind.SCREEN:

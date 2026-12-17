@@ -99,6 +99,7 @@ from typing import Protocol
 from PySide6.QtCore import QObject, QThread, QTimer, Signal, SignalInstance, Slot
 
 from shiny_egg.background import Background, background
+from shiny_egg.bg1_regions import Changer, level_regions, wanted
 from shiny_egg.build import needs_build_to_show
 from shiny_egg.catalog_preview import Plot, object_picture, plotted_pictures
 from shiny_egg.collision import collision_raster
@@ -138,6 +139,8 @@ class LevelSupervisor(Protocol):
         stream: bytes,
         seed: int,
         patches: Mapping[int, bytes] = ...,
+        tilesets: Iterable[int] = ...,
+        palettes: Iterable[int] = ...,
     ) -> LevelSnapshot: ...
 
     def sprite_art(
@@ -199,6 +202,10 @@ class Request:
     patches: Mapping[int, bytes] = field(default_factory=dict, kw_only=True)
     #: Draw the collision overlay too: while View shows it.
     collision: bool = field(default=False, kw_only=True)
+    #: The level's Graphic/Palette Changers, of the document's sprites even
+    #: for a preview: Layer 1 is drawn under the BG1 tileset and palette
+    #: they put in effect in each part of it.
+    changers: tuple[Changer, ...] = field(default=(), kw_only=True)
 
     @property
     def slot(self) -> tuple[int, bool, bool]:
@@ -391,8 +398,19 @@ class _Worker(QObject):
                 request.stream,
                 request.seed,
                 request.patches,
+                *wanted(request.changers),
             )
-            layer = Layer1(snapshot)
+            layer = Layer1(
+                snapshot,
+                level_regions(
+                    request.changers,
+                    request.stream,
+                    snapshot.header_bits,
+                    snapshot.entrance,
+                )
+                if request.changers
+                else None,
+            )
             picture = Picture(
                 layer.render(),
                 background(snapshot),
@@ -841,8 +859,20 @@ class LevelLoader(QObject):
             and not self._abandoned
             and not request.check
             and running.project is request.project
-            and (running.level, running.seed, running.stream, running.patches)
-            == (request.level, request.seed, request.stream, request.patches)
+            and (
+                running.level,
+                running.seed,
+                running.stream,
+                running.patches,
+                running.changers,
+            )
+            == (
+                request.level,
+                request.seed,
+                request.stream,
+                request.patches,
+                request.changers,
+            )
         )
 
     def prepare(self, project: Project, check: bool = True) -> None:

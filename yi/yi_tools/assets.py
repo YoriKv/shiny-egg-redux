@@ -9,7 +9,9 @@ build compiles them back (:func:`yi_tools.packed.compile_assets`).
 :data:`STATE_FILE` records what the root was extracted from and the sizes the
 compile step holds each compressed file to. It is read by every build, so an
 assets root that was not extracted is refused by name rather than failing as a
-missing ``incbin``.
+missing ``incbin``. A root extracted in an older layout is brought forward by
+:func:`upgrade`, which every build runs first, where a step leads from that
+layout, and refused as one to extract again where none does.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 
 from yi_tools.asar import AsarError
+from yi_tools.migrations import Migration, migrate
 from yi_tools.paths import FROZEN, replace_file
 
 #: The extraction record, at the top of the assets root.
@@ -28,10 +31,6 @@ STATE_FILE = ".extraction-state.json"
 
 #: Where the shipped stream of each LZ16 file is kept, within the assets root.
 SHIPPED = "Shipped"
-
-#: Bumped when the layout changes, so a root extracted by an older layout is
-#: refused rather than half-read.
-LAYOUT = 4
 
 
 def extract_hint(frozen: bool) -> str:
@@ -50,6 +49,38 @@ class AssetError(AsarError):
     """An assets root, or a file in one, that a build cannot use. A build
     failure, so callers that report :class:`~yi_tools.asar.AsarError` report
     this too."""
+
+
+_MESSAGE_BOX_PICTURES = (
+    PurePosixPath("Graphics/GFX_1BPPMesaageBoxPictures.bin"),
+    PurePosixPath("Graphics/GFX_1BPPMsgBoxPictures.bin"),
+)
+
+
+def _rename_message_box_pictures(root: Path) -> None:
+    """The message box pictures under their source's name. A root extracted
+    again since the rename holds both, the old one a stray."""
+    old, new = (root / relative for relative in _MESSAGE_BOX_PICTURES)
+    if old.is_file():
+        if new.is_file():
+            old.unlink()
+        else:
+            old.replace(new)
+    elif not new.is_file():
+        raise AssetError(missing_text(root, _MESSAGE_BOX_PICTURES[1]))
+
+
+#: The layout a root is extracted in, and the steps that bring an older one
+#: forward (:mod:`yi_tools.migrations`), each producing the next. A layout
+#: older than the first step's source is refused: extract again.
+LAYOUT = 5
+LAYOUT_STEPS: tuple[Migration, ...] = (
+    Migration(
+        5,
+        " is renamed ".join(path.name for path in _MESSAGE_BOX_PICTURES),
+        _rename_message_box_pictures,
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -91,11 +122,35 @@ class State:
                 for path, sizes in sorted(self.compressed.items())
             },
         }
-        text = json.dumps(record, indent=1) + "\n"
-        replace_file(
-            root / STATE_FILE,
-            partial(Path.write_text, data=text, encoding="utf-8", newline="\n"),
-        )
+        _write_record(root, record)
+
+
+def _write_record(root: Path, record: dict) -> None:
+    text = json.dumps(record, indent=1) + "\n"
+    replace_file(
+        root / STATE_FILE,
+        partial(Path.write_text, data=text, encoding="utf-8", newline="\n"),
+    )
+
+
+def upgrade(root: Path) -> None:
+    """Bring ``root``, extracted in an older layout a step leads forward
+    from, to :data:`LAYOUT`, recording each step's layout as it finishes.
+    Any other root is left as it is for :func:`read_state` to accept or
+    refuse by name."""
+    try:
+        record = json.loads((root / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    held = record.get("layout") if isinstance(record, dict) else None
+    if type(held) is not int or held < LAYOUT_STEPS[0].version - 1:
+        return
+
+    def store(layout: int) -> None:
+        record["layout"] = layout
+        _write_record(root, record)
+
+    migrate(root, held, LAYOUT_STEPS, store)
 
 
 def read_state(root: Path) -> State:

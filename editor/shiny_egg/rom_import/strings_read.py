@@ -8,15 +8,21 @@ pointer table through ``CODE_show_message_box``'s ``LDA.l`` and the bank its
 ``CODE_render_stage_intro_level_name``'s word and bank, the intro story's
 timeline through its two readers and its bodies' bank through
 ``CODE_0FCCF5``, the ending through ``CODE_0DF3A4``'s word and
-``CODE_0DF4F7``'s bank, and the credits' page table through the WRAM copy
+``CODE_0DF4F7``'s bank, the credits' page table through the WRAM copy
 of bank ``$00``'s block that ``CODE_00CBB5`` reads, mapped back to the image
-by the copy ``CODE_008062`` makes.
+by the copy ``CODE_008062`` makes, the file select's two pointer tables
+through ``CODE_179A92``'s and ``CODE_179B6E``'s reads and the bodies' bank
+each hands the GSU, the boot screens' three texts through the words and
+banks ``CODE_1086EC`` and ``CODE_108A6D`` hand it, and each score row
+through a reader of it.
 
 **Each entry is decoded as the game reads it**, to the end the game stops
 at, within what the reader reaches: a message to a control word ``$61FF``
 or above (written ``$FFFF``, the one the editor writes, since every one
 ends it alike), a level name to ``$FD`` within its 64 bytes, an intro body
-to ``$FF``, the ending to ``$FFFF``, a credits page to ``$FF $00``. Then it
+or a boot screen's text to ``$FF``, the ending to ``$FFFF``, a credits page
+to ``$FF $00``, a file select title or prompt to ``$FF $FF``, a score row
+for the bytes its readers read. Then it
 must read back through the editor's own codec (:mod:`yi_tools.asm_text`,
 :mod:`yi_tools.scene_text`) to its bytes, or the entry is unreadable, said
 in the plan, and claims nothing.
@@ -24,14 +30,17 @@ in the plan, and claims nothing.
 **The content is what each slot shows**, never where: a message slot's
 bytes (``None`` for a ``$0000`` slot), each level-name slot's, the intro
 story's timeline as its bodies and page breaks, the ending's bytes, each
-credits slot's page. Which slots share a body is not content: the game
+credits slot's page, each file select title and prompt slot's text, the
+three boot screen texts, each score row. Which slots share a body is not
+content: the game
 shows the same either way. How that content lands on the project's bodies
 is :mod:`shiny_egg.rom_import.strings`'.
 
 **Homes**: bank ``$51``'s text block, from the message table to the end of
-the level names' sentinel, and the three ``%TEXT_FILL`` homes, which a
-build of this editor relocates; a stale or unread byte in them is not a
-change of the image's that no kind imports.
+the level names' sentinel, the three ``%TEXT_FILL`` homes, which a build of
+this editor relocates, and the file select's and the boot screens' homes,
+which it fills; a stale or unread byte in them is not a change of the
+image's that no kind imports.
 
 Qt-free.
 """
@@ -44,7 +53,7 @@ from dataclasses import dataclass
 from shiny_egg.rom_import.kind import Reading
 from shiny_egg.stages import slot_label
 from shiny_egg.strings import NAME_BYTES
-from yi_tools import asm_text, scene_text, strings_layout
+from yi_tools import asm_text, scene_text, screen_text, strings_layout
 from yi_tools.asm_text import TextError
 from yi_tools.foreign import CannotLocate, Range, Rom, Site
 from yi_tools.level_data import SLOTS
@@ -82,6 +91,30 @@ COPY_TO = Site("CODE_008062", 0x0A, 2, Site("CODE_008062", 0x0F, 1))
 COPY_FROM = Site("CODE_008062", 0x13, 2, Site("CODE_008062", 0x18, 1))
 COPY_LENGTH = Site("CODE_008062", 0x1C, 2)
 
+#: The file select's pointer tables, each read in its code's bank, and the
+#: bank each hands the GSU the bodies in.
+TITLE_TABLE = Site("CODE_179A92", 0x0C, 2)
+TITLE_BANK = Site("CODE_179A92", 0x00, 1)
+PROMPT_TABLE = Site("CODE_179B6E", 0x0A, 2)
+PROMPT_BANK = Site("CODE_179B6E", 0x00, 1)
+#: The boot screens' texts: each word handed the GSU, and its bank.
+BOOT_TEXTS = (
+    Site("CODE_1086EC", 0x1C, 2, Site("CODE_1086EC", 0x15, 1)),
+    Site("CODE_1086EC", 0x37, 2, Site("CODE_1086EC", 0x30, 1)),
+    Site("CODE_108A6D", 0x18, 2, Site("CODE_108A6D", 0x11, 1)),
+)
+#: A reader of each score row (:data:`yi_tools.screen_text.SCORE_ROWS`): the
+#: stage clear's ``LDA.w``, in its code's bank, and for the pause screen's
+#: high score row the pause screen's ``LDA.l``.
+SCORE_READERS = (
+    Site("CODE_01B6D3", 0x00, 2),
+    Site("CODE_01B7A7", 0x00, 2),
+    Site("CODE_01B7B9", 0x00, 2),
+    Site("CODE_01B7CB", 0x00, 2),
+    Site("CODE_01B6EF", 0x00, 2),
+    Site("CODE_01CFCA", 0x06),
+)
+
 #: The sites whose operands the build writes.
 CLAIMED_SITES = (
     MESSAGE_TABLE,
@@ -93,11 +126,19 @@ CLAIMED_SITES = (
     ENDING_TEXT,
     CREDITS_TABLE,
     CREDITS_BANK,
+    TITLE_TABLE,
+    TITLE_BANK,
+    PROMPT_TABLE,
+    PROMPT_BANK,
+    *BOOT_TEXTS,
+    *SCORE_READERS,
 )
 
 #: The entries of each table.
 MESSAGE_SLOTS = 300
 CREDITS_SLOTS = 35
+TITLE_SLOTS = 3
+PROMPT_SLOTS = 12
 #: The first message control word that ends a message (``CODE_09BA84``).
 FIRST_END = 0x61
 _TIMELINE_END = 0xFFFF
@@ -132,6 +173,13 @@ class Strings:
     ending: Entry
     #: Each credits slot's page.
     credits: tuple[Entry, ...]
+    #: Each file select title slot's text, and each prompt slot's.
+    titles: tuple[Entry, ...]
+    prompts: tuple[Entry, ...]
+    #: The boot screens' texts, as :data:`BOOT_TEXTS` name them.
+    boot: tuple[Entry, ...]
+    #: Each score row, as :data:`yi_tools.screen_text.SCORE_ROWS` lists them.
+    score_rows: tuple[Entry, ...]
 
 
 # -- decoding --------------------------------------------------------------------
@@ -220,6 +268,24 @@ def _credits_length(data: bytes) -> int:
     raise _Unreadable("no $FF $00 end within the block copied to WRAM")
 
 
+def _menu_length(data: bytes, title: bool) -> int:
+    """``FXCODE_09EB9E``'s reading of a title (``title``) or
+    ``FXCODE_09EC41``'s of a prompt: a glyph a byte, ``$FF x y`` a place,
+    ``$FF $FF`` the end; a title's ``x`` of ``$80`` or more leaves for the
+    prompt routine's start."""
+    at = 0
+    while at + 1 < len(data):
+        if data[at] != screen_text.ESCAPE:
+            at += 1
+            continue
+        if data[at + 1] == screen_text.ESCAPE:
+            return at + 2
+        if title and data[at + 1] >= 0x80:
+            raise _Unreadable(f"a title's column ${data[at + 1]:02X} is $80 or more")
+        at += 3
+    raise _Unreadable("no $FF $FF end within what the renderer reaches")
+
+
 def _codec(data: bytes, decode, encode) -> None:
     """Refuse ``data`` unless the editor's codec reads it and writes it back
     to the same bytes."""
@@ -306,10 +372,83 @@ def read(rom: Rom) -> Reading:
         scene_text.ending_bytes,
         claims,
     )
+    menus = [
+        tuple(
+            _entry(
+                rom,
+                _bank(rom, bank) << 16 | word,
+                lambda data, title=title: _menu_length(data, title),
+                screen_text.menu_text,
+                screen_text.menu_text_bytes,
+                claims,
+            )
+            for word in _words(rom, rom.target(table), count, claims)
+        )
+        for table, bank, count, title in (
+            (TITLE_TABLE, TITLE_BANK, TITLE_SLOTS, True),
+            (PROMPT_TABLE, PROMPT_BANK, PROMPT_SLOTS, False),
+        )
+    ]
+    boot = tuple(
+        _entry(
+            rom,
+            rom.target(site),
+            _intro_length,
+            scene_text.intro,
+            scene_text.intro_bytes,
+            claims,
+        )
+        for site in BOOT_TEXTS
+    )
     content = Strings(
-        messages, prompt, names, _intro(rom, claims), ending, _credits(rom, claims)
+        messages,
+        prompt,
+        names,
+        _intro(rom, claims),
+        ending,
+        _credits(rom, claims),
+        *menus,
+        boot,
+        _score_rows(rom, claims),
     )
     return Reading(content, tuple(claims), _homes(rom))
+
+
+def _score_rows(rom: Rom, claims: list[Range]) -> tuple[Entry, ...]:
+    """Each score row's bytes, as many as its readers read."""
+    rows = []
+    for row, site in zip(screen_text.SCORE_ROWS, SCORE_READERS, strict=True):
+        try:
+            address = rom.target(site)
+            found = rom.read(address, row.length)
+        except CannotLocate as error:
+            rows.append(str(error))
+            continue
+        at = rom.offset(address)
+        claims.append((at, at + row.length))
+        rows.append(found)
+    return tuple(rows)
+
+
+#: What the plan and :func:`compare` call each boot screen text, in
+#: :data:`BOOT_TEXTS`' order.
+BOOT_SUBJECTS = (
+    "PAL console text, page 1",
+    "PAL console text, page 2",
+    "Controller error text",
+)
+
+
+def title_subject(slot: int) -> str:
+    return f"File select title {slot}"
+
+
+def prompt_subject(slot: int) -> str:
+    return f"File select prompt {slot}"
+
+
+def score_subject(row: screen_text.ScoreRow) -> str:
+    return f"Score row {row.title}"
 
 
 #: What the plan and :func:`compare` call the intro story as a whole.
@@ -387,6 +526,28 @@ def compare(
         zip(theirs.credits, stock.credits, built.credits, strict=True)
     ):
         differ(f"Credits slot {slot}", one, base, other)
+    for name, subject in (("titles", title_subject), ("prompts", prompt_subject)):
+        for slot, (one, base, other) in enumerate(
+            zip(
+                getattr(theirs, name),
+                getattr(stock, name),
+                getattr(built, name),
+                strict=True,
+            )
+        ):
+            differ(subject(slot), one, base, other)
+    for said, one, base, other in zip(
+        BOOT_SUBJECTS, theirs.boot, stock.boot, built.boot, strict=True
+    ):
+        differ(said, one, base, other)
+    for row, one, base, other in zip(
+        screen_text.SCORE_ROWS,
+        theirs.score_rows,
+        stock.score_rows,
+        built.score_rows,
+        strict=True,
+    ):
+        differ(score_subject(row), one, base, other)
     return tuple(lines)
 
 
@@ -458,7 +619,7 @@ def _credits(rom: Rom, claims: list[Range]) -> tuple[Entry, ...]:
 
 def _homes(rom: Rom) -> tuple[Range, ...]:
     """Bank ``$51``'s text block, from the message table to the end of the
-    last level name, and the three homes, in the stock image."""
+    last level name, and every ``%TEXT_FILL`` home, in the stock image."""
     stock = Rom.stock(rom.stock_image, rom.labels)
     start = stock.offset(stock.operand(MESSAGE_TABLE))
     table = stock.target(NAME_TABLE)
@@ -474,7 +635,7 @@ def _homes(rom: Rom) -> tuple[Range, ...]:
             reached,
         )
     homes = [(start, max(end for _, end in reached))]
-    for home in strings_layout.HOMES:
+    for home in (*strings_layout.HOMES, *screen_text.ROOMS):
         homes.append(
             (
                 stock.stock_offset(home.first),

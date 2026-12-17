@@ -144,7 +144,14 @@ class _Held:
                 )
             )
         return protocol.encode_snapshot(
-            session.load(request.level, request.world, request.stream, request.seed)
+            session.load(
+                request.level,
+                request.world,
+                request.stream,
+                request.seed,
+                request.tilesets,
+                request.palettes,
+            )
         )
 
     def _play(self, request: protocol.Request) -> tuple[dict, list[bytes]]:

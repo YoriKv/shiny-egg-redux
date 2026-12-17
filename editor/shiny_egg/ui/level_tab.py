@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from shiny_egg import parallax
 from shiny_egg.autoscroll_run import CameraRun
 from shiny_egg.background import backdrop_lines
+from shiny_egg.bg1_regions import Changer
 from shiny_egg.collision import collision_raster
 from shiny_egg.custom_tiles_sheet import ghost_pieces
 from shiny_egg.edit import Level
@@ -105,9 +106,12 @@ class LevelTab(QWidget):
         #: Whether a load of this level that finds the ROM stale may build
         #: it: the pane's to set with each request.
         self.may_build = False
-        #: The last preview's stream and its answer, a snapshot and its
-        #: picture: the picture of the edit, should the gesture end there.
-        self.previewed: tuple[bytes, LevelSnapshot, Picture] | None = None
+        #: The last preview's stream and changers, and its answer, a
+        #: snapshot and its picture: the picture of the edit, should the
+        #: gesture end there.
+        self.previewed: (
+            tuple[bytes, tuple[Changer, ...], LevelSnapshot, Picture] | None
+        ) = None
         #: The level's stored ring checkpoints its document is opened with,
         #: ``None`` for a document carrying none: the pane's to set.
         self.stored_checkpoints: Callable[[], tuple[Checkpoint, ...] | None] = lambda: (
@@ -122,6 +126,9 @@ class LevelTab(QWidget):
         #: The object stream the last load was asked to draw: an edit that
         #: leaves it as it is needs no load, only the sprites' art.
         self.drawn_stream: bytes | None = None
+        #: The Graphic/Palette Changers that load drew Layer 1 under: an
+        #: edit that changes them needs a load too.
+        self.drawn_changers: tuple[Changer, ...] = ()
         #: When the sprite art still being asked for began to be, by
         #: ``time.monotonic``; ``None`` once it is all drawn.
         self.art_started: float | None = None

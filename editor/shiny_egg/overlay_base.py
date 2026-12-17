@@ -5,7 +5,8 @@ checkout's change to that file is hidden by the copy, or breaks the build.
 ``overlay-base/`` holds, per source file, the stock file the copy was derived
 from (:meth:`shiny_egg.project.Project.base`, which :meth:`Project.save`
 keeps). :func:`update` merges the stock file's changes since that base into
-the copy, three ways and line by line (:func:`merge3`), as a project opens.
+the copy, three ways and line by line (:func:`merge3`), as a project opens,
+after its steps (:func:`shiny_egg.project_upgrade.upgrade`).
 
 A copy from before bases were recorded has none. For a file of
 :data:`RELEASED` its base is taken to be the text the release that recorded
@@ -35,7 +36,10 @@ from shiny_egg.project import SOURCE_ROOTS, Project, write_atomic
 #: shipped it under ``resources/bases/<release>/``.
 RELEASE = "v0.2.0"
 RELEASED = frozenset(
-    {Path("YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm")}
+    {
+        Path("YI/Routines/DATATABLE_YI_LevelDataPtrsAndEntranceData.asm"),
+        Path("YI/SuperFX/Banks/Bank09.asm"),
+    }
 )
 
 

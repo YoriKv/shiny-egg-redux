@@ -10,6 +10,7 @@ from __future__ import annotations
 import struct
 from collections.abc import Sequence
 
+from shiny_egg.bg1_regions import Pair, Regions
 from shiny_egg.level_snapshot import (
     CELLS_TALL,
     CELLS_WIDE,
@@ -103,14 +104,26 @@ def cell_row(snapshot: LevelSnapshot, y: int) -> bytes:
 
 
 class Layer1:
-    """One snapshot's Layer 1. Each cell word is decoded once, on first use."""
+    """One snapshot's Layer 1. Each cell word is decoded once per BG1
+    tileset and palette it is drawn under, on first use.
 
-    def __init__(self, snapshot: LevelSnapshot) -> None:
+    With :class:`~shiny_egg.bg1_regions.Regions` that are not uniform, each
+    cell is drawn under the pair in effect there, from the snapshot's
+    variants of VRAM and CGRAM for it."""
+
+    def __init__(self, snapshot: LevelSnapshot, regions: Regions | None = None) -> None:
         self._snapshot = snapshot
-        self._tiles = layer_1_tiles(snapshot)
-        #: Each cell word's rows of pixels, ``None`` for one that draws
-        #: nothing.
-        self._cells: dict[int, tuple[bytes, ...] | None] = {}
+        if regions is None or regions.uniform:
+            self._regions = None
+            self._look = _Look(snapshot, layer_1_tiles(snapshot))
+            return
+        self._regions = regions
+        looks = {
+            pair: _Look(snapshot, _tiles_under(snapshot, regions, pair))
+            for pair in regions.pairs
+        }
+        #: The look of each band: a row's (vertical) or a column's.
+        self._bands = [looks[pair] for pair in regions.bands]
 
     def render(self) -> Raster:
         """The whole level, 4096 by 2048 pixels. Color 0 is transparent.
@@ -119,14 +132,21 @@ class Layer1:
         is."""
         raster = Raster.blank(WIDTH, HEIGHT)
         unpack = struct.Struct(f"<{CELLS_WIDE}H").unpack
-        cells = self._cells
+        regions, bands = self._regions, None
+        if regions is not None and not regions.vertical:
+            bands = self._bands
         for row in range(CELLS_TALL):
             words = unpack(cell_row(self._snapshot, row))
-            lay_cells(
-                raster,
-                row * CELL_SIDE,
-                [cells[word] if word in cells else self._cell(word) for word in words],
-            )
+            if bands is None:
+                look = self._look if regions is None else self._bands[row]
+                cells, make = look.cells, look.cell
+                drawn = [cells[word] if word in cells else make(word) for word in words]
+            else:
+                drawn = [
+                    look.cells[word] if word in look.cells else look.cell(word)
+                    for word, look in zip(words, bands, strict=True)
+                ]
+            lay_cells(raster, row * CELL_SIDE, drawn)
         return raster
 
     def draws(self, cell: int) -> bool:
@@ -134,16 +154,47 @@ class Layer1:
         :func:`~shiny_egg.level_snapshot.cell_index` number, draws any opaque
         pixel."""
         word = cell_word(self._snapshot, cell)
-        cells = self._cells
-        return (cells[word] if word in cells else self._cell(word)) is not None
+        if self._regions is None:
+            look = self._look
+        else:
+            x, y = cell_of(cell)
+            look = self._bands[y if self._regions.vertical else x]
+        cells = look.cells
+        return (cells[word] if word in cells else look.cell(word)) is not None
 
-    def _cell(self, word: int) -> tuple[bytes, ...] | None:
+
+class _Look:
+    """Layer 1's cells under one BG1 tileset and palette."""
+
+    def __init__(self, snapshot: LevelSnapshot, tiles: Tiles) -> None:
+        self._snapshot = snapshot
+        self._tiles = tiles
+        #: Each cell word's rows of pixels, ``None`` for one that draws
+        #: nothing.
+        self.cells: dict[int, tuple[bytes, ...] | None] = {}
+
+    def cell(self, word: int) -> tuple[bytes, ...] | None:
         """A cell word's sixteen rows of pixels; ``None`` where every pixel
         is transparent."""
         rows = cell_rows(self._tiles, map16_words(self._snapshot, word))
         drawn = rows if any(row.count(0) != len(row) for row in rows) else None
-        self._cells[word] = drawn
+        self.cells[word] = drawn
         return drawn
+
+
+def _tiles_under(snapshot: LevelSnapshot, regions: Regions, pair: Pair) -> Tiles:
+    """Layer 1's characters and colors under ``pair``: the snapshot's own
+    for the header's tileset or palette, else its variant."""
+    tileset, palette = pair
+    vram = (
+        snapshot.vram if tileset == regions.tileset else snapshot.tileset_vrams[tileset]
+    )
+    cgram = (
+        snapshot.cgram
+        if palette == regions.palette
+        else snapshot.palette_cgrams[palette]
+    )
+    return Tiles(vram, cgram, CHARACTER_BASE, 4)
 
 
 def cell_rows(tiles: Tiles, words: Sequence[int]) -> tuple[bytes, ...]:

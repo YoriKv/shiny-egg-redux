@@ -102,12 +102,16 @@ class CellCodec:
         width = self.width
         drawn = min(len(after) // width, wide * tall)
         found = {}
-        for index in range(drawn):
-            at = index * width
+        if wide < SCREEN and not self.mode7:
+            # A box narrower than a screen, as a tilemap in code is laid: its
+            # rows are a screen's apart, the words between them no cell's.
+            cells = ((column, row) for row in range(tall) for column in range(wide))
+        else:
+            cells = (self.cell(index) for index in range(drawn))
+        for cell in cells:
+            at = self.offset(cell)
             if before[at : at + width] != after[at : at + width]:
-                found[self.cell(index)] = int.from_bytes(
-                    after[at : at + width], "little"
-                )
+                found[cell] = int.from_bytes(after[at : at + width], "little")
         return found
 
 

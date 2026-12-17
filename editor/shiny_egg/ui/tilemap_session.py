@@ -27,6 +27,14 @@ layer on view as an :class:`~shiny_egg.pixel_documents.AreaDocument` read
 from the words as they stand (:meth:`TilemapSession.read_area`); a Tiles
 copy reads its pixels so (:meth:`TilemapSession.pixels_of`).
 
+**A tilemap in code** (:mod:`shiny_egg.code_tilemaps`) is held as a file
+keyed by its :attr:`~shiny_egg.code_tilemaps.InCode.key`, its bytes its box
+laid as a tilemap (:func:`~shiny_egg.tilemaps.tilemap_data`): a commit
+:func:`~shiny_egg.code_tilemaps.unlaid` refuses is said and not made, and
+Save stages its words in its table file
+(:func:`~shiny_egg.code_tilemaps.set_words`, one step of the project's
+history), which is what the window's save writes.
+
 ``docs/editor/tilemap-editor.md`` is the design.
 """
 
@@ -36,8 +44,9 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from shiny_egg import graphics, layer_area, tilemaps
+from shiny_egg import code_tilemaps, graphics, layer_area, tilemaps
 from shiny_egg.asset_preview import Held, held_graphics
+from shiny_egg.code_tilemaps import EDIT_STEP, CodeTilemapError, Declared
 from shiny_egg.graphics import GraphicsError, GraphicsFile, WithPictures
 from shiny_egg.graphics_source import VramFiles
 from shiny_egg.history import Clock, walked
@@ -59,7 +68,7 @@ from shiny_egg.tilemap_layers import (
 from shiny_egg.tilemap_rows import AUTOMATIC, PaletteChoice, offer_palettes, screen_text
 from shiny_egg.tilemap_stamps import Cell
 from shiny_egg.tilemap_tools import Box
-from shiny_egg.tilemaps import Sources
+from shiny_egg.tilemaps import Sources, tilemap_data
 from shiny_egg.ui.files_window import REFUSALS
 from shiny_egg.ui.messages import failure_text
 from shiny_egg.ui.reader import Reader
@@ -129,6 +138,8 @@ class TilemapSession:
         self.known: Sources | None = None
         #: Each layer's slot, and the layer the colors are chosen for.
         self.slots: dict[int, Slot | None] = dict.fromkeys(LAYERS)
+        #: The file of each path the document holds.
+        self._files: dict[Path, TilemapFile] = {}
         self._primary: int | None = None
         self.offered: dict[int, tuple[Slot, ...]] = {}
         #: Each slot box's rows after None.
@@ -198,7 +209,7 @@ class TilemapSession:
         drawn where it has no unsaved edits, the history started over where
         it held steps of it; kept over the new base where it has, and
         said."""
-        found = self.document.underneath(self._window.workspace.read_file)
+        found = self.document.underneath(self._read)
         self.sync_layers(found.read)
         if found.started_over:
             self._window.say(STARTED_OVER)
@@ -214,6 +225,11 @@ class TilemapSession:
         if self._graphics is not None:
             if graphics.stamps(self._window.project) != self._graphics:
                 self.redraw()
+
+    def _read(self, path: Path) -> bytes:
+        """The file the document holds at ``path`` as the workspace reads
+        it: a tilemap in code's box laid as a tilemap."""
+        return tilemap_data(self._window.workspace, self._files[path])
 
     def redraw(self) -> None:
         """The graphics moved: every VRAM kept dropped, and the filled slots
@@ -371,15 +387,16 @@ class TilemapSession:
         document, the history started over where it held steps of one and
         said, and each file they hold opened as the workspace reads it."""
         self.slots = dict(slots)
-        held = dict.fromkeys(
-            slot.file.relative for slot in slots.values() if slot is not None
-        )
+        held = {
+            slot.file.relative: slot.file for slot in slots.values() if slot is not None
+        }
         started_over = False
         for path in self.document.paths:
             if path not in held:
                 started_over |= self.document.close(path)
+        self._files = held
         for path in held:
-            self.document.open(path, self._window.workspace.read_file(path))
+            self.document.open(path, self._read(path))
         if started_over:
             self._window.say(CLOSED_OVER)
         self._window.sync_actions()
@@ -636,12 +653,22 @@ class TilemapSession:
     def _held(self) -> tuple[int, Box | None]:
         return self.view, self._window.tiles.tools.selection
 
-    def _commit(self, path: Path, data: bytes, label: str) -> None:
+    def _commit(self, path: Path, data: bytes, label: str) -> bool:
         """Make ``data`` the document's file at ``path``, a step of the
-        window's own called ``label``; every layer of the file drawn so."""
+        window's own called ``label``; every layer of the file drawn so. A
+        tilemap in code's words it cannot hold are said, and nothing is
+        made."""
+        code = self._files[path].code
+        if code is not None:
+            try:
+                code_tilemaps.unlaid(code.declared, self._tilemap(path), data)
+            except CodeTilemapError as error:
+                self._window.say(f"{error}.")
+                return False
         if self.document.commit(path, data, label, self._held()):
             self.sync_layers([path])
         self._window.sync_actions()
+        return True
 
     def walk(self, back: bool, *, left: bool) -> None:
         """Cross a step of the document: its files put back, the layer on
@@ -672,10 +699,46 @@ class TilemapSession:
 
     def stage(self, paths: Iterable[Path]) -> None:
         """Stage the files at ``paths`` as the project's other windows stage
-        theirs (:meth:`~shiny_egg.workspace.Workspace.put`)."""
+        theirs (:meth:`~shiny_egg.workspace.Workspace.put`); the tilemaps in
+        code among them as their table file's tile words, one step of the
+        project's history a table file
+        (:func:`~shiny_egg.code_tilemaps.set_words`)."""
         workspace = self._window.workspace
+        in_code: dict[Declared, dict[str, tuple[int, ...]]] = {}
+        names: dict[Declared, list[str]] = {}
         for path in paths:
-            workspace.put(path, self.document.read(path))
+            code = self._files[path].code
+            if code is None:
+                workspace.put(path, self.document.read(path))
+                continue
+            words = code_tilemaps.unlaid(
+                code.declared, self._tilemap(path), self.document.read(path)
+            )
+            in_code.setdefault(code.declared, {})[code.entry.label] = words
+            names.setdefault(code.declared, []).append(code.entry.name)
+        for declared, words in in_code.items():
+            code_tilemaps.set_words(
+                workspace,
+                declared,
+                words,
+                EDIT_STEP.format(name=", ".join(names[declared])),
+            )
+
+    def written(self, paths: Iterable[Path]) -> tuple[Path, ...]:
+        """The overlay files :meth:`stage` writes for the files at
+        ``paths``: a tilemap in code's table file in its place."""
+        found = []
+        for path in paths:
+            code = self._files[path].code
+            found.append(path if code is None else code.declared.document)
+        return tuple(dict.fromkeys(found))
+
+    def _tilemap(self, path: Path) -> code_tilemaps.Tilemap:
+        """The tilemap in code at ``path`` as the workspace reads its
+        document: its records, which a commit and a save keep."""
+        code = self._files[path].code
+        found = code_tilemaps.read(code.declared, self._window.workspace)
+        return code_tilemaps.by_label(found)[code.entry.label]
 
     def discard(self, paths: Iterable[Path]) -> bool:
         """The files at ``paths`` put back as last read and drawn so; ``True``

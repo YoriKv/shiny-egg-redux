@@ -35,7 +35,12 @@ declaration owes.
 
 **Refused when the build would refuse**: a picture that cannot be converted,
 or streams past their room, raise :class:`AssetPreviewError` with the
-build's own sentence. **Unknown until built** where pricing would fill a
+build's own sentence. **Laid only over a ROM of the same added files**: each
+added file lengthens the pointer tables in bank ``$06``, which the set
+writes at the built ROM's labels, so while the project declares files the
+built ROM does not hold, or no longer declares one it does
+(:func:`added_refusal`), the set is refused before a staged file is read.
+**Unknown until built** where pricing would fill a
 cold compile cache while a build is owed
 (:class:`~shiny_egg.build.UnpricedUntilBuilt`).
 
@@ -45,11 +50,12 @@ Qt-free.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Set
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cached_property
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 from shiny_egg.build import (
@@ -80,9 +86,12 @@ from shiny_egg.tilemap_catalog import RAW
 from shiny_egg.workspace import WorkspaceView
 from yi_tools import asm_lex
 from yi_tools.added_graphics import (
+    KINDS,
     LZ2,
+    ROW_BYTES,
     TILEMAP,
     AddedFile,
+    AddedKind,
     filed,
     in_file,
     length_text,
@@ -90,7 +99,7 @@ from yi_tools.added_graphics import (
     part_name,
 )
 from yi_tools.assets import AssetError, read_state
-from yi_tools.msu import STAMP_BYTES, msu_path
+from yi_tools.msu import FILE_ROW, STAMP_BYTES, msu_path
 from yi_tools.packed import (
     FILL_END,
     POINTER_TABLES,
@@ -109,7 +118,7 @@ from yi_tools.packed import (
     run_layout,
 )
 from yi_tools.paths import GAME_FOLDER
-from yi_tools.rom_map import labels_beside, rom_offset
+from yi_tools.rom_map import labels_beside, labels_held_beside, rom_offset
 
 
 class AssetPreviewError(ValueError):
@@ -185,14 +194,11 @@ def staged_assets(view: WorkspaceView) -> dict[PurePosixPath, bytes]:
     raw form's path in the assets root, as Save would leave it raw: a
     tilemap's bytes, a graphics file's picture converted as the merge
     converts it. :class:`AssetPreviewError` with the build's sentence for a
-    picture the build would refuse, and naming each added file only a
-    staged records file declares: the built ROM has no row for it until
-    the project is saved and built."""
+    picture the build would refuse."""
     held = [relative for relative, _ in held_assets(view.changes)]
     if not held:
         return {}
     project = view.project
-    _refuse_unsaved(view, held)
     known = by_relative_in(view)
     found = {
         _in_assets(relative): view.read_file(relative)
@@ -212,45 +218,86 @@ def staged_assets(view: WorkspaceView) -> dict[PurePosixPath, bytes]:
     return found
 
 
-#: Said of the added files only a staged records file declares.
-UNSAVED_ADDED = (
-    "{names} {verb} added in changes not yet saved, so the level shows "
-    "{them} once the project is saved and built"
-)
+#: An added file and the kind it is of.
+Added = tuple[AddedKind, int]
 
 
-def _refuse_unsaved(view: WorkspaceView, held: Iterable[Path]) -> None:
-    """:class:`AssetPreviewError` naming each added file of ``held``'s
-    staged files that the records file declares only as ``view`` has it,
-    not as saved."""
-    if not view.pending(ADDED_RECORDS):
-        return
-    project = view.project
-    declared = {
-        _slot(one) for one in added_records(project.read(ADDED_RECORDS).decode("utf-8"))
+def built_added(rom: Path, image: bytes) -> frozenset[Added]:
+    """The added files the ROM at ``rom`` holds, ``image`` its bytes: each
+    whose stream's label its symbol file has, and each LZ16 or LZ2 file a
+    build with MSU-1 data keeps in the data file, whose row is a file row
+    (``docs/yi/added-graphics.md``)."""
+    streams = {
+        kind.label(number): (kind, number) for kind in KINDS for number in kind.numbers
     }
-    # A file's picture or raw form, as its raw form's path in the assets root.
-    raws = {_in_assets(relative).with_suffix(RAW_SUFFIX) for relative in held}
-    unsaved = [
-        one
-        for one in added_records(view.read_file(ADDED_RECORDS).decode("utf-8"))
-        if _slot(one) not in declared and one.raw_relative in raws
-    ]
-    if unsaved:
-        many = len(unsaved) > 1
-        raise AssetPreviewError(
-            UNSAVED_ADDED.format(
-                names=", ".join(one.name for one in unsaved),
-                verb="are" if many else "is",
-                them="them" if many else "it",
+    names = labels_held_beside(rom, {*streams, *(kind.rows_table for kind in KINDS)})
+    held = {streams[name] for name in names if name in streams}
+    # A kind's rows end where the next kind's start.
+    for kind, after in pairwise(KINDS):
+        if kind.streamed or after.rows_table not in names:
+            continue
+        # The LZ16 rows continue the LZ16 table, whose first row is file $00's.
+        first = 0 if kind.rows_table == kind.table else kind.first
+        for number in kind.numbers:
+            at = names[kind.rows_table] + (number - first) * ROW_BYTES
+            if at >= names[after.rows_table]:
+                break
+            offset = rom_offset(at)
+            if int.from_bytes(image[offset : offset + ROW_BYTES], "little") & FILE_ROW:
+                held.add((kind, number))
+    return frozenset(held)
+
+
+def declared_added(read: Callable[[Path], bytes]) -> frozenset[Added]:
+    """The added files the records file declares as ``read`` gives it."""
+    try:
+        files = added_records(read(ADDED_RECORDS).decode("utf-8"))
+    except GraphicsError as error:
+        raise AssetPreviewError(str(error)) from None
+    return frozenset((one.kind, one.number) for one in files)
+
+
+#: Said of added files the project declares and the built ROM does not
+#: hold, and of those it holds and the project no longer declares.
+UNBUILT_ADDED = "{names} {verb} not in the built ROM"
+REMOVED_ADDED = "{names} {verb} removed since the build"
+
+
+def added_refusal(declared: Set[Added], built: Set[Added]) -> str | None:
+    """Why the asset set is not laid over a ROM holding the added files
+    ``built`` while the project declares ``declared``, ``None`` while they
+    are the same: a file more or less moves the rows of every table after
+    its own in bank ``$06``."""
+    unbuilt, removed = _named(declared - built), _named(built - declared)
+    clauses = []
+    if unbuilt:
+        many = len(unbuilt) > 1
+        clauses.append(
+            UNBUILT_ADDED.format(names=", ".join(unbuilt), verb="are" if many else "is")
+        )
+        shown = "them" if many else "it"
+    if removed:
+        many = len(removed) > 1
+        clauses.append(
+            REMOVED_ADDED.format(
+                names=", ".join(removed), verb="were" if many else "was"
             )
         )
+        shown = "the change"
+    if not clauses:
+        return None
+    return (
+        f"{' and '.join(clauses)}, so the level shows {shown} once the project "
+        "is saved and built"
+    )
 
 
-def _slot(one: AddedFile) -> tuple[str, int, int]:
-    """What of an added file's record its built row depends on: a staged
-    description alone needs no build."""
-    return one.kind.key, one.number, one.length
+def _named(files: Iterable[Added]) -> list[str]:
+    """``files``' names, in the order the records file holds them."""
+    return [
+        kind.file_name(number)
+        for kind, number in sorted(files, key=lambda one: (KINDS.index(one[0]), one[1]))
+    ]
 
 
 def _in_assets(relative: Path) -> PurePosixPath:
@@ -622,7 +669,10 @@ class AssetGather:
     those the ROM on disk was built from (:func:`overlay_assets` against
     :func:`built_assets`), or a graphics or tilemap file is staged: otherwise the set is
     empty with no merge and no compile, so a file taken out after a build is
-    gathered, in this session or the next. The saved answer
+    gathered, in this session or the next. Laid only over a ROM holding
+    exactly the added files the project declares, staged records file
+    included (:func:`added_refusal`); the ROM's are read once per built ROM.
+    The saved answer
     (:func:`saved_assets`) is made again only when those files, the features
     or the built ROM moved; the set, again only when that or the staged
     files did. A refusal is raised once and stands in :attr:`refused` until
@@ -632,6 +682,8 @@ class AssetGather:
 
     def __init__(self, project: Project) -> None:
         self._project = project
+        #: The built ROM's size and time, and the added files it holds.
+        self._built: tuple[tuple[int, int], frozenset[Added]] | None = None
         #: What the saved answer was last made of, and it, or what refused it.
         self._saved_key: tuple | None = None
         self._saved: Saved | AssetPreviewError | None = None
@@ -649,17 +701,25 @@ class AssetGather:
         :class:`AssetPreviewError`, once for each reading of the inputs."""
         project = self._project
         held = overlay_assets(project)
-        staged = staged_assets(view)
-        if not project.built or (not staged and held == built_assets(project)):
+        pending = held_assets(view.changes)
+        if not project.built or (not pending and held == built_assets(project)):
             self._key, self._saved_key, self._saved = None, None, None
             self.patches, self.refused = {}, None
             return self.patches
         rom = project.rom.stat()
-        saved_key = (
-            tuple(sorted(held.items())),
-            project.feature_state,
-            (rom.st_size, rom.st_mtime_ns),
-        )
+        built_key = (rom.st_size, rom.st_mtime_ns)
+        declared = declared_added(view.read_file)
+        refusal = added_refusal(declared, self._built_added(built_key))
+        if refusal is not None:
+            # Before a staged file is read: one the change removes is gone.
+            key = (built_key, declared, pending)
+            if key != self._key:
+                self._key, self.patches = key, {}
+                self.refused = AssetPreviewError(refusal)
+                raise self.refused
+            return self.patches
+        staged = staged_assets(view)
+        saved_key = (tuple(sorted(held.items())), project.feature_state, built_key)
         key = (saved_key, tuple(sorted(staged.items())))
         if key == self._key:
             return self.patches
@@ -687,3 +747,11 @@ class AssetGather:
             self.refused = error
             raise
         return self.patches
+
+    def _built_added(self, built_key: tuple[int, int]) -> frozenset[Added]:
+        """The added files the built ROM holds (:func:`built_added`), read
+        again only when it moved."""
+        if self._built is None or self._built[0] != built_key:
+            rom = self._project.rom
+            self._built = built_key, built_added(rom, rom.read_bytes())
+        return self._built[1]

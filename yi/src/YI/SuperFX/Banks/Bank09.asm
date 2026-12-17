@@ -8772,7 +8772,7 @@ DATA_09BD2F:
 	%InsertVersionExclusiveFile($09BD2F, incbin, Graphics/GFX_1BPPFont_, !ROMID.bin, )
 
 DATA_09C92F:
-	incbin "Graphics/GFX_1BPPMesaageBoxPictures.bin"
+	incbin "Graphics/GFX_1BPPMsgBoxPictures.bin"
 
 CODE_09E92F:
 	ROMB

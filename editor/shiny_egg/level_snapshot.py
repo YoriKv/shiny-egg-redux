@@ -9,7 +9,7 @@ core, so the editor's process can name it without the native library.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 #: A level's grid, in screens, and a screen's, in cells.
 SCREENS_WIDE = 16
@@ -125,6 +125,9 @@ class LevelSnapshot:
     #: tuple. Only the records before the one the loader stopped at, when
     #: :attr:`off_grid` or :attr:`pages_spent` is set.
     footprints: tuple[tuple[int, ...], ...]
+    #: The cell the level was entered at, as an exit record names it:
+    #: column and row, in cells. The camera starts there.
+    entrance: tuple[int, int]
     #: The index of the record that ran off the grid, or ``None``. The loader
     #: stops there, so the picture is of the records before it.
     off_grid: int | None = None
@@ -133,6 +136,13 @@ class LevelSnapshot:
     #: what spent them. At most one of this and :attr:`off_grid` is set
     #: (``yi_tools.emu.objects.PagesSpent``).
     pages_spent: int | None = None
+    #: :attr:`vram` with the BG1 characters of another tileset, by its
+    #: index, as a Graphic/Palette Changer swaps them in: those the load
+    #: asked for other than the header's own.
+    tileset_vrams: dict[int, bytes] = field(default_factory=dict)
+    #: :attr:`cgram` with the BG1 colors of another palette, by its index,
+    #: the same way.
+    palette_cgrams: dict[int, bytes] = field(default_factory=dict)
 
     @property
     def tables(self) -> LevelTables:

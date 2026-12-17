@@ -219,15 +219,16 @@ class Layer:
 
     def words(self, row: int) -> tuple[int, ...]:
         """A row of the tilemap's words. A tilemap of two or four screens
-        holds them one after another, left to right then top to bottom; an
+        holds them one after another, left to right then top to bottom; one
+        narrower than a screen is the first words of each of its rows; an
         address wraps at the end of VRAM."""
         down = row // _SCREEN_WORDS * (2 if self._wide == 64 else 1)
         within = row % _SCREEN_WORDS * _SCREEN_WORDS * 2
         words: tuple[int, ...] = ()
-        for across in range(self._wide // _SCREEN_WORDS):
+        for across in range(max(self._wide // _SCREEN_WORDS, 1)):
             at = (self._address + (down + across) * _SCREEN_BYTES + within) % VRAM_BYTES
             words += struct.unpack_from(f"<{_SCREEN_WORDS}H", self._vram, at)
-        return words
+        return words[: self._wide]
 
     def render(self, priority: bool | None = None) -> Raster:
         """The whole tilemap; with ``priority``, only the words whose

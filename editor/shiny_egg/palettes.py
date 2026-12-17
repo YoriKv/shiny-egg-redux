@@ -89,6 +89,7 @@ ANIMATION_FAMILY = "Palette animations"
 BOSS_FAMILY = "Boss palettes"
 SCREEN_FAMILY = "System screens"
 BONUS_FAMILY = "Bonus games"
+MINI_BATTLE_FAMILY = "Mini-battles"
 WORLD_MAP_FAMILY = "World maps"
 #: The Mode 7 family's entries, by the scene that loads each.
 TITLE_ISLAND = "Title screen island"
@@ -96,6 +97,8 @@ TITLE_ISLAND_FINAL = "Title screen island, final world open"
 RAPHAEL = "Raphael the Raven's moon"
 HOOKBILL = "Giant Hookbill the Koopa"
 BOWSER = "Giant Baby Bowser"
+#: The Mini-battles family's entry, every battle's colors.
+MINI_BATTLES = "Mini-battle"
 
 type Edits = Mapping[int, int]
 
@@ -280,6 +283,7 @@ def catalogue(tables: PaletteTables) -> tuple[Family, ...]:
         _bosses(tables),
         _screens(tables),
         _bonus_games(tables),
+        _mini_battles(tables),
         _world_maps(tables),
     ]
     return _shared(families)
@@ -490,6 +494,29 @@ def _bonus_games(tables: PaletteTables) -> Family:
                 over=tables.run_over["bonus"],
             )
             for game, name in enumerate(tables.bonus_names)
+        ),
+    )
+
+
+def _mini_battles(tables: PaletteTables) -> Family:
+    """Every mini-battle's CGRAM, one load for all of them: program ``$C2``
+    as ``CODE_load_yoshi_color_palette`` runs it, then colors 1-15 as
+    ``CODE_11823C`` copies them once the opening message closes; less
+    Yoshi's row, which is the current Yoshi's (the Yoshi palettes), and the
+    color the battle's own code writes at ``$C5``."""
+    found = palette_map.screen_writes(tables.screens["mini_battle"], tables)
+    found += palette_map.writes(tables.copies["mini_battle"])
+    return Family(
+        MINI_BATTLE_FAMILY,
+        (
+            _screen(
+                MINI_BATTLES,
+                found,
+                {},
+                "every mini-battle",
+                leave=palette_map.MINI_BATTLE_YOSHI,
+                over=tables.run_over["mini_battle"],
+            ),
         ),
     )
 

@@ -172,16 +172,18 @@ def add_findings(
         text_label(CHECKING, layout)
     elif not showing:
         text_label(NO_ISSUES, layout)
-    return [_finding(found, palette, pane, name, layout) for found in showing]
+    return [add_finding(found, palette, pane, name, layout) for found in showing]
 
 
-def _finding(
+def add_finding(
     found: Finding,
     palette: QPalette,
     pane: LevelPane,
     name: Callable[[int], str],
     layout: QVBoxLayout,
 ) -> QLabel:
+    """``found`` as a bullet added to ``layout`` (:func:`finding_text`), each
+    link going to its place in ``pane``. Its label."""
     #: The place each link goes to, by the link's number.
     places: list[Place] = []
 

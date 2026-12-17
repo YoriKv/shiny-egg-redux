@@ -166,6 +166,11 @@ class AddedKind:
         ``Added LZ2 $BE``, ``Added tilemap $0109``."""
         return f"{self.name_prefix} {self.spelled(number)}"
 
+    def label(self, number: int) -> str:
+        """The label the kind's file ``number``'s stream is placed under,
+        which its row names: ``DATA_added_lz16_BB``."""
+        return f"DATA_added_{self.label_stem}_{number:0{self.digits}X}"
+
 
 _TILE_ROW = lz16.ROW_BYTES * lz16.TILE_ROWS
 
@@ -313,8 +318,7 @@ class AddedFile:
     @property
     def label(self) -> str:
         """The label the stream is placed under, which its row names."""
-        kind = self.kind
-        return f"DATA_added_{kind.label_stem}_{self.number:0{kind.digits}X}"
+        return self.kind.label(self.number)
 
     @property
     def sizes(self) -> Sizes:

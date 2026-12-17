@@ -25,10 +25,12 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
-from shiny_egg import graphics, graphics_catalog, palette_map
+from shiny_egg import code_tilemaps, graphics, graphics_catalog, palette_map
 from shiny_egg.asset_loading import Loading, ProgramEntry, loading
 from shiny_egg.background import Layer, first_color
+from shiny_egg.code_tilemaps import InCode, by_label
 from shiny_egg.graphics_catalog import (
     ADDED_RECORDS,
     GraphicsFile,
@@ -146,9 +148,13 @@ class NotDrawn:
 
 
 def register_row(tables: PaletteTables, scene: Scene) -> bytes:
-    """``scene``'s ``DATA_scene_register_layout`` row."""
+    """``scene``'s ``DATA_scene_register_layout`` row, with what its code
+    writes over it (:attr:`Scene.registers`)."""
     start = tables.scene_layouts[scene.row]
-    return tables.scene_registers[start : start + ROW_BYTES]
+    row = bytearray(tables.scene_registers[start : start + ROW_BYTES])
+    for register, value in scene.registers:
+        row[row_offset(register)] = value
+    return bytes(row)
 
 
 def register_rows(tables: PaletteTables, scene: Scene) -> list[bytes]:
@@ -181,7 +187,11 @@ def placement(file: TilemapFile, scene: Scene, known: Sources) -> Shown | NotDra
     a layer's tilemap covers, by the register row or one of its HDMA bands
     (:func:`register_rows`), the file drawn from there. Else why it is not
     drawn. A Mode 7 map is shown on BG1 where the scene first writes it, at
-    its own size."""
+    its own size. A tilemap in code is shown on its declared layer where
+    the scene's register row puts that layer's tilemap at the declared
+    address, as the cells it covers (:attr:`~shiny_egg.code_tilemaps.InCode.box`)."""
+    if file.code is not None:
+        return _code_placement(file, file.code, scene, known)
     found = addresses(file, scene, known.read)
     if not found:
         raise ValueError(f"{scene.screen} does not load {file.name}")
@@ -212,6 +222,22 @@ def placement(file: TilemapFile, scene: Scene, known: Sources) -> Shown | NotDra
     )
 
 
+def _code_placement(
+    file: TilemapFile, code: InCode, scene: Scene, known: Sources
+) -> Shown | NotDrawn:
+    declared = code.declared
+    row = register_row(known.tables, scene)
+    base, wide, tall = screen(row[row_offset(0x2106 + declared.layer)])
+    if base != declared.tilemap * 2:
+        return NotDrawn(
+            f"BG{declared.layer} of {scene.screen} reads its tilemap at "
+            f"${base // 2:04X}, not ${declared.tilemap:04X}"
+        )
+    box = code.box
+    address = (declared.tilemap + box.top * SCREEN + box.left) * 2
+    return _shown(file, scene, row, declared.layer, address, wide, tall)
+
+
 def _shown(
     file: TilemapFile,
     scene: Scene,
@@ -229,16 +255,14 @@ def _shown(
             f"BG{layer} in mode {mode} is {shown}: the editor does not draw it yet"
         )
     nba = row[row_offset(0x210C if layer == 3 else 0x210B)]
-    large = bool(row[BG_MODE] >> (3 + layer) & 1)
+    if file.code is not None:
+        size, side = file.code.box.size, file.code.declared.side
+    else:
+        large = bool(row[BG_MODE] >> (3 + layer) & 1)
+        size = drawn_size(file.cells, wide, tall)
+        side = CHARACTER_SIDE * (2 if large else 1)
     return Shown(
-        scene,
-        layer,
-        mode,
-        address,
-        drawn_size(file.cells, wide, tall),
-        CHARACTER_SIDE * (2 if large else 1),
-        character_base(nba, layer),
-        depth,
+        scene, layer, mode, address, size, side, character_base(nba, layer), depth
     )
 
 
@@ -263,7 +287,10 @@ def drawn_size(cells: int, wide: int, tall: int) -> tuple[int, int]:
 
 def file_size(file: TilemapFile) -> tuple[int, int] | None:
     """A file's cells wide by tall as a loader copies it, where that is not
-    the layer's (:func:`placement`): a Mode 7 map's."""
+    the layer's (:func:`placement`): a Mode 7 map's, and a tilemap in
+    code's, the cells it covers."""
+    if file.code is not None:
+        return file.code.box.size
     if file.id == MODE7_MAP:
         return MODE7_MAP_SIZE
     if file.id is None:
@@ -528,8 +555,66 @@ def vram(reads: Reads, known: Sources, file: TilemapFile, shown: Shown) -> bytes
             write_wrapped(image, entry.destination * 2, graphics.raw(reads, graphic))
     for name, address in scene.placements:
         _place(image, address * 2, named[name], tilemap)
-    _place(image, shown.address, file, tilemap)
+    if file.code is not None:
+        _write_code(image, file.code, reads)
+    else:
+        _place(image, shown.address, file, tilemap)
     return bytes(image)
+
+
+def _write_code(image: bytearray, code: InCode, reads: Reads) -> None:
+    """``code``'s tile words, as ``reads`` gives its document, where its
+    records write them."""
+    tilemap = by_label(code_tilemaps.read(code.declared, reads))[code.entry.label]
+    for record in tilemap.records:
+        for address, word in zip(record.addresses, record.words, strict=True):
+            image[address * 2 : address * 2 + 2] = word.to_bytes(2, "little")
+
+
+def code_data(reads: Reads, file: TilemapFile) -> bytes:
+    """A tilemap in code's words as ``reads`` gives its document, laid as
+    :func:`cell_index` reads a tilemap of its box's size
+    (:func:`~shiny_egg.code_tilemaps.laid`)."""
+    code = file.code
+    tilemap = by_label(code_tilemaps.read(code.declared, reads))[code.entry.label]
+    return code_tilemaps.laid(code.declared, tilemap)
+
+
+def tilemap_data(reads: Reads, file: TilemapFile) -> bytes:
+    """``file``'s bytes as ``reads`` gives them: a tilemap in code's as
+    :func:`code_data` lays them."""
+    if file.code is not None:
+        return code_data(reads, file)
+    return reads.read_file(file.relative)
+
+
+def code_files(known: Sources, reads: Reads) -> tuple[TilemapFile, ...]:
+    """The tilemaps in code (:data:`~shiny_egg.code_tilemaps.DECLARED`) as
+    list rows, after the files: each on the scenes that ``known`` places
+    files on and that show it (:attr:`Scene.shows`), its cells and length as
+    ``reads`` gives its document."""
+    found = []
+    every = tuple(dict.fromkeys(scene for one in known.files for scene in one.scenes))
+    for declared in code_tilemaps.DECLARED:
+        group = Group(declared.group)
+        for tilemap in code_tilemaps.read(declared, reads):
+            entry = tilemap.entry
+            shown_on = tuple(scene for scene in every if entry.label in scene.shows)
+            code = InCode(declared, entry, code_tilemaps.box(declared, tilemap))
+            found.append(
+                TilemapFile(
+                    PurePosixPath(code.key.as_posix()),
+                    entry.name,
+                    None,
+                    Kind.SCREEN,
+                    len(tilemap.words) * 2,
+                    group,
+                    entry.purpose,
+                    scenes=shown_on,
+                    code=code,
+                )
+            )
+    return tuple(found)
 
 
 def _tilemap(

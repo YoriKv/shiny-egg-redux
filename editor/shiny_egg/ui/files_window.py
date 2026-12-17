@@ -126,7 +126,7 @@ ONE_TO_DUPLICATE = "Select one file to duplicate it."
 NOT_DUPLICABLE = "{name} cannot be duplicated: {reason}."
 DESCRIBE_FILE = "De&scription..."
 NOT_DESCRIBABLE = (
-    "{name} is one of the game's own files: its purpose cannot be changed."
+    "{name} is one of the game's own files: its description cannot be changed."
 )
 #: Said by Copy to Project Overlay and Revert on a file the project added.
 NO_STOCK = "{name} was added by this project, so it has no original. Delete removes it."

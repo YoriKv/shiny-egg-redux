@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.2 - 2026-12-16
+
+- Added Graphic/Palette Changer preview to the level renderer
+- Fixed and cleaned up a few things in Import Image
+- Added mini-battles' result banners to the Tilemap Editor
+- Project > Strings now covers the file select, the pause and score screens, and the console and controller error screens
+- Some more removed unused assets
+- Wording and layout cleanup, and fixes
+
 ## v0.2.1 - 2026-12-16
 
 - Project > Tilemaps > Import Image… turns a picture into a level's Layer 2 or Layer 3 background including cell compression

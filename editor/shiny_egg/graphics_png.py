@@ -14,6 +14,7 @@ CRC'd chunks and one zlib stream of filtered scanlines, a hundred lines of
   checked.
 - :func:`match_pixels` is the base-aware rule a flattened picture is read
   back by.
+- :func:`retext` rewrites a picture's record and nothing else.
 
 ``docs/editor/graphics.md`` is the design. Qt-free.
 """
@@ -22,7 +23,7 @@ from __future__ import annotations
 
 import struct
 import zlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 #: One color as a picture holds it: 8-bit red, green, blue.
@@ -111,6 +112,29 @@ def _write(width, height, color_type, scanlines, extra) -> bytes:
 def _chunk(kind: bytes, data: bytes) -> bytes:
     crc = zlib.crc32(kind + data) & 0xFFFFFFFF
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
+
+
+def retext(data: bytes, change: Callable[[str], str]) -> bytes:
+    """PNG ``data`` with its :data:`KEYWORD` record as ``change`` makes it,
+    every other chunk as it is. Data without the record, or that is not a
+    whole PNG, is handed back as it is: reading the picture is the build's
+    to refuse."""
+    if not data.startswith(_SIGNATURE):
+        return data
+    at = len(_SIGNATURE)
+    while at + 8 <= len(data):
+        (length,) = struct.unpack(">I", data[at : at + 4])
+        kind = data[at + 4 : at + 8]
+        end = at + 12 + length
+        body = data[at + 8 : end - 4]
+        if end > len(data):
+            return data
+        if kind == b"tEXt" and body.startswith(KEYWORD + b"\0"):
+            text = body[len(KEYWORD) + 1 :].decode("latin-1")
+            chunk = _chunk(kind, KEYWORD + b"\0" + change(text).encode("latin-1"))
+            return data[:at] + chunk + data[end:]
+        at = end
+    return data
 
 
 def read_png(data: bytes) -> Png:

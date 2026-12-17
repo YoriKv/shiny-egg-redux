@@ -72,8 +72,8 @@ from shiny_egg import (
     APP_NAME,
     custom_sprites,
     level_settings,
-    overlay_base,
     patches,
+    project_upgrade,
     ring_population,
 )
 from shiny_egg.build import Build, built_features, disown
@@ -138,6 +138,7 @@ from shiny_egg.ui.messages import (
     bring_forward,
     confirm,
     failure_text,
+    offer,
     warn,
 )
 from shiny_egg.ui.minimap import Minimap
@@ -213,6 +214,14 @@ AREA_UNREAD = (
 #: What Discard means before a build, which reads the overlay off disk: the
 #: changes are left out of this build and kept.
 BUILDING = "If you discard them, the build leaves them out; they stay unsaved."
+#: Offered after an Import Image the level shows only once built
+#: (:meth:`MainWindow.offer_build`).
+IMPORTED = (
+    "The imported picture shows in the level once the project is saved and built."
+)
+IMPORTED_DETAIL = "Saving writes every unsaved change in the project."
+SAVE_AND_BUILD = "Save and Build"
+NOT_NOW = "Not Now"
 #: What Discard means before an import, which writes into the project as
 #: saved and opens it again: the changes are lost once it imports.
 IMPORTING = "The import starts from the saved project, so discarded changes are lost."
@@ -358,6 +367,7 @@ class MainWindow(QMainWindow):
         # Level > Level Graphics, kept alike: see view_level_graphics.
         self._level_graphics = LevelGraphicsWindow(self.level_pane, self)
         self._level_graphics.features_requested.connect(self.edit_features)
+        self._level_graphics.build_offered.connect(self.offer_build)
         self._level_graphics.edit_requested.connect(self.edit_pixels)
         self._level_graphics.tilemap_requested.connect(self.edit_tilemap)
         # A choice of file, and a tileset edit, is an undo step.
@@ -449,14 +459,15 @@ class MainWindow(QMainWindow):
         disowned = bool(lacking(project))
         if disowned:
             disown(project)
-        # Before anything reads the overlay: its copies of source files take
-        # in what this version changed in the stock ones.
+        # Before anything reads the project: its steps bring its files to
+        # this version, and its copies of source files take in what this
+        # version changed in the stock ones.
         try:
-            updated = overlay_base.update(project)
-        except OSError as error:
+            upgraded = project_upgrade.upgrade(project)
+        except (ProjectError, OSError) as error:
             self._alert(
                 f"The project {project.name} could not be opened.",
-                failure_text(error, OSError),
+                failure_text(error, (ProjectError, OSError)),
             )
             return
         self._opening = True
@@ -487,13 +498,19 @@ class MainWindow(QMainWindow):
             )
         if populated:
             self._say(ring_population.POPULATED)
-        self._said_updated(project, updated)
+        self._said_upgraded(project, upgraded)
         self._hand_workspace(workspace)
         self.level_pane.set_workspace(workspace, stage_map)
 
-    def _said_updated(self, project: Project, updated: overlay_base.Updated) -> None:
-        """Say which of ``project``'s source files took in this version's
-        changes, and alert those that could not."""
+    def _said_upgraded(
+        self, project: Project, upgraded: project_upgrade.Upgraded
+    ) -> None:
+        """Say what bringing ``project`` to this version changed: its steps
+        and the source files that took in this version's changes; and alert
+        those that could not."""
+        for line in upgraded.said(project.name):
+            self._say(line)
+        updated = upgraded.updated
         if updated.files:
             self._say(
                 f"Updated {quantity(len(updated.files), 'project file')} to this "
@@ -847,6 +864,14 @@ class MainWindow(QMainWindow):
             if shown is not None:
                 shown.show_project(project)
         return result
+
+    def offer_build(self) -> None:
+        """Offer to save and build once an Import Image the level shows only
+        after a build is staged: Save and Build saves as File > Save does
+        and, if that wrote, builds as File > Build does."""
+        if self._offer(IMPORTED, IMPORTED_DETAIL, SAVE_AND_BUILD, NOT_NOW):
+            if self.save():
+                self.build_project()
 
     def export_rom(self, *, with_header: bool = False) -> None:
         """Build the open project, then copy its cartridge where the person
@@ -1295,6 +1320,7 @@ class MainWindow(QMainWindow):
         tilemaps = TilemapWindow(self.level_pane, self)
         tilemaps.edit_requested.connect(self.edit_tilemap)
         tilemaps.features_requested.connect(self.edit_features)
+        tilemaps.build_offered.connect(self.offer_build)
         tilemaps.editing = self._tilemaps_editing
         return tilemaps
 
@@ -1717,6 +1743,9 @@ class MainWindow(QMainWindow):
 
     def _confirm(self, message: str, detail: str, action: str) -> bool:
         return confirm(self, message, detail, action)
+
+    def _offer(self, message: str, detail: str, action: str, decline: str) -> bool:
+        return offer(self, message, detail, action, decline)
 
     def _choose_target(self, source: int) -> int | None:
         """The level to duplicate ``source`` into, or ``None`` if cancelled."""

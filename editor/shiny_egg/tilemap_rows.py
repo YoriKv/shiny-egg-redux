@@ -26,7 +26,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from shiny_egg import level_colors, palette_map, palettes
+from shiny_egg import code_tilemaps, level_colors, palette_map, palettes
+from shiny_egg.code_tilemaps import CodeTilemapError, Declared, InCode, by_label
 from shiny_egg.graphics import (
     GraphicsError,
     State,
@@ -44,6 +45,7 @@ from shiny_egg.project import Project, Stamp, overlay_stamps
 from shiny_egg.raster import bgr555_word
 from shiny_egg.text_search import holds_words
 from shiny_egg.tilemap_catalog import (
+    IN_CODE,
     Group,
     Kind,
     Scene,
@@ -171,8 +173,11 @@ def catalogue_choices(shown: Shown, known: Sources, blob: bytes) -> list[Palette
 
 def scene_colors(scene: Scene, known: Sources, blob: bytes) -> PaletteChoice | None:
     """The colors ``scene``'s palette program writes, where the catalogue
-    reads one and every slot it reads (:attr:`Scene.palette_slots`);
-    ``None`` otherwise."""
+    reads one and every slot it reads (:attr:`Scene.palette_slots`); else
+    its palette catalogue entry's (:attr:`Scene.screen_colors`), where it
+    names one; ``None`` otherwise."""
+    if scene.screen_colors:
+        return _entry_colors(scene, known, blob, scene.screen_colors)
     if scene.palette is None:
         return None
     found = palette_map.writes(palette_map.program(known.tables.layout, scene.palette))
@@ -191,8 +196,20 @@ def mode7_colors(scene: Scene, known: Sources, blob: bytes) -> PaletteChoice:
     """The colors a Mode 7 map on ``scene`` is drawn under: its palette
     catalogue entry's (:attr:`Scene.colors`), each row at its CGRAM place,
     named as :func:`scene_colors` names a screen's."""
-    family = palettes.family(palettes.catalogue(known.tables), palettes.MODE7_FAMILY)
-    (entry,) = [one for one in family.entries if one.title == scene.colors]
+    return _entry_colors(scene, known, blob, scene.colors)
+
+
+def _entry_colors(
+    scene: Scene, known: Sources, blob: bytes, title: str
+) -> PaletteChoice:
+    """The palette catalogue's entry ``title`` as ``scene``'s colors, each
+    row at its CGRAM place."""
+    (entry,) = [
+        one
+        for family in palettes.catalogue(known.tables)
+        for one in family.entries
+        if one.title == title
+    ]
     return PaletteChoice.of(
         f"{scene.screen}'s colors", "Screens", palettes.cgram_offsets(entry), blob
     )
@@ -327,6 +344,8 @@ def cell_text(file: TilemapFile, known: Sources) -> str:
     """The list's words for a file's cells and length."""
     wide, tall, said = dimensions(file, known)
     kind = "" if file.kind is Kind.SCREEN else ", Mode 7"
+    if file.code is not None:
+        kind = ", in code"
     guess = "" if said else " (inferred)"
     return f"{wide}×{tall}{guess}, {file.size:,} bytes{kind}"
 
@@ -374,8 +393,12 @@ def status(source: Reads, file: TilemapFile) -> Status:
     :attr:`Status.changed` counts the cells that differ. A file Delete takes
     that reads as every byte 0 and differs from stock is deleted. A tilemap
     the project added is added, or unreadable without its raw form or of
-    another length."""
+    another length. A tilemap in code (:mod:`shiny_egg.code_tilemaps`) is
+    stock or edited by its tile words in its document against the stock
+    document's, or unreadable where its document cannot be read."""
     project = source.project
+    if file.code is not None:
+        return _code_status(source, file.code)
     if file.added:
         if not source.holds(file.relative):
             return Status(State.UNREADABLE, reason=missing(file.relative))
@@ -407,6 +430,17 @@ def status(source: Reads, file: TilemapFile) -> Status:
     return Status(State.EDITED, changed)
 
 
+def _code_status(source: Reads, code: InCode) -> Status:
+    label = code.entry.label
+    try:
+        have = by_label(code_tilemaps.read(code.declared, source))[label]
+        shipped = by_label(code_tilemaps.stock(code.declared, source.project))[label]
+        changed = code_tilemaps.changed(have, shipped)
+    except CodeTilemapError as error:
+        return Status(State.UNREADABLE, reason=str(error))
+    return Status(State.EDITED, changed) if changed else Status(State.STOCK)
+
+
 def _length(file: TilemapFile, size: int) -> str:
     """Why ``file``, held at ``size`` bytes, cannot be read."""
     return f"{file.relative.name} is {size:,} bytes; the game reads {file.size:,}"
@@ -424,10 +458,12 @@ def copy_to_overlay(project: Project, files: Sequence[TilemapFile]) -> None:
     unchanged, in one save: so it can be opened from the file explorer
     before it is edited. Refused, before anything is written, for a tilemap
     the project added, which has no stock file, and for a file the overlay
-    already holds."""
+    already holds, and for a tilemap in code, which is no file."""
     for file in files:
         if file.added:
             raise no_stock(file.name, "copied to the overlay")
+        if file.code is not None:
+            raise GraphicsError(f"{file.name} cannot be copied: {IN_CODE}")
         if (project.overlay / file.relative).is_file():
             raise GraphicsError(
                 f"{file.name}: {project.name}'s overlay already holds "
@@ -439,13 +475,20 @@ def copy_to_overlay(project: Project, files: Sequence[TilemapFile]) -> None:
 def revert(workspace: Workspace, files: Sequence[TilemapFile]) -> None:
     """Put the stock file back for each of ``files``, staged a file at a time
     (:meth:`Workspace.put`): the project's save takes the overlay's copy
-    away. Refused, before anything is staged, for a tilemap the project
-    added, which has no stock file."""
+    away. A tilemap in code has its stock tile words staged in its document
+    (:func:`shiny_egg.code_tilemaps.revert`). Refused, before anything is
+    staged, for a tilemap the project added, which has no stock file."""
     for file in files:
         if file.added:
             raise no_stock(file.name, "reverted")
+    in_code: dict[Declared, list[str]] = {}
     for file in files:
-        workspace.put(file.relative, workspace.project.stock(file.relative))
+        if file.code is not None:
+            in_code.setdefault(file.code.declared, []).append(file.code.entry.label)
+        else:
+            workspace.put(file.relative, workspace.project.stock(file.relative))
+    for declared, labels in in_code.items():
+        code_tilemaps.revert(workspace, declared, labels)
 
 
 def make_blank(workspace: Workspace, files: Sequence[TilemapFile]) -> None:
@@ -469,5 +512,8 @@ def make_blank(workspace: Workspace, files: Sequence[TilemapFile]) -> None:
 def stamps(project: Project, files: Sequence[TilemapFile]) -> dict[Path, Stamp]:
     """``(size, mtime_ns)`` of each of ``files`` the overlay holds, by
     absolute path: a window compares two sweeps to notice an edit made
-    outside (:func:`~shiny_egg.project.overlay_stamps`)."""
-    return overlay_stamps(project.overlay / file.relative for file in files)
+    outside (:func:`~shiny_egg.project.overlay_stamps`). A tilemap in code
+    is no file of its own and has none."""
+    return overlay_stamps(
+        project.overlay / file.relative for file in files if file.code is None
+    )

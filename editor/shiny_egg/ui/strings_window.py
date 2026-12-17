@@ -1,12 +1,14 @@
 """Project > Strings: the messages, which message each slot shows, the
-level names, the intro story, the ending and the credits, edited as text and
-drawn with the game's font.
+level names, the intro story, the ending, the credits, the file select's
+text, the boot screens and the score rows, edited as text and drawn with the
+game's font.
 
 Three tabs over ``YI/SuperFX/Banks/Bank51.asm`` (:mod:`shiny_egg.strings`):
 **Messages**, **Message Slots**, the 300 ids, who shows each and the body
 each shows, picked in its cell, and **Level Names**, the stages by world and
 the selected name's lines. Then **Intro Story**, **Ending Text** and
-**Credits**, a document each. Messages and the last three are body tabs
+**Credits**, a document each, and **File Select**, **Boot Screens** and
+**Score Rows**, each its bank file. Messages and the last six are body tabs
 (``ui/strings_tab.py``) over a kind of text
 (:mod:`shiny_egg.strings_kinds`). Under the tabs, the budget of the current
 tab and the first problem of what is being typed. Under them, the character
@@ -54,7 +56,17 @@ from shiny_egg.project_history import TypingMarker
 from shiny_egg.strings import DOCUMENT, SOURCES, Name, Text
 from shiny_egg.strings_budget import Rooms, TextBudget
 from shiny_egg.strings_font import Font, MarkupError
-from shiny_egg.strings_kinds import CREDITS, ENDING, INTRO, MESSAGES, Edit, Kind
+from shiny_egg.strings_kinds import (
+    BOOT_SCREENS,
+    CREDITS,
+    ENDING,
+    FILE_SELECT,
+    INTRO,
+    MESSAGES,
+    SCORE_ROWS,
+    Edit,
+    Kind,
+)
 from shiny_egg.strings_slots import slot_owner
 from shiny_egg.strings_table import TableError, read_font
 from shiny_egg.text_search import holds_words
@@ -176,6 +188,9 @@ class StringsWindow(ProjectWindow):
         self.intro = self._body_tab(INTRO)
         self.ending = self._body_tab(ENDING)
         self.credits = self._body_tab(CREDITS)
+        self.file_select = self._body_tab(FILE_SELECT)
+        self.boot_screens = self._body_tab(BOOT_SCREENS)
+        self.score_rows = self._body_tab(SCORE_ROWS)
         self.tabs.currentChanged.connect(self._tab_changed)
         self.budget_line = QLabel()
         self.problem_line = note()
@@ -230,7 +245,15 @@ class StringsWindow(ProjectWindow):
         return tab
 
     def _body_tabs(self) -> tuple[TextTab, ...]:
-        return (self.messages, self.intro, self.ending, self.credits)
+        return (
+            self.messages,
+            self.intro,
+            self.ending,
+            self.credits,
+            self.file_select,
+            self.boot_screens,
+            self.score_rows,
+        )
 
     def _typed(self, tab: TextTab, edit: Edit) -> None:
         self._show_problems(list(edit.problems))
@@ -476,7 +499,8 @@ class StringsWindow(ProjectWindow):
         no tab, bank ``$51``'s, its text block ``block`` bytes when a name is
         typed. With Expandable strings the intro story and the ending share
         bank ``$51``'s room, and the credits have their home and what bank
-        ``$00``'s run leaves; without it each of the three has its home."""
+        ``$00``'s run leaves; without it each of the three has its home. A
+        kind that stays in its bank has the room of the selected body."""
         rooms = self._rooms
         kind = None if tab is None else tab.kind
         if kind is None or kind is MESSAGES:
@@ -486,6 +510,10 @@ class StringsWindow(ProjectWindow):
                 rooms.shared_used(self.text.size if block is None else block)
             )
         reading = tab.reading
+        if reading.rooms:
+            room = reading.room_of(tab.key)
+            used = reading.room_used(tab.key) if edit is None else edit.used
+            return TextBudget(used, room.size, what=room.what)
         used = reading.used if edit is None else edit.used
         if not rooms.expandable:
             return rooms.home_budget(used, reading.home, kind.what)

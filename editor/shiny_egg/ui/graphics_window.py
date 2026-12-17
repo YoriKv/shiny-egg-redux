@@ -220,7 +220,7 @@ UNCOUNTED = (
     "The palette rows the current level uses for each file cannot be found: {reason}"
 )
 FOUND = "{record} takes {count} of its {total} tiles from {file}."
-COLUMNS = ("File", "Purpose", "Layout", "Tiles", "Status")
+COLUMNS = ("File", "Description", "Layout", "Tiles", "Status")
 STATUS_COLUMN = COLUMNS.index("Status")
 IMPORT_KEY = "graphics/import-folder"
 EXPORT_KEY = "graphics/export-folder"
@@ -229,7 +229,7 @@ ADD_FILE = "A&dd File..."
 DUPLICATE_FILE = "D&uplicate File..."
 ADD_TIP = "Add a new graphics file, blank or from a PNG."
 DUPLICATE_TIP = "Add a new file that is a copy of this one."
-DESCRIBE_TIP = "Write what this added file is for, shown in the Purpose column."
+DESCRIBE_TIP = "Write what this added file is for, shown in the Description column."
 ONE_TO_DESCRIBE = "Select one added file to describe it."
 DELETE_TIP = (
     "Make each selected game file blank to free its space, and remove each "
@@ -258,11 +258,11 @@ FEATURE_NEEDED = (
 FEATURE_DETAIL = f"Switch it on in Project > Features, then add the file. {PACKS}"
 #: Said by Delete while the Pixel Editor is open on the file.
 EDITING = "{name} is open in the Pixel Editor. Close it there first."
-PURPOSE_COLUMN = COLUMNS.index("Purpose")
+PURPOSE_COLUMN = COLUMNS.index("Description")
 #: What each column of the list is opened wide enough for: the longest name,
 #: a typical purpose, the longest layout and count, and an edited status.
 COLUMN_SAMPLES = (
-    "GFX_1BPPMesaageBoxPictures",
+    "GFX_1BPPMsgBoxPictures",
     "BG2 tilesets $03, $04 (file 2)",
     "SuperFX bitmap",
     "1,024",
@@ -327,7 +327,7 @@ class GraphicsWindow(FilesWindow):
     LEVEL_ONLY = LEVEL_ONLY
     LEVEL_ONLY_TIP = LEVEL_ONLY_TIP
     COLUMNS = COLUMNS
-    # Purpose takes the stretch; Status, whose reason is beside the sheet and
+    # Description takes the stretch; Status, whose reason is beside the sheet and
     # in the tooltip, elides.
     STRETCH = PURPOSE_COLUMN
     NARROWED = {STATUS_COLUMN: STATUS_SAMPLE}

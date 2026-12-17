@@ -114,12 +114,16 @@ class Silence:
 class LoadLevel:
     """Level-data ID ``level`` as a snapshot, entered in ``world`` (1 to 6),
     its decorations drawn from ``seed``, from ``stream``: the whole object
-    stream, header, records and exits, loaded in place of the ROM's."""
+    stream, header, records and exits, loaded in place of the ROM's. With
+    the BG1 variants of ``tilesets`` and ``palettes`` the header does not
+    name (:attr:`LevelSnapshot.tileset_vrams`)."""
 
     level: int
     world: int
     seed: int
     stream: bytes
+    tilesets: tuple[int, ...] = ()
+    palettes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -476,6 +480,8 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         "level": request.level,
         "world": request.world,
         "seed": request.seed,
+        "tilesets": list(request.tilesets),
+        "palettes": list(request.palettes),
     }
     return header, [request.stream]
 
@@ -547,7 +553,14 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
         return KeepLevels(tuple(header["levels"]))
     if header["op"] == "load":
         (stream,) = blobs
-        return LoadLevel(header["level"], header["world"], header["seed"], stream)
+        return LoadLevel(
+            header["level"],
+            header["world"],
+            header["seed"],
+            stream,
+            tuple(header["tilesets"]),
+            tuple(header["palettes"]),
+        )
     if header["op"] == "sprites":
         stream, sprites = blobs
         return DrawSprites(
@@ -637,9 +650,11 @@ def describe(request: Request) -> str:
             f"drawing {len(request.wanted)} of the {count} sprites of level "
             f"${request.level:02X} (world {request.world}, seed {request.seed})"
         )
+    variants = len(request.tilesets) + len(request.palettes)
     return (
         f"loading level ${request.level:02X} (world {request.world}, "
-        f"seed {request.seed}, {len(request.stream)}-byte stream)"
+        f"seed {request.seed}, {len(request.stream)}-byte stream"
+        f"{f', {variants} BG1 variants' if variants else ''})"
     )
 
 
@@ -651,13 +666,24 @@ def encode_snapshot(snapshot: LevelSnapshot) -> tuple[dict[str, Any], list[bytes
         "pages_spent": snapshot.pages_spent,
         "bg3_tilemap_loaded": snapshot.bg3_tilemap_loaded,
         "footprints": [len(record) for record in snapshot.footprints],
+        "entrance": list(snapshot.entrance),
+        "tilesets": list(snapshot.tileset_vrams),
+        "palettes": list(snapshot.palette_cgrams),
     }
     blobs = [getattr(snapshot, name) for name in _FIELDS]
-    return header, [*blobs, struct.pack(f"<{len(cells)}H", *cells)]
+    return header, [
+        *blobs,
+        *snapshot.tileset_vrams.values(),
+        *snapshot.palette_cgrams.values(),
+        struct.pack(f"<{len(cells)}H", *cells),
+    ]
 
 
 def decode_snapshot(header: dict[str, Any], blobs: list[bytes]) -> LevelSnapshot:
-    *fields, packed = blobs
+    *rest, packed = blobs
+    fields, rest = rest[: len(_FIELDS)], rest[len(_FIELDS) :]
+    tilesets, palettes = header["tilesets"], header["palettes"]
+    vrams, cgrams = rest[: len(tilesets)], rest[len(tilesets) :]
     cells = struct.unpack(f"<{len(packed) // 2}H", packed)
     footprints = []
     at = 0
@@ -669,8 +695,11 @@ def decode_snapshot(header: dict[str, Any], blobs: list[bytes]) -> LevelSnapshot
         **dict(zip(_FIELDS, fields, strict=True)),
         bg3_tilemap_loaded=header["bg3_tilemap_loaded"],
         footprints=tuple(footprints),
+        entrance=tuple(header["entrance"]),
         off_grid=header["off_grid"],
         pages_spent=header["pages_spent"],
+        tileset_vrams=dict(zip(tilesets, vrams, strict=True)),
+        palette_cgrams=dict(zip(palettes, cgrams, strict=True)),
     )
 
 

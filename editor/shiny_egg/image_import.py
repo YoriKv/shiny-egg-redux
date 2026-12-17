@@ -5,7 +5,8 @@ gives it a level's colors and takes its files.
 
 - A :class:`Picture` arrives as RGBA, read by the dialog; :func:`scaled`
   and :func:`placed` set it on the layer, cell-aligned, scaled and repeated as
-  :class:`Settings` say, alpha made binary.
+  :class:`Settings` say, alpha made binary; :func:`aligned` is the cell an
+  :class:`Alignment` puts it at.
 - :func:`matched` gives each 16x16 cell the one :class:`Row` that draws it
   best, and each pixel that row's nearest color, dithered or not;
   :func:`made_rows` makes the rows' colors from the picture first.
@@ -33,6 +34,7 @@ from array import array
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
+from enum import Enum
 from typing import NamedTuple
 
 from shiny_egg import raster
@@ -311,12 +313,10 @@ def placed(picture: Picture, spec: LayerSpec, settings: Settings) -> Picture:
     ``settings`` say, transparent where it is not: scaled, its top-left at
     the cell ``settings.left``, ``settings.top``, and repeated across the
     whole width or down the whole height, in step with that place."""
-    width = settings.width or picture.width
-    height = settings.height or picture.height
+    width, height = placed_size(picture, settings)
     picture = scaled(picture, width, height)
-    left, top = settings.left * CELL, settings.top * CELL
-    xs = _copies(left, width, spec.width, settings.repeat_across)
-    ys = _copies(top, height, spec.height, settings.repeat_down)
+    xs = copies(settings.left * CELL, width, spec.width, settings.repeat_across)
+    ys = copies(settings.top * CELL, height, spec.height, settings.repeat_down)
     stride = spec.width * 4
     out = bytearray(spec.height * stride)
     source = picture.rgba
@@ -332,7 +332,12 @@ def placed(picture: Picture, spec: LayerSpec, settings: Settings) -> Picture:
     return Picture(spec.width, spec.height, bytes(out))
 
 
-def _copies(start: int, size: int, total: int, repeat: bool) -> list[int]:
+def placed_size(picture: Picture, settings: Settings) -> tuple[int, int]:
+    """The size ``picture`` is scaled to as ``settings`` say."""
+    return settings.width or picture.width, settings.height or picture.height
+
+
+def copies(start: int, size: int, total: int, repeat: bool) -> list[int]:
     """Where copies of something ``size`` long start along an axis
     ``total`` long: ``start`` alone, or every step of ``size`` from it both
     ways."""
@@ -340,6 +345,41 @@ def _copies(start: int, size: int, total: int, repeat: bool) -> list[int]:
         return [start]
     first = start - (start + size - 1) // size * size
     return list(range(first, total, size))
+
+
+class Alignment(Enum):
+    """Where on the layer a picture is aligned: its place across and its
+    place down, each 0 for the start, 1 the middle and 2 the end."""
+
+    TOP_LEFT = (0, 0)
+    TOP_CENTER = (1, 0)
+    TOP_RIGHT = (2, 0)
+    MIDDLE_LEFT = (0, 1)
+    MIDDLE_CENTER = (1, 1)
+    MIDDLE_RIGHT = (2, 1)
+    BOTTOM_LEFT = (0, 2)
+    BOTTOM_CENTER = (1, 2)
+    BOTTOM_RIGHT = (2, 2)
+
+
+def aligned(
+    alignment: Alignment, spec: LayerSpec, width: int, height: int
+) -> tuple[int, int]:
+    """The left and top cell at which a picture ``width`` by ``height``
+    pixels sits on ``spec``'s layer as ``alignment`` says: the cell at or
+    before the pixel place, so the picture stays inside the layer and an
+    end alignment may leave a gap of under a cell; on an axis where it is
+    at least as long as the layer, 0."""
+    across, down = alignment.value
+    return (
+        _offset(across, spec.width, width),
+        _offset(down, spec.height, height),
+    )
+
+
+def _offset(place: int, layer: int, size: int) -> int:
+    room = max(0, layer - size)
+    return (0, room // 2, room)[place] // CELL
 
 
 # -- color ------------------------------------------------------------------------
