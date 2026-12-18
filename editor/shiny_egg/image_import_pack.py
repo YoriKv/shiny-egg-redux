@@ -1,5 +1,5 @@
-"""Import Image's packer: the distinct 16x16 cells of a layer laid in its
-character sheets so that cells share characters where they can.
+"""Import Image's packer: the distinct cells of a layer laid in its
+character sheets so that 16x16 cells share characters where they can.
 
 A tilemap word's tile ``N`` draws the cell ``N``, ``N+1``, ``N+16``,
 ``N+17`` (``docs/yi/layer-characters.md``), so cells may overlap in the
@@ -16,7 +16,9 @@ its four orientations, the word's flips putting it right, and a cell that
 shares nothing takes the first free 2x2 window. Where that leaves a cell
 out and a block of its own for every cell would not, blocks are used; where
 blocks do not fit either and it leaves out few, the laying is planned again
-by ruin and recreate (:meth:`_Sheet.planned`).
+by ruin and recreate (:meth:`_Sheet.planned`). An 8x8 cell is one
+character, and shares nothing: each distinct cell takes the lowest free
+tile number (:func:`_characters_laid`).
 Knows no project and imports only the standard library and shiny_egg's
 Qt-free modules; ``docs/editor/image-import.md`` is the design.
 """
@@ -28,6 +30,7 @@ import random
 from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from math import isqrt
 from typing import TYPE_CHECKING
 
 from shiny_egg.graphics_layouts import CHARACTER_SIDE, COLUMNS
@@ -35,7 +38,8 @@ from shiny_egg.graphics_layouts import CHARACTER_SIDE, COLUMNS
 if TYPE_CHECKING:
     from shiny_egg.image_import import LayerSpec
 
-#: A cell's side in pixels: a tilemap word draws 2x2 characters.
+#: A level layer's cell's side in pixels: a tilemap word draws 2x2
+#: characters. A layer of 8x8 cells draws one.
 CELL = 2 * CHARACTER_SIDE
 #: Where each of a cell's characters lies from its top-left one in the
 #: sheet: top-left, top-right, bottom-left, bottom-right.
@@ -58,15 +62,20 @@ PLAN_STEPS = 400
 
 
 def h_flipped(pixels: bytes) -> bytes:
-    return b"".join(pixels[y : y + CELL][::-1] for y in range(0, CELL * CELL, CELL))
+    """``pixels``, a square cell's, row-major, mirrored across."""
+    side = isqrt(len(pixels))
+    return b"".join(pixels[y : y + side][::-1] for y in range(0, len(pixels), side))
 
 
 def v_flipped(pixels: bytes) -> bytes:
-    return b"".join(pixels[y : y + CELL] for y in range(CELL * CELL - CELL, -1, -CELL))
+    """``pixels``, a square cell's, row-major, mirrored down."""
+    side = isqrt(len(pixels))
+    return b"".join(pixels[y : y + side] for y in range(len(pixels) - side, -1, -side))
 
 
 def oriented(pixels: bytes, h_flip: bool, v_flip: bool) -> bytes:
-    """``pixels``, a cell's, flipped as a word with these flips draws them."""
+    """``pixels``, a square cell's, flipped as a word with these flips draws
+    them."""
     if h_flip:
         pixels = h_flipped(pixels)
     return v_flipped(pixels) if v_flip else pixels
@@ -77,12 +86,14 @@ class Laid:
     """The distinct cells laid in the layer's files: each file's bytes at
     its full length, unused characters 0; each cell's tile number, its
     top-left character; the flips it is stored with, which the words that
-    draw it add to theirs; and the characters written."""
+    draw it add to theirs; the characters written, and the tile numbers
+    they were written at, in order."""
 
     sheets: tuple[bytes, ...]
     tiles: tuple[int, ...]
     flips: tuple[tuple[bool, bool], ...]
     characters: int
+    written: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -101,8 +112,11 @@ def pack(
     ``reserved`` nor reading one for a cell. Where the shared laying leaves
     a cell out and a 2x2 block of its own for each would not, blocks; where
     blocks do not fit either and it leaves out few, it is planned again
-    (:meth:`_Sheet.planned`). Deterministic."""
+    (:meth:`_Sheet.planned`). A layer of 8x8 cells takes
+    :func:`_characters_laid`. Deterministic."""
     first, length, blocked = _span(spec, reserved)
+    if spec.cell == CHARACTER_SIDE:
+        return _characters_laid(distinct, spec, first, length, blocked)
     characters, shapes = _shapes(distinct)
     slots, at = min(
         (_laid(shapes, length, blocked, roomy) for roomy in (False, True)),
@@ -122,20 +136,50 @@ def pack(
         room = length + _ALONE * len(distinct) + 2 * COLUMNS
         spilled, _ = _laid(shapes, room - room % COLUMNS, blocked, False)
         return TooMany(sum(slot >= 0 for slot in spilled))
+    written = tuple(first + n for n, slot in enumerate(slots) if slot >= 0)
     return Laid(
         _sheets(slots, characters, spec),
         tuple(first + place for place, _ in at),
         tuple(
             ORIENTATIONS[shapes[cell][choice][0]] for cell, (_, choice) in enumerate(at)
         ),
-        sum(slot >= 0 for slot in slots),
+        len(written),
+        written,
+    )
+
+
+def _characters_laid(
+    distinct: Sequence[bytes],
+    spec: LayerSpec,
+    first: int,
+    length: int,
+    blocked: frozenset[int],
+) -> Laid | TooMany:
+    """``distinct``, each an 8x8 cell's pixels and so a character, at the
+    lowest free tile numbers of the run in order, as stored: the cut has
+    already made a cell flipped another's that one."""
+    free = [n for n in range(length) if n not in blocked]
+    if len(distinct) > len(free):
+        return TooMany(len(distinct))
+    slots = [_FREE] * length
+    for cell, place in enumerate(free[: len(distinct)]):
+        slots[place] = cell
+    written = tuple(first + place for place in free[: len(distinct)])
+    return Laid(
+        _sheets(slots, distinct, spec),
+        written,
+        ((False, False),) * len(distinct),
+        len(distinct),
+        written,
     )
 
 
 def blocks_held(spec: LayerSpec, reserved: Collection[int] = ()) -> int:
     """How many cells :func:`pack` holds whatever they are: a 2x2 block
-    each, clear of ``reserved``."""
+    each, clear of ``reserved``; for 8x8 cells, a tile number each."""
     _, length, blocked = _span(spec, reserved)
+    if spec.cell == CHARACTER_SIDE:
+        return length - len(blocked)
     return len(_free_blocks(length, blocked))
 
 

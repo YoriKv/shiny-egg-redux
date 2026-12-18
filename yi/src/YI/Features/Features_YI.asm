@@ -44,6 +44,11 @@ endif
 ; places them (%MOVED_TEXT); each home keeps its bytes as a fill (%TEXT_FILL).
 %FEATURE_SWITCH(ExpandableStrings)
 
+; Advanced title screen settings (Features/AdvancedTitleScreenSettings.asm, docs/yi/title-screen.md): each
+; world's title version from DATA_title_versions, and two extra tile slots, DATA_title_graphics, loaded after
+; the title's scene program; two hooks in CODE_load_title_screen_gfx, the slots' programs in bank $00.
+%FEATURE_SWITCH(AdvancedTitleScreenSettings)
+
 ; Remove unused assets: the files yi_tools/unused_assets.py declares are not assembled. The build shadows
 ; each with a file of no bytes on the include path, so its incbin places nothing, and writes
 ; RemoveUnusedAssets/StandIns.asm, which points each removed compressed file's row at its stand-in
@@ -164,6 +169,9 @@ macro YI_InsertFeatureCode()
 	endif
 	if !Define_YI_Feature_AdditionalLevelIDs == !TRUE
 		incsrc "Features/AdditionalLevelIDs.asm"
+	endif
+	if !Define_YI_Feature_AdvancedTitleScreenSettings == !TRUE
+		incsrc "Features/AdvancedTitleScreenSettings.asm"
 	endif
 	if !Define_YI_Feature_CustomTiles == !TRUE
 		%patchcode_in($01)

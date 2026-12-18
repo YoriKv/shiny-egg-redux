@@ -15,8 +15,9 @@ edited is its files' difference from the stock ones (:func:`differences`).
 Every table is a preview table (``shiny_egg.preview``), shown on the canvas
 and in a run before a build.
 
-:func:`map_picture` is a world's map as one picture, through the Tilemaps
-window's own scene, placement and colors.
+:func:`map_layers` is a world's map as its screen loads it, through the
+Tilemaps window's own scene, placement and colors, and :func:`map_picture`
+its band as one picture.
 
 ``docs/editor/world-map.md`` is the design. Qt-free.
 """
@@ -29,6 +30,7 @@ from dataclasses import astuple, dataclass, fields, replace
 from pathlib import Path
 
 from shiny_egg import raster
+from shiny_egg.background import Layer
 from shiny_egg.preview import (
     DOTS_X,
     DOTS_Y,
@@ -36,9 +38,11 @@ from shiny_egg.preview import (
     ENTRANCES,
     ENTRANCES_FILE,
     LEVEL_IDS,
-    MAP_YOSHI_COLORS,
     MIDWAY_INDEXES,
     MIDWAYS,
+    PATH_YOSHI_COLORS,
+    STANDING_YOSHIS,
+    STANDING_YOSHIS_WORLD6,
     WALK_X,
     WALK_Y,
     YOSHI_COLORS,
@@ -57,7 +61,7 @@ from shiny_egg.stages import (
 from shiny_egg.tilemap_catalog import Group, Scene
 from shiny_egg.tilemap_layers import Slot, layered
 from shiny_egg.tilemap_rows import scene_colors
-from shiny_egg.tilemaps import Shown, Sources, placement, tilemap_layer
+from shiny_egg.tilemaps import Shown, Sources, placement, shown_layer, vram
 from shiny_egg.workspace import Reads, Workspace
 from yi_tools import asm_data
 from yi_tools.level_data import ADDED_LEVELS, SLOTS, SLOTS_PER_WORLD
@@ -76,11 +80,13 @@ TABLES: dict[str, SourceTable] = {
     "midway_indexes": MIDWAY_INDEXES,
     "midways": MIDWAYS,
     "yoshi_colors": YOSHI_COLORS,
-    "map_yoshi_colors": MAP_YOSHI_COLORS,
+    "path_yoshi_colors": PATH_YOSHI_COLORS,
     "dots_x": DOTS_X,
     "dots_y": DOTS_Y,
     "walk_x": WALK_X,
     "walk_y": WALK_Y,
+    "standing_yoshis": STANDING_YOSHIS,
+    "standing_yoshis_world6": STANDING_YOSHIS_WORLD6,
 }
 #: The files edited: the entrance tables', then each table file.
 DOCUMENTS: tuple[Path, ...] = (
@@ -106,9 +112,17 @@ YOSHI_COLOR_NAMES = (
     "Dark Blue",
 )
 YOSHI_COLOR_COUNT = len(YOSHI_COLOR_NAMES)
-#: The map Yoshi's palettes: ``DATA_map_active_yoshi_color_ptr``'s entries,
+#: The path Yoshi's palettes: ``DATA_map_active_yoshi_color_ptr``'s entries,
 #: the palette catalogue's world map Yoshi family.
-MAP_YOSHI_COLOR_COUNT = 10
+PATH_YOSHI_COLOR_COUNT = 10
+#: The tile word of each look a stage's standing Yoshi can wear, by look: a
+#: look is numbered by the path Yoshi color it pairs with in the stock game
+#: (``docs/yi/world-map.md`` §5).
+STANDING_YOSHI_WORDS = (0x3960, 0x3966, 0x3D60, 0x3D66, 0x3F60, 0x3F66, 0x3B66, 0x3B60)
+STANDING_YOSHI_LOOKS = len(STANDING_YOSHI_WORDS)
+#: The world, from 0, whose standing Yoshis have a table of their own; the
+#: others share one, a word a place.
+OWN_STANDING_WORLD = 5
 
 #: The rows of the map picture the screen's map band shows, top and past the
 #: bottom (``docs/yi/world-map.md`` §1).
@@ -128,7 +142,11 @@ ENTRANCE_STEP = "Change {}'s Entrance"
 MIDWAY_STEP = "Change {}'s Checkpoint"
 CLEAR_MIDWAY_STEP = "Clear {}'s Checkpoint"
 YOSHI_COLOR_STEP = "Change {}'s Yoshi Color"
-MAP_YOSHI_COLOR_STEP = "Change {}'s Map Yoshi Color"
+PATH_YOSHI_COLOR_STEP = "Change {}'s Path Yoshi Color"
+STANDING_YOSHI_STEP = "Change {}'s Standing Yoshi"
+#: The step of a standing Yoshi Worlds 1-5 share, formatted with its stage
+#: number (:func:`standing_yoshi_step`).
+SHARED_STANDING_YOSHI_STEP = "Change Stage {}'s Standing Yoshi in Worlds 1-5"
 DOT_STEP = "Move {}'s Map Position"
 WALK_STEP = "Move {}'s Walk Point"
 ADD_WALK_STEP = "Add {}'s Walk Point"
@@ -143,7 +161,8 @@ class Part(enum.Enum):
     ENTRANCE = "entrance"
     MIDWAY = "checkpoints"
     YOSHI_COLOR = "Yoshi color"
-    MAP_YOSHI_COLOR = "map Yoshi color"
+    PATH_YOSHI_COLOR = "path Yoshi color"
+    STANDING_YOSHI = "standing Yoshi"
     DOT = "map position"
     WALK = "walk points"
 
@@ -191,11 +210,13 @@ class WorldMap:
     midway_indexes: bytes
     midways: bytes
     yoshi_colors: bytes
-    map_yoshi_colors: bytes
+    path_yoshi_colors: bytes
     dots_x: bytes
     dots_y: bytes
     walk_x: bytes
     walk_y: bytes
+    standing_yoshis: bytes
+    standing_yoshis_world6: bytes
 
     def entrance_offset(self, slot: int) -> int | None:
         """The byte offset of ``slot``'s entrance record; ``None`` for no
@@ -223,9 +244,24 @@ class WorldMap:
         """Yoshi's color in ``slot``'s level; ``None`` past the table."""
         return _byte(self.yoshi_colors, _checked(slot))
 
-    def map_yoshi_color(self, slot: int) -> int | None:
-        """The map Yoshi's palette on ``slot``; ``None`` past the table."""
-        return _byte(self.map_yoshi_colors, _checked(slot))
+    def path_yoshi_color(self, slot: int) -> int | None:
+        """The path Yoshi's palette on ``slot``; ``None`` past the table."""
+        return _byte(self.path_yoshi_colors, _checked(slot))
+
+    def standing_yoshi(self, slot: int) -> int | None:
+        """The look of ``slot``'s standing Yoshi, one of
+        :data:`STANDING_YOSHI_WORDS`; ``None`` for a place that is not a
+        stage. A word that is none of the looks raises, naming the slot."""
+        at = standing_at(slot)
+        if at is None:
+            return None
+        word = int.from_bytes(_bytes(self, *at, WORD), "little")
+        if word not in STANDING_YOSHI_WORDS:
+            raise ValueError(
+                f"{slot_label(slot)}'s standing Yoshi ${word:04X} is none of the "
+                f"{STANDING_YOSHI_LOOKS} looks"
+            )
+        return STANDING_YOSHI_WORDS.index(word)
 
     def dot(self, slot: int) -> tuple[int, int] | None:
         """Where ``slot``'s Yoshi stands on the map; ``None`` for a place
@@ -298,6 +334,34 @@ def _map_index(slot: int) -> int | None:
     stages after another's; ``None`` for a place that is not a stage."""
     world, place = divmod(_checked(slot), SLOTS_PER_WORLD)
     return world * MAP_PLACES + place if place < MAP_PLACES else None
+
+
+def standing_at(slot: int) -> tuple[SourceTable, int] | None:
+    """The table and byte offset of ``slot``'s standing Yoshi's word: its
+    place's in World 6's own table, else in the table Worlds 1-5 share;
+    ``None`` for a place that is not a stage."""
+    world, place = divmod(_checked(slot), SLOTS_PER_WORLD)
+    if place >= MAP_PLACES:
+        return None
+    table = STANDING_YOSHIS_WORLD6 if world == OWN_STANDING_WORLD else STANDING_YOSHIS
+    return table, place * WORD
+
+
+def shares_standing_yoshi(slot: int) -> bool:
+    """Whether ``slot``'s standing Yoshi is a word Worlds 1-5 share: setting
+    it sets that stage's in each of them."""
+    at = standing_at(slot)
+    return at is not None and at[0] == STANDING_YOSHIS
+
+
+def standing_yoshi_step(slot: int) -> str:
+    """The undo step of setting ``slot``'s standing Yoshi, formatted with the
+    slot's label as the other steps are: a shared one names its stage in
+    Worlds 1-5."""
+    if shares_standing_yoshi(slot):
+        place = slot % SLOTS_PER_WORLD + 1
+        return SHARED_STANDING_YOSHI_STEP.format(place)
+    return STANDING_YOSHI_STEP
 
 
 def defines(read: Read) -> dict[str, int]:
@@ -404,11 +468,23 @@ def set_yoshi_color(read_file: Read, slot: int, color: int) -> Texts:
     return written(read_file, [(YOSHI_COLORS, slot, bytes([color]))])
 
 
-def set_map_yoshi_color(read_file: Read, slot: int, color: int) -> Texts:
-    _fits("map Yoshi color", color, MAP_YOSHI_COLOR_COUNT)
-    if read(read_file).map_yoshi_color(slot) is None:
-        raise ValueError(f"{slot_label(slot)} has no map Yoshi color")
-    return written(read_file, [(MAP_YOSHI_COLORS, slot, bytes([color]))])
+def set_path_yoshi_color(read_file: Read, slot: int, color: int) -> Texts:
+    _fits("path Yoshi color", color, PATH_YOSHI_COLOR_COUNT)
+    if read(read_file).path_yoshi_color(slot) is None:
+        raise ValueError(f"{slot_label(slot)} has no path Yoshi color")
+    return written(read_file, [(PATH_YOSHI_COLORS, slot, bytes([color]))])
+
+
+def set_standing_yoshi(read_file: Read, slot: int, look: int) -> Texts:
+    """``slot``'s standing Yoshi made ``look``: in Worlds 1-5, its stage's
+    word they share."""
+    _fits("standing Yoshi look", look, STANDING_YOSHI_LOOKS)
+    at = standing_at(slot)
+    if at is None:
+        raise ValueError(f"{slot_label(slot)} has no standing Yoshi")
+    table, offset = at
+    word = STANDING_YOSHI_WORDS[look].to_bytes(WORD, "little")
+    return written(read_file, [(table, offset, word)])
 
 
 def _point(x: int, y: int) -> tuple[bytes, bytes]:
@@ -523,13 +599,15 @@ def spans(
         held[Part.MIDWAY] = tuple((MIDWAYS, page, MIDWAY_LENGTH) for page in pages)
     if found.yoshi_color(slot) is not None:
         held[Part.YOSHI_COLOR] = ((YOSHI_COLORS, slot, 1),)
-    if found.map_yoshi_color(slot) is not None:
-        held[Part.MAP_YOSHI_COLOR] = ((MAP_YOSHI_COLORS, slot, 1),)
+    if found.path_yoshi_color(slot) is not None:
+        held[Part.PATH_YOSHI_COLOR] = ((PATH_YOSHI_COLORS, slot, 1),)
     index = _map_index(slot)
     if index is not None:
         held[Part.DOT] = ((DOTS_X, index * WORD, WORD), (DOTS_Y, index * WORD, WORD))
         walk = WALK_POINTS * WORD
         held[Part.WALK] = ((WALK_X, index * walk, walk), (WALK_Y, index * walk, walk))
+        table, offset = standing_at(slot)
+        held[Part.STANDING_YOSHI] = ((table, offset, WORD),)
     return held
 
 
@@ -629,34 +707,67 @@ def map_slots(known: Sources, world: int) -> dict[int, Slot]:
     return slots
 
 
-def map_picture(reads: Reads, known: Sources, world: int, blob: bytes) -> Raster:
-    """World ``world``'s map band, 512 by :data:`BAND_HEIGHT`, as the screen
-    below its level panel shows it under its own colors (``blob``, the
-    palette blob): the backdrop, BG3's parchment, then BG2's and BG1's
-    files, each priority's words over the other's. The graphics and the
-    tilemaps are as ``reads`` has them: a workspace's view for its staged
-    edits, :func:`~shiny_egg.workspace.saved` for the disk."""
+@dataclass(frozen=True)
+class MapLayers:
+    """A world's map as its screen loads it: the screen's CGRAM, VRAM as
+    its load leaves it, which holds the sprites' characters too, and BG1,
+    BG2 and BG3 over them, by number."""
+
+    screen: str
+    cgram: bytes
+    vram: bytes
+    drawn: dict[int, Layer]
+
+    @property
+    def backdrop(self) -> bytes:
+        return colors(self.cgram[:WORD])[0]
+
+
+def map_layers(reads: Reads, known: Sources, world: int, blob: bytes) -> MapLayers:
+    """World ``world``'s map layers under its own colors (``blob``, the
+    palette blob), the graphics and the tilemaps as ``reads`` has them: a
+    workspace's view for its staged edits,
+    :func:`~shiny_egg.workspace.saved` for the disk."""
     scene = map_scene(known, world)
     slots = map_slots(known, world)
     own = scene_colors(scene, known, blob)
     if own is None:
         raise ValueError(f"{scene.screen}'s colors are not read")
+    images = {
+        number: vram(reads, known, slot.file, slot.shown)
+        for number, slot in slots.items()
+    }
     drawn = {
-        number: tilemap_layer(reads, known, slot.file, slot.shown, own.cgram)
+        number: shown_layer(images[number], own.cgram, slot.shown)
         for number, slot in slots.items()
     }
     width, height = drawn[1].size
     if any(layer.size != (width, height) for layer in drawn.values()):
         raise ValueError(f"{scene.screen}'s layers differ in size")
-    # Mode 1, BG3 not raised: BG3 whole, BG2's low words, BG1's, then BG2's
-    # high, BG1's (docs/yi/world-map.md §6).
-    whole = layered(
-        colors(own.cgram[:WORD])[0],
-        {number: layer.render for number, layer in drawn.items()},
-    )
+    return MapLayers(scene.screen, own.cgram, images[1], drawn)
+
+
+def band(whole: Raster) -> Raster:
+    """The rows of a 512 by 256 map picture the screen's band shows."""
     stride = whole.stride
     return Raster(
-        width,
+        whole.width,
         BAND_HEIGHT,
         whole.pixels[BAND_TOP * stride : BAND_END * stride],
+    )
+
+
+def map_picture(reads: Reads, known: Sources, world: int, blob: bytes) -> Raster:
+    """World ``world``'s map band, 512 by :data:`BAND_HEIGHT`, as the screen
+    below its level panel shows it under its own colors, with no sprites
+    (:func:`map_layers`): the backdrop, BG3's parchment, then BG2's and
+    BG1's files, each priority's words over the other's."""
+    layers = map_layers(reads, known, world, blob)
+    # Mode 1, BG3 not raised: BG3 whole, BG2's low words, BG1's, then BG2's
+    # high, BG1's (docs/yi/world-map.md §6).
+    return band(
+        layered(
+            layers.backdrop,
+            {number: layer.render for number, layer in layers.drawn.items()},
+        )
     )

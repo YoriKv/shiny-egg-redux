@@ -1,11 +1,12 @@
 ;# LevelPools/Bank10.asm -- a run of level files, back to back, in the cartridge's order.
 ;#
-;# Included by %LEVEL_DATA_POOL(Bank10) in Banks/Bank10.asm. The room is the run as the
-;# cartridge has it and the free bytes after it, which the stock build asserts at
-;# %LEVEL_DATA_POOL_END(Bank10); yi_tools/level_layout.py reads the files, their order and
-;# the room from here. Labels and incbins only.
+;# Included by %LEVEL_DATA_POOL(Bank10) in Banks/Bank10.asm. The room counts from the title
+;# screen's block before the run (DATA_10EE9A: its list pointers and object and slot lists) to
+;# the end of the free bytes after the run, which the stock build asserts at
+;# %LEVEL_DATA_POOL_END(Bank10); yi_tools/level_layout.py reads the files, their order and the
+;# room from here, and takes the title block's size off the room. Labels and incbins only.
 
-!LevelPool_Bank10_Room = 3486
+!LevelPool_Bank10_Room = 4454
 
 DATA_level_04_obj:
 	incbin "LevelData/DATA_level_04_obj.bin"

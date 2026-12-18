@@ -13,11 +13,11 @@ the ROM through :mod:`shiny_egg.run_layout`.
 harness beside it (``resources/harness``), which dials back to a localhost
 port and runs one program of WRITE and WAIT lines: :func:`program`, the play
 worker's entry spelled for a script -- for a level, from power-on to the base
-level, then the run's world, seed, inventory, tutorials and egg throwing, an
-exit record to the tested level at its start, the iris ended unless the run
-is clean, and the seeded code put back once the level is loaded; for the
-world map, from power-on to the map with its worlds unlocked and its egg
-throwing. Then the editor lets go and the person plays.
+level, then the run's world and world-map slot, seed, inventory, tutorials
+and egg throwing, an exit record to the tested level at its start, the iris
+ended unless the run is clean, and the seeded code put back once the level
+is loaded; for the world map, from power-on to the map with its worlds
+unlocked and its egg throwing. Then the editor lets go and the person plays.
 
 Every failure the person can meet is an :class:`ExternalError` (or a
 :class:`~shiny_egg.run_layout.Refused` run), worded to be shown. **The
@@ -211,7 +211,8 @@ def program(laid: LaidOut, run: Run | MapRun) -> str:
     """The harness's entry into ``run``: the play worker's, from power-on.
 
     A level's run: ``yi_tools.emu.game.level_route`` to the base level, then
-    ``Session._leave_base`` and ``PlaySession._reach_play``. The exit is
+    ``Session._leave_base``, the slot ``PlaySession._load`` writes, and
+    ``PlaySession._reach_play``. The exit is
     asked for by writing what ``CODE_take_screen_exit`` writes, but its sound,
     and the run's inventory in place of its save of Yoshi's trail. A world
     map's run: ``game.map_route`` from the intro."""
@@ -223,6 +224,7 @@ def program(laid: LaidOut, run: Run | MapRun) -> str:
     lines = [
         *_route(game.level_route(game.BASE_SLOT)),
         write(game.CURRENT_WORLD, _word((run.world - 1) * 2)),
+        write(game.LEVEL_FROM_MAP, _word(run.slot)),
         write(game.RANDOM_SEED, _word(run.seed & 0xFFFF)),
         write(game.INVENTORY, game.inventory(run.eggs, run.keys)),
         write(game.EGG_THROW, game.egg_throw(run.hasty), "gsuram"),

@@ -10,15 +10,17 @@ written: a label continues the routine above it when control falls through
 into it, when it shares an address, or when a branch inside the routine
 targets it; a return, an unconditional jump, a SuperFX write to ``R15`` or a
 data directive ends one. Each label is credited with what the lines from its
-declaration to the end of its routine do:
+declaration to the end of its routine do (its tail):
 
-* **calls** -- ``JSL``/``JSR`` to a label, and ``JML``/``JMP`` and the
-  SuperFX's ``IWT R15, #label`` to one outside the routine (inside it, they
-  are its control flow), and the table a SuperFX ``TO R15 : ADD R15`` jumps
-  into (:func:`inline_tables`). A SuperFX jump after ``FROM R15`` saved the
-  return address does not end the routine (:func:`saves_return`);
-* **refs** -- every other label an operand names: ``LDA.w #FXCODE_0A8000``
-  before a ``JSL`` through the SuperFX trampoline, a ``dw`` table's entries;
+* **calls** -- ``JSL``/``JSR`` to a label, and the branches, ``JML``/``JMP``
+  and the SuperFX's ``IWT R15, #label`` to one outside the routine (inside
+  it, they are its control flow), and the table a SuperFX
+  ``TO R15 : ADD R15`` jumps into (:func:`inline_tables`). A SuperFX jump
+  after ``FROM R15`` saved the return address does not end the routine
+  (:func:`saves_return`);
+* **refs** -- every other label an operand names outside the routine:
+  ``LDA.w #FXCODE_0A8000`` before a ``JSL`` through the SuperFX trampoline, a
+  ``dw`` table's entries (a reference site, below, names one inside it too);
 * **reads / writes / rmw** -- memory, by the ``!define`` an operand names and by
   the address it evaluates to (:func:`~yi_tools.symbols_memory.canonical`). An
   indirect operand (``STA [$00],y``) is a read of the pointer, never a write of
@@ -29,9 +31,17 @@ declaration to the end of its routine do:
   (:mod:`yi_tools.codegraph_state`), and each access says when it rests on
   one.
 
+The reverse lists are not tails but instruction sites (:class:`Site`): each
+call, reference and memory access, at its line, under the label it sits
+under.
+
 A macro invocation inside a routine is read as its expansion (:func:`_expand`).
 A label declared inside asar's ``namespace`` is read under the name the symbol
-files give it (:func:`in_namespace`).
+files give it (:func:`in_namespace`), and so is a sublabel (``.Name:``, which
+they call ``Parent_Name``) and an operand naming one (``.Name``, ``..Name``;
+:func:`with_sublabels`). A sublabel has its tail and its sites like a label,
+and is inside its routine for jumps (not for its tails' refs), but neither
+starts nor joins a routine.
 
 **Only what this target assembled is read.** The addr-to-line mapping of the
 symbol files says which lines emitted bytes, so an ``if`` arm that emitted
@@ -71,6 +81,7 @@ from yi_tools.symbols import (
     SUPERFX_FOLDER,
     SymbolFile,
     SymbolTable,
+    is_marker,
     load_symbol_file,
     preferred,
     superfx_on_bus,
@@ -131,8 +142,16 @@ INSTRUCTIONS = frozenset(
 )
 
 _LABEL_LINE = re.compile(r"^([A-Za-z_]\w*)\s*:(?!:)\s*(.*)$")
+#: asar's sublabel, ``.Name:`` under the label above, ``..Name:`` under the
+#: sublabel above: ``Parent_Name`` in the symbol files.
+_SUBLABEL_LINE = re.compile(r"^(\.+)([A-Za-z_]\w*)\s*:(?!:)\s*(.*)$")
 _OP = re.compile(r"^([A-Za-z][A-Za-z0-9]*)(?:\.([bwlBWL]))?(?:\s+(.*))?$")
+#: A name an operand spells; not a size suffix (``LDA.w``), a struct field
+#: (``Struct.field``), a define (``!RAM_X``) or hex (``$BEEF``).
 _IDENT = re.compile(r"(?<![!\w.$])([A-Za-z_][\w.]*)")
+#: An operand naming a sublabel, ``.Name`` or ``..Name``; the same spellings
+#: as :data:`_IDENT` stay out, and so does a field after a bracket.
+_SUBLABEL_REF = re.compile(r"(?<![!\w.$)\]])(\.+)([A-Za-z_]\w*)")
 _DEFINE_REF = re.compile(r"!([A-Za-z_]\w*)")
 _INDEX = re.compile(r",\s*[xysXYS]\s*$")
 _PAREN = re.compile(r"\((.*)\)")
@@ -174,9 +193,7 @@ class Label:
     #: Whether any instruction (not only data) follows it in its routine.
     code: bool = False
     calls: list[str] = field(default_factory=list)
-    called_by: list[str] = field(default_factory=list)
     refs: list[str] = field(default_factory=list)
-    referenced_by: list[str] = field(default_factory=list)
     #: Define names, without ``!``.
     reads: list[str] = field(default_factory=list)
     writes: list[str] = field(default_factory=list)
@@ -203,9 +220,7 @@ class Label:
 
 _LIST_FIELDS = (
     "calls",
-    "called_by",
     "refs",
-    "referenced_by",
     "reads",
     "writes",
     "rmw",
@@ -216,6 +231,47 @@ _LIST_FIELDS = (
 _STATE_FIELDS = ("dbr", "dp", "unknown_dp", "unknown_dbr")
 
 
+#: :attr:`Site.kind` of a call or jump out of the routine, of another label
+#: an operand or a data line names outside the routine, and of the three
+#: memory accesses.
+SITE_KINDS = ("call", "ref", "r", "w", "m")
+
+
+@dataclass(frozen=True)
+class Site:
+    """One instruction's call, reference or memory access (or a data line's
+    reference), under the label it sits under: the label or asar sublabel on
+    the nearest line at or above it in its routine, by the name
+    :func:`~yi_tools.symbols.preferred` picks among every label at that
+    address. A macro's expansion sits at the invocation's line."""
+
+    #: One of :data:`SITE_KINDS`.
+    kind: str
+    #: A call's callee address or a reference's label address; an access's
+    #: canonical memory address, or the
+    #: name (without ``!``) of a define the operand names whose address is not
+    #: one the access was read at (not evaluated, or another bank than the
+    #: data bank it runs under).
+    target: int | str
+    label: str
+    file: str
+    line: int
+    #: What the access rests on (``DP $7960``, ``DBR $7E``), when known.
+    based: tuple[str, ...] = ()
+
+    @property
+    def where(self) -> str:
+        return f"{self.file}:{self.line}"
+
+
+def _ordered(sites: Iterable[Site]) -> list[Site]:
+    """``sites`` one per instruction line and label, in source order."""
+    seen: dict[tuple[str, int, str], Site] = {}
+    for site in sites:
+        seen.setdefault((site.file, site.line, site.label), site)
+    return [seen[k] for k in sorted(seen)]
+
+
 @dataclass
 class CodeGraph:
     version: str
@@ -223,10 +279,18 @@ class CodeGraph:
     #: Address -> every label there, sorted.
     by_addr: dict[int, list[str]] = field(default_factory=dict)
     defines: dict[str, MemoryDefine] = field(default_factory=dict)
-    #: Canonical address -> the labels whose routines access it that way.
-    readers: dict[int, list[str]] = field(default_factory=dict)
-    writers: dict[int, list[str]] = field(default_factory=dict)
-    rmw_by: dict[int, list[str]] = field(default_factory=dict)
+    #: Every call and memory access, one per instruction (:class:`Site`).
+    sites: list[Site] = field(default_factory=list)
+    #: Derived from :attr:`sites` by :meth:`index`. Callee address -> its call
+    #: sites; label address -> the sites naming it otherwise; canonical
+    #: address -> the sites accessing it that way; define name -> the access
+    #: sites keyed on the name.
+    callers: dict[int, list[Site]] = field(default_factory=dict)
+    referrers: dict[int, list[Site]] = field(default_factory=dict)
+    readers: dict[int, list[Site]] = field(default_factory=dict)
+    writers: dict[int, list[Site]] = field(default_factory=dict)
+    rmw_by: dict[int, list[Site]] = field(default_factory=dict)
+    named: dict[str, list[Site]] = field(default_factory=dict)
     #: Call operands that look like labels but are in neither symbol file.
     unresolved: list[str] = field(default_factory=list)
     files: int = 0
@@ -245,22 +309,55 @@ class CodeGraph:
         return self._memory
 
     def declaration(self, name: str) -> Label:
-        """Label ``name``, or for one no line declares (``FXCODE_*``) the
-        alias at its address that has a declaration, if any."""
+        """Label ``name``, or for one no line declares (``FXCODE_*``) or a
+        marker (:func:`~yi_tools.symbols.is_marker`), whose line bounds the
+        bytes around it, the alias at its address that has a declaration, if
+        any."""
         rec = self.labels[name]
-        if rec.file:
+        if rec.file and not is_marker(name):
             return rec
         declared = [n for n in self.by_addr[rec.addr] if self.labels[n].file]
         return self.labels[preferred(declared)] if declared else rec
 
-    def accessors(self, addr: int) -> dict[str, list[str]]:
-        """``read``, ``write`` and ``rmw`` -> the labels accessing ``addr``."""
-        key = canonical(addr)
-        return {
-            "read": self.readers.get(key, []),
-            "write": self.writers.get(key, []),
-            "rmw": self.rmw_by.get(key, []),
-        }
+    def call_sites(self, name: str) -> list[Site]:
+        """The sites calling or jumping to label ``name`` or any label at its
+        address, from outside its routine."""
+        return self.callers.get(self.labels[name].addr, [])
+
+    def ref_sites(self, name: str) -> list[Site]:
+        """The instructions and data lines naming label ``name`` or any label
+        at its address other than as a call or a jump, its own routine's
+        included."""
+        return self.referrers.get(self.labels[name].addr, [])
+
+    def tails_referencing(self, name: str) -> list[str]:
+        """The labels whose tail names label ``name`` or any label at its
+        address as a ref: each label above a :meth:`ref_sites` site in its
+        routine, one that jumps away before it included, unless that routine
+        is ``name``'s own."""
+        here = set(self.by_addr[self.labels[name].addr])
+        return sorted(
+            n
+            for n, rec in self.labels.items()
+            if n not in here and here & set(rec.refs)
+        )
+
+    def accessors(
+        self, addr: int | None, define: str | None = None
+    ) -> dict[str, list[Site]]:
+        """``read``, ``write`` and ``rmw`` -> the sites accessing ``addr``, and
+        with ``define`` (without ``!``) also those keyed on its name."""
+        named = self.named.get(define, []) if define else []
+        key = canonical(addr) if addr is not None else None
+        out = {}
+        for kind, title, index in (
+            ("r", "read", self.readers),
+            ("w", "write", self.writers),
+            ("m", "rmw", self.rmw_by),
+        ):
+            found = index.get(key, []) if key is not None else []
+            out[title] = _ordered(found + [s for s in named if s.kind == kind])
+        return out
 
     def to_json(self) -> dict:
         labels = {}
@@ -279,9 +376,16 @@ class CodeGraph:
             if rec.based:
                 row["based"] = [[a, texts] for a, texts in rec.based.items()]
             labels[name] = row
+        files = sorted({s.file for s in self.sites})
+        number = {f: i for i, f in enumerate(files)}
+        sites = [
+            [s.kind, s.target, s.label, number[s.file], s.line, *s.based]
+            for s in self.sites
+        ]
         return {
             "version": self.version,
             "labels": labels,
+            "sites": {"files": files, "rows": sites},
             "defines": {n: [d.addr, d.file, d.line] for n, d in self.defines.items()},
             "unresolved": self.unresolved,
             "files": self.files,
@@ -313,27 +417,37 @@ class CodeGraph:
         g.defines = {
             n: MemoryDefine(n, a, f, ln) for n, (a, f, ln) in data["defines"].items()
         }
+        files = data["sites"]["files"]
+        g.sites = [
+            Site(kind, target, label, files[f], line, tuple(based))
+            for kind, target, label, f, line, *based in data["sites"]["rows"]
+        ]
         g.index()
         return g
 
     def index(self) -> None:
-        """Derive :attr:`by_addr` and the access index from the labels."""
+        """Derive :attr:`by_addr` from the labels, and the call and access
+        indexes from the sites."""
         self.by_addr = {}
-        indexes: dict[str, dict[int, set[str]]] = {"r": {}, "w": {}, "m": {}}
         for name, rec in self.labels.items():
             self.by_addr.setdefault(rec.addr, []).append(name)
-            for kind, addrs in (
-                ("r", rec.reads_at),
-                ("w", rec.writes_at),
-                ("m", rec.rmw_at),
-            ):
-                for a in addrs:
-                    indexes[kind].setdefault(a, set()).add(name)
         for names in self.by_addr.values():
             names.sort()
-        self.readers = {a: sorted(n) for a, n in indexes["r"].items()}
-        self.writers = {a: sorted(n) for a, n in indexes["w"].items()}
-        self.rmw_by = {a: sorted(n) for a, n in indexes["m"].items()}
+        by_kind: dict[str, dict[int, list[Site]]] = {k: {} for k in SITE_KINDS}
+        named: dict[str, list[Site]] = {}
+        for site in self.sites:
+            if isinstance(site.target, str):
+                named.setdefault(site.target, []).append(site)
+            else:
+                by_kind[site.kind].setdefault(site.target, []).append(site)
+        self.callers = {a: _ordered(s) for a, s in by_kind["call"].items()}
+        self.referrers = {a: _ordered(s) for a, s in by_kind["ref"].items()}
+        self.readers = {a: _ordered(s) for a, s in by_kind["r"].items()}
+        self.writers = {a: _ordered(s) for a, s in by_kind["w"].items()}
+        self.rmw_by = {a: _ordered(s) for a, s in by_kind["m"].items()}
+        self.named = {
+            n: sorted(s, key=lambda x: (x.file, x.line)) for n, s in named.items()
+        }
 
 
 # --------------------------------------------------------------------------
@@ -417,7 +531,8 @@ def is_control_transfer(body: str) -> bool:
 @dataclass
 class Facts:
     calls: set[str] = field(default_factory=set)
-    #: ``JMP``/``JML`` and ``IWT R15`` targets: calls unless inside the routine.
+    #: Branch, ``JMP``/``JML`` and ``IWT R15`` targets: calls unless inside
+    #: the routine.
     jumps: set[str] = field(default_factory=set)
     refs: set[str] = field(default_factory=set)
     reads: set[str] = field(default_factory=set)
@@ -633,6 +748,10 @@ class _Analyser:
             if "!" in operand or operand.startswith(("(", "[")):
                 # Through a pointer or a RAM trampoline: a read of it.
                 access("r", None)
+        elif mnem in BRANCH_OPS:
+            target = self._call_target(operand)
+            if target:
+                facts.jumps.add(target)
         elif gsu and mnem == "IWT" and reg(operand.split(",")[0]) == 15:
             value = (
                 operand.split(",", 1)[1].strip().lstrip("#") if "," in operand else ""
@@ -648,9 +767,12 @@ class _Analyser:
             access("w", state)
         elif not gsu and mnem in RMW_OPS:
             access("m", state)
-        for ref in _IDENT.findall(operand):
-            if ref != target and ref in self.names:
-                facts.refs.add(ref)
+        if mnem in INSTRUCTIONS or mnem in DATA_DIRECTIVES:
+            # Not an assembler check (``assert``): it names a label, and
+            # nothing runs or reads it.
+            for ref in _IDENT.findall(operand):
+                if ref != target and ref in self.names:
+                    facts.refs.add(ref)
         return facts
 
     def _call_target(self, operand: str) -> str | None:
@@ -701,6 +823,23 @@ def in_namespace(code: str, space: str, names: Mapping[str, int]) -> str:
         return name if name in names else m.group(1)
 
     return _IDENT.sub(qualify, code)
+
+
+def with_sublabels(code: str, parents: list[str], names: Mapping[str, int]) -> str:
+    """``code`` with each sublabel it names spelled as the symbol files do, as
+    asar resolves it against ``parents``, the label above and the sublabels
+    under it, one per level: ``.Name`` is ``<label>_Name``, ``..Name``
+    ``<label>_<sub>_Name``. A name the symbol files do not hold is left as
+    written, which names nothing."""
+
+    def qualify(m: re.Match[str]) -> str:
+        depth = len(m.group(1))
+        if depth > len(parents):
+            return m.group(0)
+        name = f"{parents[depth - 1]}_{m.group(2)}"
+        return name if name in names else m.group(0)
+
+    return _SUBLABEL_REF.sub(qualify, code) if "." in code else code
 
 
 def _source_files(src_dir: Path, sources: Iterable[str]) -> list[Path]:
@@ -769,7 +908,9 @@ def inline_tables(bodies: list[str], entries: list[tuple[int, str]]) -> dict[int
 @dataclass
 class _Routine:
     """One routine of one scanned file: its labels ``block`` (``(line,
-    name)``), lines ``start`` to ``end``."""
+    name)``), lines ``start`` to ``end``, and the sublabels declared inside
+    it, ``subs`` (line -> the name the symbol files give it), which a site
+    under one is credited to but which neither start nor join a routine."""
 
     rel: str
     bodies: list[str]
@@ -779,6 +920,7 @@ class _Routine:
     block: list[tuple[int, str]]
     start: int
     end: int
+    subs: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -945,11 +1087,14 @@ def _line_states(
             _state_op(routine.bodies[number - 1], table, analyser, macros)
             for number in range(start, end + 1)
         ]
+        # A sublabel is a place a jump goes to as a label is.
         labels = {
             number - start: names
             for number, names in routine.labels_on.items()
             if start <= number <= end
         }
+        for number, name in routine.subs.items():
+            labels[number - start] = [*labels.get(number - start, ()), name]
         bank = table.names[routine.block[0][1]] >> 16
         blocks.append(codegraph_state.Block(bank, ops, labels))
         owners.append(index)
@@ -983,6 +1128,41 @@ def _line_states(
     return out
 
 
+def _sites(
+    facts: Facts,
+    label: str,
+    where: tuple[str, int],
+    own: set[str],
+    table: SymbolTable,
+    memory: MemoryMap,
+) -> list[Site]:
+    """The :class:`Site` records of one line's ``facts``, at ``where``, under
+    ``label``; ``own`` are the labels and sublabels of its routine, a jump
+    to one of which is its control flow and no call. A reference of one is a
+    site like any other: the operand names it."""
+    rel, number = where
+    out = [
+        Site("call", table.names[callee], label, rel, number)
+        for callee in sorted(facts.calls | (facts.jumps - own))
+    ]
+    out += [
+        Site("ref", table.names[ref], label, rel, number) for ref in sorted(facts.refs)
+    ]
+    for kind, names, addrs in (
+        ("r", facts.reads, facts.reads_at),
+        ("w", facts.writes, facts.writes_at),
+        ("m", facts.rmw, facts.rmw_at),
+    ):
+        for a in sorted(addrs):
+            based = tuple(sorted(facts.based.get(a, ())))
+            out.append(Site(kind, a, label, rel, number, based))
+        for name in sorted(names):
+            at = memory.defines[name].addr
+            if at is None or canonical(at) not in addrs:
+                out.append(Site(kind, name, label, rel, number))
+    return out
+
+
 def build_graph(
     version_id: str,
     main: SymbolFile,
@@ -1012,6 +1192,8 @@ def build_graph(
     # whose next mapped line is at the label's address.
     decls: dict[str, list[tuple[str, int]]] = {}
     scanned: list[tuple[str, list[str], dict[int, list[str]], bool]] = []
+    # File -> line -> the sublabel declared there, by its symbol-file name.
+    subs_in: dict[str, dict[int, str]] = {}
     for path in files:
         rel = path.relative_to(src_dir).as_posix()
         raw = path.read_text(encoding="latin-1").split("\n")
@@ -1019,6 +1201,9 @@ def build_graph(
         live = live_lines(codes, set(mapped.get(rel.lower(), {})))
         bodies: list[str] = []
         labels_on: dict[int, list[str]] = {}
+        subs: dict[int, str] = {}
+        # The label above and the sublabels under it, one per level.
+        parents: list[str] = []
         space = ""
         for number, code in enumerate(codes, 1):
             if not live[number]:
@@ -1031,14 +1216,25 @@ def build_graph(
             if space:
                 code = in_namespace(code, space, table.names)
             m = _LABEL_LINE.match(code)
+            sub = _SUBLABEL_LINE.match(code)
+            body = code.strip()
             if m:
                 labels_on.setdefault(number, []).append(m.group(1))
                 if m.group(1) in table.names:
                     decls.setdefault(m.group(1), []).append((rel, number))
-                bodies.append(m.group(2).strip())
-            else:
-                bodies.append(code.strip())
+                parents = [m.group(1)]
+                body = m.group(2).strip()
+            elif sub and 0 < len(sub.group(1)) <= len(parents):
+                depth = len(sub.group(1))
+                name = f"{parents[depth - 1]}_{sub.group(2)}"
+                parents = [*parents[:depth], name]
+                if name in table.names:
+                    subs[number] = name
+                    decls.setdefault(name, []).append((rel, number))
+                    body = sub.group(3).strip()
+            bodies.append(with_sublabels(body, parents, table.names))
         scanned.append((rel, bodies, labels_on, rel.startswith(SUPERFX_FOLDER)))
+        subs_in[rel] = subs
 
     chosen: dict[str, tuple[str, int]] = {}
     for name, places in decls.items():
@@ -1092,13 +1288,19 @@ def build_graph(
             else:
                 blocks.append([here])
 
+        subs = {
+            number: name
+            for number, name in subs_in[rel].items()
+            if chosen.get(name) == (rel, number)
+        }
         for bi, block in enumerate(blocks):
             start = block[0][0]
             end = blocks[bi + 1][0][0] - 1 if bi + 1 < len(blocks) else len(bodies)
-            while end > start and not bodies[end - 1]:
+            while end > start and not bodies[end - 1] and end not in subs:
                 end -= 1
+            inside = {n: name for n, name in subs.items() if start < n <= end}
             routines.append(
-                _Routine(rel, bodies, labels_on, gsu, tables, block, start, end)
+                _Routine(rel, bodies, labels_on, gsu, tables, block, start, end, inside)
             )
 
     macros = _macros(scanned, table.names, mapped)
@@ -1129,36 +1331,52 @@ def build_graph(
                 if start <= number <= end
                 for n in names
             }
+            local.update({n: number - start for number, n in routine.subs.items()})
             indirect = track_gsu_indirect(
                 bodies[start - 1 : end], local, analyser.values
             )
+        # Naming one of its labels is no ref of the routine's tails; a jump to
+        # one of them or of its sublabels is its control flow.
+        members = {name for _, name in block}
+        own = members | set(routine.subs.values())
+        # The labels and sublabels declared in the routine, each line once.
+        declared = [*block, *routine.subs.items()]
+        # Line -> the name a site under the labels declared there is credited to.
+        credit = {
+            number: preferred(table.by_addr[table.names[name]])
+            for number, name in declared
+        }
         accum = Facts()
-        starts = sorted({number for number, _ in block}, reverse=True)
+        starts = sorted({number for number, _ in declared}, reverse=True)
         snaps: dict[int, Facts] = {}
         for number in range(end, start - 1, -1):
             body = bodies[number - 1]
             under = None if gsu else state.get(number, (None, None))
             where = (rel, number)
+            here = Facts()
             if body.startswith("%"):
                 for line in _expand(body, macros):
                     # A macro's own lines run under what it sets: unknown here.
                     unknown = None if gsu else (None, None)
                     if found := analyser.line(line, gsu, unknown, where):
-                        accum.update(found)
+                        here.update(found)
             elif found := analyser.line(body, gsu, under, where):
-                accum.update(found)
+                here.update(found)
             if number in tables:
-                accum.jumps.add(tables[number])
+                here.jumps.add(tables[number])
             if number - start in indirect:
-                accum.update(analyser.gsu_indirect(indirect[number - start]))
+                here.update(analyser.gsu_indirect(indirect[number - start]))
+            accum.update(here)
+            # starts[0] is the nearest label line at or above this one.
+            label = credit[starts[0]]
+            graph.sites += _sites(here, label, where, own, table, memory)
             if starts and starts[0] == number:
                 snaps[number] = accum.copy()
                 starts.pop(0)
-        members = {name for _, name in block}
         by_addr: dict[int, Facts] = {}
-        for number, name in block:
+        for number, name in declared:
             by_addr.setdefault(table.names[name], Facts()).update(snaps[number])
-        for number, name in block:
+        for number, name in declared:
             rec = graph.labels[name]
             rec.file, rec.line, rec.end = rel, number, end
             if not gsu:
@@ -1166,7 +1384,7 @@ def build_graph(
             facts = by_addr[table.names[name]].copy()
             # A jump within the routine is its control flow, not a call;
             # a JSR into its own middle is one, but not to itself.
-            facts.calls |= facts.jumps - members
+            facts.calls |= facts.jumps - own
             facts.calls -= set(table.by_addr[table.names[name]])
             members_of[name] = members
             facts_of[name] = facts
@@ -1187,12 +1405,6 @@ def build_graph(
         rec.based = {a: sorted(t) for a, t in sorted(facts.based.items())}
         rec.unknown_dp = len(facts.unknown_dp)
         rec.unknown_dbr = len(facts.unknown_dbr)
-    for name, rec in graph.labels.items():
-        for callee in rec.calls:
-            graph.labels[callee].called_by.append(name)
-        for ref in rec.refs:
-            graph.labels[ref].referenced_by.append(name)
-
     # Labels at one address are one place: each answers with every edge of all.
     for names in table.by_addr.values():
         if len(names) < 2:
@@ -1212,9 +1424,6 @@ def build_graph(
             r.based = {a: sorted(t) for a, t in sorted(based.items())}
             r.unknown_dp = max(x.unknown_dp for x in recs)
             r.unknown_dbr = max(x.unknown_dbr for x in recs)
-    for rec in graph.labels.values():
-        rec.called_by.sort()
-        rec.referenced_by.sort()
 
     graph.defines = memory.defines
     graph.unresolved = sorted(analyser.unresolved)

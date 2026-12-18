@@ -19,7 +19,8 @@ Qt-free.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NamedTuple, Protocol
 
@@ -37,7 +38,9 @@ def walks_first(first: int | None, second: int | None, back: bool) -> bool | Non
     """Whether an undo (``back``) or a redo walking two histories that share
     a :class:`Clock` crosses the first's step rather than the second's,
     given the tick each would cross next (``undo_at`` or ``redo_at``): the
-    newer to undo, the older to redo. ``None`` with neither."""
+    newer to undo, the older to redo. ``None`` with neither. Equal ticks
+    are one step made in both (:meth:`Clock.together`): ``False``, the
+    second's, whose label is the step's too, and the caller crosses both."""
     if first is None and second is None:
         return None
     if first is None or second is None:
@@ -50,10 +53,30 @@ class Clock:
 
     def __init__(self) -> None:
         self._now = 0
+        #: Inside :meth:`together`: the tick handed out there, ``0`` before
+        #: the first. ``None`` outside.
+        self._held: int | None = None
 
     def tick(self) -> int:
+        if self._held:
+            return self._held
         self._now += 1
+        if self._held is not None:
+            self._held = self._now
         return self._now
+
+    @contextmanager
+    def together(self) -> Iterator[None]:
+        """Every :meth:`tick` inside it hands out one tick, newer than any
+        before: steps of several histories made inside are one step. It does
+        not nest: a use inside another raises."""
+        if self._held is not None:
+            raise RuntimeError("a clock's ticks are already held together")
+        self._held = 0
+        try:
+            yield
+        finally:
+            self._held = None
 
 
 class _Step[T](NamedTuple):
@@ -279,7 +302,9 @@ class Crossing[A: Walked, B: Walked]:
     """Two histories sharing a :class:`Clock`, read as one: the next undo
     crosses the newer of their steps, the next redo the older
     (:func:`walks_first`). It walks neither: :meth:`crossed` says which the
-    caller walks."""
+    caller walks. Where both steps carry one tick they are one step
+    (:meth:`Clock.together`): :meth:`crossed` names the second, whose label
+    is the step's, and the caller walks both."""
 
     def __init__(self, first: A, second: B) -> None:
         self.first = first

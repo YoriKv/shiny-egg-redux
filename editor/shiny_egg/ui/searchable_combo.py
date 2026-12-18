@@ -440,9 +440,9 @@ class StillSpinBox(QSpinBox):
     over it otherwise scrolls what holds it. A value is committed on Enter,
     on leaving it and on a step, not per key typed."""
 
-    def __init__(self, highest: int, tip: str = "") -> None:
+    def __init__(self, highest: int, tip: str = "", lowest: int = 0) -> None:
         super().__init__()
-        self.setRange(0, highest)
+        self.setRange(lowest, highest)
         self.setKeyboardTracking(False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setToolTip(tip)

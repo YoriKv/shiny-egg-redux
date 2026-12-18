@@ -184,7 +184,7 @@ endif
 	LDA.b #!SuperFX_ScreenMode_ScreenHeight_160pixels|!SuperFX_ScreenMode_ColorMode_16Colors|!SuperFX_ScreenMode_SuperFXHasWRAMAccess|!SuperFX_ScreenMode_SuperFXHasROMAccess|!SuperFX_ScreenMode_ColorMode_Unused
 	STA.w $012E
 	REP.b #$20
-	STZ.w $012B
+	STZ.w !RAM_YI_Cutscene_TitleSong
 	STZ.w !RAM_YI_Level_FinalWorldUnlockedFlagLo
 	LDX.b #FXCODE_08A97B>>16
 	LDA.w #FXCODE_08A97B
@@ -5094,13 +5094,15 @@ CODE_00B3CB:
 
 ;-------------------------------------------------------------------------
 ; CODE_load_title_screen_gfx -- the title screen's graphics.
-; Sets DP $10 to LZ2 $68, World 6's sky, when $011A is $80 or the final world
+; Sets DP $10 to LZ2 $68, World 6's sky, when !RAM_YI_TitleScreen_Reason is $80 or the final world
 ; is open, else to $1F, then runs CODE_load_compressed_gfx_files with Y=$4F,
 ; the title's scene program. CODE_gm_load_title_screen picks the matching
-; sky tilemap by the same test.
+; sky tilemap by the same test. With Advanced title screen settings on, two
+; hooks set the flag from a table first and load the extra tile slots after
+; the program (Features/AdvancedTitleScreenSettings.asm).
 ; Raidenthequick: no descriptive label.
 ;
-; INPUTS:   $011A; !RAM_YI_Level_FinalWorldUnlockedFlagLo.
+; INPUTS:   !RAM_YI_TitleScreen_Reason; !RAM_YI_Level_FinalWorldUnlockedFlagLo.
 ; OUTPUTS:  the title screen's graphics in VRAM.
 ; CALLERS:  CODE_gm_load_title_screen.
 ;-------------------------------------------------------------------------
@@ -5109,9 +5111,15 @@ CODE_load_title_screen_gfx:
 	PHB
 	PHK
 	PLB
+%HOOK_START(4)
+if !Define_YI_Feature_AdvancedTitleScreenSettings == !TRUE
+	JSL.l CODE_AdvancedTitle_SetVersion		; the flag from DATA_title_versions, then LDA.b #$68 : STA.b $10
+else
 	LDA.b #$68
 	STA.b $10
-	LDA.w $011A
+endif
+%HOOK_END()
+	LDA.w !RAM_YI_TitleScreen_Reason
 	CMP.b #$80
 	BEQ.b CODE_00B3E6
 	LDA.w !RAM_YI_Level_FinalWorldUnlockedFlagLo
@@ -5120,8 +5128,15 @@ CODE_load_title_screen_gfx:
 	STA.b $10
 CODE_00B3E6:
 	REP.b #$10
+%HOOK_START(6)
+if !Define_YI_Feature_AdvancedTitleScreenSettings == !TRUE
+	JML.l CODE_AdvancedTitle_LoadGraphics		; program $4F, then the extra tile slots; returns as the stock path does
+	%HOOK_PAD()
+else
 	LDY.w #$004F
 	JMP.w CODE_load_compressed_gfx_files
+endif
+%HOOK_END()
 
 ;---------------------------------------------------------------------------
 
@@ -6880,13 +6895,13 @@ CODE_nmi_world_map_cutscene:
 	STZ.w !REGISTER_HDMAEnable
 	LDA.w !RAM_YI_Global_ColorMathInitialSettings
 	STA.w !REGISTER_ColorMathInitialSettings
-	LDA.w $0994
+	LDA.w !RAM_YI_Global_FixedColorBlueLo
 	ORA.b #$80
 	STA.w !REGISTER_FixedColorData
-	LDA.w $0992
+	LDA.w !RAM_YI_Global_FixedColorGreenLo
 	ORA.b #$40
 	STA.w !REGISTER_FixedColorData
-	LDA.w $0990
+	LDA.w !RAM_YI_Global_FixedColorRedLo
 	ORA.b #$20
 	STA.w !REGISTER_FixedColorData
 	LDA.w $011B
@@ -7005,13 +7020,13 @@ CODE_nmi_bonus_raphael_mode7:
 CODE_00C23B:
 	LDA.w !RAM_YI_Global_ColorMathSelectAndEnable
 	STA.w !REGISTER_ColorMathSelectAndEnable
-	LDA.w $0994
+	LDA.w !RAM_YI_Global_FixedColorBlueLo
 	ORA.b #$80
 	STA.w !REGISTER_FixedColorData
-	LDA.w $0992
+	LDA.w !RAM_YI_Global_FixedColorGreenLo
 	ORA.b #$40
 	STA.w !REGISTER_FixedColorData
-	LDA.w $0990
+	LDA.w !RAM_YI_Global_FixedColorRedLo
 	ORA.b #$20
 	STA.w !REGISTER_FixedColorData
 	REP.b #$20
@@ -7110,28 +7125,28 @@ CODE_00C33E:
 	REP.b #$20
 	LDA.b !RAM_YI_Global_Layer3XPosLo
 	CLC
-	ADC.w $099E
+	ADC.w !RAM_YI_TitleScreen_SkyDriftLo
 	STA.b !RAM_YI_Global_Layer3XPosLo
 	LSR
-	STA.w $09BD
+	STA.w !RAM_YI_TitleScreen_CloudBandScrolls+$1C
 	LSR
 	LSR
 	LSR
-	STA.w $09A1
-	ADC.w $09BD
-	STA.w $09B9
-	ADC.w $09A1
-	STA.w $09B5
-	ADC.w $09A1
-	STA.w $09B1
-	ADC.w $09A1
-	STA.w $09AD
-	ADC.w $09A1
-	STA.w $09A9
-	ADC.w $09A1
-	STA.w $09A5
-	ADC.w $09A1
-	STA.w $09A1
+	STA.w !RAM_YI_TitleScreen_CloudBandScrolls
+	ADC.w !RAM_YI_TitleScreen_CloudBandScrolls+$1C
+	STA.w !RAM_YI_TitleScreen_CloudBandScrolls+$18
+	ADC.w !RAM_YI_TitleScreen_CloudBandScrolls
+	STA.w !RAM_YI_TitleScreen_CloudBandScrolls+$14
+	ADC.w !RAM_YI_TitleScreen_CloudBandScrolls
+	STA.w !RAM_YI_TitleScreen_CloudBandScrolls+$10
+	ADC.w !RAM_YI_TitleScreen_CloudBandScrolls
+	STA.w !RAM_YI_TitleScreen_CloudBandScrolls+$0C
+	ADC.w !RAM_YI_TitleScreen_CloudBandScrolls
+	STA.w !RAM_YI_TitleScreen_CloudBandScrolls+$08
+	ADC.w !RAM_YI_TitleScreen_CloudBandScrolls
+	STA.w !RAM_YI_TitleScreen_CloudBandScrolls+$04
+	ADC.w !RAM_YI_TitleScreen_CloudBandScrolls
+	STA.w !RAM_YI_TitleScreen_CloudBandScrolls
 	SEP.b #$20
 	LDA.w !RAM_YI_Global_BG1AddressAndSize
 	STA.w !REGISTER_BG1AddressAndSize
@@ -7141,14 +7156,14 @@ CODE_00C33E:
 	STA.l $7E5A19
 	LDA.w !RAM_YI_Global_MainScreenLayers
 	STA.l $7E5A99
-	LDA.w $09A0
+	LDA.w !RAM_YI_TitleScreen_HDMA1Destination
 	STA.w HDMA[$01].Destination
 	JSR.w CODE_00E507
 	LDA.w $0200
 	STA.w !REGISTER_ScreenDisplayRegister
 	LDA.w !RAM_YI_Global_HDMAEnable
 	STA.w !REGISTER_HDMAEnable
-	LDA.w $098E
+	LDA.w !RAM_YI_TitleScreen_FadingFlag
 	BEQ.b CODE_00C3E7
 	PHK
 	PLB
@@ -7161,11 +7176,11 @@ CODE_00C33E:
 	TAY
 	LDX.b #$04
 CODE_00C3C3:
-	DEC.w $0996,x
+	DEC.w !RAM_YI_Global_FixedColorStepTimers,x
 	BPL.b CODE_00C3E2
 	LDA.w DATA_00C21C,y
-	STA.w $0996,x
-	LDA.w $0990,x
+	STA.w !RAM_YI_Global_FixedColorStepTimers,x
+	LDA.w !RAM_YI_Global_FixedColorRedLo,x
 	CLC
 	ADC.w DATA_00C224,y
 	BPL.b CODE_00C3D9
@@ -7175,7 +7190,7 @@ CODE_00C3D9:
 	BCC.b CODE_00C3DF
 	LDA.b #$1F
 CODE_00C3DF:
-	STA.w $0990,x
+	STA.w !RAM_YI_Global_FixedColorRedLo,x
 CODE_00C3E2:
 	INY
 	DEX
@@ -10279,6 +10294,8 @@ CODE_00E14E:
 
 ;---------------------------------------------------------------------------
 
+	incsrc "Tables/TitleScreen/Band.asm"
+
 ;-------------------------------------------------------------------------
 ; CODE_gsu_init_5 -- "tilemap-stitch" SuperFX wrapper. After
 ; the SuperFX program (typically BG3 tilemap stitcher in bank $56) runs,
@@ -10298,7 +10315,7 @@ CODE_gsu_init_5:                                   ; Raidenthequick: CODE_gsu_in
 	STY.w !REGISTER_SuperFX_ScreenMode
 	STX.w !REGISTER_SuperFX_ProgramBankRegister
 	STA.w !REGISTER_SuperFX_R15_ProgramCounterLo
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BEQ.b CODE_00E170
 	JMP.w CODE_00E225
 
@@ -10393,7 +10410,7 @@ CODE_00E200:
 	STA.w $7E53C2,y
 	PLA
 	SEC
-	SBC.w #$0010
+	SBC.w #!Define_YI_Title_BandLineStep
 	AND.w #$07FE
 	TAX
 	INY
@@ -11023,10 +11040,12 @@ DATA_div_onebyx_lut:                               ; Raidenthequick: DATA_div_on
 DATA_div_onebyx_lut_end:
 
 ;-------------------------------------------------------------------------
-; DATA_cosine_lut_8bit_radians -- 64-entry cosine LUT, scaled so
-; that cos(0) = $0100. Used by Raphael-the-Raven Mode-7 matrix setup
-; (read by CODE_008E9A at $00:8E9A when shrinking eggshells and via
-; SuperFX scratch path for boss orbit math).
+; DATA_cosine_lut_8bit_radians -- cosine, scaled so that cos(0) = $0100,
+; 256 steps a turn. Its own 64 words are the first quarter turn; a reader
+; indexing a full turn (0-255) runs on into DATA_sine_lut_8bit_radians,
+; which starts where the cosine's second quarter does. Read by sprites in
+; many banks, the ambient sprite routine CODE_008E7E,
+; CODE_raphael_set_mode7_rotation and the title's circle, CODE_1789D2.
 ;-------------------------------------------------------------------------
 DATA_00E954:
 DATA_cosine_lut_8bit_radians:
@@ -11041,7 +11060,7 @@ DATA_cosine_lut_8bit_radians:
 
 ;-------------------------------------------------------------------------
 ; DATA_sine_lut_8bit_radians -- 256-entry sine LUT, scaled like
-; the cosine table. Companion to cosine_lut for the same callers.
+; the cosine table. Read with it by some of its readers and alone by others.
 ;-------------------------------------------------------------------------
 DATA_00E9D4:
 DATA_sine_lut_8bit_radians:

@@ -34,7 +34,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QSpinBox,
     QSplitter,
     QTabWidget,
@@ -70,6 +69,7 @@ from shiny_egg.ui.messages import (
     note,
     ok_cancel_box,
     push_button,
+    scrolled,
     warn,
 )
 from shiny_egg.ui.project_windows import ProjectWindow
@@ -465,7 +465,11 @@ class AudioWindow(ProjectWindow):
                 self.replace_sample,
                 "Replace the sample with a .brr or .wav file.",
             ),
-            push_button("Revert", self.revert_sample, "Put the stock sample back."),
+            push_button(
+                "Revert",
+                self.revert_sample,
+                "Revert to the stock version of the sample.",
+            ),
         ):
             row.addWidget(button)
         column.addLayout(row)
@@ -474,9 +478,7 @@ class AudioWindow(ProjectWindow):
     def _room_tab(self) -> QWidget:
         self.room = QWidget()
         self.room_column = QVBoxLayout(self.room)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(self.room)
+        scroll = scrolled(self.room)
         page = QWidget()
         column = QVBoxLayout(page)
         legend = "  ".join(

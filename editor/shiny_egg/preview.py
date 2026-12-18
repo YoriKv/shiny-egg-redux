@@ -133,7 +133,7 @@ def _world_map(file: str, bank: Path, start: str, end: str) -> SourceTable:
 YOSHI_COLORS = _world_map(
     "YoshiLevelColors", _BANK02, "DATA_yoshi_level_colors", "CODE_028048"
 )
-MAP_YOSHI_COLORS = _world_map(
+PATH_YOSHI_COLORS = _world_map(
     "MapYoshiLevelColors", _BANK17, "DATA_map_yoshi_level_colors", "DATA_17C6D8"
 )
 DOTS_X = _world_map(
@@ -147,6 +147,15 @@ WALK_X = _world_map(
 )
 WALK_Y = _world_map(
     "YoshiWalkY", _BANK17, "DATA_worldmap_yoshi_walk_ycoords", "DATA_17BA81"
+)
+STANDING_YOSHIS = _world_map(
+    "StandingYoshiTiles", _BANK17, "DATA_map_standing_yoshi_tiles", "DATA_17BEE2"
+)
+STANDING_YOSHIS_WORLD6 = _world_map(
+    "StandingYoshiTilesWorld6",
+    _BANK17,
+    "DATA_map_standing_yoshi_tiles_world6",
+    "DATA_17BEF2",
 )
 
 # The entrance and midway tables and their index tables, which the game reads
@@ -245,11 +254,13 @@ UNDRAWN: frozenset[SourceTable] = frozenset(
 TABLES: tuple[SourceTable, ...] = (
     PALETTE_BLOB,
     YOSHI_COLORS,
-    MAP_YOSHI_COLORS,
+    PATH_YOSHI_COLORS,
     DOTS_X,
     DOTS_Y,
     WALK_X,
     WALK_Y,
+    STANDING_YOSHIS,
+    STANDING_YOSHIS_WORLD6,
     ENTRANCE_INDEXES,
     ENTRANCES,
     MIDWAY_INDEXES,

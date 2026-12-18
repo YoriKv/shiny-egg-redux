@@ -16,14 +16,15 @@ from dataclasses import dataclass
 from shiny_egg import palettes
 from shiny_egg.levels import label
 from shiny_egg.marks import Box
-from shiny_egg.palette_map import word
-from shiny_egg.palettes import Family
+from shiny_egg.palette_map import ROW, word
+from shiny_egg.palettes import BACKGROUND_ROWS, Family
 from shiny_egg.stages import WORLD_ONE_PLACES, StageMap, slot_label
 from shiny_egg.world_map import (
     BAND_HEIGHT,
     BODY,
     MAP_PLACES,
-    MAP_YOSHI_COLOR_COUNT,
+    PATH_YOSHI_COLOR_COUNT,
+    STANDING_YOSHI_WORDS,
     WALK_POINTS,
     YOSHI_COLOR_NAMES,
     WorldMap,
@@ -44,7 +45,7 @@ POINT_REACH = 3
 #: Yoshi's body, so a walk point's marker is where the body's middle passes
 #: and a stage's walk starts inside its box.
 ANCHOR = ((BODY[0] + BODY[2]) // 2, (BODY[1] + BODY[3]) // 2)
-#: The places the map Yoshi's palettes 8 and 9 hold: ``$7C1F`` placeholders.
+#: The places the path Yoshi's palettes 8 and 9 hold: ``$7C1F`` placeholders.
 PLACEHOLDERS = frozenset({8, 9})
 #: Why the intro's and Welcome's Yoshi color is not offered.
 ALWAYS_GREEN = "Always played with Green Yoshi, whatever is set here (unverified)."
@@ -106,8 +107,8 @@ def yoshi_name(color: int) -> str:
     return YOSHI_COLOR_NAMES[color]
 
 
-def map_yoshi_name(color: int) -> str:
-    """A map Yoshi palette has no name: its number, the placeholders said."""
+def path_yoshi_name(color: int) -> str:
+    """A path Yoshi palette has no name: its number, the placeholders said."""
     if color in PLACEHOLDERS:
         return f"Palette {color} (placeholder)"
     return f"Palette {color}"
@@ -256,8 +257,8 @@ def describe(found: WorldMap, target: Hit | None) -> str:
     return f"{name}'s walk point {target.point + 1} of {WALK_POINTS}: x {x}, y {y}"
 
 
-#: Every map Yoshi palette, as the Map Yoshi column offers them.
-MAP_YOSHI_CHOICES = tuple(range(MAP_YOSHI_COLOR_COUNT))
+#: Every path Yoshi palette, as the Path Yoshi column offers them.
+PATH_YOSHI_CHOICES = tuple(range(PATH_YOSHI_COLOR_COUNT))
 
 
 def yoshi_palettes(
@@ -268,12 +269,47 @@ def yoshi_palettes(
     return _palette_words(families, palettes.YOSHI_FAMILY, blob)
 
 
-def map_yoshi_palettes(
+def path_yoshi_palettes(
     families: Iterable[Family], blob: bytes
 ) -> tuple[tuple[int, ...], ...]:
-    """Each map Yoshi palette as words of ``blob``, by its number, from the
+    """Each path Yoshi palette as words of ``blob``, by its number, from the
     palette catalogue's world map Yoshi family."""
     return _palette_words(families, palettes.MAP_YOSHI_FAMILY, blob)
+
+
+#: The first of the two OBJ colors a standing Yoshi's body tile wears, by
+#: the tile's number (``docs/yi/world-map.md`` §5).
+STANDING_BODY_COLORS = {0x60: 4, 0x66: 6}
+
+
+def standing_yoshi_palettes(
+    families: Iterable[Family], blob: bytes
+) -> dict[int, tuple[tuple[int, ...], ...]]:
+    """Each standing Yoshi look's two colors as words of ``blob``, by world,
+    then look: its OBJ row's in the world's map colors of the palette
+    catalogue's World maps family."""
+    found = {}
+    entries = palettes.family(families, palettes.WORLD_MAP_FAMILY).entries
+    for world, entry in enumerate(entries, 1):
+        offsets = {
+            cgram: offset
+            for row, places in zip(entry.rows, entry.cgram, strict=True)
+            for offset, cgram in zip(row, places, strict=True)
+        }
+        found[world] = tuple(
+            tuple(word(blob, offsets[cgram]) for cgram in _look_colors(tile))
+            for tile in STANDING_YOSHI_WORDS
+        )
+    return found
+
+
+def _look_colors(tile: int) -> tuple[int, int]:
+    """The CGRAM entries a standing Yoshi's tile word ``tile`` wears: its
+    OBJ row (the attribute's palette bits) and its body's two colors."""
+    first = (BACKGROUND_ROWS + (tile >> 9 & 7)) * ROW + STANDING_BODY_COLORS[
+        tile & 0xFF
+    ]
+    return first, first + 1
 
 
 def _palette_words(

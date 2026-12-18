@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from yi_tools.added_graphics import AddedGraphicsError
+from yi_tools.advanced_level_settings import SettingsError
 from yi_tools.asar import AsarError
 from yi_tools.audio import AudioError
 from yi_tools.audio_commands import add_audio_commands
@@ -277,6 +278,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         MsuError,
         PatchError,
         PlanError,
+        SettingsError,
         SpcError,
         SpcImportError,
         FileNotFoundError,

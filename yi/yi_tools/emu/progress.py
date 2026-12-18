@@ -158,7 +158,8 @@ MIDRING_TOUCH = "CODE_029507"
 #: The player's death: game mode ``$11``, the sprites frozen.
 DEATH = "CODE_04F6CA"
 #: The lives a file starts with (``CODE_179932``); the route from the intro
-#: leaves none, and a death without one plays the game over.
+#: leaves none, and a death there wraps the count, which
+#: ``CODE_star_timer_and_lives_tick`` caps at 999.
 FILE_LIVES = 3
 MIDRING_FRAMES = 600
 #: Cells beside a middle ring's record where the walk into it starts, and the

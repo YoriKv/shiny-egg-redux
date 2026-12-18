@@ -134,20 +134,31 @@ class TilesPane(QWidget):
         )
         self.message.setMargin(8)
         self.pages.addWidget(self.message)
-        split = QSplitter()
-        split.addWidget(self.pages)
-        self.picker = CharacterPicker()
-        split.addWidget(self.picker)
-        split.setStretchFactor(0, 1)
-        split.setSizes([4 * PICKER_WIDTH, PICKER_WIDTH])
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        # Two columns, each under its own header row: the canvas's, the
+        # window's bar over the rail and the canvas; and the picker's.
+        canvas_column = QWidget()
+        #: The canvas's column: the window's header row
+        #: (:attr:`~shiny_egg.ui.editor_window.EditorWindow.bar`) while this
+        #: mode is on, over the rail and the canvas.
+        self.left = QVBoxLayout(canvas_column)
+        self.left.setContentsMargins(0, 0, 0, 0)
+        working = QHBoxLayout()
+        self.left.addLayout(working, 1)
         rail_column = QVBoxLayout()
         self.rail = ToolRail(TOOL_SPECS, tilemap_face)
         rail_column.addWidget(self.rail)
         rail_column.addStretch(1)
-        layout.addLayout(rail_column)
-        layout.addWidget(split, 1)
+        working.addLayout(rail_column)
+        working.addWidget(self.pages, 1)
+        self.split = QSplitter()
+        self.split.addWidget(canvas_column)
+        self.picker = CharacterPicker()
+        self.split.addWidget(self.picker)
+        self.split.setStretchFactor(0, 1)
+        self.split.setSizes([4 * PICKER_WIDTH, PICKER_WIDTH])
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.split, 1)
 
         self.tools = Tools(
             window.say,
@@ -170,6 +181,7 @@ class TilesPane(QWidget):
         self.picker.palette_drag_began.connect(self.tools.palette_drag_began)
         self.picker.palette_drag_ended.connect(self.tools.palette_drag_ended)
         self.picker.flag_changed.connect(self.tools.flag_changed)
+        self.picker.pointed.connect(self._picker_pointed)
 
     def keys(self) -> list[tuple[str, Keys, Callable[[], None]]]:
         """The mode's own keys: the tools, the flips and the clipboard."""
@@ -286,6 +298,16 @@ class TilesPane(QWidget):
         self._window.line.setText(
             f"{slot.file.name}: "
             + describe(slot.file, picture.data, picture.size, *cell)
+        )
+
+    def _picker_pointed(self, number: int | None) -> None:
+        """The picker's character under the pointer said on the line, or
+        the line cleared."""
+        picture = self.picture
+        if picture is None:
+            return
+        self._window.line.setText(
+            "" if number is None else self._window.session.tile_text(picture, number)
         )
 
     def _away(self, button: Qt.MouseButton) -> None:

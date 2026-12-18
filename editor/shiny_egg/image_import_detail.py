@@ -36,7 +36,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 
 from shiny_egg.graphics_png import Color, redmean
-from shiny_egg.image_import_pack import CELL, ORIENTATIONS, oriented
+from shiny_egg.image_import_pack import ORIENTATIONS, oriented
 
 #: The most Detail, at which nothing merges.
 LOSSLESS = 100
@@ -63,7 +63,8 @@ def tolerance(detail: int) -> float:
 class Likeness:
     """How alike the distinct cells ``distinct`` are, each drawn by the
     words counted in ``uses`` (a row's value: how many words draw the cell
-    with it), in ``rows``' colors by value."""
+    with it), in ``rows``' colors by value. The cells are square, of one
+    size."""
 
     def __init__(
         self,
@@ -72,6 +73,8 @@ class Likeness:
         rows: Mapping[int, Sequence[Color]],
     ) -> None:
         self.count = len(distinct)
+        #: A cell's pixels.
+        self.area = len(distinct[0])
         self.uses = [tuple(sorted(counts.items())) for counts in uses]
         self.weights = [sum(counts.values()) for counts in uses]
         self._tables = {value: _table(colors) for value, colors in rows.items()}
@@ -90,7 +93,7 @@ class Likeness:
             [_mask(oriented(pixels, h_flip, v_flip)) for h_flip, v_flip in ORIENTATIONS]
             for pixels in distinct
         ]
-        self._opaque = [CELL * CELL - pixels.count(0) for pixels in distinct]
+        self._opaque = [len(pixels) - pixels.count(0) for pixels in distinct]
         self._signatures = [
             _signature(pixels, rows[max(counts, key=lambda v: (counts[v], -v))])
             for pixels, counts in zip(distinct, uses, strict=True)
@@ -104,7 +107,7 @@ class Likeness:
         turned by ``turn`` (an :data:`ORIENTATIONS` index), by each row
         either draws with."""
         keys = (self._shifted[cell] | self._turned[other][turn]).to_bytes(
-            CELL * CELL, "big"
+            self.area, "big"
         )
         return {
             value: sum(map(self._tables[value].__getitem__, keys))
@@ -213,10 +216,12 @@ def _signature(pixels: bytes, colors: Sequence[Color]) -> tuple[float, ...]:
     red, green and blue of the opaque pixels in ``colors``, and the
     brightness between the top and bottom halves, the left and right, and
     the diagonals."""
+    side = math.isqrt(len(pixels))
+    half = side // 2
     sums = [[0, 0, 0, 0] for _ in range(4)]
     for at, index in enumerate(pixels):
         if index:
-            quarter = sums[(at // CELL >= CELL // 2) * 2 + (at % CELL >= CELL // 2)]
+            quarter = sums[(at // side >= half) * 2 + (at % side >= half)]
             red, green, blue = colors[index]
             quarter[0] += red
             quarter[1] += green

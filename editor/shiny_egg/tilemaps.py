@@ -24,10 +24,16 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
-from shiny_egg import code_tilemaps, graphics, graphics_catalog, palette_map
+from shiny_egg import (
+    code_tilemaps,
+    graphics,
+    graphics_catalog,
+    palette_map,
+    title_tiles,
+)
 from shiny_egg.asset_loading import Loading, ProgramEntry, loading
 from shiny_egg.background import Layer, first_color
 from shiny_egg.code_tilemaps import InCode, by_label
@@ -35,10 +41,10 @@ from shiny_egg.graphics_catalog import (
     ADDED_RECORDS,
     GraphicsFile,
     file_name,
-    scene_entries,
     table_of,
 )
 from shiny_egg.graphics_layouts import MODE7, MODE7_PIXELS, mode7_lane
+from shiny_egg.graphics_source import VramFiles
 from shiny_egg.header import BG2_PALETTE, BG2_TILESET, BG3_PALETTE, BG3_TILESET
 from shiny_egg.header import fields as header_fields
 from shiny_egg.header_guide import saved_headers
@@ -69,7 +75,9 @@ from shiny_egg.tilemap_catalog import (
     level_tables,
     level_tilemaps,
     program_tilemaps,
+    scene_loads,
     tilemap_name,
+    with_title_loads,
 )
 from shiny_egg.tiles import (
     CHARACTER_SIDE,
@@ -78,6 +86,7 @@ from shiny_egg.tiles import (
     TILE_NUMBER,
     V_FLIP,
     VRAM_BYTES,
+    character_address,
     palette_row,
 )
 from shiny_egg.workspace import Reads, saved
@@ -208,9 +217,11 @@ def placement(file: TilemapFile, scene: Scene, known: Sources) -> Shown | NotDra
             loaded_characters(scene, known),
         )
     rows = register_rows(known.tables, scene)
+    named = dict(scene.layers).get(file.name)
+    layers = (1, 2, 3) if named is None else (named,)
     for address in found:
         for row in rows:
-            for layer in (1, 2, 3):
+            for layer in layers:
                 # BG1SC, BG2SC or BG3SC
                 base, wide, tall = screen(row[row_offset(0x2106 + layer)])
                 if base <= address < base + wide * tall * 2:
@@ -307,9 +318,9 @@ def inferred_size(file: TilemapFile) -> tuple[int, int]:
 # -- the scenes a file is shown on --------------------------------------------
 
 #: The files :func:`sources` reads as the workspace has them: the added
-#: files' records and the level settings'. A window that keeps
-#: :class:`Sources` reads them again when either moves.
-STAGED_INPUTS = (ADDED_RECORDS, RECORDS)
+#: files' records, the level settings' and the title's tile slots'. A window
+#: that keeps :class:`Sources` reads them again when one moves.
+STAGED_INPUTS = (ADDED_RECORDS, RECORDS, title_tiles.GRAPHICS)
 
 
 @dataclass(frozen=True)
@@ -320,9 +331,11 @@ class Sources:
     a load of each level lays over them
     (:func:`shiny_egg.level_settings.every_loaded_graphics`,
     :func:`~shiny_egg.level_settings.every_loaded_tilemaps`), the catalogues'
-    added files and the settings as the workspace has them. Read again
-    (:func:`sources_in`) when the project's source, extraction or saved levels
-    move, or the staged added files or settings do."""
+    added files and the settings as the workspace has them; the title's
+    scenes carry what the tile slots load (:attr:`title`). Read again
+    (:func:`sources_in`) when the project's source, extraction, features or
+    saved levels move, or the staged added files, settings or tile slots
+    do."""
 
     files: tuple[TilemapFile, ...]
     graphics: tuple[GraphicsFile, ...]
@@ -332,6 +345,9 @@ class Sources:
     headers: Mapping[int, tuple[int, ...]]
     settings: Mapping[int, tuple[int | None, ...]]
     tilemaps: Mapping[int, tuple[int | None, ...]]
+    #: What the title's scenes in :attr:`files` load for the tile slots and
+    #: keep for them (:func:`shiny_egg.title_tiles.loads_in`).
+    title: title_tiles.Loads = title_tiles.Loads()
 
 
 def sources(project: Project) -> Sources:
@@ -345,7 +361,9 @@ def sources_in(reads: Reads) -> Sources:
     agree with the scenes and the files drawn through it; the source, the
     palette tables and the level headers as saved. A records file that
     cannot be read lays no graphics setting over a level: the level pane's
-    gather says why (``docs/editor/level-graphics.md``)."""
+    gather says why (``docs/editor/level-graphics.md``). The title's scenes
+    carry the tile slots as ``reads`` has them, under the project's
+    features (:func:`shiny_egg.title_tiles.loads_in`)."""
     project = reads.project
     tables = palette_map.read_tables(project.read)
     try:
@@ -353,9 +371,11 @@ def sources_in(reads: Reads) -> Sources:
         tilemaps = every_loaded_tilemaps(reads)
     except LevelSettingsError:
         settings, tilemaps = {}, {}
+    files = graphics_catalog.catalogue_in(reads)
+    title = title_tiles.loads_in(reads, files)
     return Sources(
-        catalogue_in(reads),
-        graphics_catalog.catalogue_in(reads),
+        with_title_loads(catalogue_in(reads), title.extra, title.reserved),
+        files,
         loading(project),
         tables,
         level_tables(project),
@@ -365,7 +385,15 @@ def sources_in(reads: Reads) -> Sources:
         },
         settings,
         tilemaps,
+        title,
     )
+
+
+def retitled(known: Sources, title: title_tiles.Loads) -> Sources:
+    """``known`` with its title scenes loading ``title`` and keeping its
+    ranges, for tile slots or features that moved."""
+    files = with_title_loads(known.files, title.extra, title.reserved)
+    return replace(known, files=files, title=title)
 
 
 def representative(
@@ -502,15 +530,12 @@ def scenes(
 
 
 def _entries(scene: Scene, known: Sources):
-    """``scene``'s program entries, each with its one file
-    (:func:`~shiny_egg.graphics_catalog.scene_entries`), ``None`` for a
+    """``scene``'s load, each entry with its one file
+    (:func:`~shiny_egg.tilemap_catalog.scene_loads`), ``None`` for a
     tilemap."""
-    placed = {byte: [number] for byte, number in scene.direct_page}
     return [
         (entry, loaded[0])
-        for entry, loaded in scene_entries(
-            known.graphics, known.read, scene.program, placed
-        )
+        for entry, loaded in scene_loads(scene, known.graphics, known.read)
     ]
 
 
@@ -527,9 +552,52 @@ def loaded_characters(scene: Scene, known: Sources) -> int:
     return max(ends)
 
 
+def offered_characters(shown: Shown, known: Sources) -> frozenset[int] | None:
+    """The characters the picker offers on ``shown``'s layer, numbered from
+    its character base in its depth: on a resident scene's layer of words
+    (:attr:`~shiny_egg.tilemap_catalog.Scene.resident`), those with at least
+    one byte a graphics file of the load writes
+    (:meth:`~shiny_egg.graphics_source.VramFiles.of_scene`) or the scene
+    keeps for a later one (:attr:`~shiny_egg.tilemap_catalog.Scene.reserved`)
+    and none a tilemap it writes, its program's or a placement, covers;
+    ``None``, every character a word can name, anywhere else and on a Mode 7
+    map. An address wraps at VRAM's end, as :class:`~shiny_egg.tiles.Tiles`
+    reads it."""
+    scene = shown.scene
+    if not scene.resident or shown.mode7:
+        return None
+    files = VramFiles.of_scene(known.graphics, known.read, scene)
+    named = by_name(known.files)
+    numbered = {file.id: file for file in known.files if file.id is not None}
+    covered = bytearray(VRAM_BYTES)
+    kept = bytearray(VRAM_BYTES)
+    for word, length in scene.reserved:
+        for at in range(word * 2, word * 2 + length):
+            kept[at % VRAM_BYTES] = 1
+
+    def mark(address: int, file: TilemapFile) -> None:
+        _place(covered, address * 2, file, lambda _: b"\x01" * file.size)
+
+    for number, address in program_tilemaps(scene, known.read, frozenset(numbered)):
+        mark(address, numbered[number])
+    for name, address in scene.placements:
+        mark(address, named[name])
+    span = shown.depth * 8
+    found = set()
+    for number in range(TILE_NUMBER + 1):
+        start = character_address(shown.characters, number, shown.depth)
+        held = [(start + n) % VRAM_BYTES for n in range(span)]
+        if any(kept[at] or files.file_at(at) for at in held) and not any(
+            covered[at] for at in held
+        ):
+            found.add(number)
+    return frozenset(found)
+
+
 def vram(reads: Reads, known: Sources, file: TilemapFile, shown: Shown) -> bytes:
     """VRAM as ``shown``'s scene leaves it, as far as its load is read here:
-    every file its program writes, then the tilemaps it places, then
+    every file its load writes (:func:`~shiny_egg.tilemap_catalog.scene_loads`),
+    then the tilemaps it places, then
     ``file`` where it is shown, graphics and tilemaps alike as ``reads``
     has them -- a workspace or its view for the edits staged, as Save would
     leave them; :func:`~shiny_egg.workspace.saved` for the disk. A Mode 7
@@ -727,3 +795,12 @@ def describe(
     if flips:
         parts.append("flipped " + " and ".join(flips))
     return ", ".join(parts)
+
+
+def describe_tile(number: int, mode7: bool, file: str | None) -> str:
+    """Character ``number`` of a picker as the line says it: its tile
+    number, two digits on a Mode 7 map and three on a layer of words as
+    :func:`describe` spells them, and the graphics file ``file`` that holds
+    it, where one does."""
+    text = f"tile ${number:02X}" if mode7 else f"tile ${number:03X}"
+    return text if file is None else f"{text}, {file}"

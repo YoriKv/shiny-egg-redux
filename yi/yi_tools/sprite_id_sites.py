@@ -450,17 +450,13 @@ def _entry_values(
     ]
     found: list[set[int] | None] = []
     for entry in entries:
-        for referrer in ctx.graph.labels[entry].referenced_by:
-            rec = ctx.graph.labels[referrer]
-            if not rec.file or not rec.line or not rec.end:
-                continue
-            statements = ctx.file_statements(rec.file)
+        for site in ctx.graph.ref_sites(entry):
+            statements = ctx.file_statements(site.file)
             launch = next(
                 (
                     i
                     for i, (n, s) in enumerate(statements)
-                    if rec.line <= n <= rec.end
-                    and s.replace(" ", "").endswith(f"#{entry}")
+                    if n == site.line and s.replace(" ", "").endswith(f"#{entry}")
                 ),
                 None,
             )

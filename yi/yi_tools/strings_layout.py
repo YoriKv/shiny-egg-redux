@@ -108,11 +108,6 @@ GENERATED_DIR = ".strings-layout"
 GENERATED_FOLDER = "ExpandableStrings"
 TAIL_FILE = tail_name(TEXT_BANK)
 CREDITS_HOME_FILE = "Credits"
-#: The labels around a run of moved text: ``MOVED_TEXT_<file>_start`` and
-#: ``_end``.
-MOVED_TEXT_LABEL = re.compile(r"^MOVED_TEXT_(\w+)_(start|end)$")
-#: The labels around a home's fill: ``TEXT_FILL_<name>_start`` and ``_end``.
-TEXT_FILL_LABEL = re.compile(r"^TEXT_FILL_(\w+)_(start|end)$")
 
 
 def home_room(text: str, home: Home) -> int:

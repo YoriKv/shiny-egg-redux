@@ -32,14 +32,14 @@ from functools import cache
 from shiny_egg.asset_loading import Loading, ProgramEntry
 from shiny_egg.background import Layer, shown_layers
 from shiny_egg.edit import Item, Level, PlacedSprite
-from shiny_egg.graphics_catalog import GraphicsFile, level_entries, scene_entries
+from shiny_egg.graphics_catalog import GraphicsFile, level_entries
 from shiny_egg.graphics_layouts import MODE7, PLANAR_2BPP, PLANAR_4BPP
 from shiny_egg.level import cell_word, layer_1_tiles, map16_words, placed_words
 from shiny_egg.level_snapshot import LevelSnapshot
 from shiny_egg.marks import shown_and_buried
 from shiny_egg.ppu import Registers
 from shiny_egg.sprite_art import SpriteArt
-from shiny_egg.tilemap_catalog import Scene
+from shiny_egg.tilemap_catalog import Scene, scene_loads
 from shiny_egg.tiles import VRAM_BYTES, Tiles
 
 #: Bytes a VRAM word address counts.
@@ -130,10 +130,9 @@ class VramFiles:
     def of_scene(
         cls, files: Sequence[GraphicsFile], read: Loading, scene: Scene
     ) -> VramFiles:
-        """``scene``'s, as :func:`shiny_egg.tilemaps.vram` builds its VRAM:
-        each direct-page byte the one number the scene puts there."""
-        placed = {byte: [number] for byte, number in scene.direct_page}
-        return cls(scene_entries(files, read, scene.program, placed))
+        """``scene``'s, as :func:`shiny_egg.tilemaps.vram` builds its VRAM
+        (:func:`~shiny_egg.tilemap_catalog.scene_loads`)."""
+        return cls(scene_loads(scene, files, read))
 
     def file_at(self, address: int) -> tuple[GraphicsFile, int] | None:
         """The file the VRAM byte at ``address`` is from and the byte's offset

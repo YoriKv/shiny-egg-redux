@@ -176,9 +176,11 @@ class EnterLevel:
     the level's own entry, every one of ``levels`` placed for the run;
     without the entry's short cuts when ``clean``; ``eggs`` green eggs and
     ``keys`` keys following Yoshi; no automatic tutorial message when
-    ``no_tutorials``; eggs thrown Hasty when ``hasty``, else Patient."""
+    ``no_tutorials``; eggs thrown Hasty when ``hasty``, else Patient; played
+    in world-map slot ``slot``."""
 
     world: int
+    slot: int
     seed: int
     levels: tuple[HeldLevel, ...]
     start: tuple[int, int] | None = None
@@ -206,6 +208,20 @@ class EnterMap:
     worlds: int
     levels: tuple[HeldLevel, ...]
     hasty: bool = False
+
+
+@dataclass(frozen=True)
+class EnterTitle:
+    """Play: World ``world``'s title, or with ``cleared`` the island after
+    World ``world`` is cleared; the stars of worlds 1 to ``stars``, Bowser's castle
+    flagged with ``final_cleared``; every one of ``levels`` placed for the
+    run, left running (Test Title Screen)."""
+
+    world: int
+    cleared: bool = False
+    stars: int = 0
+    final_cleared: bool = False
+    levels: tuple[HeldLevel, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -320,6 +336,7 @@ Request = (
     | KeepLevels
     | EnterLevel
     | EnterMap
+    | EnterTitle
     | PowerOn
     | Pump
     | HoldButtons
@@ -401,6 +418,7 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
             "keys": request.keys,
             "no_tutorials": request.no_tutorials,
             "hasty": request.hasty,
+            "slot": request.slot,
         }
         return header, _held_blobs(request.levels)
     if isinstance(request, EnterMap):
@@ -410,6 +428,16 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
             "worlds": request.worlds,
             "levels": [held.level for held in request.levels],
             "hasty": request.hasty,
+        }
+        return header, _held_blobs(request.levels)
+    if isinstance(request, EnterTitle):
+        header = {
+            "op": "title",
+            "world": request.world,
+            "cleared": request.cleared,
+            "stars": request.stars,
+            "final_cleared": request.final_cleared,
+            "levels": [held.level for held in request.levels],
         }
         return header, _held_blobs(request.levels)
     if isinstance(request, PowerOn):
@@ -494,6 +522,7 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
         kind = PrepareLevel if header["op"] == "prepare" else EnterLevel
         return kind(
             header["world"],
+            header["slot"],
             header["seed"],
             _held(header["levels"], blobs),
             None if start is None else tuple(start),
@@ -509,6 +538,14 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             header["worlds"],
             _held(header["levels"], blobs),
             header["hasty"],
+        )
+    if header["op"] == "title":
+        return EnterTitle(
+            header["world"],
+            header["cleared"],
+            header["stars"],
+            header["final_cleared"],
+            _held(header["levels"], blobs),
         )
     if header["op"] == "power_on":
         return PowerOn(_held(header["levels"], blobs))
@@ -598,6 +635,7 @@ def describe(request: Request) -> str:
             doing += " clean"
         return (
             f"{doing} level ${tested:02X} at {where} (world {request.world}, "
+            f"slot ${request.slot:02X}, "
             f"seed {request.seed}, {len(request.levels)} held, "
             f"{request.eggs} eggs, {request.keys} keys"
             f"{', no tutorials' if request.no_tutorials else ''}"
@@ -608,6 +646,13 @@ def describe(request: Request) -> str:
             f"entering the world map on world {request.world} (worlds 1 to "
             f"{request.worlds} open, {len(request.levels)} held"
             f"{', hasty' if request.hasty else ''})"
+        )
+    if isinstance(request, EnterTitle):
+        what = "the island after" if request.cleared else "the title of"
+        return (
+            f"entering {what} world {request.world} ({len(request.levels)} held"
+            f"{f', {request.stars} stars' if request.stars else ''}"
+            f"{', 6-8 cleared' if request.final_cleared else ''})"
         )
     if isinstance(request, PowerOn):
         return "powering the ROM on"

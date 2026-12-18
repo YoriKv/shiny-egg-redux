@@ -50,6 +50,7 @@ from shiny_egg.play_request import (
     Read,
     RomRun,
     Run,
+    TitleRun,
 )
 from shiny_egg.project import Project
 from shiny_egg.ui.messages import failure_text
@@ -79,6 +80,7 @@ class RunSupervisor(Protocol):
     def enter(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: tuple[HeldLevel, ...],
         start: tuple[int, int] | None = None,
@@ -93,6 +95,7 @@ class RunSupervisor(Protocol):
     def prepare(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: tuple[HeldLevel, ...],
         start: tuple[int, int] | None = None,
@@ -111,6 +114,16 @@ class RunSupervisor(Protocol):
         levels: tuple[HeldLevel, ...],
         patches: Mapping[int, bytes] = ...,
         hasty: bool = False,
+    ) -> Entry: ...
+
+    def enter_title(
+        self,
+        world: int,
+        cleared: bool = False,
+        stars: int = 0,
+        final_cleared: bool = False,
+        levels: tuple[HeldLevel, ...] = ...,
+        patches: Mapping[int, bytes] = ...,
     ) -> Entry: ...
 
     def power_on(
@@ -247,9 +260,11 @@ class PlayController(QObject):
         """Start the child and open the ROM before any run is asked for."""
         self._boot_requested.emit()
 
-    def enter(self, run: Run | MapRun | RomRun, check: Project | None = None) -> None:
-        """Enter ``run``, a level's, the world map's or the ROM's from
-        power-on, replacing any
+    def enter(
+        self, run: Run | MapRun | TitleRun | RomRun, check: Project | None = None
+    ) -> None:
+        """Enter ``run``, a level's, the world map's, the title screen's or
+        the ROM's from power-on, replacing any
         run up; the answer is :attr:`entered`,
         :attr:`refused`, :attr:`failed`, or :attr:`stale` when ``check``, a
         project whose ROM is not known to be current, needs a build. A
@@ -359,6 +374,7 @@ class PlayController(QObject):
         try:
             entry = self._supervisor.prepare(
                 run.world,
+                run.slot,
                 run.seed,
                 run.levels,
                 run.start,
@@ -383,7 +399,7 @@ class PlayController(QObject):
     @Slot(object, object, bool, bool)
     def _enter(
         self,
-        run: Run | MapRun | RomRun,
+        run: Run | MapRun | TitleRun | RomRun,
         check: Project | None,
         debugging: bool,
         superfx_trace: bool,
@@ -409,9 +425,19 @@ class PlayController(QObject):
                 entry = self._supervisor.enter_map(
                     run.world, run.worlds, run.levels, run.patches, run.hasty
                 )
+            elif isinstance(run, TitleRun):
+                entry = self._supervisor.enter_title(
+                    run.world,
+                    run.cleared,
+                    run.stars,
+                    run.final_cleared,
+                    run.levels,
+                    run.patches,
+                )
             else:
                 entry = self._supervisor.enter(
                     run.world,
+                    run.slot,
                     run.seed,
                     run.levels,
                     run.start,

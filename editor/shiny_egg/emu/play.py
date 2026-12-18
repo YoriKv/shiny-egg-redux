@@ -181,6 +181,7 @@ class PlaySession(Session):
     def enter(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None,
@@ -197,7 +198,8 @@ class PlaySession(Session):
         load enters it; its decorations are drawn from ``seed``; ``eggs``
         green eggs and ``keys`` keys follow Yoshi; no automatic tutorial
         message is shown when ``no_tutorials``; eggs are thrown Hasty when
-        ``hasty``, else Patient.
+        ``hasty``, else Patient; the level plays in world-map slot ``slot``,
+        the stage the picker shows it under (``StageMap.slot_of``).
 
         The cartridge's own code runs the run: the seeded decorations are put
         back once the tested level is loaded, so a level reached through an
@@ -206,7 +208,7 @@ class PlaySession(Session):
         (:meth:`_reach_play`)."""
         began = time.perf_counter()
         reused = self._ready(
-            world, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
+            world, slot, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
         )
         return self._go(began, reused)
 
@@ -243,6 +245,41 @@ class PlaySession(Session):
         began = time.perf_counter()
         self._stop()
         refuse_held(levels, self._pointers, self._properties, self._room)
+        self._from_power_on(levels)
+        return self._go(began, False)
+
+    def enter_title(
+        self,
+        world: int,
+        cleared: bool = False,
+        stars: int = 0,
+        final_cleared: bool = False,
+        levels: Sequence[HeldLevel] = (),
+    ) -> Entry:
+        """Play World ``world``'s title, or with ``cleared`` the island after
+        World ``world`` is cleared (:func:`game.enter_title`), and leave it
+        running: Start leads to the file menu and a file's map. ``levels``
+        are laid out as :meth:`power_on` lays them out, so a level played
+        after loads as held.
+
+        The way in starts from the intro cutscene, reached from power-on:
+        only there is the title's song in the sound CPU's memory, which the
+        base level's music has replaced."""
+        began = time.perf_counter()
+        self._stop()
+        try:
+            game.title_route(world, cleared, stars, final_cleared)
+        except ValueError as error:
+            raise Refused(str(error)) from None
+        refuse_held(levels, self._pointers, self._properties, self._room)
+        self._from_power_on(levels)
+        game.boot(self._core)
+        game.enter_title(self._core, world, cleared, stars, final_cleared)
+        return self._go(began, False)
+
+    def _from_power_on(self, levels: Sequence[HeldLevel]) -> None:
+        """The built ROM with the patch set shown and ``levels`` laid out
+        and tried, the machine at power-on, at maximum speed."""
         core = self._core
         core.write("rom", 0, self._image)
         self._shown = {}
@@ -251,7 +288,6 @@ class PlaySession(Session):
         for held in levels:
             self._trial(held)
         core.restore(self._power_on)
-        return self._go(began, False)
 
     def _stop(self) -> None:
         """Halt the run, release the pad and silence the sound: done before
@@ -291,6 +327,7 @@ class PlaySession(Session):
     def prepare(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None,
@@ -306,13 +343,14 @@ class PlaySession(Session):
         state was kept already."""
         began = time.perf_counter()
         reused = self._ready(
-            world, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
+            world, slot, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
         )
         return Entry(time.perf_counter() - began, reused, game.game_mode(self._core))
 
     def _ready(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None,
@@ -337,7 +375,7 @@ class PlaySession(Session):
             keys,
         )
         key = self._key(
-            world, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
+            world, slot, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
         )
         core = self._core
         self._hurry()
@@ -354,7 +392,16 @@ class PlaySession(Session):
                 else self._entries.get(levels[0].level, DEFAULT_ENTRY)
             )
             kept = self._reach_play(
-                world, seed, levels, entry, clean, eggs, keys, no_tutorials, hasty
+                world,
+                slot,
+                seed,
+                levels,
+                entry,
+                clean,
+                eggs,
+                keys,
+                no_tutorials,
+                hasty,
             )
         _keep(self._kept, key, kept, READY_STATES)
         return reused
@@ -362,6 +409,7 @@ class PlaySession(Session):
     def _reach_play(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: Sequence[HeldLevel],
         entry: tuple[int, int, int],
@@ -394,11 +442,11 @@ class PlaySession(Session):
         for held in levels if clean else levels[1:]:
             self._trial(held)
         core = self._core
-        loaded_key = self._loaded_key(world, seed, levels, entry, clean)
+        loaded_key = self._loaded_key(world, slot, seed, levels, entry, clean)
         loaded = self._loaded.pop(loaded_key, None)
         try:
             if loaded is None:
-                loaded = self._load(level, world, seed, entry, clean)
+                loaded = self._load(level, world, slot, seed, entry, clean)
             else:
                 core.restore(loaded)
             _keep(self._loaded, loaded_key, loaded, LOADED_STATES)
@@ -424,17 +472,20 @@ class PlaySession(Session):
         self,
         level: int,
         world: int,
+        slot: int,
         seed: int,
         entry: tuple[int, int, int],
         clean: bool,
     ) -> bytes:
         """From the base level in ``world``, decorations drawn from ``seed``,
-        take the exit at ``entry`` to ``level`` and stop where its object
-        loader returns, by the cartridge's own run when ``clean``, else by
-        the loader on the 65816 alone; the state there. A stream that loader
-        stops on is refused as a trial refuses it."""
+        world-map slot ``slot`` made the current one, take the exit at
+        ``entry`` to ``level`` and stop where its object loader returns, by
+        the cartridge's own run when ``clean``, else by the loader on the
+        65816 alone; the state there. A stream that loader stops on is
+        refused as a trial refuses it."""
         core = self._core
         self._leave_base(world, seed)
+        game.set_slot(core, slot)
         back = game.exit_to_object_loader(core, self._symbols, level, *entry)
         if clean:
             core.run_to(back, max_frames=game.LEVEL_FRAMES)
@@ -450,6 +501,7 @@ class PlaySession(Session):
     def _key(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None,
@@ -464,13 +516,25 @@ class PlaySession(Session):
         are shown and how eggs are thrown: a kept state under this key is
         this run already entered."""
         return self._digest_of(
-            ("ready", world, seed, start, clean, eggs, keys, no_tutorials, hasty),
+            (
+                "ready",
+                world,
+                slot,
+                seed,
+                start,
+                clean,
+                eggs,
+                keys,
+                no_tutorials,
+                hasty,
+            ),
             levels,
         )
 
     def _loaded_key(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: Sequence[HeldLevel],
         entry: tuple[int, int, int],
@@ -483,7 +547,9 @@ class PlaySession(Session):
         x, y, state = entry
         if not self._start_bound(levels):
             x = y = None
-        return self._digest_of(("loaded", world, seed, x, y, state, clean), levels)
+        return self._digest_of(
+            ("loaded", world, slot, seed, x, y, state, clean), levels
+        )
 
     def _start_bound(self, levels: Sequence[HeldLevel]) -> bool:
         """Whether the tested level's load reads the start before its

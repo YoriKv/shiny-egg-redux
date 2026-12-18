@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.3 - 2026-12-18
+
+- Added Project > Title Screen: Full title screen editing support
+- Project > World Map added Yoshi preview and standing yoshi color palette selection
+- Tilemap Editor: Added Import Image... that can be used with any tilemap
+- Tilemap Editor: Added mouseover information about tiles
+- Fixed message box strings when using test level
+- Reorganized the Project menu
+
 ## v0.2.2 - 2026-12-16
 
 - Added Graphic/Palette Changer preview to the level renderer

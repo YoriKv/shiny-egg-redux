@@ -40,7 +40,11 @@ from pathlib import Path
 from shiny_egg import APP_ID
 from yi_tools.assets import STATE_FILE
 from yi_tools.build import symbol_files
-from yi_tools.features import EXPANDABLE_LEVELS, FeatureError, checked
+from yi_tools.features import (
+    EXPANDABLE_LEVELS,
+    FeatureError,
+    checked,
+)
 from yi_tools.migrations import Migration, migrate
 from yi_tools.patches import ID_PATTERN as PATCH_ID_PATTERN
 from yi_tools.paths import ASSETS_DIR, GAME_FOLDER, GLOBAL_FOLDER, SRC_DIR

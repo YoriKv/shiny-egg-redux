@@ -161,6 +161,39 @@ WORLD_MAP: tuple[tuple[str, str], ...] = (
 )
 
 
+# The gestures of Project > Title Screen (`ui.title_screen_window`).
+TITLE_SCREEN: tuple[tuple[str, str], ...] = (
+    ("Change a letter band color", "Double-click its swatch, or Return"),
+    ("Select an island object", "Click it on either picture, or its row"),
+    ("Move it", "Drag it on the flat island"),
+    ("Add an object, a copy of the selected one", "Add Object"),
+    ("Delete the selected object", "Delete, or Delete Object"),
+    ("Run the title, a tick each four frames", "Play; again to stop"),
+    (
+        "Play the title, or the island after its world, in the test window",
+        "Test Title Screen",
+    ),
+    ("Cancel a drag", "Esc"),
+    ("Move the selection 1 unit, or 8", "Arrow keys, or Shift + arrow keys"),
+    (
+        "Give a cloud band lines",
+        "Its box in Sky & Timing; the sky's band gives them",
+    ),
+    (
+        "Show the night island on a world's title",
+        "Version, with Advanced title screen settings on",
+    ),
+    (
+        "Load a graphics file into the title's extra tiles",
+        "Logo tab: Extra tiles, with Advanced title screen settings on",
+    ),
+    (
+        "Reroute Yoshi's walk after a castle",
+        "Walk tab: drag a point; Add Point, Remove Point",
+    ),
+)
+
+
 # The gestures of Project > Strings (`ui.strings_window`).
 STRINGS: tuple[tuple[str, str], ...] = (
     (
@@ -401,6 +434,7 @@ def shortcut_sections(window: QMainWindow) -> list[Section]:
     sections.append(("Custom Tiles", custom_tiles_rows()))
     sections.append(("Pixel Editor", pixel_editor_rows()))
     sections.append(("World Map", list(WORLD_MAP)))
+    sections.append(("Title Screen", list(TITLE_SCREEN)))
     sections.append(("Strings", list(STRINGS)))
     sections.append(("Test Window", test_window_rows()))
     return sections

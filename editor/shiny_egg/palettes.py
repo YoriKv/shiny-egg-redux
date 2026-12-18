@@ -81,7 +81,7 @@ GRADIENT_ROW = 8
 BG2_FAMILY = "BG2 palettes"
 BG3_FAMILY = "BG3 palettes"
 YOSHI_FAMILY = "Yoshi palettes"
-MAP_YOSHI_FAMILY = "World map Yoshi palettes"
+MAP_YOSHI_FAMILY = "World Map Yoshi palettes"
 BACKDROP_FAMILY = "Backdrop colors"
 GRADIENT_FAMILY = "Gradients"
 MODE7_FAMILY = "Mode 7 palettes"
@@ -94,6 +94,11 @@ WORLD_MAP_FAMILY = "World maps"
 #: The Mode 7 family's entries, by the scene that loads each.
 TITLE_ISLAND = "Title screen island"
 TITLE_ISLAND_FINAL = "Title screen island, final world open"
+#: The title island's objects, the SuperFX's, in OBJ palette 7.
+TITLE_OBJECTS = "Title screen objects"
+TITLE_OBJECTS_FINAL = "Title screen objects, final world open"
+#: Where the title objects' colors are: CGRAM 241-255.
+TITLE_OBJECT_COLORS = range(241, 256)
 RAPHAEL = "Raphael the Raven's moon"
 HOOKBILL = "Giant Hookbill the Koopa"
 BOWSER = "Giant Baby Bowser"
@@ -257,9 +262,9 @@ def catalogue(tables: PaletteTables) -> tuple[Family, ...]:
             MAP_YOSHI_FAMILY,
             tuple(
                 Entry(
-                    f"Map Yoshi palette {index}",
+                    f"World Map Yoshi palette {index}",
                     (tuple(pointer + WORD * n for n in range(MAP_YOSHI_RUN)),),
-                    f"Map Yoshi palette {index}",
+                    f"World Map Yoshi palette {index}",
                 )
                 for index, pointer in enumerate(tables.map_yoshi)
             ),
@@ -296,19 +301,34 @@ def _mode7(tables: PaletteTables) -> Family:
     the giant Hookbill's, CGRAM 1-15 of ``CODE_019291`` (its other copies are
     sprite rows); the giant Baby Bowser's, CGRAM 1-15 of ``CODE_0DD69D``, his
     steady colors (he fades in to them). Every row is of sixteen, or of
-    fifteen after color 0."""
+    fifteen after color 0. Then the title island's objects, CGRAM 241-255
+    as ``CODE_00BAEA`` fills them for each variant, the SuperFX's plotted
+    over the Mode 7 island."""
     title = palette_map.writes(
         palette_map.program(tables.layout, palette_map.TITLE_PROGRAM)
     )
     islands = []
-    for variant, (name, selected_by) in enumerate(
+    objects = []
+    for variant, (name, objects_name, selected_by) in enumerate(
         (
-            (TITLE_ISLAND, "the title screen"),
-            (TITLE_ISLAND_FINAL, "the title screen, once the final world is open"),
+            (TITLE_ISLAND, TITLE_OBJECTS, "the title screen"),
+            (
+                TITLE_ISLAND_FINAL,
+                TITLE_OBJECTS_FINAL,
+                "the title screen, once the final world is open",
+            ),
         )
     ):
         found = palette_map.resolved(title, palette_map.title_slots(tables, variant))
         islands.append(Entry(name, (_offsets(found[:ROW]),), selected_by))
+        objects.append(
+            Entry(
+                objects_name,
+                (_offsets([found[at] for at in TITLE_OBJECT_COLORS]),),
+                f"the island's objects on {selected_by}",
+                cgram=(tuple(TITLE_OBJECT_COLORS),),
+            )
+        )
     raphael = tables.copies["raphael"]
     hookbill = tables.copies["hookbill"][0]
     bowser = tables.copies["bowser"][0]
@@ -331,6 +351,7 @@ def _mode7(tables: PaletteTables) -> Family:
                 (_run(bowser.source, bowser.colors),),
                 "the giant Baby Bowser",
             ),
+            *objects,
         ),
     )
 

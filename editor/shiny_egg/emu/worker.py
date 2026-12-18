@@ -110,6 +110,7 @@ class _Held:
             request,
             protocol.EnterLevel
             | protocol.EnterMap
+            | protocol.EnterTitle
             | protocol.PowerOn
             | protocol.Pump
             | protocol.Peek
@@ -168,6 +169,7 @@ class _Held:
             return protocol.encode_entry(
                 how(
                     request.world,
+                    request.slot,
                     request.seed,
                     request.levels,
                     request.start,
@@ -182,6 +184,16 @@ class _Held:
             return protocol.encode_entry(
                 session.enter_map(
                     request.world, request.worlds, request.levels, request.hasty
+                )
+            )
+        if isinstance(request, protocol.EnterTitle):
+            return protocol.encode_entry(
+                session.enter_title(
+                    request.world,
+                    request.cleared,
+                    request.stars,
+                    request.final_cleared,
+                    request.levels,
                 )
             )
         if isinstance(request, protocol.PowerOn):

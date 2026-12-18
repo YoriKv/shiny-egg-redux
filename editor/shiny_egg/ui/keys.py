@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QWidget
 
 #: A window key: a platform's standard key, one key, or several.
@@ -33,6 +33,23 @@ ARROWS = {
     Qt.Key.Key_Up: (0, -1),
     Qt.Key.Key_Down: (0, 1),
 }
+#: How far an arrow nudges a selected point, and Shift and an arrow, in the
+#: picture's units.
+ARROW_STEP, BIG_ARROW_STEP = 1, 8
+
+
+def arrow_step(event: QKeyEvent) -> tuple[int, int] | None:
+    """The step across and down ``event``'s arrow takes, Shift's when it is
+    held; ``None`` for a key that is not an arrow."""
+    step = ARROWS.get(event.key())
+    if step is None:
+        return None
+    scale = (
+        BIG_ARROW_STEP
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        else ARROW_STEP
+    )
+    return step[0] * scale, step[1] * scale
 
 
 def window_keys(

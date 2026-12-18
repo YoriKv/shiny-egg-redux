@@ -157,6 +157,23 @@ EXPANDABLE_STRINGS = Feature(
     defines=(("Define_YI_Feature_ExpandableStrings", "1"),),
 )
 
+ADVANCED_TITLE_SCREEN_SETTINGS = Feature(
+    id="advanced-title-screen-settings",
+    name="Advanced title screen settings",
+    summary="each world's day or night title, and two tile slots of your own",
+    detail=(
+        "In the original game the title screen shows the day island for "
+        "Worlds 1-5 and the night island, with its own sky, colors, objects "
+        "and song, for World 6. With this on, each world's title can show "
+        "either, and the title can load two more graphics files of 2bpp "
+        "tiles for the logo and the sky to draw from, both chosen in Project "
+        "> Title Screen. Until a choice is changed the game looks the same. "
+        "It uses 76 free bytes of bank $0F and 8 of bank $00, which leaves "
+        "patches less room there."
+    ),
+    defines=(("Define_YI_Feature_AdvancedTitleScreenSettings", "1"),),
+)
+
 REMOVE_UNUSED_ASSETS = Feature(
     id="remove-unused-assets",
     name="Remove unused assets",
@@ -274,6 +291,7 @@ FEATURES: dict[str, Feature] = {
         EXPANDABLE_GRAPHICS,
         EXPANDABLE_STRINGS,
         REMOVE_UNUSED_ASSETS,
+        ADVANCED_TITLE_SCREEN_SETTINGS,
         ADVANCED_LEVEL_SETTINGS,
         CUSTOM_TILES,
         CUSTOM_SPRITES,
@@ -294,6 +312,7 @@ IDENTIFIED_BY: dict[str, str] = {
     CUSTOM_SPRITES.id: "yi_tools.custom_sprites",
     MSU1.id: "yi_tools.msu",
     MSU1_MUSIC.id: "yi_tools.msu_music",
+    ADVANCED_TITLE_SCREEN_SETTINGS.id: "yi_tools.advanced_title_screen_settings",
 }
 #: The features no image tells surely, by id, and why.
 IDENTIFIES_NONE: dict[str, str] = {

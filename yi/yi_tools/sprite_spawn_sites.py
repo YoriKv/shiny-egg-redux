@@ -339,7 +339,8 @@ def _dispatched(
     found: list[_Source] = []
     for name in names:
         rec = ctx.graph.labels.get(name)
-        for referrer in [] if rec is None else rec.referenced_by:
+        sites = [] if rec is None else ctx.graph.ref_sites(name)
+        for referrer in dict.fromkeys(site.label for site in sites):
             places = _places(ctx, referrer, rec.addr)
             if not places:
                 continue
@@ -356,7 +357,8 @@ def _dispatched(
 
 
 def _places(ctx: Context, table: str, addr: int) -> list[int]:
-    """Where in ``dw`` table ``table`` an entry names address ``addr``."""
+    """Where in ``dw`` table ``table`` an entry names address ``addr``. The
+    table runs to the next label at another address."""
     rec = ctx.graph.labels.get(table)
     if rec is None or not rec.file or not rec.line:
         return []
@@ -365,8 +367,13 @@ def _places(ctx: Context, table: str, addr: int) -> list[int]:
         code = asm_lex.code(line).strip()
         if not code:
             continue
-        if asm_lex.split_label(code)[0]:
+        label, rest = asm_lex.split_label(code)
+        if label and ctx.addr(label) != rec.addr:
             break
+        if label:
+            code = rest.strip()
+            if not code:
+                continue
         directive = asm_lex.directive(code)
         if directive is None or directive.mnemonic != "dw":
             break

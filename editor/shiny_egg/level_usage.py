@@ -1,5 +1,5 @@
-"""How much ROM each level takes, and deleting, restoring, reverting and
-duplicating levels.
+"""How much ROM each level takes, and deleting, reverting and duplicating
+levels.
 
 The rows of Project > Levels: every level :func:`shiny_egg.levels.level_ids`
 lists, from the project as Save would leave it (``Workspace.read_file``), so
@@ -12,7 +12,7 @@ to another run or a tail. The sizes and the totals are
 **Deleting a level stages its two files as no bytes**, a blank level
 (:func:`shiny_egg.levels.blank_level`), which only a build with Expandable
 levels places, so with the feature off :func:`delete` raises
-:class:`LevelsLocked`. **Restoring one stages its stock files back**, and
+:class:`LevelsLocked`. **Reverting one stages its stock files back**, and
 Level > Revert Level (:func:`revert`) is that for one level, with the feature
 on or off, but a stock file of no bytes. **Duplicating one** (:func:`duplicate`)
 stages another level's two files and graphics setting over a target's, as far
@@ -229,8 +229,8 @@ def delete(workspace: Workspace, levels: Iterable[int]) -> None:
 
 def restore(workspace: Workspace, levels: Iterable[int]) -> None:
     """Stage each of ``levels`` back to the cartridge's: both its files as
-    their stock files, one step called "Restore Level" or "Restore Levels"."""
-    _put_back(workspace, tuple(levels), "Restore")
+    their stock files, one step called "Revert Level" or "Revert Levels"."""
+    _put_back(workspace, tuple(levels), "Revert")
 
 
 def revert(workspace: Workspace, level: int) -> None:

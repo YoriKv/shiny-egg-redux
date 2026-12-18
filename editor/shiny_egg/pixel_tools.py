@@ -30,14 +30,14 @@ Qt-free; ``docs/editor/pixel-editor.md`` is the design.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import NamedTuple
 
 from shiny_egg import pixel_edit
 from shiny_egg.history import Clock, Page, PagedHistory, walked
-from shiny_egg.pixel_edit import PixelSurface, Region
+from shiny_egg.pixel_edit import PixelSurface, Region, TiledSurface
 
 
 class Gesture(Enum):
@@ -347,6 +347,14 @@ class Tools:
         self.marquee = None
         self.pen = min(self.pen, self.surface.colors - 1)
         self._changed()
+
+    def replace_tiles(self, tiles: Mapping[Hashable, bytes], label: str) -> bool:
+        """One step called ``label``, made at :attr:`place`, making each tile
+        of ``tiles`` those 64 indices (:meth:`TiledSurface.with_tiles`):
+        ``False``, and no step, where every one already holds them. The
+        surface is a :class:`TiledSurface`."""
+        surface: TiledSurface = self.surface
+        return self._step(surface.with_tiles(tiles), label)
 
     def abandon(self) -> None:
         """Drop a stroke or a marquee drag under way, writing nothing."""

@@ -48,6 +48,7 @@ from yi_tools.sites import (
     Site,
     Step,
     agreed,
+    hook_ranges,
     hooked,
 )
 
@@ -623,11 +624,7 @@ def identify(rom: Rom) -> Identified:
     if others is not None and others.state is Holding.NONE:
         return Identified(
             Holding.NONE,
-            hooks=tuple(
-                (at, at + hook.displaced)
-                for hook in every
-                for at in (rom.site_offset(hook.site),)
-            ),
+            hooks=hook_ranges(rom, every),
         )
     found = hooked(rom, every, _NAME)
     left_out = tuple(
@@ -644,18 +641,10 @@ def identify(rom: Rom) -> Identified:
     )
     if found is not None and not older:
         return found
-    sites = tuple(
-        (at, at + hook.displaced)
-        for hook, _ in HOOKS
-        for at in (rom.site_offset(hook.site),)
-    )
+    sites = hook_ranges(rom, every)
     held = tuple((hook, routine) for hook, routine in HOOKS if hook not in left_out)
     try:
-        ranges = [
-            (at, at + hook.displaced)
-            for hook, _ in held
-            for at in (rom.site_offset(hook.site),)
-        ]
+        ranges = list(hook_ranges(rom, (hook for hook, _ in held)))
         for hook, routine in held:
             start = rom.offset(rom.hook(hook.site, hook.opcode))
             ranges.append((start, start + routine.length))

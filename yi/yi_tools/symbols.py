@@ -168,10 +168,33 @@ def superfx_on_bus(superfx: SymbolFile) -> SymbolFile:
     )
 
 
+#: A label one past the last byte of what it closes, so at the first address
+#: of whatever follows: asar's spelling of a sublabel ``.End:`` under
+#: ``Parent:``, ``Parent_End``, and the source's hand-written
+#: ``DATA_<table>_end:`` after a table. A ``CODE_..._end`` label is not one:
+#: those the tables hold label code (``CODE_bg_floor_end``).
+END_MARKER = re.compile(r"^(?:\w+_End|DATA_\w+_end)$")
+
+
+def is_marker(name: str) -> bool:
+    """Whether label ``name`` marks a bound rather than naming what is at its
+    address: a layout marker or a struct's field (not :func:`names_a_place`),
+    an end marker (:data:`END_MARKER`), or the bounds of a run of moved text
+    or of a text home's fill (:data:`MOVED_TEXT_LABEL`,
+    :data:`TEXT_FILL_LABEL`)."""
+    return (
+        not names_a_place(name)
+        or bool(END_MARKER.match(name))
+        or bool(MOVED_TEXT_LABEL.match(name))
+        or bool(TEXT_FILL_LABEL.match(name))
+    )
+
+
 def preferred(names: list[str]) -> str:
-    """The name to show for an address several labels share: a descriptive
-    one over one that only spells the address, then the first alphabetically."""
-    return min(names, key=lambda n: (bool(AUTO_NAME.match(n)), "." in n, n))
+    """The name to show for an address several labels share: one that is no
+    marker (:func:`is_marker`) over a marker; then a descriptive one over one
+    that only spells the address; then the first alphabetically."""
+    return min(names, key=lambda n: (is_marker(n), bool(AUTO_NAME.match(n)), n))
 
 
 def fold_mirror(addr: int) -> int:
@@ -283,6 +306,14 @@ BANK_MARKER_LABEL = re.compile(r"^ROMBANK[0-9A-F]{2}_(START|END)$")
 #: the free run it makes a patch freespace region: ``PATCH_FREESPACE_<n>``
 #: for run ``<n>``.
 PATCH_FREESPACE_LABEL = re.compile(r"^PATCH_FREESPACE_(\d+)$")
+
+
+#: The labels Expandable strings puts around a run of moved text
+#: (:mod:`yi_tools.strings_layout`): ``MOVED_TEXT_<file>_start`` and ``_end``.
+MOVED_TEXT_LABEL = re.compile(r"^MOVED_TEXT_(\w+)_(start|end)$")
+#: The labels ``%TEXT_FILL`` (``YI/SNES_Macros_YI.asm``) puts around a text
+#: home's fill: ``TEXT_FILL_<name>_start`` and ``_end``.
+TEXT_FILL_LABEL = re.compile(r"^TEXT_FILL_(\w+)_(start|end)$")
 
 
 _PLACE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")

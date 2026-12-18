@@ -110,10 +110,10 @@
 ;#                                                      JSLs CODE_get_map16_right, reads
 ;#                                                      LevelDataBuffer,x -> A)
 ;#
-;# TAIL OF BANK -- the one piece of bank $13 with descriptive name:
-;#   $13:FD99-$13:FDA4  DATA_yoshi_cinema_path_ptrs   -- 6 ptrs to per-world cinema paths
-;#   $13:FDA5-$13:FE58  DATA_yoshi_cinema_path_data   -- 4-byte records (flags / X / Y / extra)
-;#   $13:FE59+          garbage data (V1.1) or free-space pad (V1.0).
+;# TAIL OF BANK -- data, not object code:
+;#   DATA_title_yoshi_walk_offsets, DATA_title_yoshi_walks  -- Yoshi's walk on the title
+;#                      island after a world is cleared (Tables/TitleScreen/YoshiWalks.asm)
+;#   then garbage data (V1.1) or the patch freespace (V1.0), which gives way to the walks.
 ;#
 ;# Cross-references:
 ;#   docs/yi/level-data-engine.md -- standalone engine reference describing the full pipeline
@@ -122,8 +122,8 @@
 ;#   Bank12.asm header             -- describes the dispatch tables + walker that drive these
 ;#                                    handlers, plus the 5 Map16-fetch primitives at $1286FD/719/
 ;#                                    75D/7A1/7E2.
-;#   Raidenthequick bank13.asm     -- ONLY the cinema-yoshi-path tables (at $13FD99/13FDA5) are
-;#                                    annotated; everything else is anonymous. Raidenthequick
+;#   Raidenthequick bank13.asm     -- ONLY the walk tables at the bank's tail are annotated;
+;#                                    everything else is anonymous. Raidenthequick
 ;#                                    documented this bank LEAST in the entire disassembly.
 ;#
 ;# See also (sibling reference files):
@@ -15612,63 +15612,8 @@ CODE_13FD96:
 	SEP.b #$30
 	RTL
 
-;=========================================================================
-; Cinema yoshi-path tables ($13:FD99 - $13:FE58).
-; Drives the between-world cinematic where Yoshi flies/runs across the world
-; map. Raidenthequick is the source for this annotation -- they identified
-; all 6 worlds' path data here.
-; See also: ys_mpmv.asm (overworld-map movement / cinema-path data parallels).
-;=========================================================================
-
-;-------------------------------------------------------------------------
-; Per-world pointer table -- 6 entries, each a 16-bit offset (relative to
-; DATA_yoshi_cinema_path_data below) to that world's yoshi-path record list.
-;   index 0 (world 1) -> +$0000  (5 records,  $13:FDA5)
-;   index 1 (world 2) -> +$0014  (5 records,  $13:FDB9)
-;   index 2 (world 3) -> +$0028  (6 records,  $13:FDCD)
-;   index 3 (world 4) -> +$0040  (5 records,  $13:FDE5)
-;   index 4 (world 5) -> +$0054  (17 records, $13:FDF9 -- the long one)
-;   index 5 (world 6) -> +$0098  (7 records,  $13:FE3D)
-; Raidenthequick alias: DATA_yoshi_cinema_path_ptrs.
-;-------------------------------------------------------------------------
 DATA_13FD99:
-DATA_yoshi_cinema_path_ptrs:                                     ; descriptive alias
-	dw $0000,$0014,$0028,$0040,$0054,$0098
-
-;-------------------------------------------------------------------------
-; Yoshi cinema path data -- 4 bytes per waypoint record:
-;   byte 0  -- flags (high bit $80 marks the last record in the list)
-;   byte 1  -- X coordinate (sub-pixel / map space)
-;   byte 2  -- Y coordinate (sub-pixel / map space)
-;   byte 3  -- extra (timing / speed / map page; world 5 records use it)
-; Records are concatenated; each world's list ends at the record whose
-; byte-0 high bit is set.
-; Raidenthequick alias: DATA_yoshi_cinema_path_data.
-;-------------------------------------------------------------------------
-DATA_13FDA5:
-DATA_yoshi_cinema_path_data:                                     ; descriptive alias
-; World 1 path (5 records, terminator has byte 0 = $80)
-	dw $D600,$0060,$BB00,$0054,$A200,$0031,$C100,$0015
-	dw $A180,$0021
-; World 2 path (5 records)
-	dw $9E00,$0021,$A900,$00DF,$BD00,$00AF
-	dw $D700,$00CE,$C880,$00BB
-; World 3 path (6 records)
-	dw $DB00,$00B4,$E900,$00A6
-	dw $0F00,$00A4,$2000,$00B9,$1800,$00EF,$2080,$00B9
-; World 4 path (5 records)
-	dw $6100,$0000,$6100,$001C,$4100,$0038,$2400,$0030
-	dw $3480,$0040
-; World 5 path (17 records -- by far the longest, traverses the most map pages)
-	dw $2100,$0065,$E800,$005B,$E600,$001C
-	dw $C900,$1019,$C400,$200A,$D600,$3002,$D700,$3314
-	dw $D000,$340C,$D200,$37FF,$D300,$3BF1,$D600,$43E3
-	dw $E000,$45E9,$EA00,$4CEF,$F700,$53F5,$F700,$5501
-	dw $F800,$5B0F,$FB80,$5C2A
-; World 6 path (7 records)
-	dw $E000,$00D6,$FA00,$00A7
-	dw $2B00,$00C0,$5000,$00F3,$5300,$002C,$2100,$0026
-	dw $0480,$0015
+	incsrc "Tables/TitleScreen/YoshiWalks.asm"
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($13FE59, incbin, DATA_13FE59_YI_U2.bin)

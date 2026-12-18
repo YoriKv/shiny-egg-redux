@@ -82,7 +82,7 @@ DATA_178008:							; "island cutscene" tilemap init queue
 
 ;---- HDMA scripts ($178016-$1780A2). Each is a CHDMA channel descriptor: header byte + ----
 ;---- register + 24-bit src; then a body of "$NN-line count, src-bytes" ($00 terminates).  ----
-DATA_178016:							; HDMA: Mode-7 matrix param A from $7E5B18
+DATA_178016:							; HDMA: Mode-7 matrix params A and B from $7E5B18
 	db $43,!REGISTER_Mode7MatrixParameterA : dl $7E5B18
 
 DATA_17801B:
@@ -90,7 +90,7 @@ DATA_17801B:
 	db $F0 : dw $7E5040
 	db $00
 
-DATA_178022:							; HDMA: Mode-7 matrix param C from $7E5B98
+DATA_178022:							; HDMA: Mode-7 matrix params C and D from $7E5B98
 	db $43,!REGISTER_Mode7MatrixParameterC : dl  $7E5B98
 
 DATA_178027:
@@ -102,7 +102,7 @@ DATA_17802E:							; HDMA: CGRAM address from $7E5C18 (palette window)
 	db $43,!REGISTER_CGRAMAddress : dl  $7E5C18
 
 DATA_178033:
-	db $20,$22,$5C,$B0,$C0,$53,$01,$22,$5C,$00
+	db !Define_YI_Title_BandTop,$22,$5C,$B0,$C0,$53,$01,$22,$5C,$00
 
 UNK_17803D:
 	db $26,$26,$FF,$7F
@@ -113,11 +113,11 @@ DATA_178041:							; HDMA: BG1 H-scroll from $7E5C18 (wavy text effect)
 DATA_178046:
 	db $76,$45,$00,$01,$39,$00,$00
 
-DATA_17804D:							; HDMA: BG2 H-scroll from $7E5C98
+DATA_17804D:							; HDMA: BG2 H- and V-scroll from $7E5C98
 	db $43,!REGISTER_BG2HorizScrollOffset : dl $7E5C98
 
 DATA_178052:
-	db $20,$C0,$55,$B0,$C4,$55,$01,$C0,$55,$00
+	db !Define_YI_Title_BandTop,$C0,$55,$B0,$C4,$55,$01,$C0,$55,$00
 
 DATA_17805C:							; HDMA: Window-1 left position from $7E5C98
 	db $41,!REGISTER_Window1LeftPositionDesignation : dl $7E5C98
@@ -141,8 +141,7 @@ DATA_17807F:
 	db $43,!REGISTER_BG1HorizScrollOffset : dl $7E5D18
 
 DATA_178084:
-	db $5F,$41,$00,$01,$A1,$09,$01,$A5,$09,$01,$A9,$09,$02,$AD,$09,$03
-	db $B1,$09,$04,$B5,$09,$05,$B9,$09,$06,$BD,$09,$01,$39,$00,$00
+	incsrc "Tables/TitleScreen/SkyBands.asm"
 
 ;---- Title-screen / file-select save-data dispatcher tables (Raiden bank17.asm: DATA_save_data_last_lvl_ptr..DATA_save_data_6_8_ptr). ----
 DATA_1780A3:
@@ -151,10 +150,13 @@ DATA_title_screen_tilemap_ptr_table:				; the title screen's sky tilemap: worlds
 	dl DATA_5F9380
 
 DATA_1780A9:
-	db $DA,$58,$A1,$21,$C8,$BB,$20,$B9,$34,$40,$B9,$D4
+	incsrc "Tables/TitleScreen/YoshiPositions.asm"
 
 DATA_1780B5:
-	dw $0070,$004D,$001C,$00EF,$009C,$002A
+	incsrc "Tables/TitleScreen/StartAngles.asm"
+
+	incsrc "Tables/TitleScreen/IdleTime.asm"
+	incsrc "Tables/TitleScreen/Stars.asm"
 
 DATA_1780C1:
 DATA_save_data_last_lvl_ptr:					; Raiden: DATA_save_data_last_lvl_ptr
@@ -190,7 +192,7 @@ DATA_save_data_6_8_ptr:					; Raiden: DATA_save_data_6_8_ptr. Per file: 6-8's sa
 ; MODIFIES: A, X, Y, DBR (PHB/PLB inside); DP locations $00..$22 used as scratch.
 ; CALLERS:
 ;   yi/src/YI/Banks/Bank00.asm `DATA_game_mode_pointers[$09]` = $1780D6 - 1 (PHA/RTL trick).
-;   Also gamemode $18: the island between worlds and after Bowser ($011A = $FF).
+;   Also gamemode $18: the island between worlds and after Bowser (!RAM_YI_TitleScreen_Reason = $FF).
 ;-------------------------------------------------------------------------
 CODE_1780D6:
 CODE_gm_load_title_screen:					; Raiden alias
@@ -211,17 +213,17 @@ CODE_gm_load_title_screen:					; Raiden alias
 	STA.b !RAM_YI_Global_Layer2YPosLo
 	STZ.b !RAM_YI_Global_Layer3XPosLo
 	STZ.b !RAM_YI_Global_Layer3YPosLo
-	STZ.w $09A3
-	STZ.w $09A7
-	STZ.w $09AB
-	STZ.w $09AF
-	STZ.w $09B3
-	STZ.w $09B7
-	STZ.w $09BB
-	STZ.w $09BF
+	STZ.w !RAM_YI_TitleScreen_CloudBandScrolls+$02
+	STZ.w !RAM_YI_TitleScreen_CloudBandScrolls+$06
+	STZ.w !RAM_YI_TitleScreen_CloudBandScrolls+$0A
+	STZ.w !RAM_YI_TitleScreen_CloudBandScrolls+$0E
+	STZ.w !RAM_YI_TitleScreen_CloudBandScrolls+$12
+	STZ.w !RAM_YI_TitleScreen_CloudBandScrolls+$16
+	STZ.w !RAM_YI_TitleScreen_CloudBandScrolls+$1A
+	STZ.w !RAM_YI_TitleScreen_CloudBandScrolls+$1E
 	STZ.w $0214
 	SEP.b #$20
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BNE.b CODE_17815C
 	LDA.l $707E7C
 	ASL
@@ -297,7 +299,7 @@ CODE_1781A4:
 	DEX
 	BPL.b CODE_1781A4
 	LDA.b #!REGISTER_BG1HorizScrollOffset
-	STA.w $09A0
+	STA.w !RAM_YI_TitleScreen_HDMA1Destination
 	JSL.l CODE_load_title_screen_gfx
 	LDX.b #$00
 	JSL.l CODE_init_scene_regs
@@ -346,7 +348,7 @@ CODE_1781A4:
 	LDY.b #$80
 	STY.w !REGISTER_VRAMAddressIncrementValue
 	LDY.b #$03
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	AND.w #$00FF
 	CMP.w #$0080
 	BEQ.b CODE_178275
@@ -384,9 +386,9 @@ CODE_178275:
 	LDA.w DATA_1780CA,x
 	STA.b $00
 	LDY.b #$05
-	LDA.w #$3E9A
+	LDA.w #$3C00+(!Define_YI_Title_StarRow*32)+!Define_YI_Title_StarColumn+(2*5)
 	STA.b $0A
-	LDA.w #$3EBA
+	LDA.w #$3C00+((!Define_YI_Title_StarRow+1)*32)+!Define_YI_Title_StarColumn+(2*5)
 	STA.b $0C
 CODE_1782CB:
 	LDA.w #$2B22
@@ -396,7 +398,7 @@ CODE_1782CB:
 	STA.b $22
 	LDA.b [$00]
 	AND.w #$007F
-	CMP.w #$0064
+	CMP.w #!Define_YI_Title_StarScore
 	BCC.b CODE_1782F0
 	LDA.w #$2F0B
 	STA.b $10
@@ -429,18 +431,18 @@ CODE_1782F0:
 	DEC.b $0C
 	DEY
 	BPL.b CODE_1782CB
-	LDY.w $011A
+	LDY.w !RAM_YI_TitleScreen_Reason
 	BNE.b CODE_17838C
-	LDA.w #$0400
-	STA.w $1405
-	LDA.w #$DA00
-	STA.w $6CA4
-	LDA.w #$5800
-	STA.w $6CA6
+	LDA.w #!Define_YI_Title_IdleTicks
+	STA.w !RAM_YI_Cutscene_StoryAndIslandSwitchTimerLo
+	LDA.w #!Define_YI_Title_World1YoshiX<<8
+	STA.w !EXRAM_YI_TitleScreen_YoshiXLo|!EXRAMBankMirror
+	LDA.w #!Define_YI_Title_World1YoshiY<<8
+	STA.w !EXRAM_YI_TitleScreen_YoshiYLo|!EXRAMBankMirror
 	LDA.w #$0000
-	STA.w $6CA8
-	LDA.w #$0070
-	STA.w $6CA0
+	STA.w !EXRAM_YI_TitleScreen_YoshiHeightLo|!EXRAMBankMirror
+	LDA.w #!Define_YI_Title_World1StartAngle
+	STA.w !EXRAM_YI_Global_IslandAngleLo|!EXRAMBankMirror
 	PHB
 	LDX.b #$7E53C0>>16
 	PHX
@@ -508,17 +510,17 @@ CODE_1783BD:
 	REP.b #$10
 	LDX.w #$0044
 CODE_1783C5:
-	STZ.w $09C1,x
+	STZ.w !RAM_YI_TitleScreen_ObjectSlots,x
 	DEX
 	BPL.b CODE_1783C5
 	LDX.w #$05DD
 CODE_1783CE:
-	STZ.w $702A,x
+	STZ.w !EXRAM_YI_TitleScreen_ObjectCountLo|!EXRAMBankMirror,x
 	DEX
 	BPL.b CODE_1783CE
 	SEP.b #$10
 	LDX.b #$02
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	CMP.b #$80
 	BEQ.b CODE_1783E6
 	LDA.w !RAM_YI_Level_FinalWorldUnlockedFlagLo
@@ -534,7 +536,7 @@ CODE_1783E6:
 	REP.b #$30
 	LDA.w #DATA_5F9C00-DATA_5F9800
 	STA.b $04
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	AND.w #$00FF
 	CMP.w #$0080
 	BEQ.b CODE_178408
@@ -579,7 +581,7 @@ CODE_17841B:
 	STY.w $7E4800
 	PLB
 	LDX.w #$0002
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	AND.w #$00FF
 	CMP.w #$0080
 	BEQ.b CODE_17846F
@@ -602,11 +604,11 @@ CODE_178485:
 	LDA.b ($00),y
 	CMP.b #$FF
 	BEQ.b CODE_17849C
-	INC.w $702A
+	INC.w !EXRAM_YI_TitleScreen_ObjectCountLo|!EXRAMBankMirror
 	LDX.w #$0004
 CODE_178491:
 	LDA.b ($00),y
-	STA.w $702C,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,y
 	INY
 	DEX
 	BNE.b CODE_178491
@@ -614,21 +616,21 @@ CODE_178491:
 
 CODE_17849C:
 	PLB
-	LDA.w $6CA5
-	STA.w $702D
-	LDA.w $6CA7
-	STA.w $702E
-	LDA.w $6CA9
-	STA.w $702F
+	LDA.w !EXRAM_YI_TitleScreen_YoshiXHi|!EXRAMBankMirror
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$01|!EXRAMBankMirror
+	LDA.w !EXRAM_YI_TitleScreen_YoshiYHi|!EXRAMBankMirror
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$02|!EXRAMBankMirror
+	LDA.w !EXRAM_YI_TitleScreen_YoshiHeightHi|!EXRAMBankMirror
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror
 	LDA.b #$C0
 	SEC
-	SBC.w $6CA0
-	STA.w $021E
+	SBC.w !EXRAM_YI_Global_IslandAngleLo|!EXRAMBankMirror
+	STA.w !RAM_YI_TitleScreen_YoshiFacingBase
 	REP.b #$30
 	LDX.w #$0254
 	LDA.w #$0100
 CODE_1784C0:
-	STA.w $7286,x
+	STA.w !EXRAM_YI_TitleScreen_ObjectScales|!EXRAMBankMirror,x
 	DEX
 	DEX
 	DEX
@@ -646,7 +648,7 @@ CODE_1784D2:
 	LDX.b #$04
 CODE_1784D8:
 	LDA.b ($02),y
-	STA.w $09C1,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots,y
 	INY
 	DEX
 	BNE.b CODE_1784D8
@@ -660,25 +662,25 @@ CODE_1784E3:
 	JMP.w CODE_1785A1
 
 CODE_1784EF:
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	AND.b #$7F
 	BNE.b CODE_1784F8
 	INX
 	INX
 CODE_1784F8:
 	LDA.w DATA_1780A9-$02,x
-	STA.w $6CA5
-	STA.w $702D
+	STA.w !EXRAM_YI_TitleScreen_YoshiXHi|!EXRAMBankMirror
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$01|!EXRAMBankMirror
 	LDA.w DATA_1780A9-$01,x
-	STA.w $6CA7
-	STA.w $702E
+	STA.w !EXRAM_YI_TitleScreen_YoshiYHi|!EXRAMBankMirror
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$02|!EXRAMBankMirror
 	LDA.w DATA_1780B5-$02,x
-	STA.w $6CA0
+	STA.w !EXRAM_YI_Global_IslandAngleLo|!EXRAMBankMirror
 	LDA.b #$C0
 	SEC
-	SBC.w $6CA0
-	STA.w $021E
-	LDA.w $011A
+	SBC.w !EXRAM_YI_Global_IslandAngleLo|!EXRAMBankMirror
+	STA.w !RAM_YI_TitleScreen_YoshiFacingBase
+	LDA.w !RAM_YI_TitleScreen_Reason
 	AND.b #$7F
 	BNE.b CODE_178568
 	LDA.w !RAM_YI_Level_CurrentWorldLo
@@ -697,30 +699,30 @@ CODE_1784F8:
 	AND.b #$80
 	BEQ.b CODE_178566
 	REP.b #$20
-	LDA.l DATA_yoshi_cinema_path_ptrs-$02,x
-	STA.w $021C
+	LDA.l DATA_title_yoshi_walk_offsets-$02,x
+	STA.w !RAM_YI_TitleScreen_YoshiPathIndexLo
 	LDA.l DATA_10F0E0-$02,x
-	STA.w $096D
+	STA.w !RAM_YI_TitleScreen_CastleOffsetLo
 	REP.b #$10
 	TAY
 	LDA.w #$0000
-	STA.w $702C,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,y
 	SEP.b #$10
 	TXA
 	ASL
 	TAY
 	LDA.w #$000A
-	STA.w $09C1,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots,y
 	SEP.b #$20
 CODE_178566:
 	BRA.b CODE_1785A1
 
 CODE_178568:
 	REP.b #$20
-	LDA.l DATA_yoshi_cinema_path_ptrs-$02,x
-	STA.w $021C
+	LDA.l DATA_title_yoshi_walk_offsets-$02,x
+	STA.w !RAM_YI_TitleScreen_YoshiPathIndexLo
 	LDA.l DATA_10F0E0-$02,x
-	STA.w $096D
+	STA.w !RAM_YI_TitleScreen_CastleOffsetLo
 	SEP.b #$20
 	CPX.b #$0C
 	BCS.b CODE_1785A1
@@ -734,7 +736,7 @@ CODE_178581:
 	DEY
 	BEQ.b CODE_1785A1
 	LDA.b #$0A
-	STA.w $09C1,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots,y
 	TYA
 	LSR
 	TAX
@@ -743,14 +745,14 @@ CODE_178581:
 	REP.b #$10
 	TAX
 	SEP.b #$20
-	STZ.w $702C,x
+	STZ.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,x
 	SEP.b #$10
 	BRA.b CODE_178581
 
 CODE_1785A1:
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BEQ.b CODE_1785B8
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BEQ.b CODE_1785B8
 	CMP.b #$80
 	BNE.b CODE_1785B3
@@ -760,9 +762,9 @@ CODE_1785A1:
 CODE_1785B3:
 	LDA.b #$02
 CODE_1785B5:
-	STA.w $6CA2
+	STA.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 CODE_1785B8:
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BMI.b CODE_1785F3
 	LDA.l $707E7C
 	STA.w $111D
@@ -783,16 +785,19 @@ CODE_1785B8:
 	SEP.b #$30
 	JSL.l CODE_process_vram_dma_queue_l
 CODE_1785F3:
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BPL.b CODE_1785FC
 	LDA.b #$F0
 	BRA.b CODE_17860D
 
+; The title's song, asked for once a fade or the credits set bit 7 of
+; !RAM_YI_Cutscene_TitleSong: $01, or $03 once the final world is open. The
+; song number is also left there.
 CODE_1785FC:
-	LDA.w $012B
+	LDA.w !RAM_YI_Cutscene_TitleSong
 	BPL.b CODE_17860F
 	LDA.b #$01
-	STA.w $012B
+	STA.w !RAM_YI_Cutscene_TitleSong
 	LDX.w !RAM_YI_Level_FinalWorldUnlockedFlagLo
 	BEQ.b CODE_17860D
 	INC
@@ -800,58 +805,58 @@ CODE_1785FC:
 CODE_17860D:
 	STA.b !RAM_YI_Global_PlayMusicLo
 CODE_17860F:
-	LDA.w $098E
+	LDA.w !RAM_YI_TitleScreen_FadingFlag
 	BNE.b CODE_17861F
 	LDA.b #$1F
-	STA.w $0990
-	STA.w $0992
-	STA.w $0994
+	STA.w !RAM_YI_Global_FixedColorRedLo
+	STA.w !RAM_YI_Global_FixedColorGreenLo
+	STA.w !RAM_YI_Global_FixedColorBlueLo
 CODE_17861F:
-	STZ.w $098E
+	STZ.w !RAM_YI_TitleScreen_FadingFlag
 	JSL.l CODE_enable_nmi
 	JSL.l CODE_gm_fade_to_title_screen_jsl_entry
 	LDA.w $0982
-	STA.w $0980
+	STA.w !RAM_YI_TitleScreen_AnimationTimer
 CODE_178630:
-	LDA.w $0980
+	LDA.w !RAM_YI_TitleScreen_AnimationTimer
 	BNE.b CODE_178630
 	LDA.w $0984
 	EOR.b #$01
 	STA.w $0984
 	LDA.b #$0F
-	STA.w $0200
+	STA.w !RAM_YI_Global_ScreenBrightness
 	JSR.w CODE_178649
 	JML.l CODE_increment_gamemode
 
 ;---------------------------------------------------------------------------
 
 CODE_178649:
-	LDA.w $0201
+	LDA.w !RAM_YI_Global_FadeInOutMode
 	ASL
 	ASL
 	TAX
 	LDY.b #$04
 CODE_178651:
 	LDA.l DATA_00C214,x
-	STA.w $0996,y
+	STA.w !RAM_YI_Global_FixedColorStepTimers,y
 	INX
 	DEY
 	DEY
 	BPL.b CODE_178651
-	INC.w $098E
+	INC.w !RAM_YI_TitleScreen_FadingFlag
 	RTS
 
 ;---------------------------------------------------------------------------
 
 CODE_178661:
-	STZ.w $6CA2
-	LDA.w $011A
+	STZ.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BEQ.b CODE_178673
 CODE_178669:
 	LDA.b #$03
-	STA.w $0988
+	STA.w !RAM_YI_TitleScreen_StartStage
 	LDA.b #$06
-	STA.w $098A
+	STA.w !RAM_YI_TitleScreen_TilemapStep
 CODE_178673:
 	RTS
 
@@ -973,7 +978,7 @@ CODE_1787EC:
 	DEX
 	BPL.b CODE_1787EC
 	SEP.b #$30
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BMI.b CODE_178809
 	LDA.w $0214
 	BEQ.b CODE_178809
@@ -1002,7 +1007,7 @@ CODE_178809:
 	JSL.l !RAM_YI_Global_BeginSuperFXProcessingRt
 	SEP.b #$20
 CODE_17883D:
-	LDA.w $0980
+	LDA.w !RAM_YI_TitleScreen_AnimationTimer
 	BNE.b CODE_17883D
 CODE_178842:
 	LDA.w !REGISTER_HVBlankFlagsAndJoypadStatus
@@ -1011,11 +1016,11 @@ CODE_178847:
 	LDA.w !REGISTER_HVBlankFlagsAndJoypadStatus
 	BMI.b CODE_178847
 	REP.b #$20
-	LDA.w $0A04
+	LDA.w !RAM_YI_TitleScreen_BandPhaseLo
 	CLC
-	ADC.w #$0020
+	ADC.w #!Define_YI_Title_BandSpeed
 	AND.w #$07FE
-	STA.w $0A04
+	STA.w !RAM_YI_TitleScreen_BandPhaseLo
 	STA.b $04
 	STZ.b $06
 	LDA.w #$706E00
@@ -1061,44 +1066,44 @@ CODE_17889D:
 	STA.w $0982
 	SEP.b #$20
 CODE_1788BE:
-	LDA.w $098E
+	LDA.w !RAM_YI_TitleScreen_FadingFlag
 	BNE.b CODE_1788CD
-	LDA.w $0988
+	LDA.w !RAM_YI_TitleScreen_StartStage
 	BEQ.b CODE_178909
 	JSR.w CODE_178FB6
 	BRA.b CODE_178909
 
 CODE_1788CD:
-	LDA.w $0201
+	LDA.w !RAM_YI_Global_FadeInOutMode
 	ASL
 	TAX
 	REP.b #$20
-	LDA.w $0994
+	LDA.w !RAM_YI_Global_FixedColorBlueLo
 	ASL
 	ASL
 	ASL
 	ASL
 	ASL
-	ORA.w $0992
+	ORA.w !RAM_YI_Global_FixedColorGreenLo
 	ASL
 	ASL
 	ASL
 	ASL
 	ASL
-	ORA.w $0990
+	ORA.w !RAM_YI_Global_FixedColorRedLo
 	CMP.w DATA_1787CE,x
 	SEP.b #$20
 	BNE.b CODE_178909
-	STZ.w $098E
-	LDA.w $0201
+	STZ.w !RAM_YI_TitleScreen_FadingFlag
+	LDA.w !RAM_YI_Global_FadeInOutMode
 	TAX
 	LDA.w DATA_17890B,x
-	STA.w $0200
+	STA.w !RAM_YI_Global_ScreenBrightness
 	TXA
 	EOR.b #$01
-	STA.w $0201
+	STA.w !RAM_YI_Global_FadeInOutMode
 	BNE.b CODE_178909
-	LDA.w $099C
+	LDA.w !RAM_YI_TitleScreen_NextGameMode
 	STA.w !RAM_YI_Global_CurrentGameMode
 CODE_178909:
 	PLB
@@ -1120,12 +1125,12 @@ DATA_17890D:
 CODE_178919:
 	LDY.b #$3C
 CODE_17891B:
-	LDX.w $09C1,y
+	LDX.w !RAM_YI_TitleScreen_ObjectSlots,y
 	BEQ.b CODE_17892C
-	LDA.w $09C4,y
+	LDA.w !RAM_YI_TitleScreen_ObjectSlots+$03,y
 	BEQ.b CODE_178929
 	DEC
-	STA.w $09C4,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots+$03,y
 CODE_178929:
 	JSR.w (DATA_17890D-$02,x)
 CODE_17892C:
@@ -1139,9 +1144,9 @@ CODE_17892C:
 CODE_178933:
 	STZ.b $00
 	STZ.b $01
-	LDA.w $09C2,y
+	LDA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	INC
-	STA.w $09C2,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	LDX.b #$40
 	JMP.w CODE_1789D2
 
@@ -1155,54 +1160,54 @@ DATA_17895D:
 	db $1C,$1D,$1E,$1E,$1E,$1E,$1E,$1E,$1E,$1F,$20,$21,$22
 
 CODE_17896A:
-	LDA.w $702F,y
+	LDA.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror,y
 	INC
 	INC
-	STA.w $702F,y
-	LDX.w $09C2,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror,y
+	LDX.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	INX
 	CPX.b #$0D
 	BCC.b CODE_178981
 	LDX.b #$00
 	LDA.b #$1A
-	STA.w $702F,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror,y
 CODE_178981:
 	TXA
-	STA.w $09C2,y
-	LDA.w $702D,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
+	LDA.w !EXRAM_YI_TitleScreen_ObjectRecords+$01|!EXRAMBankMirror,y
 	CLC
 	ADC.w DATA_178943,x
-	STA.w $702D,y
-	LDA.w $702E,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$01|!EXRAMBankMirror,y
+	LDA.w !EXRAM_YI_TitleScreen_ObjectRecords+$02|!EXRAMBankMirror,y
 	CLC
 	ADC.w DATA_178950,x
-	STA.w $702E,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$02|!EXRAMBankMirror,y
 	LDA.w DATA_17895D,x
-	STA.w $702C,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,y
 	RTS
 
 DATA_1789A0:
 	db $23,$24,$25,$26,$27,$28,$29,$2A
 
 CODE_1789A8:
-	LDX.w $09C3,y
+	LDX.w !RAM_YI_TitleScreen_ObjectSlots+$02,y
 	INX
 	CPX.b #$08
 	BCC.b CODE_1789B2
 	LDX.b #$00
 CODE_1789B2:
 	TXA
-	STA.w $09C3,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots+$02,y
 	LDA.w DATA_1789A0,x
-	STA.w $702C,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,y
 	LDA.b #$B6
 	STA.b $00
 	LDA.b #$F0
 	STA.b $01
-	LDA.w $09C2,y
+	LDA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	CLC
 	ADC.b #$04
-	STA.w $09C2,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	LDX.b #$10
 	JMP.w CODE_1789D2
 
@@ -1241,7 +1246,7 @@ CODE_178A07:
 CODE_178A0E:
 	CLC
 	ADC.b $00
-	STA.w $702D,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$01|!EXRAMBankMirror,y
 	REP.b #$20
 	LDA.l DATA_sine_lut_8bit_radians,x
 	STA.b $03
@@ -1272,12 +1277,12 @@ CODE_178A42:
 CODE_178A49:
 	CLC
 	ADC.b $01
-	STA.w $702E,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$02|!EXRAMBankMirror,y
 	SEP.b #$10
 	RTS
 
 DATA_178A52:
-	dw $01FF,$04FC
+	incsrc "Tables/TitleScreen/TurnSteps.asm"
 
 DATA_178A56:
 	dw $302B,$3A35,$443F,$4E49,$312C,$3B36,$4540,$4F4A
@@ -1288,35 +1293,35 @@ DATA_178A56:
 
 CODE_178A9E:
 	REP.b #$20
-	STZ.w $099E
+	STZ.w !RAM_YI_TitleScreen_SkyDriftLo
 	SEP.b #$20
-	LDX.w $6CA2
+	LDX.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 	JSR.w (DATA_178B45,x)
-	LDA.w $6CA5
-	STA.w $702D,y
-	LDA.w $6CA7
-	STA.w $702E,y
-	LDA.w $6CA9
-	STA.w $702F,y
+	LDA.w !EXRAM_YI_TitleScreen_YoshiXHi|!EXRAMBankMirror
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$01|!EXRAMBankMirror,y
+	LDA.w !EXRAM_YI_TitleScreen_YoshiYHi|!EXRAMBankMirror
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$02|!EXRAMBankMirror,y
+	LDA.w !EXRAM_YI_TitleScreen_YoshiHeightHi|!EXRAMBankMirror
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror,y
 	PHY
-	LDA.w $702D,y
+	LDA.w !EXRAM_YI_TitleScreen_ObjectRecords+$01|!EXRAMBankMirror,y
 	STA.b $00
-	LDA.w $702E,y
+	LDA.w !EXRAM_YI_TitleScreen_ObjectRecords+$02|!EXRAMBankMirror,y
 	STA.b $01
 	JSR.w CODE_178F32
 	LDA.b #$C0
 	SEC
 	SBC.b $02
-	LDX.w $011A
+	LDX.w !RAM_YI_TitleScreen_Reason
 	BNE.b CODE_178AF5
-	LDX.w $0988
+	LDX.w !RAM_YI_TitleScreen_StartStage
 	BEQ.b CODE_178AFF
 	LDX.b #$03
 	SEC
-	SBC.w $6CA0
+	SBC.w !EXRAM_YI_Global_IslandAngleLo|!EXRAMBankMirror
 CODE_178AE0:
 	BNE.b CODE_178AE7
-	INC.w $011A
+	INC.w !RAM_YI_TitleScreen_Reason
 	BRA.b CODE_178B1C
 
 CODE_178AE7:
@@ -1333,7 +1338,7 @@ CODE_178AEA:
 
 CODE_178AF5:
 	LDX.b #$01
-	CMP.w $6CA0
+	CMP.w !EXRAM_YI_Global_IslandAngleLo|!EXRAMBankMirror
 	BEQ.b CODE_178B1C
 	BPL.b CODE_178AFF
 	DEX
@@ -1342,8 +1347,8 @@ CODE_178AFF:
 CODE_178B02:
 	PHA
 	CLC
-	ADC.w $6CA0
-	STA.w $6CA0
+	ADC.w !EXRAM_YI_Global_IslandAngleLo|!EXRAMBankMirror
+	STA.w !EXRAM_YI_Global_IslandAngleLo|!EXRAMBankMirror
 	PLA
 	XBA
 	REP.b #$20
@@ -1352,21 +1357,21 @@ CODE_178B02:
 	ORA.w #$00FF
 CODE_178B16:
 	XBA
-	STA.w $099E
+	STA.w !RAM_YI_TitleScreen_SkyDriftLo
 	SEP.b #$20
 CODE_178B1C:
 	PLY
-	LDA.w $6CA2
+	LDA.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 	CMP.b #$18
 	BCS.b CODE_178B44
-	LDA.w $021F
+	LDA.w !RAM_YI_TitleScreen_YoshiPoseRow
 	ASL
 	ASL
 	ASL
 	STA.b $00
-	LDA.w $021E
+	LDA.w !RAM_YI_TitleScreen_YoshiFacingBase
 	CLC
-	ADC.w $6CA0
+	ADC.w !EXRAM_YI_Global_IslandAngleLo|!EXRAMBankMirror
 	CLC
 	ADC.b #$10
 	LSR
@@ -1377,7 +1382,7 @@ CODE_178B1C:
 	ORA.b $00
 	TAX
 	LDA.w DATA_178A56,x
-	STA.w $702C,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,y
 CODE_178B44:
 	RTS
 
@@ -1401,36 +1406,36 @@ DATA_178B45:
 	dw CODE_178D6A
 
 CODE_178B67:
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 	RTS
 
 CODE_178B6E:
 	REP.b #$20
-	DEC.w $0977
+	DEC.w !RAM_YI_TitleScreen_WaitTicksLo
 	BNE.b CODE_178B7B
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 CODE_178B7B:
 	SEP.b #$20
 	RTS
 
 CODE_178B7E:
-	STZ.w $021F
-	LDA.w $098E
-	ORA.w $0988
+	STZ.w !RAM_YI_TitleScreen_YoshiPoseRow
+	LDA.w !RAM_YI_TitleScreen_FadingFlag
+	ORA.w !RAM_YI_TitleScreen_StartStage
 	BNE.b CODE_178BB3
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BNE.b CODE_178BB3
 	REP.b #$20
-	DEC.w $1405
+	DEC.w !RAM_YI_Cutscene_StoryAndIslandSwitchTimerLo
 	SEP.b #$20
-	LDA.w $1405
-	ORA.w $1406
+	LDA.w !RAM_YI_Cutscene_StoryAndIslandSwitchTimerLo
+	ORA.w !RAM_YI_Cutscene_StoryAndIslandSwitchTimerHi
 	BNE.b CODE_178BA6
 	LDA.b #$04
-	STA.w $099C
-	INC.w $098E
+	STA.w !RAM_YI_TitleScreen_NextGameMode
+	INC.w !RAM_YI_TitleScreen_FadingFlag
 	RTS
 
 CODE_178BA6:
@@ -1439,33 +1444,33 @@ CODE_178BA6:
 	ORA.b $36
 	AND.b #$D0
 	BEQ.b CODE_178BB3
-	INC.w $0988
+	INC.w !RAM_YI_TitleScreen_StartStage
 CODE_178BB3:
 	RTS
 
 CODE_178BB4:
 	LDA.b #!Define_YI_SoundID87_CastleAboutToExplode
 	JSR.w CODE_178F9C
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 CODE_178BBF:
 	REP.b #$30
-	LDX.w $096D
-	LDA.w $7286,x
+	LDX.w !RAM_YI_TitleScreen_CastleOffsetLo
+	LDA.w !EXRAM_YI_TitleScreen_ObjectScales|!EXRAMBankMirror,x
 	CLC
 	ADC.w #$0010
-	STA.w $7286,x
+	STA.w !EXRAM_YI_TitleScreen_ObjectScales|!EXRAMBankMirror,x
 	CMP.w #$01F0
 	BCC.b CODE_178BED
-	INC.w $6CA2
-	INC.w $6CA2
-	STZ.w $0970
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	STZ.w !RAM_YI_TitleScreen_StateTicks
 	LDA.w #$0010
-	STA.w $0977
+	STA.w !RAM_YI_TitleScreen_WaitTicksLo
 	CPX.w #$0168
 	BNE.b CODE_178BED
 	LDA.w #$008A
-	STA.w $7044
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$18|!EXRAMBankMirror
 CODE_178BED:
 	SEP.b #$30
 	RTS
@@ -1473,37 +1478,37 @@ CODE_178BED:
 CODE_178BF0:
 	LDA.b #!Define_YI_SoundID99_BigExplosion
 	JSR.w CODE_178F9C
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 CODE_178BFB:
 	LDA.b $30
 	AND.b #$01
 	BNE.b CODE_178C3D
 	REP.b #$10
-	LDX.w $096D
-	LDA.w $0970
+	LDX.w !RAM_YI_TitleScreen_CastleOffsetLo
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	PHA
 	CLC
 	ADC.b #$74
-	STA.w $702C,x
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,x
 	PLA
 	LSR
 	CLC
-	ADC.w $702F,x
-	STA.w $702F,x
+	ADC.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror,x
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror,x
 	LDA.b #$00
-	STA.w $7286,x
-	INC.w $0970
-	LDA.w $0970
+	STA.w !EXRAM_YI_TitleScreen_ObjectScales|!EXRAMBankMirror,x
+	INC.w !RAM_YI_TitleScreen_StateTicks
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	CMP.b #$0B
 	BCC.b CODE_178C3B
 	LDA.b #$00
-	STA.w $702C,x
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,x
 	LDA.b #$10
-	STA.w $0977
-	INC.w $6CA2
-	INC.w $6CA2
-	STZ.w $0970
+	STA.w !RAM_YI_TitleScreen_WaitTicksLo
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	STZ.w !RAM_YI_TitleScreen_StateTicks
 CODE_178C3B:
 	SEP.b #$10
 CODE_178C3D:
@@ -1512,26 +1517,26 @@ CODE_178C3D:
 CODE_178C3E:
 	LDA.b #!Define_YI_SoundID97_WorldClear
 	JSR.w CODE_178F9C
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 CODE_178C49:
 	REP.b #$30
 	LDA.w !RAM_YI_Level_CurrentWorldLo
 	ASL
 	TAX
 	SEP.b #$20
-	LDA.w $0970
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	CLC
 	ADC.b #$7E
-	STA.w $702C,x
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,x
 	SEP.b #$10
-	INC.w $0970
-	LDA.w $0970
+	INC.w !RAM_YI_TitleScreen_StateTicks
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	CMP.b #$0A
 	BCC.b CODE_178C70
-	INC.w $6CA2
-	INC.w $6CA2
-	STZ.w $0970
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	STZ.w !RAM_YI_TitleScreen_StateTicks
 CODE_178C70:
 	RTS
 
@@ -1541,85 +1546,85 @@ CODE_178C71:
 	ASL
 	TAX
 	SEP.b #$20
-	LDA.w $0970
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	AND.b #$03
 	CLC
 	ADC.b #$86
-	STA.w $702C,x
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,x
 	SEP.b #$10
-	INC.w $0970
-	LDA.w $0970
+	INC.w !RAM_YI_TitleScreen_StateTicks
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	CMP.b #$30
 	BCC.b CODE_178CCC
-	STZ.w $0970
+	STZ.w !RAM_YI_TitleScreen_StateTicks
 	CPX.b #$14
 	BNE.b CODE_178CAE
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 	LDA.b #$8B
-	STA.w $702C
-	LDA.w $6CA9
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror
+	LDA.w !EXRAM_YI_TitleScreen_YoshiHeightHi|!EXRAMBankMirror
 	SEC
 	SBC.b #$0C
-	STA.w $6CA9
+	STA.w !EXRAM_YI_TitleScreen_YoshiHeightHi|!EXRAMBankMirror
 	BRA.b CODE_178CCC
 
 CODE_178CAE:
 	LDA.b #$0A
-	STA.w $09C1,x
-	STZ.w $6CA2
+	STA.w !RAM_YI_TitleScreen_ObjectSlots,x
+	STZ.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 	CPX.b #$18
 	BCC.b CODE_178CC4
 	LDA.b #$0C
-	STA.w $09FD
-	STZ.w $09C1
+	STA.w !RAM_YI_TitleScreen_ObjectSlots+$3C
+	STZ.w !RAM_YI_TitleScreen_ObjectSlots
 	BRA.b CODE_178CCC
 
 CODE_178CC4:
 	LDA.b #$20
-	STA.w $099C
-	INC.w $098E
+	STA.w !RAM_YI_TitleScreen_NextGameMode
+	INC.w !RAM_YI_TitleScreen_FadingFlag
 CODE_178CCC:
 	RTS
 
 CODE_178CCD:
 	REP.b #$20
-	LDA.w $6CA8
+	LDA.w !EXRAM_YI_TitleScreen_YoshiHeightLo|!EXRAMBankMirror
 	CLC
 	ADC.w #$0080
-	STA.w $6CA8
+	STA.w !EXRAM_YI_TitleScreen_YoshiHeightLo|!EXRAMBankMirror
 	SEP.b #$20
-	LDA.w $0970
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	CMP.b #$20
 	BCC.b CODE_178CE8
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 CODE_178CE8:
-	LDA.w $0970
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	AND.b #$03
 	CLC
 	ADC.b #$8C
-	STA.w $702C
-	INC.w $0970
-	LDA.w $0970
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror
+	INC.w !RAM_YI_TitleScreen_StateTicks
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	CMP.b #$40
 	BCC.b CODE_178D0A
 	LDA.b #$80
-	STA.w $011A
+	STA.w !RAM_YI_TitleScreen_Reason
 	LDA.b #$09
-	STA.w $099C
-	INC.w $098E
+	STA.w !RAM_YI_TitleScreen_NextGameMode
+	INC.w !RAM_YI_TitleScreen_FadingFlag
 CODE_178D0A:
 	REP.b #$30
 	LDA.w !RAM_YI_Level_CurrentWorldLo
 	ASL
 	TAX
 	SEP.b #$20
-	LDA.w $0970
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	AND.b #$03
 	CLC
 	ADC.b #$86
-	STA.w $702C,x
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,x
 	SEP.b #$10
 	LDA.b #$C0
 	STA.w $1139
@@ -1628,50 +1633,50 @@ CODE_178D0A:
 CODE_178D26:
 	LDA.b #$C0
 	STA.w $1139
-	LDA.w $0970
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	AND.b #$03
 	CLC
 	ADC.b #$8C
-	STA.w $702C
-	INC.w $0970
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror
+	INC.w !RAM_YI_TitleScreen_StateTicks
 	REP.b #$20
-	LDA.w $6CA8
+	LDA.w !EXRAM_YI_TitleScreen_YoshiHeightLo|!EXRAMBankMirror
 	SEC
 	SBC.w #$0100
-	STA.w $6CA8
+	STA.w !EXRAM_YI_TitleScreen_YoshiHeightLo|!EXRAMBankMirror
 	XBA
 	SEP.b #$20
 	CMP.b #$10
 	BCS.b CODE_178D5A
 	STZ.w $1139
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 	LDA.b #$8B
-	STA.w $702C
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror
 CODE_178D5A:
 	RTS
 
 CODE_178D5B:
-	LDA.w $6CA9
+	LDA.w !EXRAM_YI_TitleScreen_YoshiHeightHi|!EXRAMBankMirror
 	CLC
 	ADC.b #$0C
-	STA.w $6CA9
-	INC.w $6CA2
-	INC.w $6CA2
+	STA.w !EXRAM_YI_TitleScreen_YoshiHeightHi|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 CODE_178D6A:
 	LDA.b #$3F
-	STA.w $702C
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror
 	REP.b #$20
-	LDA.w $6CA8
+	LDA.w !EXRAM_YI_TitleScreen_YoshiHeightLo|!EXRAMBankMirror
 	SEC
 	SBC.w #$0080
-	STA.w $6CA8
+	STA.w !EXRAM_YI_TitleScreen_YoshiHeightLo|!EXRAMBankMirror
 	BPL.b CODE_178D8C
-	STZ.w $6CA8
-	STZ.w $6CA2
+	STZ.w !EXRAM_YI_TitleScreen_YoshiHeightLo|!EXRAMBankMirror
+	STZ.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 	LDA.w #$001F
-	STA.w $099C
-	INC.w $098E
+	STA.w !RAM_YI_TitleScreen_NextGameMode
+	INC.w !RAM_YI_TitleScreen_FadingFlag
 CODE_178D8C:
 	SEP.b #$20
 	RTS
@@ -1681,41 +1686,41 @@ DATA_178D8F:
 	dw CODE_178DE5
 
 CODE_178D93:
-	LDX.w $6CA2
+	LDX.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 	JSR.w (DATA_178D8F,x)
-	LDX.w $09C2,y
+	LDX.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	INX
 	CPX.b #$08
 	BCC.b CODE_178DA3
 	LDX.b #$00
 CODE_178DA3:
 	TXA
-	STA.w $09C2,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	BNE.b CODE_178DAE
 	LDA.b #!Define_YI_SoundID9F_StorkFlappingWings
 	JSR.w CODE_178F9C
 CODE_178DAE:
 	LDA.w DATA_1789A0,x
-	STA.w $702C,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,y
 	LDA.b #$09
 	STA.b $00
 	LDA.b #$16
 	STA.b $01
-	LDA.w $09C3,y
+	LDA.w !RAM_YI_TitleScreen_ObjectSlots+$02,y
 	CLC
 	ADC.b #$04
-	STA.w $09C3,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots+$02,y
 	LDX.b $10
 	JMP.w CODE_1789D2
 
 CODE_178DCA:
-	LDA.w $702F,y
+	LDA.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror,y
 	INC
-	STA.w $702F,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror,y
 	CMP.b #$40
 	BCC.b CODE_178DDB
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 CODE_178DDB:
 	LSR
 	CMP.b #$10
@@ -1728,35 +1733,38 @@ CODE_178DE2:
 CODE_178DE5:
 	LDA.b #$10
 	STA.b $10
-	INC.w $0970
-	LDA.w $0970
+	INC.w !RAM_YI_TitleScreen_StateTicks
+	LDA.w !RAM_YI_TitleScreen_StateTicks
 	CMP.b #$30
 	BCC.b CODE_178DFD
 	LDA.w !RAM_YI_Global_CurrentGameMode
 	INC
-	STA.w $099C
-	INC.w $098E
+	STA.w !RAM_YI_TitleScreen_NextGameMode
+	INC.w !RAM_YI_TitleScreen_FadingFlag
 CODE_178DFD:
 	RTS
 
+; Yoshi's state 4, his walk after a world is cleared (DATA_title_yoshi_walks), a tick at a
+; time once the fade-in ends: a new step loads the point at
+; !RAM_YI_TitleScreen_YoshiPathIndexLo (CODE_178E42), and every tick moves him and his pose.
 CODE_178DFE:
-	LDA.w $098E
+	LDA.w !RAM_YI_TitleScreen_FadingFlag
 	BNE.b CODE_178E41
-	LDA.w $09C2,y
+	LDA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	BNE.b CODE_178E27
 	REP.b #$10
-	LDX.w $021C
-	LDA.l DATA_yoshi_cinema_path_data+$01,x
-	STA.w $0972
-	LDA.l DATA_yoshi_cinema_path_data+$02,x
-	STA.w $0973
-	LDA.l DATA_yoshi_cinema_path_data+$03,x
-	STA.w $0974
+	LDX.w !RAM_YI_TitleScreen_YoshiPathIndexLo
+	LDA.l DATA_title_yoshi_walks+$01,x
+	STA.w !RAM_YI_TitleScreen_WalkTargetX
+	LDA.l DATA_title_yoshi_walks+$02,x
+	STA.w !RAM_YI_TitleScreen_WalkTargetY
+	LDA.l DATA_title_yoshi_walks+$03,x
+	STA.w !RAM_YI_TitleScreen_WalkTargetHeight
 	SEP.b #$10
 	JSR.w CODE_178E42
 CODE_178E27:
 	JSR.w CODE_178EE0
-	LDA.w $021F
+	LDA.w !RAM_YI_TitleScreen_YoshiPoseRow
 	INC
 	PHA
 	AND.b #$03
@@ -1769,33 +1777,36 @@ CODE_178E37:
 	BCC.b CODE_178E3E
 	LDA.b #$01
 CODE_178E3E:
-	STA.w $021F
+	STA.w !RAM_YI_TitleScreen_YoshiPoseRow
 CODE_178E41:
 	RTS
 
+; A step to the walk's next point: the axis whose |d| is largest (height, then y, then x
+; on a tie) moves 2 a tick and the others in proportion, each d a signed byte; he faces
+; the step's x, y (CODE_178F32). Byte 1 of Yoshi's slot says a step is under way.
 CODE_178E42:
 	PHY
-	LDA.w $0972
+	LDA.w !RAM_YI_TitleScreen_WalkTargetX
 	SEC
-	SBC.w $702D,y
+	SBC.w !EXRAM_YI_TitleScreen_ObjectRecords+$01|!EXRAMBankMirror,y
 	STA.b $03
 	BPL.b CODE_178E51
 	EOR.b #$FF
 	INC
 CODE_178E51:
 	STA.b $04
-	LDA.w $0973
+	LDA.w !RAM_YI_TitleScreen_WalkTargetY
 	SEC
-	SBC.w $702E,y
+	SBC.w !EXRAM_YI_TitleScreen_ObjectRecords+$02|!EXRAMBankMirror,y
 	STA.b $05
 	BPL.b CODE_178E61
 	EOR.b #$FF
 	INC
 CODE_178E61:
 	STA.b $06
-	LDA.w $0974
+	LDA.w !RAM_YI_TitleScreen_WalkTargetHeight
 	SEC
-	SBC.w $702F,y
+	SBC.w !EXRAM_YI_TitleScreen_ObjectRecords+$03|!EXRAMBankMirror,y
 	STA.b $07
 	BPL.b CODE_178E71
 	EOR.b #$FF
@@ -1813,7 +1824,7 @@ CODE_178E7D:
 	LDY.b #$00
 	LDA.b $04
 CODE_178E85:
-	STA.w $0976
+	STA.w !RAM_YI_TitleScreen_WalkSteps
 	STY.b $09
 	LDX.b #$04
 CODE_178E8C:
@@ -1839,64 +1850,67 @@ CODE_178EB2:
 	EOR.w #$FFFF
 	INC
 CODE_178EBA:
-	STA.w $097A,x
+	STA.w !RAM_YI_TitleScreen_WalkVelocities,x
 	SEP.b #$20
 	DEX
 	DEX
 	BPL.b CODE_178E8C
-	STZ.w $6CA4
-	STZ.w $6CA6
-	STZ.w $6CA8
+	STZ.w !EXRAM_YI_TitleScreen_YoshiXLo|!EXRAMBankMirror
+	STZ.w !EXRAM_YI_TitleScreen_YoshiYLo|!EXRAMBankMirror
+	STZ.w !EXRAM_YI_TitleScreen_YoshiHeightLo|!EXRAMBankMirror
 	LDA.b $03
 	STA.b $00
 	LDA.b $05
 	STA.b $01
 	JSR.w CODE_178F32
 	PLY
-	STA.w $021E
+	STA.w !RAM_YI_TitleScreen_YoshiFacingBase
 	TYX
-	INC.w $09C2,x
+	INC.w !RAM_YI_TitleScreen_ObjectSlots+$01,x
 	RTS
 
+; Each tick of a step: Yoshi moves by the velocities; once the steps run out he stands on
+; the point, and the next point is the next step's, or after a last one (bit 7 of its
+; flags) Yoshi's state moves on to the castle's explosion.
 CODE_178EE0:
 	REP.b #$20
 	LDX.b #$04
 CODE_178EE4:
-	LDA.w $6CA4,x
+	LDA.w !EXRAM_YI_TitleScreen_YoshiXLo|!EXRAMBankMirror,x
 	CLC
-	ADC.w $097A,x
-	STA.w $6CA4,x
+	ADC.w !RAM_YI_TitleScreen_WalkVelocities,x
+	STA.w !EXRAM_YI_TitleScreen_YoshiXLo|!EXRAMBankMirror,x
 	DEX
 	DEX
 	BPL.b CODE_178EE4
 	SEP.b #$20
-	DEC.w $0976
-	DEC.w $0976
+	DEC.w !RAM_YI_TitleScreen_WalkSteps
+	DEC.w !RAM_YI_TitleScreen_WalkSteps
 	BMI.b CODE_178EFE
 	BNE.b CODE_178F31
 CODE_178EFE:
 	REP.b #$10
-	LDX.w $021C
-	LDA.l DATA_yoshi_cinema_path_data,x
+	LDX.w !RAM_YI_TitleScreen_YoshiPathIndexLo
+	LDA.l DATA_title_yoshi_walks,x
 	BPL.b CODE_178F12
-	INC.w $6CA2
-	INC.w $6CA2
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
+	INC.w !EXRAM_YI_TitleScreen_YoshiState|!EXRAMBankMirror
 	JSR.w CODE_178669
 CODE_178F12:
 	INX
 	INX
 	INX
 	INX
-	STX.w $021C
+	STX.w !RAM_YI_TitleScreen_YoshiPathIndexLo
 	SEP.b #$10
 	TYX
-	STZ.w $09C2,x
-	LDA.w $0972
-	STA.w $6CA5
-	LDA.w $0973
-	STA.w $6CA7
-	LDA.w $0974
-	STA.w $6CA9
+	STZ.w !RAM_YI_TitleScreen_ObjectSlots+$01,x
+	LDA.w !RAM_YI_TitleScreen_WalkTargetX
+	STA.w !EXRAM_YI_TitleScreen_YoshiXHi|!EXRAMBankMirror
+	LDA.w !RAM_YI_TitleScreen_WalkTargetY
+	STA.w !EXRAM_YI_TitleScreen_YoshiYHi|!EXRAMBankMirror
+	LDA.w !RAM_YI_TitleScreen_WalkTargetHeight
+	STA.w !EXRAM_YI_TitleScreen_YoshiHeightHi|!EXRAMBankMirror
 CODE_178F31:
 	RTS
 
@@ -1970,14 +1984,14 @@ CODE_178F9C:
 	RTS
 
 CODE_178FA3:
-	LDA.w $09C2,y
+	LDA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	CLC
 	ADC.b #$86
-	STA.w $702C,y
-	LDA.w $09C2,y
+	STA.w !EXRAM_YI_TitleScreen_ObjectRecords|!EXRAMBankMirror,y
+	LDA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	INC
 	AND.b #$03
-	STA.w $09C2,y
+	STA.w !RAM_YI_TitleScreen_ObjectSlots+$01,y
 	RTS
 
 ;---------------------------------------------------------------------------
@@ -1998,11 +2012,11 @@ DATA_178FC3:
 
 CODE_178FD3:
 	LDA.b #$0E
-	STA.w $098A
-	INC.w $0988
+	STA.w !RAM_YI_TitleScreen_TilemapStep
+	INC.w !RAM_YI_TitleScreen_StartStage
 CODE_178FDB:
 	PHB
-	LDY.w $098A
+	LDY.w !RAM_YI_TitleScreen_TilemapStep
 	REP.b #$10
 	LDX.w DATA_178FC3,y
 	STX.b $00
@@ -2061,10 +2075,10 @@ CODE_17902F:
 	STA.w $7E4800
 	SEP.b #$30
 	PLB
-	DEC.w $098A
-	DEC.w $098A
+	DEC.w !RAM_YI_TitleScreen_TilemapStep
+	DEC.w !RAM_YI_TitleScreen_TilemapStep
 	BMI.b CODE_179069
-	LDA.w $098A
+	LDA.w !RAM_YI_TitleScreen_TilemapStep
 	CMP.b #$06
 	BNE.b CODE_17906C
 	LDA.b #$CE
@@ -2072,12 +2086,12 @@ CODE_17902F:
 	LDA.b #$11
 	STA.w !RAM_YI_Global_MainScreenLayers
 CODE_179069:
-	INC.w $0988
+	INC.w !RAM_YI_TitleScreen_StartStage
 CODE_17906C:
 	RTS
 
 CODE_17906D:
-	LDA.w $011A
+	LDA.w !RAM_YI_TitleScreen_Reason
 	BEQ.b CODE_1790DF
 	BMI.b CODE_1790DF
 	LDA.w $0984
@@ -2085,8 +2099,8 @@ CODE_17906D:
 	BNE.b CODE_1790DF
 	STA.w $0984
 	STZ.w $0982
-	STZ.w $099E
-	STZ.w $099F
+	STZ.w !RAM_YI_TitleScreen_SkyDriftLo
+	STZ.w !RAM_YI_TitleScreen_SkyDriftHi
 	LDX.b #$04
 CODE_179089:
 	LDA.w DATA_178041,x
@@ -2113,7 +2127,7 @@ CODE_17909A:
 	STA.w !RAM_YI_Global_BG1AddressAndSize
 	STA.w !RAM_YI_Global_BG2AddressAndSize
 	LDA.b #!REGISTER_BG3HorizScrollOffset
-	STA.w $09A0
+	STA.w !RAM_YI_TitleScreen_HDMA1Destination
 	REP.b #$20
 	STZ.b !RAM_YI_Global_Layer4XPosLo
 	STZ.b !RAM_YI_Global_Layer4YPosLo
@@ -2123,7 +2137,7 @@ CODE_17909A:
 	SEP.b #$20
 	LDA.b #$FE
 	STA.w !RAM_YI_Global_HDMAEnable
-	STZ.w $0988
+	STZ.w !RAM_YI_TitleScreen_StartStage
 CODE_1790DF:
 	RTS
 
@@ -2309,7 +2323,7 @@ CODE_179237:
 	SEP.b #$10
 	LDX.b #$00
 CODE_17925C:
-	LDA.w $1123,x
+	LDA.w $1123,x					; $1123/$1125/$1127 here: the file select's entry per file (x = file * 2), not !RAM_YI_Map_CurrentPlaceLo (unverified)
 	AND.w #$00FF
 	ASL
 	TAY
@@ -4718,7 +4732,7 @@ CODE_17A6A6:
 	STA.w $033D
 	STA.w $0349
 	STA.w $0355
-	LDX.w $1123
+	LDX.w !RAM_YI_Map_CurrentPlaceLo
 	CPX.b #$09
 	BCC.b CODE_17A6F6
 	LDX.w !RAM_YI_Level_CurrentWorldLo
@@ -4741,7 +4755,7 @@ CODE_17A6F5:
 CODE_17A6F6:
 	TXA
 	AND.w #$00FF
-	STA.w $1123
+	STA.w !RAM_YI_Map_CurrentPlaceLo
 	LDA.w !RAM_YI_Level_CurrentLevelFromMapLo
 	STA.w $112B
 	LDX.w !RAM_YI_Level_CurrentWorldLo
@@ -4791,7 +4805,7 @@ CODE_17A739:
 	LDA.w $1125
 	ASL
 	ASL
-	ORA.w $1123
+	ORA.w !RAM_YI_Map_CurrentPlaceLo
 	ASL
 	ASL
 	ASL
@@ -4803,12 +4817,12 @@ CODE_17A739:
 	DEX
 CODE_17A780:
 	STX.b $97
-	LDA.w $1123
+	LDA.w !RAM_YI_Map_CurrentPlaceLo
 	STA.b $B1
 	LDA.w $1125
 	ASL
 	ASL
-	ORA.w $1123
+	ORA.w !RAM_YI_Map_CurrentPlaceLo
 	INC
 	ASL
 	TAY
@@ -4872,12 +4886,18 @@ CODE_17A819:
 	STA.w !RAM_YI_Global_HDMAEnable
 	JMP.w CODE_17B38A
 
+; Stands the Yoshi carrying Baby Mario on the current place's dot
+; (DATA_worldmap_yoshi_xcoords_by_world / _ycoords, index (world * 8) OR
+; !RAM_YI_Map_CurrentPlaceLo) and sets the map's horizontal scroll from his x.
+; Every other reader of his place uses !RAM_YI_Map_RunningYoshiIndex: on an
+; Extra or bonus slot the place is 8, 7 or $FF and the index names another
+; dot or none (docs/yi/world-map.md, section 1).
 CODE_17A825:
 	LDX.w #$0000
 	LDA.w $1125
 	ASL
 	ASL
-	ORA.w $1123
+	ORA.w !RAM_YI_Map_CurrentPlaceLo
 	ASL
 	STA.b $89
 	TAY
@@ -4990,7 +5010,7 @@ CODE_17A908:
 	LDA.w !RAM_YI_Level_CurrentLevelFromMapLo
 	SEC
 	SBC.w DATA_map_world_tile_base_w,x
-	STA.w $1123
+	STA.w !RAM_YI_Map_CurrentPlaceLo
 	SEP.b #$20
 	RTS
 
@@ -5133,7 +5153,7 @@ CODE_17A9DE:
 	LDA.b #$80
 	STA.w !RAM_YI_Map_LevelClearFlags,x
 	LDA.b #$FF
-	STA.w $011A
+	STA.w !RAM_YI_TitleScreen_Reason
 	LDA.b #!Define_YI_GameMode08
 	STA.w !RAM_YI_Global_CurrentGameMode
 	STZ.w !RAM_YI_Level_FinalWorldUnlockedFlagLo
@@ -6422,7 +6442,7 @@ ADDR_17B3D8:
 	AND.b #$20
 	BEQ.b ADDR_17B3F8
 	LDA.b #$FF
-	STA.w $011A
+	STA.w !RAM_YI_TitleScreen_Reason
 	INC.w !RAM_YI_Level_CurrentWorldLo
 	INC.w !RAM_YI_Level_CurrentWorldLo
 	LDA.b #!Define_YI_GameMode08
@@ -6574,7 +6594,7 @@ CODE_17B509:
 	DEX
 	DEX
 	JSL.l CODE_17D87D
-	LDA.w $1123
+	LDA.w !RAM_YI_Map_CurrentPlaceLo
 	STA.w $111F
 	INC.w $1127
 	RTS
@@ -6689,7 +6709,7 @@ CODE_17B5B9:
 	ASL
 	TAX
 	LSR
-	STA.w $1123
+	STA.w !RAM_YI_Map_CurrentPlaceLo
 	REP.b #$20
 	LDA.w DATA_17E257,x
 	STA.w $1109
@@ -7186,11 +7206,28 @@ DATA_17BE6E:
 DATA_17BECE:
 	dw $0002,$FFFE
 
+;-------------------------------------------------------------------------
+; DATA_map_standing_yoshi_tiles -- the tile word of the small Yoshi standing at
+; each of a world's 8 places, indexed by place*2: the OAM tile and attribute
+; bytes of its body. The high byte is priority 3, OBJ palette row 4-7
+; ($39/$3B/$3D/$3F) and the second name table; the low byte $60 or $66 is a body
+; drawn in the row's colors 4-5 or 6-7. So 8 looks, one for each map Yoshi color
+; 0-7: each place's word is the look of its own slot's DATA_map_yoshi_level_colors
+; byte. Read at CODE_17C0B2 outside World 6, and at CODE_17C1FD in every world.
+; docs/yi/world-map.md S5.
+;-------------------------------------------------------------------------
 DATA_17BED2:
-	dw $3D60,$3F66,$3960,$3F60,$3966,$3D66,$3B66,$3B60
+	incsrc "Tables/WorldMap/StandingYoshiTiles.asm"
 
+;-------------------------------------------------------------------------
+; DATA_map_standing_yoshi_tiles_world6 -- DATA_map_standing_yoshi_tiles for
+; World 6, which the draw before CODE_17C0B2 reads in its place while
+; !RAM_YI_Level_CurrentWorldLo is World 6. It differs at the last place alone:
+; 6-8's map Yoshi color is 2, where the other worlds' eighth stage's is 7.
+; CODE_17C1FD has no World 6 test and reads DATA_map_standing_yoshi_tiles.
+;-------------------------------------------------------------------------
 DATA_17BEE2:
-	dw $3D60,$3F66,$3960,$3F60,$3966,$3D66,$3B66,$3D60
+	incsrc "Tables/WorldMap/StandingYoshiTilesWorld6.asm"
 
 DATA_17BEF2:
 	dw $0000,$0004,$0002,$0004
@@ -7403,11 +7440,11 @@ CODE_17C05C:
 	LDA.w !RAM_YI_Level_CurrentWorldLo
 	CMP.w #!Define_YI_WorldID_World6
 	BNE.b CODE_17C0B2
-	LDA.w DATA_17BEE2,y
+	LDA.w DATA_map_standing_yoshi_tiles_world6,y
 	BRA.b CODE_17C0B5
 
 CODE_17C0B2:
-	LDA.w DATA_17BED2,y
+	LDA.w DATA_map_standing_yoshi_tiles,y
 CODE_17C0B5:
 	CLC
 	ADC.b $04
@@ -7602,7 +7639,7 @@ CODE_17C1FD:
 	STA.w $600C,x
 	LDA.w #$3B6E
 	STA.w $6014,x
-	LDA.w DATA_17BED2,y
+	LDA.w DATA_map_standing_yoshi_tiles,y
 	CLC
 	ADC.b $04
 	STA.w $6004,x
@@ -11729,7 +11766,7 @@ CODE_17E4CB:
 	STA.w !RAM_YI_Level_CurrentLevelFromMapLo
 	STZ.w $1112
 	STZ.w $110B
-	STZ.w $1123
+	STZ.w !RAM_YI_Map_CurrentPlaceLo
 	INC.w $1118
 	LDA.b #!Define_YI_SoundID19_SelectWorld
 	JSL.l CODE_push_sound_queue

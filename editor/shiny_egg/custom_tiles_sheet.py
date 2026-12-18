@@ -66,7 +66,7 @@ from shiny_egg.object_collision import TAGS
 from shiny_egg.objects import LevelObject, ObjectError, Pattern
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster, faded, lay_cells
 from shiny_egg.sprite_plane import Piece
-from shiny_egg.tilemap_layers import character_sheet
+from shiny_egg.tilemap_layers import EVERY_ROW, character_sheet
 from shiny_egg.tilemap_stamps import Cell, Stamp, flipped, mirrored
 from shiny_egg.tilemap_tools import Box
 from shiny_egg.tiles import CHARACTER_SIDE
@@ -633,13 +633,14 @@ class LevelCharacters:
     side = CHARACTER_SIDE
     attributes = True
     palette_rows = (0, 16)
+    rows = EVERY_ROW
 
     def __init__(self, snapshot: LevelSnapshot) -> None:
         self._tiles = layer_1_tiles(snapshot)
         self.cgram = snapshot.cgram
 
     def characters(self, row: int, flags: int) -> Raster:
-        return character_sheet(self._tiles, row, flags)
+        return character_sheet(self._tiles, row, flags, self.rows)
 
     def stamp(self, stamp: Stamp) -> Raster:
         """``stamp`` drawn a character a word: the hand's ghost."""

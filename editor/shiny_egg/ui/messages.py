@@ -1,5 +1,5 @@
 """The message boxes the window reports and asks through, and what the
-dialogs and panels word, label and close alike."""
+dialogs and panels word, label, scroll and close alike."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QStyle,
     QStyleOption,
@@ -293,8 +294,14 @@ class SectionHeader(QWidget):
         rule = QFrame()
         rule.setFrameShape(QFrame.Shape.HLine)
         rule.setFrameShadow(QFrame.Shadow.Sunken)
-        layout.addWidget(heading(title))
+        self._heading = heading(title)
+        layout.addWidget(self._heading)
         layout.addWidget(rule)
+
+    def set_title(self, title: str) -> None:
+        """Retitle the section."""
+        self.title = title
+        self._heading.setText(title)
 
 
 #: How far a fold's header band leans from the window's color toward its
@@ -440,12 +447,28 @@ class Fold(QWidget):
 def section(column: QVBoxLayout, title: str) -> QFormLayout:
     """A headed section below what ``column`` holds so far, and the form its
     rows go in."""
+    return headed_section(column, title)[1]
+
+
+def headed_section(
+    column: QVBoxLayout, title: str
+) -> tuple[SectionHeader, QFormLayout]:
+    """:func:`section`, with its header, for a title that changes."""
     if column.count():
         column.addSpacing(SECTION_GAP)
-    column.addWidget(SectionHeader(title))
+    header = SectionHeader(title)
+    column.addWidget(header)
     form = QFormLayout()
     column.addLayout(form)
-    return form
+    return header, form
+
+
+def scrolled(page: QWidget) -> QScrollArea:
+    """``page`` in a scroll area that resizes it to fill the view."""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setWidget(page)
+    return area
 
 
 def raw_bytes(tip: str) -> QLabel:

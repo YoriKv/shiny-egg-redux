@@ -13,8 +13,10 @@ undo and Save the pixels pane's. Opening either over the other settles the
 open one first.
 
 The window owns what is one: the mode switch (the Tiles and Pixels buttons,
-and E), the slot boxes and the palette picker, the view buttons, Undo and
-Redo, the zoom, the two status lines, the refusal line, Save and Close. The
+and E), the slot boxes and the palette picker, the header row of the view
+buttons, Undo, Redo and the zoom (:attr:`EditorWindow.bar`, which heads the
+canvas's column of the pane on view), the two status lines, the refusal
+line, Save and Close. The
 modes' canvases, rails, side panels and keys are the panes'
 (:class:`~shiny_egg.ui.tiles_pane.TilesPane`,
 :class:`~shiny_egg.ui.pixels_pane.PixelsPane`); a pane's keys are live only
@@ -25,8 +27,12 @@ view where it was, at the one zoom.
 **One undo order**: the tilemap document's history and the pixel tools'
 share the session's :class:`~shiny_egg.history.Clock`, and Undo and Redo
 cross whichever step is newer, or older (:class:`~shiny_egg.history.Crossing`),
-switching to the mode and the layer it was made on. **One Save** writes the
-unsaved tilemaps and the changed graphics files in one
+switching to the mode and the layer it was made on; a step made in both at
+once (an import, :meth:`EditorWindow.import_tiles`) is crossed in both, in
+Tiles. **Import Image**
+(:class:`~shiny_egg.ui.tilemap_import_dialog.TilemapImportDialog`) makes a
+picture a box of the layer on view as one such step. **One Save** writes
+the unsaved tilemaps and the changed graphics files in one
 :meth:`~shiny_egg.workspace.Workspace.save_staged`.
 
 ``docs/editor/tilemap-editor.md`` is the design; Pixels mode's is
@@ -35,7 +41,7 @@ unsaved tilemaps and the changed graphics files in one
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from enum import Enum
 from pathlib import Path
 
@@ -54,7 +60,7 @@ from PySide6.QtWidgets import (
 from shiny_egg import APP_NAME
 from shiny_egg.graphics import GraphicsError, GraphicsFile
 from shiny_egg.history import Crossing
-from shiny_egg.layer_area import LayerArea
+from shiny_egg.layer_area import LayerArea, TileKey
 from shiny_egg.level_colors import LevelCurrent, WorkspaceColors
 from shiny_egg.level_icons import LevelIcons
 from shiny_egg.pixel_documents import (
@@ -68,6 +74,7 @@ from shiny_egg.tilemap_layers import LAYERS, EditRequest
 from shiny_egg.ui import pixels_pane, tiles_pane
 from shiny_egg.ui.document_window import DocumentWindow, History
 from shiny_egg.ui.file_list import PALETTE_SAMPLE, ROW_SAMPLE
+from shiny_egg.ui.image_import_parts import IMPORT_IMAGE
 from shiny_egg.ui.keys import (
     ACTUAL_SIZE_KEY,
     REDO_KEYS,
@@ -78,12 +85,13 @@ from shiny_egg.ui.keys import (
 )
 from shiny_egg.ui.level_current import ColorFollower
 from shiny_egg.ui.level_pane import LevelPane
-from shiny_egg.ui.messages import Choice, note
+from shiny_egg.ui.messages import Choice, note, push_button
 from shiny_egg.ui.pixels_pane import PixelsPane, Usage
 from shiny_egg.ui.searchable_combo import SearchableComboBox
 from shiny_egg.ui.settings import load_int_setting, save_int_setting
 from shiny_egg.ui.sheet_marks import MarkedArea
 from shiny_egg.ui.tile_sheet import zoom_box
+from shiny_egg.ui.tilemap_import_dialog import TilemapImportDialog
 from shiny_egg.ui.tilemap_session import TOGETHER, VIEW_NAMES, TilemapSession
 from shiny_egg.ui.tiles_pane import TilesPane
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
@@ -108,6 +116,16 @@ MODE_TIPS = {
 NO_TILEMAP = (
     "This picture has no tilemap: open one from Project > Tilemaps or "
     "Project > World Map to place tiles."
+)
+#: The Import Image button's tooltip, and why it is disabled with nothing
+#: open.
+IMPORT_TIP = (
+    "Make a picture a box of tiles of the layer shown, writing the cells "
+    "they draw, tested before anything changes"
+)
+NOTHING_OPEN = (
+    "Open a tilemap from Project > Tilemaps or Project > World Map to import "
+    "a picture into it."
 )
 #: The Save button's tooltip, with a tilemap session open or not.
 SAVE_TIPS = {
@@ -183,7 +201,14 @@ class EditorWindow(DocumentWindow):
         top.addStretch(1)
         layout.addLayout(top)
 
-        row = QHBoxLayout()
+        #: The canvas's header row: the view buttons, Undo, Redo and the
+        #: zoom, over the rail and the canvas of the pane on view
+        #: (:meth:`_enter`), level with the pane's side column's first row.
+        self.bar = QWidget()
+        row = QHBoxLayout(self.bar)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.layers_label = QLabel("Layers")
+        row.addWidget(self.layers_label)
         self.view_buttons = QButtonGroup(self)
         self.view_buttons.setExclusive(True)
         for number, name in VIEW_NAMES.items():
@@ -205,7 +230,6 @@ class EditorWindow(DocumentWindow):
             lambda _: save_int_setting(ZOOM_KEY, round(self.zoom.currentData() * 100))
         )
         row.addWidget(self.zoom)
-        layout.addLayout(row)
         self.colors_note = note()
         self.colors_note.setVisible(False)
         layout.addWidget(self.colors_note)
@@ -223,7 +247,10 @@ class EditorWindow(DocumentWindow):
         self.said.setWordWrap(True)
         layout.addWidget(self.said)
         layout.addWidget(self._refusal_line(pane.preview_set))
-        layout.addLayout(self._closing_row(SAVE_TIPS[True]))
+        foot = self._closing_row(SAVE_TIPS[True])
+        self.import_button = push_button(IMPORT_IMAGE, self.import_image)
+        foot.insertWidget(0, self.import_button)
+        layout.addLayout(foot)
 
         self.session = TilemapSession(self)
         self._keys()
@@ -321,7 +348,7 @@ class EditorWindow(DocumentWindow):
         self._leave()
         self._hear_refusal()
         self._follower.follow(workspace, self._heard)
-        self._following.follow(workspace, inputs_changed=self.pixels.look_underneath)
+        self._following.follow(workspace, inputs_changed=self._inputs_changed)
         self.session.reset()
         self.pixels.close()
         self.set_mode(Mode.TILES)
@@ -355,6 +382,14 @@ class EditorWindow(DocumentWindow):
         if self.session.open:
             self.session.heard()
         self.pixels.heard()
+
+    def _inputs_changed(self) -> None:
+        """The disk under the workspace changed, a feature switched among
+        it: the open tilemaps follow the title's tile slots, and Pixels
+        looks underneath."""
+        if self.session.open:
+            self.session.follow_title()
+        self.pixels.look_underneath()
 
     def _colors_changed(self, moved: bool) -> None:
         """The follower read the colors again: the open thing's follow."""
@@ -402,10 +437,11 @@ class EditorWindow(DocumentWindow):
     # -- opening ---------------------------------------------------------------
 
     def open_tilemap(self, request: EditRequest) -> None:
-        """Edit ``request``'s file in a tilemap session, in Tiles. A picture
-        alone is settled first; over a session, the files its new slots
-        drop are (:meth:`TilemapSession.open_on`). Cancel leaves the window
-        as it is."""
+        """Edit ``request``'s file in a tilemap session, in Tiles, or in
+        Pixels where it asks. A picture alone is settled first; over a
+        session, the files its new slots drop are
+        (:meth:`TilemapSession.open_on`). Cancel leaves the window as it
+        is."""
         if not self.session.open and self.pixels.document is not None:
             if not self.pixels.settle():
                 return
@@ -413,6 +449,8 @@ class EditorWindow(DocumentWindow):
         if self.session.open_on(request, lambda: self.set_mode(Mode.TILES)):
             self._sync_controls()
             self.refresh()
+            if request.pixels:
+                self.set_mode(Mode.PIXELS)
 
     def open_file(self, file: GraphicsFile, chosen: str) -> bool:
         """Edit ``file``'s pixels alone, as the workspace reads them, under
@@ -504,6 +542,8 @@ class EditorWindow(DocumentWindow):
         self.mode_button[Mode.TILES].setToolTip(why or MODE_TIPS[Mode.TILES])
         self.mode_button[Mode.PIXELS].setEnabled(session or alone)
         self.mode_button[Mode.PIXELS].setToolTip(MODE_TIPS[Mode.PIXELS])
+        self.layers_label.setEnabled(session)
+        self.layers_label.setToolTip(why)
         for number, button in zip(VIEW_NAMES, self.view_buttons.buttons(), strict=True):
             button.setEnabled(session)
             button.setToolTip(
@@ -557,10 +597,16 @@ class EditorWindow(DocumentWindow):
         self._carry(middle)
 
     def _enter(self, mode: Mode) -> None:
-        """Show ``mode``'s pane, its keys live and the other's not; Tiles
-        drawing the paint not saved."""
+        """Show ``mode``'s pane, the header row (:attr:`bar`) heading its
+        canvas's column, its keys live and the other's not; Tiles drawing
+        the paint not saved."""
         self.mode = mode
-        self.stack.setCurrentWidget(self.tiles if mode is Mode.TILES else self.pixels)
+        pane = self.tiles if mode is Mode.TILES else self.pixels
+        for one in (self.tiles, self.pixels):
+            one.left.removeWidget(self.bar)
+        pane.left.insertWidget(0, self.bar)
+        self.bar.show()
+        self.stack.setCurrentWidget(pane)
         self.mode_button[mode].setChecked(True)
         self.hint.setText(tiles_pane.HINT if mode is Mode.TILES else pixels_pane.HINT)
         for action in self.tiles.key_actions.values():
@@ -649,6 +695,19 @@ class EditorWindow(DocumentWindow):
         """The undo and redo buttons, the Save button and the title's
         modified marker, as what is open stands."""
         self._sync_history(self._history(), self.unsaved)
+        self._sync_import()
+
+    def _sync_import(self) -> None:
+        """Import Image enabled while the layer on view takes an import,
+        its tooltip saying why it does not."""
+        if self.session.open:
+            why = self.session.import_ready()
+        elif self.pixels.document is not None:
+            why = NO_TILEMAP
+        else:
+            why = NOTHING_OPEN
+        self.import_button.setEnabled(not why)
+        self.import_button.setToolTip(why or IMPORT_TIP)
 
     def undo(self) -> None:
         self._walk(back=True)
@@ -659,7 +718,9 @@ class EditorWindow(DocumentWindow):
     def _walk(self, *, back: bool) -> None:
         """Cross the step Undo or Redo names: in a session, the newer step
         to undo or the older to redo of either history, in its mode and on
-        its layer."""
+        its layer. A step of both, one tick in each, is crossed in both: the
+        pixels' where it stands, then the tilemaps' in Tiles, and the paint
+        handed to Tiles again."""
         tools = self.pixels.tools
         if not self.session.open:
             if tools is not None:
@@ -673,12 +734,30 @@ class EditorWindow(DocumentWindow):
             crossed = Crossing(document, tools).crossed(back)
         if crossed is None:
             return
-        mode = Mode.TILES if crossed is document else Mode.PIXELS
+        ticks = (None, None)
+        if tools is not None:
+            ticks = (
+                (document.undo_at, tools.undo_at)
+                if back
+                else (document.redo_at, tools.redo_at)
+            )
+        joined = ticks[0] is not None and ticks[0] == ticks[1]
+        mode = Mode.TILES if crossed is document or joined else Mode.PIXELS
         said = (CROSSED_BACK if back else CROSSED_ON).format(
             label=crossed.undo_label if back else crossed.redo_label
         )
         crossing = mode is not self.mode
-        if crossed is document:
+        if joined:
+            # A stroke under way is dropped: the pixels' history walks no
+            # step over one, and the halves would part. Then the pixels'
+            # half, before the switch, which would land pixels in the air
+            # as a step of their own.
+            tools.abandon()
+            tools.undo() if back else tools.redo()
+            self.set_mode(mode)
+            self.session.walk(back, left=not crossing)
+            self._paint_to_tiles()
+        elif crossed is document:
             self.set_mode(mode)
             self.session.walk(back, left=not crossing)
         else:
@@ -689,6 +768,17 @@ class EditorWindow(DocumentWindow):
             tools.undo() if back else tools.redo()
         if crossing:
             self.say(said)
+
+    def import_image(self) -> None:
+        """Import Image: the dialog over the layer on view."""
+        TilemapImportDialog(self).exec()
+
+    def import_tiles(
+        self, data: bytes, tiles: Mapping[TileKey, bytes], label: str
+    ) -> bool:
+        """Import a picture into the layer on view as one step
+        (:meth:`TilemapSession.import_tiles`)."""
+        return self.session.import_tiles(data, tiles, label)
 
     # -- saving and closing ----------------------------------------------------
 

@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -56,7 +55,7 @@ from shiny_egg.ui.findings_view import (
     text_label,
 )
 from shiny_egg.ui.level_pane import LevelPane
-from shiny_egg.ui.messages import close_box
+from shiny_egg.ui.messages import close_box, scrolled
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.report_source import ReportSource
 from shiny_egg.ui.theme import follow_theme
@@ -149,9 +148,7 @@ class LevelStatsWindow(ProjectWindow):
         self._body = QWidget()
         self._sections = QVBoxLayout(self._body)
         self._sections.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(self._body)
+        scroll = scrolled(self._body)
         layout.addWidget(scroll, 1)
         #: Each severity's filter, over every list of findings, at the
         #: window's bottom left, in view as the report scrolls.

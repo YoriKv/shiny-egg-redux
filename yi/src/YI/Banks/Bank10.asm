@@ -470,7 +470,7 @@ DATA_10837B:
 ; CODE_gm00_ninpresents_prep -- Game mode $00: NintendoPresents_Prep.
 ; First-frame setup for the "(c) 1995 Nintendo presents" splash.
 ; Resets PPU, initializes OAM, clears CGRAM, kicks off save-file checksum
-; verification via CODE_verify_save_checksums, then sets a 128-frame display timer ($011A=$80).
+; verification via CODE_verify_save_checksums, then sets a 128-frame display timer (!RAM_YI_Cutscene_NintendoPresentsTimer=$80).
 ;-------------------------------------------------------------------------
 CODE_gm00_ninpresents_prep:
 CODE_10838B:
@@ -505,7 +505,7 @@ CODE_1083C2:
 	JSL.l CODE_verify_save_checksums
 	STZ.w $0202
 	LDA.b #$80
-	STA.w $011A
+	STA.w !RAM_YI_Cutscene_NintendoPresentsTimer
 CODE_enable_nmi_and_advance:
 CODE_1083DE:
 	JSL.l CODE_enable_nmi
@@ -523,11 +523,11 @@ CODE_1083E5:
 
 ;-------------------------------------------------------------------------
 ; CODE_gm03_ninpresents_show -- Game mode $03: NintendoPresents_Show.
-; Per-frame: decrement timer at $011A. When it hits 0, advance to gamemode $04.
+; Per-frame: decrement timer at !RAM_YI_Cutscene_NintendoPresentsTimer. When it hits 0, advance to gamemode $04.
 ;-------------------------------------------------------------------------
 CODE_gm03_ninpresents_show:
 CODE_1083E7:
-	DEC.w $011A
+	DEC.w !RAM_YI_Cutscene_NintendoPresentsTimer
 	BNE.b CODE_1083E5
 	JML.l CODE_increment_gamemode
 
@@ -869,7 +869,7 @@ CODE_10890A:
 ; gamemode $41 -> $42 (the controller-error screen,
 ; DATA_controller_error_text). Despite the "ninpresents" label it does NOT plot text -- the
 ; "(c) 1995 Nintendo presents" splash gfx is loaded in gm$00 and held during
-; gm$03 (the 128-frame $011A display timer).
+; gm$03 (the 128-frame !RAM_YI_Cutscene_NintendoPresentsTimer display timer).
 ;-------------------------------------------------------------------------
 CODE_gm01_ninpresents_load:
 CODE_gm01_boot_controller_check:	; corrected-behavior alias: gm$01 is the boot controller check, not a text-stream load
@@ -11572,9 +11572,9 @@ CODE_10E199:
 	STZ.w !REGISTER_IRQNMIAndJoypadEnableFlags
 	LDX.b #$10
 	JSL.l CODE_set_level_music
-	STZ.w $011A
+	STZ.w !RAM_YI_TitleScreen_Reason
 	LDA.b #$80
-	STA.w $012B
+	STA.w !RAM_YI_Cutscene_TitleSong
 	STZ.w !RAM_YI_Level_FinalWorldUnlockedFlagLo
 	STZ.w $0217
 	STZ.w $0200
@@ -11593,7 +11593,7 @@ CODE_10E199:
 CODE_gm17_final_cinema_sequence:
 CODE_10E1C1:
 	LDA.b #$FF
-	STA.w $011A
+	STA.w !RAM_YI_TitleScreen_Reason
 	LDA.b #!Define_YI_WorldID_FinalCutscene
 	STA.w !RAM_YI_Level_CurrentWorldLo
 	INC.w !RAM_YI_Level_FinalWorldUnlockedFlagLo
@@ -12733,77 +12733,19 @@ DATA_10EE9E:
 	dw DATA_10EEA2,DATA_10F0EC
 
 DATA_10EEA2:
-	db $08,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
-	db $00,$00,$00,$00,$00,$00,$00,$00,$00,$60,$00,$00,$00,$40,$00,$00
-	db $00,$20,$00,$00,$02,$00,$00,$00,$02,$55,$00,$00,$02,$AA,$00,$00
-	db $04,$00,$00,$00,$04,$04,$00,$00,$04,$08,$00,$00,$06,$00,$00,$00
-	db $FF
+	incsrc "Tables/TitleScreen/Slots.asm"
 
 DATA_10EEE3:
-	db $2B,$42,$42,$00,$00,$B6,$19,$00,$00,$CD,$C7,$00,$00,$19,$EA,$00
-	db $00,$26,$31,$00,$00,$FA,$1F,$58,$00,$FA,$1E,$58,$00,$B0,$00,$00
-	db $00,$C7,$C7,$00,$00,$30,$30,$42,$00,$30,$30,$40,$00,$30,$30,$44
-	db $00,$12,$52,$1A,$00,$12,$52,$1A,$00,$12,$52,$1A,$00,$30,$30,$1A
-	db $01,$F7,$F6,$00,$02,$D6,$E3,$00,$03,$FE,$24,$00,$03,$D0,$0C,$00
-	db $07,$D9,$2E,$00,$0B,$9D,$FE,$00,$0B,$C4,$28,$00,$0B,$D2,$45,$00
-	db $09,$10,$DE,$04,$09,$24,$DF,$04,$09,$23,$F3,$04,$09,$0E,$F1,$04
-	db $0A,$19,$EA,$04,$05,$26,$31,$04,$0C,$1A,$D2,$00,$0C,$1E,$BF,$00
-	db $0C,$1C,$C8,$00,$0F,$F1,$DD,$00,$0F,$3D,$D6,$00,$0F,$4D,$DD,$00
-	db $0F,$36,$EE,$00,$11,$51,$00,$00,$13,$2F,$4B,$00,$13,$28,$5A,$00
-	db $13,$43,$38,$00,$11,$16,$32,$00,$11,$37,$54,$00,$11,$3D,$59,$00
-	db $12,$12,$00,$00,$12,$1E,$FE,$00,$12,$2C,$ED,$00,$12,$00,$E1,$00
-	db $12,$42,$C6,$00,$08,$F6,$47,$00,$13,$19,$26,$00,$13,$32,$23,$00
-	db $13,$46,$16,$00,$0C,$19,$DC,$00,$0C,$06,$E7,$00,$0F,$07,$BD,$00
-	db $0F,$2C,$D5,$00,$0F,$2A,$F7,$00,$12,$11,$C2,$00,$12,$FC,$A9,$00
-	db $18,$A7,$C9,$00,$18,$B9,$DA,$00,$18,$A8,$E9,$00,$18,$A7,$C0,$00
-	db $19,$BD,$3F,$00,$19,$B9,$4C,$00,$19,$BA,$24,$00,$19,$B4,$30,$00
-	db $19,$AA,$37,$00,$19,$AB,$0B,$00,$19,$C7,$34,$00,$19,$C6,$4F,$00
-	db $07,$B6,$F0,$00,$18,$A8,$D7,$00,$18,$C1,$D3,$00,$19,$A5,$16,$00
-	db $19,$9C,$29,$00,$19,$AB,$26,$00,$19,$B3,$05,$00,$08,$23,$10,$00
-	db $07,$ED,$B8,$00,$0B,$08,$AD,$00,$0B,$F0,$9F,$00,$13,$5A,$F0,$00
-	db $11,$5C,$01,$00,$11,$6B,$02,$00,$11,$4A,$27,$00,$11,$5C,$18,$00
-	db $12,$E2,$A6,$00,$12,$02,$9E,$00,$16,$FA,$1E,$58,$15,$D6,$F7,$49
-	db $15,$21,$00,$49,$15,$08,$17,$4A,$15,$F8,$3B,$30,$06,$12,$52,$00
-	db $15,$EF,$D0,$40,$15,$DE,$1F,$40,$1B,$D9,$E5,$43,$1B,$DD,$E8,$43
-	db $1B,$E2,$EB,$45,$1B,$E6,$EE,$47,$1B,$EB,$F0,$4C,$1B,$F1,$F3,$50
-	db $1B,$F7,$FA,$53,$1B,$F7,$FD,$53,$1B,$F7,$02,$54,$1B,$F7,$08,$55
-	db $1B,$F8,$0F,$58,$1B,$F8,$15,$5B,$1B,$D2,$05,$36,$1B,$D2,$FE,$37
-	db $1B,$D3,$F8,$39,$1B,$D4,$F2,$3B,$1B,$D5,$EB,$3E,$0A,$B6,$19,$04
-	db $04,$CD,$C7,$04,$18,$D5,$BA,$00,$18,$C1,$C5,$00,$10,$D7,$B7,$00
-	db $10,$E0,$CA,$00,$10,$B4,$D2,$00,$10,$B4,$BF,$00,$0D,$DE,$50,$00
-	db $10,$B4,$D2,$00,$10,$B4,$BF,$00,$0D,$DE,$50,$00,$FF
+	incsrc "Tables/TitleScreen/Objects.asm"
 
 DATA_10F0E0:
-	dw $01CC,$01D0,$0070,$0074,$0168,$0070
+	incsrc "Tables/TitleScreen/ClearedCastles.asm"
 
 DATA_10F0EC:
-	db $08,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
-	db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
-	db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
-	db $04,$00,$00,$00,$04,$04,$00,$00,$04,$08,$00,$00,$00,$00,$00,$00
-	db $FF
+	incsrc "Tables/TitleScreen/SlotsFinal.asm"
 
 DATA_10F12D:
-	db $31,$0A,$20,$50,$00,$00,$B0,$00,$00,$39,$C7,$00,$00,$50,$00,$00
-	db $00,$39,$39,$00,$00,$00,$50,$00,$00,$09,$16,$00,$00,$B0,$00,$00
-	db $00,$C7,$C7,$00,$00,$30,$30,$42,$00,$30,$30,$40,$00,$30,$30,$44
-	db $00,$3D,$06,$1A,$00,$3D,$06,$1A,$00,$3D,$06,$1A,$00,$30,$30,$00
-	db $15,$30,$30,$1A,$02,$DC,$22,$00,$03,$F2,$43,$00,$03,$0B,$E6,$00
-	db $6E,$0B,$58,$00,$6E,$06,$BF,$00,$6E,$C1,$09,$00,$6E,$D8,$C0,$00
-	db $6E,$33,$E6,$00,$6F,$DA,$05,$00,$6F,$BE,$2A,$00,$6F,$04,$2D,$00
-	db $73,$09,$16,$00,$6C,$C2,$47,$00,$6C,$D8,$4B,$00,$6C,$B0,$E2,$00
-	db $6C,$E6,$EC,$00,$6C,$38,$C8,$00,$6D,$4A,$F4,$00,$6D,$D9,$F5,$00
-	db $10,$55,$DD,$00,$10,$AD,$1F,$00,$1A,$38,$27,$00,$1A,$2D,$26,$00
-	db $1A,$23,$27,$00,$1A,$19,$20,$00,$1A,$1E,$23,$00,$5C,$E7,$66,$00
-	db $5D,$EA,$59,$00,$61,$60,$29,$00,$61,$67,$14,$00,$61,$61,$00,$00
-	db $62,$5F,$1A,$00,$62,$66,$22,$00,$66,$B7,$3A,$00,$67,$AA,$2F,$00
-	db $67,$A2,$0C,$00,$68,$B0,$FF,$00,$68,$CD,$54,$00,$60,$37,$5C,$00
-	db $60,$1D,$58,$00,$5C,$42,$4E,$00,$5C,$17,$6C,$00,$5C,$26,$5F,$00
-	db $5B,$39,$52,$00,$61,$6A,$01,$00,$61,$5F,$0A,$00,$62,$67,$0B,$00
-	db $62,$5F,$EB,$00,$06,$3D,$06,$00,$15,$20,$05,$40,$15,$1F,$3C,$30
-	db $15,$EC,$FB,$30,$15,$C8,$3C,$20,$15,$D0,$E7,$20,$15,$1C,$D5,$20
-	db $15,$0A,$20,$50,$15,$E8,$14,$50,$0E,$C2,$EB,$00,$0E,$EF,$01,$00
-	db $0E,$23,$45,$00,$FF
+	incsrc "Tables/TitleScreen/ObjectsFinal.asm"
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 DATA_level_2A_obj:
@@ -12833,6 +12775,7 @@ DATA_level_B2_spr:
 	%InsertGarbageData($10FC40, incbin, DATA_10FC40_YI_U2.bin)
 else
 	%LEVEL_DATA_POOL(Bank10)
+	!LevelPool_Bank10_Start = DATA_10EE9A		; the room counts from the title block, whose size yi_tools/level_layout.py takes off
 
 	%FREE_BYTES($10FFA3, 93, $FF)
 	%LEVEL_DATA_POOL_END(Bank10)

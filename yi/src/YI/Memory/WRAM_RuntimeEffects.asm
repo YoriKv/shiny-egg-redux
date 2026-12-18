@@ -1,10 +1,39 @@
 ;#############################################################################################################
 ;# WRAM_RuntimeEffects.asm -- Title-screen anim + pause state, fuzzy effect, message box, generator flags,
 ;#                            opening-cutscene state machine
-;#                            ($000980-$000980, $000B0F-$00112E, $0011B6-$001406).
+;#                            ($00096D-$00097F, $000980-$000A05, $000B0F-$00112E,
+;#                            $0011B6-$001406).
 ;#############################################################################################################
 
+!RAM_YI_TitleScreen_CastleOffsetLo = $00096D		; the shown world's castle record, a byte offset into the records (DATA_10F0E0)
+!RAM_YI_TitleScreen_CastleOffsetHi = !RAM_YI_TitleScreen_CastleOffsetLo+$01
+!RAM_YI_TitleScreen_StateTicks = $000970			; ticks counted by Yoshi's states after his walk: the castle's explosion, the flag, the rise after World 5, the stork
+!RAM_YI_TitleScreen_WalkTargetX = $000972			; the point of DATA_title_yoshi_walks Yoshi walks to: x
+!RAM_YI_TitleScreen_WalkTargetY = $000973			; its y
+!RAM_YI_TitleScreen_WalkTargetHeight = $000974		; its height
+!RAM_YI_TitleScreen_WalkSteps = $000976			; the largest of the step's |x|, |y| and |height|, less 2 a tick; the point is reached once it is 0 or less (CODE_178EE0)
+!RAM_YI_TitleScreen_WaitTicksLo = $000977			; ticks a state of Yoshi's waits (CODE_178B6E), a word
+!RAM_YI_TitleScreen_WaitTicksHi = !RAM_YI_TitleScreen_WaitTicksLo+$01
+!RAM_YI_TitleScreen_WalkVelocities = $00097A		; 3 words, x, y, height, 8.8 a tick: 2 on the axis that changes most, 2·|d| / that axis's |d| on each other, signed (CODE_178E42)
 !RAM_YI_TitleScreen_AnimationTimer = $000980		; updates animation frames every 4 frames (wavy text, island, sprites)
+!RAM_YI_TitleScreen_StartStage = $000988			; 0 idle; Start's stages, CODE_178FB6's: 1 pressed, 2-3 the logo wiped, 4 done
+!RAM_YI_TitleScreen_TilemapStep = $00098A			; Start's tilemap rewrite, an index into DATA_178FC3 down by 2 from $0E ($06 when the reason is not 0): from $08 up a part is cleared, below it copied
+!RAM_YI_TitleScreen_FadingFlag = $00098E			; non-zero while the screen fades, which CODE_1788CD steps and ends
+!RAM_YI_Global_FixedColorRedLo = $000990			; the fixed color's red, 0-$1F, which NMIs write to COLDATA (CODE_nmi_world_map_cutscene, CODE_00C23B)
+!RAM_YI_Global_FixedColorRedHi = !RAM_YI_Global_FixedColorRedLo+$01
+!RAM_YI_Global_FixedColorGreenLo = $000992			; the fixed color's green, 0-$1F
+!RAM_YI_Global_FixedColorGreenHi = !RAM_YI_Global_FixedColorGreenLo+$01
+!RAM_YI_Global_FixedColorBlueLo = $000994			; the fixed color's blue, 0-$1F
+!RAM_YI_Global_FixedColorBlueHi = !RAM_YI_Global_FixedColorBlueLo+$01
+!RAM_YI_Global_FixedColorStepTimers = $000996		; a word a component, red first: frames to its next fade step (CODE_00C3C3)
+!RAM_YI_TitleScreen_NextGameMode = $00099C			; the game mode CODE_1788CD sets once a fade out ends
+!RAM_YI_TitleScreen_SkyDriftLo = $00099E			; the island's turn this frame, signed, which CODE_00C33E adds to Layer 3 X
+!RAM_YI_TitleScreen_SkyDriftHi = !RAM_YI_TitleScreen_SkyDriftLo+$01
+!RAM_YI_TitleScreen_HDMA1Destination = $0009A0		; the register HDMA channel 1 writes, which the island NMI sets: BG1's or BG3's horizontal scroll
+!RAM_YI_TitleScreen_CloudBandScrolls = $0009A1		; 8 BG1 X, Y word pairs, the horizon clouds' bands: Layer 3 X / 2 plus 7/16 down to 0/16 of it
+!RAM_YI_TitleScreen_ObjectSlots = $0009C1			; 16 slots of 4 bytes, each moving its record: behavior, then 3 bytes the behavior keeps
+!RAM_YI_TitleScreen_BandPhaseLo = $000A04			; the letter band's phase, +speed a tick, & $07FE
+!RAM_YI_TitleScreen_BandPhaseHi = !RAM_YI_TitleScreen_BandPhaseLo+$01
 
 !RAM_YI_Level_CurrentPauseScreenState = $000B0F		; $00 unpaused, $01-$12 transitions, $13 in menu, $14 unpausing
 !RAM_YI_Level_ActivePauseScreenFlag = $000B10		; flips at pause/unpause press
@@ -303,10 +332,12 @@
 !RAM_YI_Map_CursorNextYPos = $00110D
 !RAM_YI_Map_CurrentLevelSlot = $001112				; selecting one sets $7E021A
 !RAM_YI_Map_CurrentWorldDoubled = $001117			; world * 2, sets $7E0218
+!RAM_YI_Map_CurrentPlaceLo = $001123				; the current slot's place in its world, 0-9 ($FF from unset panel tiles): CODE_17A908 and CODE_17A6F6 at the map's preparation, CODE_17B5B9 when a walk opens a slot, 0 on a world switch
+!RAM_YI_Map_CurrentPlaceHi = !RAM_YI_Map_CurrentPlaceLo+$01
 !RAM_YI_Map_CurrentYoshiFormationLo = $001125			; follows world-number format
 !RAM_YI_Map_CurrentYoshiFormationHi = !RAM_YI_Map_CurrentYoshiFormationLo+$01
 
-!RAM_YI_Map_RunningYoshiIndex = $00112E
+!RAM_YI_Map_RunningYoshiIndex = $00112E				; the place (0-7) of the Yoshi carrying Baby Mario; the standing Yoshi there is not drawn
 
 ;-----------------------------------------------------------------------------
 ; Opening-cutscene state machine ($0011B6-$001406).

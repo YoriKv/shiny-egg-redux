@@ -250,6 +250,21 @@ def read_tilemap(
     )
 
 
+def character_source(
+    plane: Layer | Mode7Layer,
+    number: int,
+    vram: VramFiles,
+    file_bytes: Callable[[GraphicsFile], bytes],
+) -> GraphicsFile | None:
+    """The graphics file ``plane``'s character ``number`` is drawn from, as
+    :func:`read_tilemap` finds a cell's, or ``None`` where it has none."""
+    if isinstance(plane, Mode7Layer):
+        cell = _mode7_cell(plane, number, vram, file_bytes, {})
+    else:
+        cell = _cell(plane.tiles, number, vram, file_bytes)
+    return None if cell.tile is None else cell.tile[0]
+
+
 #: The colors of a row a Mode 7 cell's pixel is counted in.
 MODE7_ROW = 16
 

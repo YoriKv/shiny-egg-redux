@@ -107,7 +107,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from yi_tools import added_graphics
+from yi_tools import added_graphics, advanced_title_screen_settings
 from yi_tools.advanced_level_settings import (
     LevelSettings,
     SettingsError,
@@ -134,6 +134,7 @@ from yi_tools.custom_sprites import (
 from yi_tools.custom_tiles import read as read_custom_tiles
 from yi_tools.features import (
     ADVANCED_LEVEL_SETTINGS,
+    ADVANCED_TITLE_SCREEN_SETTINGS,
     CUSTOM_AUDIO,
     CUSTOM_SPRITES,
     CUSTOM_TILES,
@@ -675,6 +676,10 @@ def build_rom(
     when a graphics slot names an added file the source does not declare
     (:func:`yi_tools.advanced_level_settings.check_declared`).
 
+    With Advanced title screen settings on, the source's title tile slots
+    are refused by slot when the title cannot load a file
+    (:func:`yi_tools.advanced_title_screen_settings.check`).
+
     With Custom tiles on, the source's declaration
     (:func:`yi_tools.custom_tiles.read`) is refused by name before anything
     runs.
@@ -735,6 +740,14 @@ def build_rom(
     songs, tracks = _songs(music, held, src_dir, rom)
     if not assets_dir.is_dir():
         raise AsarError(f"no assets at {assets_dir} -- extract them from the cart")
+    if ADVANCED_TITLE_SCREEN_SETTINGS.on(held):
+        # The asm loads whatever a slot names; what would not fit is refused here.
+        advanced_title_screen_settings.check(
+            advanced_title_screen_settings.read(src_dir),
+            held,
+            added(src_dir, held),
+            advanced_title_screen_settings.stock_lengths(src_dir, assets_dir, held),
+        )
     graphics = None
     if MSU1.on(held):
         in_file = added(src_dir, held) if added_graphics.in_file(held) else ()

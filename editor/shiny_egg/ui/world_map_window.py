@@ -1,15 +1,15 @@
 """Project > World Map: what the world map says about each level, on the map
 and as a table, and changed.
 
-A bar of the world shown, the zoom, Edit Map Tilemap and Edit Level Icons,
-then three bands
-across the window: the world's slots as a table whose cells hand their edits
-on; the selected slot's entrance, checkpoints and Yoshi walk positions; and a
-world's map band (:func:`shiny_egg.world_map.map_picture`, drawn off the UI
-thread and kept per world) in a :class:`~shiny_egg.ui.canvas.Canvas`, each
-stage's Yoshi outlined and numbered, its walk drawn from its body's middle
-and its hop dashed to the next. A click selects a stage or one of its walk
-points; a drag moves it and is one step on release; arrows nudge. Every edit
+A bar of the world shown, the zoom, which Yoshis the map shows, Edit Map
+Tilemap and Edit Level Icons, then three bands across the window: the
+world's slots as a table whose cells hand their edits on; the selected
+slot's entrance, checkpoints and Yoshi walk positions; and a world's map
+band with its stages' Yoshis (:func:`shiny_egg.world_map_yoshis.yoshis_picture`,
+drawn off the UI thread and kept per world) in a
+:class:`~shiny_egg.ui.canvas.Canvas`, each stage's walk drawn from its
+body's middle and its hop dashed to the next. A click selects a stage or one
+of its walk points; a drag moves it and is one step on release; arrows nudge. Every edit
 is one :func:`shiny_egg.world_map.edit` step; the window follows the
 workspace and reads the files again only when they read otherwise. Edit Map
 Tilemap asks for the Tilemap Editor on the world's map
@@ -58,7 +58,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QPushButton,
-    QScrollArea,
     QSpinBox,
     QSplitter,
     QVBoxLayout,
@@ -72,6 +71,7 @@ from shiny_egg import (
     palette_map,
     palettes,
     world_map,
+    world_map_yoshis,
 )
 from shiny_egg import world_map_rows as rows
 from shiny_egg.asset_preview import held_graphics
@@ -91,18 +91,24 @@ from shiny_egg.tilemaps import Sources, sources_in
 from shiny_egg.ui.canvas import (
     ZOOM_STEPS,
     CanvasView,
-    Label,
     Mark,
     ants,
     linked,
 )
-from shiny_egg.ui.file_list import file_table
-from shiny_egg.ui.keys import ARROWS
-from shiny_egg.ui.messages import button_row, confirm, heading, note, push_button
+from shiny_egg.ui.file_list import file_table, selected_row
+from shiny_egg.ui.keys import arrow_step
+from shiny_egg.ui.messages import (
+    button_row,
+    confirm,
+    heading,
+    note,
+    push_button,
+    scrolled,
+)
 from shiny_egg.ui.picked_cells import VALUE_ROLE, PickedCells
 from shiny_egg.ui.picture_view import ZoomBox
 from shiny_egg.ui.project_windows import ProjectWindow
-from shiny_egg.ui.render import raster_to_image
+from shiny_egg.ui.render import black_image, raster_to_image
 from shiny_egg.ui.searchable_combo import StillComboBox, StillSpinBox
 from shiny_egg.ui.walk_marks import (
     cased,
@@ -121,8 +127,9 @@ from shiny_egg.world_map import (
     WorldMap,
 )
 from shiny_egg.world_map_rows import BAND_WIDTH, Hit
+from shiny_egg.world_map_yoshis import Yoshis
 from yi_tools.features import ADVANCED_LEVEL_SETTINGS
-from yi_tools.level_data import WORLDS
+from yi_tools.level_data import SLOTS_PER_WORLD, WORLDS
 
 TITLE = "World Map"
 WARNING = (
@@ -145,15 +152,31 @@ SOURCES = (*world_map.DOCUMENTS, world_map.LEVEL_IDS, PALETTE_BLOB.path)
 #: The canvas's zoom to begin with.
 START_ZOOM = 2
 #: The table's columns.
-COLUMNS = ("Level", "Name", "Plays", "Unlocks", "Yoshi", "Map Yoshi")
-LEVEL, NAME, PLAYS, UNLOCKS, YOSHI, MAP_YOSHI = range(len(COLUMNS))
+COLUMNS = (
+    "Level",
+    "Name",
+    "Plays",
+    "Unlocks",
+    "Yoshi",
+    "Path Yoshi",
+    "Standing Yoshi",
+)
+LEVEL, NAME, PLAYS, UNLOCKS, YOSHI, PATH_YOSHI, STANDING_YOSHI = range(len(COLUMNS))
 #: What each column is, as its title's tooltip says.
 COLUMN_TIPS = {
     PLAYS: "The level the slot plays",
     UNLOCKS: "The slot that clearing this one unlocks on the map",
     YOSHI: "The Yoshi color the level is played with",
-    MAP_YOSHI: "The palette of the Yoshi standing on the map",
+    PATH_YOSHI: (
+        "The palette of the Yoshi carrying Baby Mario on the map at this level"
+    ),
+    STANDING_YOSHI: "The look of the small Yoshi standing at the stage on the map",
 }
+#: A standing Yoshi cell's tooltip in Worlds 1-5, formatted with its stage.
+SHARED_STANDING = (
+    "Worlds 1-5 share Stage {}'s standing Yoshi: setting it here sets it in "
+    "each of them"
+)
 #: The splitter's bands, top to bottom: the table, the selected slot's
 #: editing, and the map with its world picker.
 TABLE_BAND, EDIT_BAND, MAP_BAND = range(3)
@@ -171,7 +194,7 @@ EDIT_ROWS = 7
 NAME_WIDTH = 150
 #: The columns given more than their contents, and by how much: room round
 #: a swatch and its name.
-WIDENED = (YOSHI, MAP_YOSHI)
+WIDENED = (YOSHI, PATH_YOSHI, STANDING_YOSHI)
 WIDENING = 1.3
 #: A swatch strip's size, in logical pixels.
 SWATCH = (30, 12)
@@ -179,9 +202,12 @@ SWATCH = (30, 12)
 POINT_SIDE = 3
 #: The ring round the selected point's box, in logical pixels.
 HELD_RING = 2
-#: A stage's Yoshi's mark, over a dark casing as the walk's
-#: (:mod:`shiny_egg.ui.walk_marks`) are.
-STAGE_COLOR = QColor(0xFF, 0xFF, 0xFF)
+#: The Show box's entries: what each stage of the map shows, by its text.
+SHOWN = (("Standing Yoshis", Yoshis.STANDING), ("Path Yoshi", Yoshis.PATH))
+SHOW_TIP = (
+    "Which Yoshi the map draws at each stage: its standing Yoshi, or the Yoshi "
+    "carrying Baby Mario in the stage's Path Yoshi color"
+)
 #: The slot's band's section of the Yoshi's map position and walk points.
 WALK_TITLE = "Yoshi Walk Positions"
 #: Why Edit Map Tilemap is not offered yet.
@@ -199,8 +225,6 @@ ICONS_ENTRIES = (
 )
 #: Why Edit Level Icons is not offered yet.
 ICONS_WAIT = "Available once the map's graphics and colors are loaded"
-#: The steps of an arrow, and of Shift and an arrow, in band pixels.
-STEP, BIG_STEP = 1, 8
 #: The words of a table point and a cell.
 WORD_MAX = 0xFFFF
 BYTE_MAX = 0xFF
@@ -309,10 +333,14 @@ class WorldMapWindow(ProjectWindow):
         self.edited: dict[int, frozenset[world_map.Part]] = {}
         self._blob = b""
         self._yoshi_palettes: tuple[tuple[int, ...], ...] = ()
-        self._map_palettes: tuple[tuple[int, ...], ...] = ()
+        self._path_palettes: tuple[tuple[int, ...], ...] = ()
+        #: Each standing Yoshi look's colors, by world, then look.
+        self._standing_palettes: dict[int, tuple[tuple[int, ...], ...]] = {}
         self._levels: tuple[int, ...] = ()
         self._families: tuple[palettes.Family, ...] = ()
         self.world = 1
+        #: What each stage of the map shows.
+        self.shown = Yoshis.STANDING
         self.slot: int | None = None
         #: The selected walk point of :attr:`slot`, else its Yoshi.
         self.point: int | None = None
@@ -339,6 +367,15 @@ class WorldMapWindow(ProjectWindow):
         bar.addWidget(self.world_box)
         self.zoom = ZoomBox(ZOOM_STEPS)
         bar.addWidget(self.zoom)
+        bar.addWidget(QLabel("Show"))
+        self.show_box = QComboBox()
+        for text, shown in SHOWN:
+            self.show_box.addItem(text, shown)
+        self.show_box.setToolTip(SHOW_TIP)
+        self.show_box.activated.connect(
+            lambda at: self.show_yoshis(self.show_box.itemData(at))
+        )
+        bar.addWidget(self.show_box)
         self.edit_tilemap_button = QPushButton("Edit Map &Tilemap")
         self.edit_tilemap_button.setAutoDefault(False)
         self.edit_tilemap_button.clicked.connect(self.edit_tilemap)
@@ -367,7 +404,9 @@ class WorldMapWindow(ProjectWindow):
         self.view = CanvasView(64)
         self.view.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.canvas = self.view.canvas
-        self.canvas.set_picture(_blank(), QColor(Qt.GlobalColor.black))
+        self.canvas.set_picture(
+            black_image(BAND_WIDTH, BAND_HEIGHT), QColor(Qt.GlobalColor.black)
+        )
         self.view.set_zoom(START_ZOOM)
         self.zoom.set_zoom(START_ZOOM)
         self.zoom.activated.connect(lambda at: self.view.set_zoom(ZOOM_STEPS[at]))
@@ -424,8 +463,12 @@ class WorldMapWindow(ProjectWindow):
         self._band_sizes: list[int] | None = None
 
         layout.addWidget(note(WARNING))
-        self.revert_button = push_button("Revert &Slot", self.revert_slot)
-        self.revert_all_button = push_button("Revert &All", self.revert_all)
+        self.revert_button = push_button(
+            "Revert &Slot", self.revert_slot, "Revert to the stock version of the slot."
+        )
+        self.revert_all_button = push_button(
+            "Revert &All", self.revert_all, "Revert to the stock version of every slot."
+        )
         layout.addLayout(button_row(self, (self.revert_button, self.revert_all_button)))
 
         self._listen(pane.stages_changed, self._stages_changed)
@@ -642,10 +685,7 @@ class WorldMapWindow(ProjectWindow):
         self.no_slot = note("Select a level on the map or in the table.")
         column.addWidget(self.no_slot)
         column.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(holder)
-        return scroll
+        return scrolled(holder)
 
     # -- following the workspace ---------------------------------------------
 
@@ -691,8 +731,9 @@ class WorldMapWindow(ProjectWindow):
             try:
                 found = world_map.read(read)
                 blob = palettes.blob_run(held[-1].decode("utf-8"))
-                maps = rows.map_yoshi_palettes(self._families, blob.data)
+                maps = rows.path_yoshi_palettes(self._families, blob.data)
                 yoshis = rows.yoshi_palettes(self._families, blob.data)
+                standing = rows.standing_yoshi_palettes(self._families, blob.data)
                 edited = (
                     {} if self._stock is None else world_map.changed(found, self._stock)
                 )
@@ -705,7 +746,8 @@ class WorldMapWindow(ProjectWindow):
                 return
             self._read = held
             self.found, self._blob = found, blob.data
-            self._map_palettes, self._yoshi_palettes = maps, yoshis
+            self._path_palettes, self._yoshi_palettes = maps, yoshis
+            self._standing_palettes = standing
             self.edited = edited
         self._fill()
         self._ask_picture()
@@ -766,16 +808,24 @@ class WorldMapWindow(ProjectWindow):
 
     def _picture_key(self, world: int) -> tuple:
         """What world ``world``'s picture is drawn from and may change: the
-        colors, its tilemaps, and the graphics, the overlay's stamps and
-        the workspace's staged changes alike."""
+        colors, its tilemaps, the graphics, the overlay's stamps and the
+        workspace's staged changes alike, what the stages show and the
+        tables their Yoshis are drawn from."""
         scene = world_map.map_scene(self._known, world)
         read = self._workspace.read_file
         files = [one for one in self._known.files if scene in one.scenes]
+        found = self.found
         return (
             self._blob,
             graphics.stamps(self._workspace.project),
             held_graphics(self._workspace.view()),
             *(read(one.relative) for one in files),
+            self.shown,
+            found.dots_x,
+            found.dots_y,
+            found.path_yoshi_colors,
+            found.standing_yoshis,
+            found.standing_yoshis_world6,
         )
 
     def _ask_picture(self) -> None:
@@ -789,11 +839,13 @@ class WorldMapWindow(ProjectWindow):
         if kept is not None and kept[0] == key:
             self._show_picture(kept[1])
             return
-        known, blob = self._known, self._blob
+        known, blob, found, shown = self._known, self._blob, self.found, self.shown
         view = self._workspace.view()
         self.line.setText(READING)
         self._drawer.ask(
-            lambda: world_map.map_picture(view, known, world, blob),
+            lambda: world_map_yoshis.yoshis_picture(
+                view, known, world, blob, found, shown
+            ),
             lambda raster: self._drawn(world, key, raster),
             self._sources_failed,
         )
@@ -818,9 +870,15 @@ class WorldMapWindow(ProjectWindow):
             self.world = world
             if self.slot is not None and rows.world_of(self.slot) != world:
                 self.slot, self.point = None, None
-            self._show_picture(_blank())
+            self._show_picture(black_image(BAND_WIDTH, BAND_HEIGHT))
         self.world_box.setCurrentIndex(world - 1)
         self._fill()
+        self._ask_picture()
+
+    def show_yoshis(self, shown: Yoshis) -> None:
+        """Show each stage's Yoshi as ``shown`` says."""
+        self.shown = shown
+        self.show_box.setCurrentIndex(self.show_box.findData(shown))
         self._ask_picture()
 
     def select(self, slot: int | None, point: int | None = None) -> None:
@@ -883,13 +941,14 @@ class WorldMapWindow(ProjectWindow):
         name = rows.slot_name(slot, stage_map)
         cells = [_cell(slot_label(slot), slot), _cell(name)]
         if entrance is None:
-            cells += [_cell(rows.BONUS), _cell(""), _cell(""), _cell("")]
+            cells += [_cell(rows.BONUS), *(_cell("") for _ in range(4))]
         else:
             cells += [
                 _cell(rows.level_text(entrance.plays, stage_map), entrance.plays),
                 _cell(rows.slot_text(entrance.unlocks, stage_map), entrance.unlocks),
                 self._yoshi_cell(found, slot),
-                self._map_yoshi_cell(found, slot),
+                self._path_yoshi_cell(found, slot),
+                self._standing_yoshi_cell(found, slot),
             ]
             for column in (PLAYS, UNLOCKS):
                 cells[column].setEditable(True)
@@ -919,12 +978,23 @@ class WorldMapWindow(ProjectWindow):
         cell.setEditable(True)
         return cell
 
-    def _map_yoshi_cell(self, found: WorldMap, slot: int) -> QStandardItem:
-        color = found.map_yoshi_color(slot)
+    def _path_yoshi_cell(self, found: WorldMap, slot: int) -> QStandardItem:
+        color = found.path_yoshi_color(slot)
         if color is None:
             return _cell("")
-        cell = _cell(rows.map_yoshi_name(color), color)
-        cell.setIcon(swatch_icon(self._map_palettes[color]))
+        cell = _cell(rows.path_yoshi_name(color), color)
+        cell.setIcon(swatch_icon(self._path_palettes[color]))
+        cell.setEditable(True)
+        return cell
+
+    def _standing_yoshi_cell(self, found: WorldMap, slot: int) -> QStandardItem:
+        look = found.standing_yoshi(slot)
+        if look is None:
+            return _cell("")
+        cell = _cell(rows.path_yoshi_name(look), look)
+        cell.setIcon(swatch_icon(self._standing_palettes[rows.world_of(slot)][look]))
+        if world_map.shares_standing_yoshi(slot):
+            cell.setToolTip(SHARED_STANDING.format(slot % SLOTS_PER_WORLD + 1))
         cell.setEditable(True)
         return cell
 
@@ -1019,9 +1089,10 @@ class WorldMapWindow(ProjectWindow):
         return self.found.with_point(target.slot, target.point, x, y)
 
     def _draw_marks(self) -> None:
+        """Each stage's walk, its points and its hop; the selected stage in
+        the ants. The stages' Yoshis are the picture's."""
         found = self._shown_map()
         marks: list[Mark] = []
-        labels: list[Label] = []
         selected: list[Mark] = []
         for slot in rows.stage_slots(self.world):
             mine = slot == self.slot
@@ -1037,18 +1108,11 @@ class WorldMapWindow(ProjectWindow):
                 (selected if held else marks).extend(
                     point_marks(pixel, POINT_SIDE, held)
                 )
-            edges = boxed(box)
             if mine and self.point is None:
-                selected += cased(ants(edges))
+                selected += cased(ants(boxed(box)))
             elif mine:
                 selected += cased(linked(line))
-                selected.append(Mark(edges, STAGE_COLOR, cased=True))
-            else:
-                marks.append(Mark(edges, STAGE_COLOR, cased=True))
-            labels.append(
-                Label((box[0], box[1] - 1), str(slot % 12 + 1), key=("stage", slot))
-            )
-        self.canvas.set_outlines((*marks, *selected), labels)
+        self.canvas.set_outlines((*marks, *selected))
 
     # -- the map's gestures --------------------------------------------------------
 
@@ -1152,16 +1216,11 @@ class WorldMapWindow(ProjectWindow):
         if event.key() == Qt.Key.Key_Escape and self._drag is not None:
             self.drop_drag()
             return True
-        if event.key() in ARROWS and self.focusWidget() in (self.view, self.canvas):
+        step = arrow_step(event)
+        if step is not None and self.focusWidget() in (self.view, self.canvas):
             if self.slot is None or self._drag is not None:
                 return False
-            dx, dy = ARROWS[event.key()]
-            step = (
-                BIG_STEP
-                if event.modifiers() & Qt.KeyboardModifier.ShiftModifier
-                else STEP
-            )
-            self.nudge((dx * step, dy * step))
+            self.nudge(step)
             return True
         return False
 
@@ -1188,9 +1247,9 @@ class WorldMapWindow(ProjectWindow):
     def _row_selected(self) -> None:
         if self._filling:
             return
-        picked = self.table.selectionModel().selectedRows()
-        if picked:
-            self.select(self._slots[picked[0].row()])
+        row = selected_row(self.table)
+        if row is not None:
+            self.select(self._slots[row])
 
     def _row_opened(self, index: QModelIndex) -> None:
         """A double click on a cell that is not picked goes to the row's
@@ -1230,14 +1289,20 @@ class WorldMapWindow(ProjectWindow):
                     color,
                 )
             return box
-        if column == MAP_YOSHI:
+        if column == PATH_YOSHI:
             box = QComboBox(parent)
-            for color in rows.MAP_YOSHI_CHOICES:
+            for color in rows.PATH_YOSHI_CHOICES:
                 box.addItem(
-                    swatch_icon(self._map_palettes[color]),
-                    rows.map_yoshi_name(color),
+                    swatch_icon(self._path_palettes[color]),
+                    rows.path_yoshi_name(color),
                     color,
                 )
+            return box
+        if column == STANDING_YOSHI:
+            box = QComboBox(parent)
+            colors = self._standing_palettes[rows.world_of(self._slots[row])]
+            for look in range(world_map.STANDING_YOSHI_LOOKS):
+                box.addItem(swatch_icon(colors[look]), rows.path_yoshi_name(look), look)
             return box
         raise ValueError(f"column {column} of row {row} has no picker")
 
@@ -1253,10 +1318,16 @@ class WorldMapWindow(ProjectWindow):
                 world_map.YOSHI_COLOR_STEP,
                 slot,
             )
-        elif column == MAP_YOSHI:
+        elif column == PATH_YOSHI:
             self._apply(
-                lambda read: world_map.set_map_yoshi_color(read, slot, value),
-                world_map.MAP_YOSHI_COLOR_STEP,
+                lambda read: world_map.set_path_yoshi_color(read, slot, value),
+                world_map.PATH_YOSHI_COLOR_STEP,
+                slot,
+            )
+        elif column == STANDING_YOSHI:
+            self._apply(
+                lambda read: world_map.set_standing_yoshi(read, slot, value),
+                world_map.standing_yoshi_step(slot),
                 slot,
             )
 
@@ -1440,10 +1511,3 @@ def _point_group(title: str, x: QSpinBox, y: QSpinBox) -> PointBox:
         grid.addWidget(QLabel(text), row, 0)
         grid.addWidget(box, row, 1)
     return group
-
-
-def _blank() -> QImage:
-    """The band before its picture arrives."""
-    image = QImage(BAND_WIDTH, BAND_HEIGHT, QImage.Format.Format_RGB32)
-    image.fill(Qt.GlobalColor.black)
-    return image

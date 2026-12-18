@@ -433,3 +433,11 @@
 !EXRAM_YI_Level_NorSpr_FrozenTimerLo #= $001D96|!SRAMBankBaseAddress
 !EXRAM_YI_Level_NorSpr_FrozenTimerHi = !EXRAM_YI_Level_NorSpr_FrozenTimerLo+$01
 ;---------------------------------------------------------------------------
+
+; On the title the island's objects use these tables' bytes: their count and
+; records of type, x, y and height, which FXCODE_08C7CA projects.
+!EXRAM_YI_TitleScreen_ObjectCountLo #= $00102A|!SRAMBankBaseAddress	; the records' count
+!EXRAM_YI_TitleScreen_ObjectCountHi = !EXRAM_YI_TitleScreen_ObjectCountLo+$01
+!EXRAM_YI_TitleScreen_ObjectRecords #= $00102C|!SRAMBankBaseAddress	; 4 bytes a record: type, x, y, height
+!EXRAM_YI_TitleScreen_ObjectPoints #= $001284|!SRAMBankBaseAddress	; 4 bytes a record: its projected x and y bytes (the plot puts its descriptor's first byte over y), then its scale word
+!EXRAM_YI_TitleScreen_ObjectScales = !EXRAM_YI_TitleScreen_ObjectPoints+$02	; record i's plot scale, a word at +4i: $0100 unscaled

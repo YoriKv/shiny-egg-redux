@@ -950,7 +950,7 @@ def _current(project: Project, key: str, value: str) -> bool:
     """Whether the build state's ``key`` is ``value`` and its features the
     project's."""
     state = project.build_state
-    return state.get(key) == value and state.get("features") == list(
+    return state.get(key) == value and list(state.get("features", ())) == list(
         project.feature_state
     )
 

@@ -1,13 +1,13 @@
-"""Project > Levels: how much ROM each level takes, and deleting, restoring
+"""Project > Levels: how much ROM each level takes, and deleting, reverting
 and duplicating levels.
 
 A search field over a table of :func:`shiny_egg.level_usage.usage`'s rows,
 with the project's totals under it. The search keeps the rows whose cells
 hold every word typed between them (:func:`shiny_egg.text_search.holds_words`),
 and Ctrl+F gives it the keyboard; a row it hides is not selected, so Delete
-and Restore act on rows shown, while Delete All is every level.
+and Revert act on rows shown, while Delete All is every level.
 
-Deleting and restoring stage files in the workspace like any edit, as a step
+Deleting and reverting stage files in the workspace like any edit, as a step
 of the project's history, and the open tabs of the levels changed follow them
 (``LevelPane.follow_files``); nothing here writes the project. A deleted
 level is both its files of no bytes, which only a build with Expandable
@@ -108,6 +108,8 @@ FEATURE_DETAIL = (
     "Turn it on in Project > Features, then delete the level. A deleted level "
     f"is left empty, which works only with {EXPANDABLE_LEVELS.name} on."
 )
+#: Revert's tooltip.
+REVERT_TIP = "Revert to the stock version of the level."
 READING = "Reading the levels..."
 UNREAD = "Could not read the levels: {reason}"
 #: Said while the room the compressed graphics leave waits on a build.
@@ -431,12 +433,13 @@ class LevelsDialog(ProjectWindow):
         buttons = close_box(self)
         self.delete_button = QPushButton("&Delete")
         self.delete_all_button = QPushButton("Delete &All")
-        self.restore_button = QPushButton("&Restore")
+        self.revert_button = QPushButton("&Revert")
+        self.revert_button.setToolTip(REVERT_TIP)
         self.duplicate_button = QPushButton("D&uplicate...")
         for button, act in (
             (self.delete_button, self.delete_selected),
             (self.delete_all_button, self.delete_all),
-            (self.restore_button, self.restore_selected),
+            (self.revert_button, self.revert_selected),
             (self.duplicate_button, self.duplicate_selected),
         ):
             buttons.addButton(button, QDialogButtonBox.ButtonRole.ActionRole)
@@ -602,7 +605,7 @@ class LevelsDialog(ProjectWindow):
         rows = len(self.table.selectionModel().selectedRows())
         picked = rows > 0
         self.delete_button.setEnabled(picked)
-        self.restore_button.setEnabled(picked)
+        self.revert_button.setEnabled(picked)
         self.duplicate_button.setEnabled(rows == 1)
         self.delete_all_button.setEnabled(
             self.usage is not None and bool(self.usage.rows)
@@ -668,16 +671,16 @@ class LevelsDialog(ProjectWindow):
                 if edited
                 else "None of them has edits of its own."
             )
-            + " Restore puts a level back as it is in the original game.",
+            + " Revert puts a level back as it is in the original game.",
             "Delete All",
         ):
             return
         self._apply(delete, levels)
 
-    def restore_selected(self) -> None:
+    def revert_selected(self) -> None:
         """Put the selected levels back to the cartridge's, asking first
         when that loses edits."""
-        self._change_selected("Restore", "restoring", restore)
+        self._change_selected("Revert", "reverting", restore)
 
     def _change_selected(
         self,

@@ -1,5 +1,7 @@
-"""What the Graphics and Tilemaps windows' lists of files share: the table a
-row a file, its read-only cells, and how wide it opens.
+"""What the tables of a row an item share: the Graphics and Tilemaps windows'
+lists of files, the World Map's levels and the Title Screen's objects and
+points. The table, its read-only cells, how wide and how tall it opens, and
+its one selected row.
 
 The table elides on the right and never wraps; one column, the purpose,
 takes the stretch, some are narrowed to a sample and elide (the whole text is
@@ -38,6 +40,7 @@ def file_table(
     the rest fit their contents."""
     table = QTableView()
     table.setModel(model)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(selection)
     table.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -51,6 +54,30 @@ def file_table(
         header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
         table.setColumnWidth(column, text_width(table, sample))
     return table
+
+
+def show_rows(table: QTableView, rows: int) -> None:
+    """Make ``table`` at least tall enough for its header and ``rows`` rows."""
+    table.setMinimumHeight(
+        table.horizontalHeader().sizeHint().height()
+        + rows * table.verticalHeader().defaultSectionSize()
+        + 2 * table.frameWidth()
+    )
+
+
+def show_selected(table: QTableView, row: int | None) -> None:
+    """Select ``row`` and scroll to it, or select nothing."""
+    if row is None:
+        table.clearSelection()
+        return
+    table.selectRow(row)
+    table.scrollTo(table.model().index(row, 0))
+
+
+def selected_row(table: QTableView) -> int | None:
+    """The selected row of a single-selection ``table``, or ``None``."""
+    rows = table.selectionModel().selectedRows()
+    return rows[0].row() if rows else None
 
 
 def text_width(table: QTableView, text: str) -> int:

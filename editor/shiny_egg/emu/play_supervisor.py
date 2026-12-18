@@ -56,6 +56,7 @@ class PlaySupervisor(Supervisor):
     def enter(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None = None,
@@ -71,10 +72,12 @@ class PlaySupervisor(Supervisor):
         the exit cell ``start``, or where the canvas's load enters the
         level; without the entry's short cuts when ``clean``; ``eggs`` green
         eggs and ``keys`` keys following Yoshi; no automatic tutorial message
-        when ``no_tutorials``; eggs thrown Hasty when ``hasty``."""
+        when ``no_tutorials``; eggs thrown Hasty when ``hasty``; played in
+        world-map slot ``slot``."""
         return self._level(
             protocol.EnterLevel(
                 world,
+                slot,
                 seed,
                 tuple(levels),
                 _cell(start),
@@ -90,6 +93,7 @@ class PlaySupervisor(Supervisor):
     def prepare(
         self,
         world: int,
+        slot: int,
         seed: int,
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None = None,
@@ -106,6 +110,7 @@ class PlaySupervisor(Supervisor):
         return self._level(
             protocol.PrepareLevel(
                 world,
+                slot,
                 seed,
                 tuple(levels),
                 _cell(start),
@@ -132,6 +137,23 @@ class PlaySupervisor(Supervisor):
         shown."""
         return self._level(
             protocol.EnterMap(world, worlds, tuple(levels), hasty), patches
+        )
+
+    def enter_title(
+        self,
+        world: int,
+        cleared: bool = False,
+        stars: int = 0,
+        final_cleared: bool = False,
+        levels: Sequence[HeldLevel] = (),
+        patches: Mapping[int, bytes] = protocol.NO_PATCHES,
+    ) -> Entry:
+        """Play World ``world``'s title, or with ``cleared`` the island after
+        World ``world`` is cleared, and leave it running, every one of
+        ``levels`` as held, over the built ROM with ``patches`` shown."""
+        return self._level(
+            protocol.EnterTitle(world, cleared, stars, final_cleared, tuple(levels)),
+            patches,
         )
 
     def power_on(

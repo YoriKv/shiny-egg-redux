@@ -48,6 +48,7 @@ from shiny_egg.asset_loading import (
     TABLES_FILE,
     Joined,
     Loading,
+    ProgramEntry,
     Reading,
     direct_byte,
     file_loaders,
@@ -68,8 +69,11 @@ from shiny_egg.graphics_catalog import (
     FIXED_PLACE,
     LZ2_TABLE,
     MODE7_CHARACTERS,
+    GraphicsFile,
     added_records,
+    by_slot,
     file_name,
+    scene_entries,
 )
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.header import BG2_TILESET, BG3_TILESET, MODE_FIELD
@@ -176,6 +180,21 @@ class Scene:
     #: For an :class:`Ending`, the screen a file's description says in its
     #: place: the variant's own.
     described: str = ""
+    #: Where two layers read one tilemap, the layer each placement is shown
+    #: on, by name: the first layer whose tilemap covers it otherwise.
+    layers: tuple[tuple[str, int], ...] = ()
+    #: Every character the screen's layers draw is written by its load, and
+    #: nothing writes characters afterward: the picker offers only the
+    #: load's (:func:`shiny_egg.tilemaps.offered_characters`).
+    resident: bool = False
+    #: The LZ2 graphics files written after its program, each file number
+    #: with its VRAM word, in order (:func:`scene_loads`): the title's tile
+    #: slots (:mod:`shiny_egg.title_tiles`).
+    extra: tuple[tuple[int, int], ...] = ()
+    #: The VRAM kept for files loaded later than its program, each run's
+    #: word with its byte length: a resident scene's picker offers its
+    #: characters, whatever is there (the title's tile slots).
+    reserved: tuple[tuple[int, int], ...] = ()
 
     def byte(self, number: int) -> int:
         """The file number program entry ``number`` names: itself, or the
@@ -227,6 +246,10 @@ class SceneSpec:
     screen_colors: str = ""
     #: The states its own code brings some variants to as the screen ends.
     endings: tuple[Ending, ...] = ()
+    #: :attr:`Scene.layers`.
+    layers: tuple[tuple[str, int], ...] = ()
+    #: :attr:`Scene.resident`.
+    resident: bool = False
 
 
 @dataclass(frozen=True)
@@ -292,36 +315,52 @@ MINI_BATTLE_ENDINGS = tuple(
 #: The title screen's two versions: ``CODE_load_title_screen_gfx``,
 #: ``CODE_1781A4`` and ``CODE_00BAEA`` pick one file and the colors each by
 #: the same test, ``$011A`` = ``$80`` or the final world open. Its island is
-#: a Mode 7 map ``CODE_1781A4`` copies to word ``$0800`` of the plane.
+#: a Mode 7 map ``CODE_1781A4`` copies to word ``$0800`` of the plane. Its
+#: row puts BG1 and BG2 on one tilemap at ``$3C00``: BG1 shows the sky's
+#: rows in 16x16 tiles, BG2 the logo's in 8x8 (its vertical scroll brings
+#: them to the top). Its palette program is not run here: its colors are
+#: its palette catalogue entry's. It is resident: the characters below the
+#: sky's keep what the screen before left, and those past the logo's are
+#: the nametable.
 _TITLE = dict(
     group=Group.TITLE,
     program=0x004F,
     loader="CODE_load_title_screen_gfx",
     rows_routine="CODE_1781A4",
+    resident=True,
 )
+#: The title's logo, on BG2 in both versions.
+TITLE_LOGO = "DATA_0FFC80"
+#: The title's two scenes, the day island's and the night one's.
+TITLE_SCENE = "the title screen"
+TITLE_FINAL_SCENE = "the title screen with World 6's sky"
 #: The screens other than levels whose loads place tilemaps.
 SCENES: tuple[SceneSpec, ...] = (
     SceneSpec(
-        "the title screen",
+        TITLE_SCENE,
         **_TITLE,
         direct_page=((0x10, 0x1F),),
         placements=(
             ("DATA_0FF800", 0x3C00),
-            ("DATA_0FFC80", 0x3E40),
+            (TITLE_LOGO, 0x3E40),
             ("DATA_5F9800", 0x0800),
         ),
         colors=palettes.TITLE_ISLAND,
+        screen_colors=palettes.TITLE_SCREEN,
+        layers=(("DATA_0FF800", 1), (TITLE_LOGO, 2)),
     ),
     SceneSpec(
-        "the title screen with World 6's sky",
+        TITLE_FINAL_SCENE,
         **_TITLE,
         direct_page=((0x10, 0x68),),
         placements=(
             ("DATA_5F9380", 0x3C00),
-            ("DATA_0FFC80", 0x3E40),
+            (TITLE_LOGO, 0x3E40),
             ("DATA_5F9C00", 0x0800),
         ),
         colors=palettes.TITLE_ISLAND_FINAL,
+        screen_colors=palettes.TITLE_SCREEN_FINAL,
+        layers=(("DATA_5F9380", 1), (TITLE_LOGO, 2)),
     ),
     SceneSpec(
         OPENING,
@@ -859,6 +898,8 @@ def scenes(texts: Mapping[PurePosixPath, str], read: Loading) -> tuple[Scene, ..
                 palette_slots=palette_slots,
                 colors=spec.colors,
                 screen_colors=spec.screen_colors,
+                layers=spec.layers,
+                resident=spec.resident,
             )
             found.append(loaded)
             found += [
@@ -874,6 +915,60 @@ def scenes(texts: Mapping[PurePosixPath, str], read: Loading) -> tuple[Scene, ..
                 if reached
             ]
     return tuple(found)
+
+
+def scene_loads(
+    scene: Scene, files: Sequence[GraphicsFile], read: Loading
+) -> list[tuple[ProgramEntry, tuple[GraphicsFile | None, ...]]]:
+    """Every file ``scene``'s load writes in order, as
+    :func:`~shiny_egg.graphics_catalog.scene_entries` gives its program's,
+    each direct-page byte the one number the scene puts there, then each of
+    its :attr:`~Scene.extra` files, of ``files``, the graphics catalog, as
+    an LZ2 entry of its own. The one walk of a scene's load: its drawing, its
+    VRAM's files and its picker read it."""
+    placed = {byte: [number] for byte, number in scene.direct_page}
+    found = scene_entries(files, read, scene.program, placed)
+    known = by_slot(files)
+    for number, word in scene.extra:
+        file = known.get((LZ2_TABLE, number))
+        if file is None:
+            raise GraphicsError(
+                f"{scene.screen} loads {file_name(LZ2_TABLE, number)}, which is "
+                f"not in the graphics catalog"
+            )
+        found.append((ProgramEntry(number, False, word, None), (file,)))
+    return found
+
+
+def with_title_loads(
+    files: Sequence[TilemapFile],
+    extra: tuple[tuple[int, int], ...],
+    reserved: tuple[tuple[int, int], ...],
+) -> tuple[TilemapFile, ...]:
+    """``files`` with every title scene (:func:`title_loaded`) given
+    ``extra`` and ``reserved``."""
+    return tuple(
+        replace(
+            one,
+            scenes=tuple(title_loaded(scene, extra, reserved) for scene in one.scenes),
+        )
+        if any(scene.group is Group.TITLE for scene in one.scenes)
+        else one
+        for one in files
+    )
+
+
+def title_loaded(
+    scene: Scene,
+    extra: tuple[tuple[int, int], ...],
+    reserved: tuple[tuple[int, int], ...],
+) -> Scene:
+    """``scene`` given ``extra`` and ``reserved`` where it is a title scene
+    (:attr:`Group.TITLE`, :mod:`shiny_egg.title_tiles`); any other as it
+    is."""
+    if scene.group is not Group.TITLE:
+        return scene
+    return replace(scene, extra=extra, reserved=reserved)
 
 
 def program_tilemaps(

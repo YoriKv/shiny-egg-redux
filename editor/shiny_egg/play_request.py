@@ -1,7 +1,7 @@
 """What a test run is asked for, and what it answers: the pad as bits, the
 items the debug controls give, the levels a run carries, the run of a level,
-of the world map or of the whole ROM, an entry and a turn of the pump. Plain
-data,
+of the world map, of the title screen or of the whole ROM, an entry and a
+turn of the pump. Plain data,
 so the window names them without loading a core.
 
 Qt-free.
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import IntFlag, StrEnum
+from enum import Enum, IntFlag, StrEnum
 from typing import NamedTuple
 
 from shiny_egg.crash import SuperFX
@@ -21,6 +21,19 @@ from shiny_egg.crash import SuperFX
 RUN_LEVEL = 0x0F
 #: The same while the world map runs (``CODE_gm22_overworld``).
 OVERWORLD = 0x22
+#: The same while the title screen or the island between worlds runs
+#: (``CODE_gm_fade_to_title_screen``): ``$19`` after Bowser.
+TITLE_MODES = (0x0A, 0x19)
+
+
+class Kind(Enum):
+    """What a test window runs: a level, the world map, the title screen or
+    the whole ROM."""
+
+    LEVEL = "level"
+    WORLD_MAP = "world map"
+    TITLE = "title"
+    ROM = "ROM"
 
 
 class Buttons(IntFlag):
@@ -65,6 +78,9 @@ class Run:
     then every other level it carries as held."""
 
     world: int
+    #: The world-map slot the level plays in (``StageMap.slot_of``), which
+    #: ``!RAM_YI_Level_CurrentLevelFromMapLo`` holds through play.
+    slot: int
     seed: int
     levels: tuple[HeldLevel, ...]
     #: The exit cell the run enters at; ``None`` enters where the canvas's
@@ -107,6 +123,25 @@ class MapRun:
     patches: Mapping[int, bytes] = field(default_factory=dict)
     #: Eggs thrown Hasty rather than Patient, as :attr:`Run.hasty`.
     hasty: bool = False
+
+
+@dataclass(frozen=True)
+class TitleRun:
+    """What Test Title Screen asks: World ``world``'s title, or with
+    ``cleared`` the island after World ``world`` is cleared, and every level
+    it carries as held, so a level played after Start loads as held
+    (``docs/yi/title-screen.md`` is what each shows)."""
+
+    world: int
+    #: The island after ``world`` is cleared, not its title.
+    cleared: bool = False
+    #: The stars of worlds 1 to this count on the logo.
+    stars: int = 0
+    #: World 6's title with 6-8 cleared: a flag on Bowser's castle.
+    final_cleared: bool = False
+    levels: tuple[HeldLevel, ...] = ()
+    #: The patch set shown over the built ROM, as :attr:`Run.patches`.
+    patches: Mapping[int, bytes] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

@@ -246,10 +246,12 @@ def _accesses_gsu(graph: CodeGraph, fields: _Fields, rec) -> list[Access]:
 
 def _seeders(graph: CodeGraph) -> set[int]:
     """The routines a sprite's code is not followed into: those that read
-    :data:`SHAPES` and the spawn entries, which seed a spawned slot."""
-    shapes = graph.labels.get(SHAPES)
+    :data:`SHAPES` and the spawn entries, which seed a spawned slot. A
+    routine reads it when its tail does, as the walk credits a routine with
+    its tail's accesses: every label from which the read runs is one."""
     found = {
-        graph.labels[name].addr for name in (shapes.referenced_by if shapes else ())
+        graph.labels[name].addr
+        for name in (graph.tails_referencing(SHAPES) if SHAPES in graph.labels else ())
     }
     found |= {
         rec.addr

@@ -34,7 +34,15 @@ from PySide6.QtWidgets import QLabel, QMainWindow, QToolBar, QWidget
 from shiny_egg import APP_NAME
 from shiny_egg.crash import CrashReport
 from shiny_egg.pads import PadReader, open_pads
-from shiny_egg.play_request import OVERWORLD, RUN_LEVEL, Buttons, Entry, Item
+from shiny_egg.play_request import (
+    OVERWORLD,
+    RUN_LEVEL,
+    TITLE_MODES,
+    Buttons,
+    Entry,
+    Item,
+    Kind,
+)
 from shiny_egg.test_options import Unfocused
 from shiny_egg.ui.controls_dialog import bindings as stored_bindings
 from shiny_egg.ui.controls_dialog import deadzone as stored_deadzone
@@ -160,12 +168,11 @@ class PlayWindow(QMainWindow):
 
     def __init__(self, session: PlayController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        #: The level tested, ``None`` for the world map or the ROM from
-        #: power-on, and its name as the title says it.
+        #: What is tested, which Restart keeps; the level tested, ``None``
+        #: for any other kind; and its name as the title says it.
+        self.kind = Kind.LEVEL
         self.level: int | None = None
         self._name = ""
-        #: Whether the world map is tested. Restart keeps it.
-        self.world_map = False
         #: Whether its runs are clean: entered as the cartridge enters
         #: them, without the short cuts. Restart keeps it.
         self.clean = False
@@ -354,22 +361,21 @@ class PlayWindow(QMainWindow):
     # -- the run ---------------------------------------------------------------
 
     def test(
-        self, level: int | None, name: str, clean: bool = False, world_map: bool = False
+        self, kind: Kind, name: str, level: int | None = None, clean: bool = False
     ) -> None:
-        """Test ``level``, the world map when ``world_map``, or the ROM for
-        neither, called ``name``, replacing whatever runs; its runs clean
-        when ``clean``."""
+        """Test what ``kind`` names, ``level`` for a level's run, called
+        ``name``, replacing whatever runs; its runs clean when ``clean``."""
+        self.kind = kind
         self.level = level
         self._name = name
         self.clean = clean
-        self.world_map = world_map
         self.setWindowTitle(f"Testing {name} - {APP_NAME}")
         self._passed.clear()
         self.restart()
 
     def restart(self) -> None:
-        """Enter the level or the world map again, with the edits held now;
-        the ROM powers on again."""
+        """Enter the level, the world map or the title again, with the edits
+        held now; the ROM powers on again."""
         self.statusBar().showMessage(f"Loading {self._name}...")
         self._set_in_level(False)
         self.pause_action.setChecked(False)
@@ -440,6 +446,8 @@ class PlayWindow(QMainWindow):
             where = "in the level"
         elif game_mode == OVERWORLD:
             where = "on the world map"
+        elif game_mode in TITLE_MODES:
+            where = "on the title screen"
         else:
             where = f"game mode ${game_mode:02X}"
         rate = "paused" if paused else f"{fps:.0f} fps"

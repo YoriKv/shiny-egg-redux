@@ -17,6 +17,10 @@
 !RAM_YI_Level_CurrentWorldHi = !RAM_YI_Level_CurrentWorldLo+$01
 !RAM_YI_Level_CurrentLevelFromMapLo = $00021A
 !RAM_YI_Level_CurrentLevelFromMapHi = !RAM_YI_Level_CurrentLevelFromMapLo+$01
+!RAM_YI_TitleScreen_YoshiPathIndexLo = $00021C			; the point of Yoshi's walk on the island he is walking to, a byte offset into DATA_title_yoshi_walks
+!RAM_YI_TitleScreen_YoshiPathIndexHi = !RAM_YI_TitleScreen_YoshiPathIndexLo+$01
+!RAM_YI_TitleScreen_YoshiFacingBase = $00021E			; $C0 less the start angle: plus the island's angle, Yoshi's facing (CODE_178A9E)
+!RAM_YI_TitleScreen_YoshiPoseRow = $00021F			; the row of DATA_178A56 Yoshi's type is read from, 8 facings a row: 0 idle, 1-8 in turn as he walks (CODE_178E27)
 
 ; What the map's preparation (CODE_17A871) does on the way back from a level, then
 ; zeroes. 0: nothing. Nonzero: the current slot is cleared, and opens the slot its

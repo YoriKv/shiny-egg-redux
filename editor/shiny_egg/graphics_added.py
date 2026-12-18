@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from shiny_egg import graphics, level_graphics, tilemap_added
+from shiny_egg import graphics, level_graphics, tilemap_added, title_tiles
 from shiny_egg.added_files import (
     addable,
     declared_in,
@@ -39,6 +39,7 @@ from shiny_egg.custom_sprites import readable
 from shiny_egg.graphics_catalog import (
     ADDED_RECORDS,
     GRAPHICS_KINDS,
+    LZ2_TABLE,
     GraphicsFile,
     added_file,
     added_layout,
@@ -208,9 +209,10 @@ def delete(reads: Reads, file: GraphicsFile) -> None:
     of it and its record line, in one save; a records file left with no line
     is the stock one, and leaves the overlay. Refused for a file the
     cartridge ships, while a level's graphics setting names its number in
-    a slot of its table (:func:`naming`), as ``reads`` has it or as saved:
-    the file goes from disk, and a staged change can be undone; and while a
-    custom sprite of the project names it (:func:`sprites_naming`)."""
+    a slot of its table (:func:`naming`) or a title tile slot names it
+    (:func:`title_naming`), as ``reads`` has it or as saved: the file goes
+    from disk, and a staged change can be undone; and while a custom sprite
+    of the project names it (:func:`sprites_naming`)."""
     if not file.added:
         raise GraphicsError(
             f"{file.name} cannot be deleted: it is one of the original game's "
@@ -259,20 +261,39 @@ def said_sprites(sprites: Sequence[CustomSprite]) -> str:
     return ", ".join(f"{spelled(one.id)}  {one.name}" for one in sprites)
 
 
+def title_naming(reads: Reads, file: GraphicsFile) -> list[int]:
+    """The title's tile slots, 0 for the first, that load ``file`` as
+    ``reads`` has their table (a staged one counts) and the features
+    (:func:`shiny_egg.title_tiles.loading`)."""
+    if file.table != LZ2_TABLE:
+        return []
+    slots = title_tiles.loading(reads)
+    return [slot for slot, number in enumerate(slots) if number == file.ids[0]]
+
+
 def _deletable(file: GraphicsFile, reads: Reads, *views: Reads) -> None:
-    """Refuse to take ``file`` away while a level's graphics setting as
-    ``reads`` or any of ``views`` has it names it, or a custom sprite of the
-    project does."""
+    """Refuse to take ``file`` away while a level's graphics setting or a
+    title tile slot as ``reads`` or any of ``views`` has it names it, or a
+    custom sprite of the project does."""
     try:
         levels = sorted(
             {level for view in (reads, *views) for level in naming(view, file)}
         )
-    except LevelSettingsError as error:
+        slots = sorted(
+            {slot for view in (reads, *views) for slot in title_naming(view, file)}
+        )
+    except (LevelSettingsError, ValueError) as error:
         raise GraphicsError(f"{file.name} cannot be deleted: {error}") from None
     sprites = sprites_naming(reads.project, file)
     holders = []
     if levels:
         holders.append(said_levels(levels))
+    if slots:
+        named = " and ".join(title_tiles.slot_range(slot) for slot in slots)
+        holders.append(
+            f"the title's extra tiles {named} load it; give them another file "
+            f"in Project > Title Screen first"
+        )
     if sprites:
         many = len(sprites) > 1
         holders.append(

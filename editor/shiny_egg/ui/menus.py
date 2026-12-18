@@ -234,6 +234,8 @@ def _pick_color(
 
 #: Level > Level Graphics' status tip.
 LEVEL_GRAPHICS_TIP = "Choose which graphics files the current level loads"
+#: Level > Revert Level's status tip.
+REVERT_LEVEL_TIP = "Revert to the stock version of the level."
 #: Level > Custom Tiles' status tip.
 CUSTOM_TILES_TIP = (
     "Paint your own tiles from the current level's graphics and choose how each behaves"
@@ -369,17 +371,22 @@ def build(window: MainWindow) -> Actions:
     project_menu = window.menuBar().addMenu("&Project")
     features = _action(project_menu, "&Features...", None, window.edit_features)
     patches = _action(project_menu, "Pa&tches...", None, window.edit_patches)
-    memory_map = _action(project_menu, "&Memory Map...", None, window.view_memory_map)
     files = _action(project_menu, "Fil&es...", None, window.view_files)
+    memory_map = _action(project_menu, "&Memory Map...", None, window.view_memory_map)
+    project_menu.addSeparator()
+    title_screen = _action(
+        project_menu, "Title Scree&n...", None, window.view_title_screen
+    )
+    world_map = _action(project_menu, "&World Map...", None, window.view_world_map)
+    levels = _action(project_menu, "&Levels...", None, window.view_levels)
+    project_menu.addSeparator()
+    sprites = _action(project_menu, "Sp&rites...", None, window.view_sprites)
     project_menu.addSeparator()
     graphics = _action(project_menu, "&Graphics...", None, window.view_graphics)
     tilemaps = _action(project_menu, "T&ilemaps...", None, window.view_tilemaps)
     palettes = _action(project_menu, "&Palettes...", None, window.view_palettes)
-    strings = _action(project_menu, "&Strings...", None, window.view_strings)
-    world_map = _action(project_menu, "&World Map...", None, window.view_world_map)
-    sprites = _action(project_menu, "Sp&rites...", None, window.view_sprites)
     audio = _action(project_menu, "&Audio...", None, window.view_audio)
-    levels = _action(project_menu, "&Levels...", None, window.view_levels)
+    strings = _action(project_menu, "&Strings...", None, window.view_strings)
     level_menu = window.menuBar().addMenu("&Level")
     open_level = _action(level_menu, "&Open Level...", "Ctrl+L", window.find_level)
     close_level = _action(
@@ -389,6 +396,7 @@ def build(window: MainWindow) -> Actions:
         level_menu, "D&uplicate Level...", None, window.duplicate_level
     )
     revert_level = _action(level_menu, "Re&vert Level...", None, window.revert_level)
+    revert_level.setStatusTip(REVERT_LEVEL_TIP)
     export_png = _action(level_menu, "E&xport as PNG...", None, window.export_level_png)
     level_menu.addSeparator()
     header = _action(level_menu, "Level &Header...", None, window.view_header)
@@ -396,13 +404,15 @@ def build(window: MainWindow) -> Actions:
         level_menu, "Level &Graphics...", None, window.view_level_graphics
     )
     level_graphics.setStatusTip(LEVEL_GRAPHICS_TIP)
+    colors = _action(level_menu, "Level Co&lors...", None, window.view_level_colors)
     custom_tiles = _action(
         level_menu, "Custom &Tiles...", None, window.view_custom_tiles
     )
     custom_tiles.setStatusTip(CUSTOM_TILES_TIP)
     exit_map = _action(level_menu, "&Exits Map...", None, window.view_exit_map)
-    reroll = _action(level_menu, "Re&roll Decorations", "Ctrl+Shift+R", pane.reroll)
     statistics = _action(level_menu, "&Statistics...", None, window.view_statistics)
+    level_menu.addSeparator()
+    reroll = _action(level_menu, "Re&roll Decorations", "Ctrl+Shift+R", pane.reroll)
     level_menu.addSeparator()
     # Rows, so the keys work wherever the keyboard is in the window: a tab
     # bar's own Ctrl+Tab needs the keyboard inside it. Spelled out: the
@@ -410,14 +420,14 @@ def build(window: MainWindow) -> Actions:
     # Qt's Ctrl is Cmd on macOS, where Cmd+Tab is the system's, so there it
     # is Meta, the key marked Control.
     tab = "Meta" if sys.platform == "darwin" else "Ctrl"
-    next_level = _action(
-        level_menu, "&Next Level", f"{tab}+Tab", lambda: pane.step_level(1)
-    )
     previous_level = _action(
         level_menu, "&Previous Level", None, lambda: pane.step_level(-1)
     )
     # Shift and Tab arrive as Backtab on some platforms.
     previous_level.setShortcuts([f"{tab}+Shift+Tab", f"{tab}+Shift+Backtab"])
+    next_level = _action(
+        level_menu, "&Next Level", f"{tab}+Tab", lambda: pane.step_level(1)
+    )
     # A browser's keys, spelled out for the same reason; the mouse's side
     # buttons are ui.side_buttons'.
     back = _action(level_menu, "&Back", "Alt+Left", pane.go_back)
@@ -661,6 +671,7 @@ def build(window: MainWindow) -> Actions:
             graphics,
             tilemaps,
             world_map,
+            title_screen,
             sprites,
             audio,
             strings,
@@ -675,6 +686,7 @@ def build(window: MainWindow) -> Actions:
             header,
             level_graphics,
             custom_tiles,
+            colors,
             exit_map,
             statistics,
             next_level,

@@ -39,29 +39,22 @@ from html import escape
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from PySide6.QtCore import QRect, QSize, Qt, QTimer
+from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QImage,
-    QImageReader,
-    QPainter,
-    QPaintEvent,
-    QPalette,
 )
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
-    QSizePolicy,
-    QSlider,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -75,6 +68,7 @@ from shiny_egg.image_import import (
     CELL,
     LAYER3,
     Alignment,
+    EdgeColors,
     LayerSpec,
     Picture,
     Result,
@@ -84,13 +78,11 @@ from shiny_egg.image_import import (
     placed_size,
 )
 from shiny_egg.image_import_child import Converter
-from shiny_egg.image_import_detail import LOSSLESS
 from shiny_egg.image_import_level import (
     FEATURES_MENU,
     LAYERS,
     WITH_LAYER3,
     Converted,
-    Limit,
     Plan,
     apply,
     characters,
@@ -102,45 +94,58 @@ from shiny_egg.level_settings import LevelSettingsError
 from shiny_egg.parallax import SCREEN_TALL, SCREEN_WIDE
 from shiny_egg.project import ProjectError
 from shiny_egg.settings_preview import needs_build
+from shiny_egg.ui.image_import_parts import (
+    DEBOUNCE_MS,
+    DETAIL_TIP,
+    DITHER_CHOICES,
+    DITHER_TIP,
+    EDGE_CHOICES,
+    EDGE_TIP,
+    FIT_TIP,
+    HEIGHT_TIP,
+    KEEP_TIP,
+    NO_PICTURE,
+    SOURCE_TIP,
+    TESTING,
+    TITLE,
+    UNTESTED,
+    WIDTH_TIP,
+    DetailRow,
+    PictureBox,
+    UnreadPicture,
+    choice_box,
+    choose_picture,
+    image_of,
+    largest,
+    limit_line,
+    picture_of,
+    read_picture,
+    remember_folder,
+    shrunk_note,
+    status_label,
+    verdict_html,
+)
 from shiny_egg.ui.image_import_preview import AlignGrid, LayerView, preview_image
 from shiny_egg.ui.level_current import level_current
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import FEATURES, failure_text, note, push_button, warn
 from shiny_egg.ui.reader import Reader
-from shiny_egg.ui.settings import load_folder_setting, save_folder_setting
-from shiny_egg.ui.theme import error_color
-from shiny_egg.ui.tile_sheet import transparent_brush
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.added_graphics import TILEMAP
 
-TITLE = "Import Image"
-#: The windows' button, its tooltip, and why it is disabled.
-IMPORT_IMAGE = "Import &Image..."
+#: The windows' button's tooltip, and why it is disabled.
 IMPORT_TIP = (
     "Make a picture file the current level's Layer 2 or Layer 3: its "
     "cells, its tilemap and the level's settings naming them, tested "
     "before anything changes"
 )
 NO_LEVEL = "Open a level to import a picture into it."
-#: The file dialog's filter and where it remembers its folder.
-PICTURE_FILTER = "Pictures (*.png *.jpg *.jpeg *.bmp *.gif);;All files (*)"
-IMPORT_KEY = "image-import/folder"
-#: A picture past this many pixels on a side is shrunk as it is read: the
-#: longest side of a layer (Layer 2 is 512 by 1024), so the engine scales
-#: no more pixels than it must.
-READ_LIMIT = 1024
-#: How long after a setting last changed the test starts again.
-DEBOUNCE_MS = 300
 #: The size choices, in the combo's order.
 ORIGINAL = "Original"
 FIT_WIDTH = "Fit the layer's width"
 FIT_SCREEN = "Fit one screen"
 CUSTOM = "Custom"
 SIZES = (ORIGINAL, FIT_WIDTH, FIT_SCREEN, CUSTOM)
-#: The verdict's words.
-NO_PICTURE = "Choose a picture to import."
-TESTING = "Preview loading..."
-UNTESTED = "The import could not be tested: {reason}"
 #: The heading of the section under the pictures: the verdict and the files.
 STATUS_HEADING = "Result"
 #: The lists of the files the import changes: their headings, and a line a
@@ -152,17 +157,12 @@ REPLACED_FILE = "{name}: replaced"
 REMOVED_FILE = "{name}: removed"
 #: Under removed files: what Layer 3's characters are still drawn with.
 TILESET_STAYS = "The level's BG3 tileset stays ${tileset:02X}"
-#: The marks before a limit's line.
-PASSED = "\N{CHECK MARK}"
-FAILED = "\N{BALLOT X}"
 #: What testing may be refused with, as a message.
 REFUSALS = (LevelSettingsError, GraphicsError, ProjectError, BuildError, OSError)
 #: What staging the import may be refused with.
 IMPORT_REFUSALS = (LevelSettingsError, GraphicsError)
 #: The dialog's size to begin with, in pixels.
 WINDOW_SIZE = (900, 620)
-#: The smallest box a picture is drawn in.
-PICTURE_BOX = QSize(256, 224)
 
 LAYER_TIP = "The layer the picture becomes."
 LAYER3_TIP = (
@@ -185,9 +185,6 @@ SIZE_TIP = (
     "The picture's size on the layer: as it is, as wide as the layer, as "
     "large as fits one 256 x 224 screen, or a size you type."
 )
-WIDTH_TIP = "The picture's width on the layer, in pixels."
-HEIGHT_TIP = "The picture's height on the layer, in pixels."
-KEEP_TIP = "Change the height with the width, and the width with the height."
 ACROSS_TIP = "Repeat the picture side by side across the layer's whole width."
 DOWN_TIP = "Repeat the picture one above another down the layer's whole height."
 MATCH_COLORS = "Match the level's colors"
@@ -227,28 +224,11 @@ COLOR_CHOICES = (
     ColorChoice(MAKE_PALETTE, True, False, MAKE_TIP),
     ColorChoice(MAKE_OWN_PALETTE, True, True, MAKE_OWN_TIP),
 )
-DITHER_TIP = (
-    "Mix neighboring colors in a fine, regular pattern where a color falls "
-    "between two the level has. It makes more tiles differ, so more "
-    "cells are needed."
-)
-DETAIL_TIP = (
-    "How alike two 16-pixel squares of the picture must be to be drawn as one. "
-    "At 100 only squares that are the same, flipped or not, share their "
-    "cells; lower, squares that look alike are drawn by one of them, so "
-    "the picture needs fewer cells and loses detail."
-)
-FIT_TIP = (
-    "Where the picture needs more cells than the layer has, lower the "
-    "detail only as far as it takes to fit. The Cells line says the "
-    "detail used."
-)
 NEW_FILES_TIP = (
     "Give the picture new graphics and tilemap files and set the level to use "
     "them, keeping the files the last import for this level made as they are. "
     "Off, those files are replaced."
 )
-SOURCE_TIP = "The picture as read."
 
 
 class _Asked(NamedTuple):
@@ -265,86 +245,6 @@ class _Asked(NamedTuple):
     settings: Settings
     new_files: bool
     own_palette: bool
-
-
-def picture_of(image: QImage) -> Picture:
-    """``image`` as the engine's RGBA picture."""
-    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
-    width, height = rgba.width(), rgba.height()
-    line = rgba.bytesPerLine()
-    data = bytes(rgba.constBits())
-    if line != width * 4:
-        data = b"".join(data[y * line : y * line + width * 4] for y in range(height))
-    return Picture(width, height, data[: width * height * 4])
-
-
-def largest(picture: Picture, spec: LayerSpec) -> tuple[int, int]:
-    """The largest size ``spec``'s layer holds of ``picture`` with its
-    aspect kept."""
-    scale = min(spec.width / picture.width, spec.height / picture.height)
-    return (
-        min(spec.width, max(1, round(picture.width * scale))),
-        min(spec.height, max(1, round(picture.height * scale))),
-    )
-
-
-def _past_limit(size: QSize) -> bool:
-    return size.width() > READ_LIMIT or size.height() > READ_LIMIT
-
-
-def _within_limit(size: QSize) -> QSize:
-    """``size`` shrunk to :data:`READ_LIMIT` on its longer side, the aspect
-    kept."""
-    return size.scaled(READ_LIMIT, READ_LIMIT, Qt.AspectRatioMode.KeepAspectRatio)
-
-
-def image_of(picture: Picture) -> QImage:
-    """The engine's ``picture`` as an image that owns its bytes."""
-    return QImage(
-        picture.rgba,
-        picture.width,
-        picture.height,
-        picture.width * 4,
-        QImage.Format.Format_RGBA8888,
-    ).copy()
-
-
-class PictureBox(QWidget):
-    """A picture scaled to fit, centered at the top, its pixels kept square
-    and sharp, over a color or, given none, the checkerboard a transparent
-    pixel shows."""
-
-    def __init__(self, tip: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.image = QImage()
-        self.ground: QColor | None = None
-        self.setToolTip(tip)
-        self.setMinimumSize(PICTURE_BOX)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-
-    def show_image(self, image: QImage, ground: QColor | None) -> None:
-        self.image, self.ground = image, ground
-        self.update()
-
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return PICTURE_BOX
-
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
-        if self.image.isNull():
-            return
-        size = self.image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
-        target = QRect(
-            (self.width() - size.width()) // 2,
-            0,
-            size.width(),
-            size.height(),
-        )
-        painter = QPainter(self)
-        painter.fillRect(
-            target, transparent_brush() if self.ground is None else self.ground
-        )
-        painter.drawImage(target, self.image)
-        painter.end()
 
 
 class ImportImageDialog(QDialog):
@@ -432,21 +332,11 @@ class ImportImageDialog(QDialog):
             self.colors.addItem(choice.text, choice)
             self.colors.setItemData(at, choice.tip, Qt.ItemDataRole.ToolTipRole)
         self.colors.setToolTip(COLORS_TIP)
-        self.dither = self._check("Dither", DITHER_TIP)
-        self.detail = QSlider(Qt.Orientation.Horizontal)
-        self.detail.setRange(0, LOSSLESS)
-        self.detail.setValue(LOSSLESS)
-        self.detail.setToolTip(DETAIL_TIP)
-        self.detail_value = QLabel(str(LOSSLESS))
-        self.detail_value.setToolTip(DETAIL_TIP)
-        self.detail_value.setMinimumWidth(
-            self.detail_value.fontMetrics().horizontalAdvance(str(LOSSLESS))
-        )
-        detail = QWidget()
-        detail_row = QHBoxLayout(detail)
-        detail_row.setContentsMargins(0, 0, 0, 0)
-        detail_row.addWidget(self.detail, 1)
-        detail_row.addWidget(self.detail_value)
+        self.edge = choice_box(EDGE_CHOICES, EDGE_TIP)
+        self.edge.setEnabled(False)
+        self.dither = choice_box(DITHER_CHOICES, DITHER_TIP)
+        detail = DetailRow(DETAIL_TIP)
+        self.detail, self.detail_value = detail.slider, detail.value
         self.fit = self._check("Reduce detail until it fits", FIT_TIP)
         self.fit.setChecked(True)
         self.new_files = self._check("Make new files", NEW_FILES_TIP)
@@ -462,7 +352,8 @@ class ImportImageDialog(QDialog):
         form.addRow("", self.across)
         form.addRow("", self.down)
         form.addRow("Colors", self.colors)
-        form.addRow("", self.dither)
+        form.addRow("Edge colors", self.edge)
+        form.addRow("Dither", self.dither)
         form.addRow("Detail", detail)
         form.addRow("", self.fit)
         form.addRow("", self.new_files)
@@ -487,8 +378,8 @@ class ImportImageDialog(QDialog):
 
         #: The verdict, a line each, those failed in the error's ink; beside
         #: it the files a tested plan changes, a line each.
-        self.verdict = self._status_label()
-        self.file_list = self._status_label()
+        self.verdict = status_label()
+        self.file_list = status_label()
         self._lines: list[str] = []
         self._file_lines: list[str] = []
         self.features_button = push_button(FEATURES, self._open_features)
@@ -535,39 +426,24 @@ class ImportImageDialog(QDialog):
         self.height_spin.valueChanged.connect(self._height_typed)
         self.layer.currentIndexChanged.connect(self._layer_changed)
         self.size_choice.currentIndexChanged.connect(self._size_changed)
-        self.colors.currentIndexChanged.connect(self._plan_changed)
+        self.colors.currentIndexChanged.connect(self._colors_changed)
+        self.edge.currentIndexChanged.connect(self._changed)
+        self.dither.currentIndexChanged.connect(self._changed)
         self.keep.toggled.connect(self._keep_toggled)
         for check in (
             self.layer3,
             self.front,
             self.across,
             self.down,
-            self.dither,
             self.fit,
         ):
             check.toggled.connect(self._changed)
-        self.detail.valueChanged.connect(self._detail_changed)
+        self.detail.valueChanged.connect(self._changed)
         self.new_files.toggled.connect(self._plan_changed)
         self._show_size()
         self._settle()
         self._say([(NO_PICTURE, None)])
         self.import_button.setEnabled(False)
-
-    @staticmethod
-    def _status_label() -> QLabel:
-        """A column of the status under the pictures: rich text, wrapped,
-        selectable, from its top, as wide as its layout makes it and
-        keeping that width while hidden."""
-        label = QLabel()
-        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        policy.setHeightForWidth(True)
-        policy.setRetainSizeWhenHidden(True)
-        label.setSizePolicy(policy)
-        label.setTextFormat(Qt.TextFormat.RichText)
-        label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        return label
 
     @staticmethod
     def _spin(tip: str) -> QSpinBox:
@@ -600,19 +476,13 @@ class ImportImageDialog(QDialog):
     def _choose(self) -> None:
         chosen = self.choose_file()
         if chosen is not None:
-            save_folder_setting(IMPORT_KEY, chosen)
+            remember_folder(chosen)
             self.set_picture(chosen)
 
     def choose_file(self) -> Path | None:
         """The picture file, ``None`` if canceled; a method so tests
         replace it."""
-        chosen, _ = QFileDialog.getOpenFileName(
-            self,
-            f"{APP_NAME} - {TITLE}",
-            str(load_folder_setting(IMPORT_KEY)),
-            PICTURE_FILTER,
-        )
-        return Path(chosen) if chosen else None
+        return choose_picture(self)
 
     def set_picture(self, path: Path) -> None:
         """Read the picture at ``path`` and test it; one Qt cannot read is
@@ -620,39 +490,14 @@ class ImportImageDialog(QDialog):
         :data:`READ_LIMIT` is shrunk as Qt reads it, the aspect kept; a
         format whose size Qt cannot tell before reading it is read whole
         and shrunk after."""
-        reader = QImageReader(str(path))
-        reader.setAutoTransform(True)
-        # The size as stored: Qt scales before it turns a picture its
-        # orientation says is rotated, and the limit is the same both ways.
-        stored = reader.size()
-        if stored.isValid() and _past_limit(stored):
-            reader.setScaledSize(_within_limit(stored))
-        image = reader.read()
-        if image.isNull():
-            self._warn(
-                f"{path.name} cannot be read as a picture.", reader.errorString()
-            )
+        try:
+            image, shrunk = read_picture(path)
+        except UnreadPicture as error:
+            self._warn(f"{path.name} cannot be read as a picture.", str(error))
             return
-        shrunk: QSize | None = None
-        if stored.isValid() and _past_limit(stored):
-            # Said as the picture is shown: turned where Qt turned it.
-            if image.size() != _within_limit(stored):
-                stored = stored.transposed()
-            shrunk = stored
-        elif _past_limit(image.size()):
-            shrunk = image.size()
-            image = image.scaled(
-                _within_limit(shrunk),
-                Qt.AspectRatioMode.IgnoreAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
         self.picture = picture_of(image)
         self.source.setText(str(path))
-        self.read_note.setText(
-            f"Shrunk from {shrunk.width()} x {shrunk.height()} pixels as it was read."
-            if shrunk is not None
-            else ""
-        )
+        self.read_note.setText(shrunk_note(shrunk))
         self.read_note.setVisible(shrunk is not None)
         self._source_image = image_of(self.picture)
         self.source_box.show_image(self._source_image, None)
@@ -720,8 +565,8 @@ class ImportImageDialog(QDialog):
             self.top.setValue(top)
             self._syncing = False
         settings = self.settings()
-        # A setting that moves nothing (Detail, Dither, Colors) keeps the
-        # layer shown, drawn or not, until the test draws it again.
+        # A setting that moves nothing (Detail, Dither, Colors, Edge colors)
+        # keeps the layer shown, drawn or not, until the test draws it again.
         placing = (
             picture,
             spec.width,
@@ -742,6 +587,11 @@ class ImportImageDialog(QDialog):
             ),
         )
 
+    def _colors_changed(self) -> None:
+        """Colors changed: Edge colors is offered only to a made palette."""
+        self.edge.setEnabled(self.colors.currentData().making)
+        self._plan_changed()
+
     def _layer_changed(self) -> None:
         self._limit_fields()
         self._changed()
@@ -752,10 +602,6 @@ class ImportImageDialog(QDialog):
 
     def _show_size(self) -> None:
         self.form.setRowVisible(self.custom, self.size_choice.currentText() == CUSTOM)
-
-    def _detail_changed(self, value: int) -> None:
-        self.detail_value.setText(str(value))
-        self._changed()
 
     def _width_typed(self, width: int) -> None:
         if self._syncing:
@@ -819,6 +665,7 @@ class ImportImageDialog(QDialog):
         """The settings as the fields have them."""
         size = self.scaled_size()
         width, height = (None, None) if size is None else size
+        making = self.colors.currentData().making
         return Settings(
             self.left.value(),
             self.top.value(),
@@ -826,11 +673,12 @@ class ImportImageDialog(QDialog):
             height,
             self.across.isChecked(),
             self.down.isChecked(),
-            self.dither.isChecked(),
-            self.colors.currentData().making,
+            self.dither.currentData(),
+            making,
             self.detail.value(),
             self.fit.isChecked(),
             self.layer.currentData() is LAYER3 and self.front.isChecked(),
+            self.edge.currentData() if making else EdgeColors.OFF,
         )
 
     # -- testing -----------------------------------------------------------------
@@ -929,7 +777,7 @@ class ImportImageDialog(QDialog):
         the whole plan."""
         self._shown = (asked, answer)
         self.layer_view.show_drawn(image_of(answer.drawn), QColor(*answer.backdrop))
-        self._say([_limit_line(characters(answer.result)), (TESTING, None)])
+        self._say([limit_line(characters(answer.result)), (TESTING, None)])
         result = answer.result
         self._reader.ask(
             lambda: plan(
@@ -946,7 +794,7 @@ class ImportImageDialog(QDialog):
     def _planned(self, found: Plan) -> None:
         self.tested = found
         lines: list[tuple[str, bool | None]] = [
-            _limit_line(limit) for limit in found.limits
+            limit_line(limit) for limit in found.limits
         ]
         lines += [(warning, None) for warning in found.warnings]
         self._say(lines, self._files_said(found))
@@ -1008,15 +856,7 @@ class ImportImageDialog(QDialog):
         )
         self.file_list.setVisible(bool(files))
         self._lines = [text for text, _ in lines]
-        ink = error_color(self.palette(), QPalette.ColorRole.Window).name()
-        self.verdict.setText(
-            "<br>".join(
-                f'<span style="color: {ink}">{escape(text)}</span>'
-                if passed is False
-                else escape(text)
-                for text, passed in lines
-            )
-        )
+        self.verdict.setText(verdict_html(lines, self.palette()))
         # The window grows to hold what is said, and never shrinks under
         # the pointer: the status takes whatever height is left over.
         needed = self.layout().totalHeightForWidth(self.width())
@@ -1099,13 +939,3 @@ def enable_import(button: QPushButton, level_open: bool) -> None:
     tooltip saying why it is not."""
     button.setEnabled(level_open)
     button.setToolTip(IMPORT_TIP if level_open else NO_LEVEL)
-
-
-def _limit_line(limit: Limit) -> tuple[str, bool]:
-    """A limit's line: its mark, then its name and its text, or its text
-    alone, capitalized, where it begins with the name."""
-    mark = PASSED if limit.passed else FAILED
-    text = limit.text
-    if text.lower().startswith(limit.name.lower()):
-        return f"{mark} {text[0].upper()}{text[1:]}", limit.passed
-    return f"{mark} {limit.name}: {text}", limit.passed

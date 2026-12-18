@@ -250,8 +250,10 @@ class PropertiesPanel(QScrollArea):
     """The fields in a column that scrolls down and never across: the dock's
     width does not follow what is selected, and the text wraps to it."""
 
-    #: Show in Strings was pressed: the message slot to show.
+    #: Edit Message was pressed: the message slot to show.
     strings_asked = Signal(int)
+    #: Edit Msg Slot was pressed: the message slot to show.
+    slot_asked = Signal(int)
     #: Edit Sprite was pressed: the sprite to show.
     sprite_asked = Signal(int)
 
@@ -471,14 +473,26 @@ class PropertiesPanel(QScrollArea):
         #: What the sprite does that its bytes do not say, worked out from
         #: the level (:mod:`shiny_egg.sprite_facts`).
         self.sprite_facts = WrappedLabel()
-        self.show_in_strings = QPushButton("Show in Strings")
+        self.show_in_strings = QPushButton("Edit Message")
         self.show_in_strings.setToolTip(
             "Open this Message Box's message in Project > Strings."
         )
         self.show_in_strings.clicked.connect(self._show_in_strings)
+        self.show_message_slot = QPushButton("Edit Msg Slot")
+        self.show_message_slot.setToolTip(
+            "Open this Message Box's slot in Project > Strings, Message Slots."
+        )
+        self.show_message_slot.clicked.connect(self._show_message_slot)
+        #: Edit Message and Edit Msg Slot, one above the other: side by
+        #: side they are wider than the panel.
+        self.message_buttons = QWidget()
+        buttons = QVBoxLayout(self.message_buttons)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.addWidget(self.show_in_strings)
+        buttons.addWidget(self.show_message_slot)
         #: The messages as last read, and the bytes they were read from.
         self._messages: tuple[tuple[bytes, ...], Messages] | None = None
-        #: The message slot Show in Strings shows.
+        #: The Message Box's slot, the first stage's.
         self._strings_slot: int | None = None
         self.show_in_sprites = QPushButton("Edit Sprite...")
         self.show_in_sprites.setToolTip(
@@ -494,7 +508,7 @@ class PropertiesPanel(QScrollArea):
                 form,
                 self.track_rows,
                 self.sprite_facts,
-                self.show_in_strings,
+                self.message_buttons,
                 self.show_in_sprites,
                 self.sprite_behaviour,
                 self.sprite_needs,
@@ -808,7 +822,7 @@ class PropertiesPanel(QScrollArea):
         if not placed:
             for part in (
                 self.sprite_facts,
-                self.show_in_strings,
+                self.message_buttons,
                 self.sprite_behaviour,
                 self.sprite_needs,
             ):
@@ -830,16 +844,17 @@ class PropertiesPanel(QScrollArea):
             self.track_rows.show_track(sprite.id, document.level)
 
     def _show_facts(self, document: Level, sprite: LevelSprite) -> None:
-        """A Message Box's messages, with Show in Strings on the first, or
-        what a Chomp Rock does in this level's stages."""
-        words, slot = "", None
+        """A Message Box's messages, with Edit Msg Slot on the first stage's
+        slot and Edit Message on its message, or what a Chomp Rock does
+        in this level's stages."""
+        words, slot, message = "", None, False
         if sprite.id == MESSAGE_BOX:
             shown = hints(sprite, document.level, self._editors.stage_map)
             messages = self._read_messages()
             words = hint_words(shown, messages)
-            # The first stage's, where it shows a message.
-            if shown and messages.text.shows(shown[0].slot) is not None:
+            if shown:
                 slot = shown[0].slot
+                message = messages.text.shows(slot) is not None
         elif sprite.id == CHOMP_ROCK:
             words = chomp_rock(
                 document.level, self._editors.stage_map, document.field(ITEM_MEMORY)
@@ -847,7 +862,8 @@ class PropertiesPanel(QScrollArea):
         self.sprite_facts.setText(words)
         self.sprite_facts.setVisible(bool(words))
         self._strings_slot = slot
-        self.show_in_strings.setVisible(slot is not None)
+        self.message_buttons.setVisible(slot is not None)
+        self.show_in_strings.setVisible(message)
 
     def _read_messages(self) -> Messages:
         """The messages as the workspace has them, read again only when the
@@ -860,6 +876,9 @@ class PropertiesPanel(QScrollArea):
 
     def _show_in_strings(self) -> None:
         self.strings_asked.emit(self._strings_slot)
+
+    def _show_message_slot(self) -> None:
+        self.slot_asked.emit(self._strings_slot)
 
     def names_changed(self) -> None:
         """The catalog names sprites otherwise: the selection is shown

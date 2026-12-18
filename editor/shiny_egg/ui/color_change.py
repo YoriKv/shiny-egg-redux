@@ -3,8 +3,9 @@ Project > Palettes' Change and the Pixel Editor's pens share.
 
 The dialog recolors nothing while a button is held: its color is staged,
 without a step, when a mouse button is released inside it or a typed value
-is committed, so the canvas follows the pick. OK records one "Change Color"
-step on the project's history; Cancel puts the blob's file back as it was.
+is committed, so the canvas follows the pick. OK records one step on the
+project's history, "Change Color" unless the caller names another; Cancel
+puts the blob's file back as it was.
 ``docs/editor/palettes.md`` is the design.
 """
 
@@ -32,12 +33,16 @@ CHANGE_COLOR = "Change Color"
 
 class ColorChange(QObject):
     """The color dialog over one blob offset at a time, parented to
-    ``parent``; ``ended`` hears it close, OK or Cancel."""
+    ``parent``; ``ended`` hears it close, OK or Cancel. OK's step is
+    called ``label``."""
 
-    def __init__(self, parent: QWidget, ended: Callable[[], None]) -> None:
+    def __init__(
+        self, parent: QWidget, ended: Callable[[], None], label: str = CHANGE_COLOR
+    ) -> None:
         super().__init__(parent)
         self._parent = parent
         self._ended = ended
+        self._label = label
         #: The dialog up, while it is.
         self.dialog: QColorDialog | None = None
         self._workspace: Workspace | None = None
@@ -101,7 +106,7 @@ class ColorChange(QObject):
             now = palettes.blob(workspace.read_file(DOCUMENT).decode("utf-8"))
             if palette_map.word(now, offset) != word:
                 palettes.stage(workspace, {offset: word})
-            palettes.record(workspace, before, CHANGE_COLOR)
+            palettes.record(workspace, before, self._label)
         else:
             workspace.put(DOCUMENT, before)
         dialog.deleteLater()

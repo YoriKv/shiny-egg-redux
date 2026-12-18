@@ -1,4 +1,6 @@
-"""The PPU's picture, out of a Mesen savestate and into a PNG, standard library only.
+"""The PPU's picture, out of a Mesen savestate and into a PNG and back, with
+the crops, enlargements and side-by-side views a comparison is made of;
+standard library only.
 
 A savestate opens with the PPU's output buffer (``SaveStateManager``:
 ``GetSaveStateHeader`` then ``SaveVideoData``): ``"MSS"``, the emulator
@@ -57,6 +59,63 @@ class Frame:
     def png(self) -> bytes:
         return encode_png(self.width, self.height, self.rgb())
 
+    def crop(self, left: int, top: int, right: int, bottom: int) -> Frame:
+        """The rectangle from ``(left, top)`` up to, not including,
+        ``(right, bottom)``."""
+        if not (0 <= left < right <= self.width and 0 <= top < bottom <= self.height):
+            raise ValueError(
+                f"no rectangle {left},{top},{right},{bottom} in a "
+                f"{self.width}x{self.height} frame"
+            )
+        stride = self.width * 2
+        return Frame(
+            right - left,
+            bottom - top,
+            b"".join(
+                self.pixels[y * stride + left * 2 : y * stride + right * 2]
+                for y in range(top, bottom)
+            ),
+        )
+
+    def zoom(self, factor: int) -> Frame:
+        """Every pixel repeated ``factor`` times each way."""
+        if factor < 1:
+            raise ValueError(f"zoom factor {factor}: it must be 1 or more")
+        stride = self.width * 2
+        rows = []
+        for y in range(self.height):
+            line = self.pixels[y * stride : (y + 1) * stride]
+            rows.append(
+                b"".join(line[x : x + 2] * factor for x in range(0, stride, 2)) * factor
+            )
+        return Frame(self.width * factor, self.height * factor, b"".join(rows))
+
+    def _row(self, y: int) -> bytes:
+        return self.pixels[y * self.width * 2 : (y + 1) * self.width * 2]
+
+
+def beside(
+    *frames: Frame, gap: int = 2, color: tuple[int, int, int] = (255, 0, 0)
+) -> Frame:
+    """``frames``, of one height, left to right with a ``gap``-pixel divider
+    of 8-bit RGB ``color`` between them."""
+    if not frames:
+        raise ValueError("no frames to lay side by side")
+    heights = sorted({frame.height for frame in frames})
+    if len(heights) > 1:
+        raise ValueError(
+            f"frames side by side differ in height: {', '.join(map(str, heights))}"
+        )
+    r, g, b = (c >> 3 for c in color)
+    divider = struct.pack("<H", r | g << 5 | b << 10) * gap
+    return Frame(
+        sum(frame.width for frame in frames) + gap * (len(frames) - 1),
+        heights[0],
+        b"".join(
+            divider.join(frame._row(y) for frame in frames) for y in range(heights[0])
+        ),
+    )
+
 
 def frame_from_savestate(data: bytes) -> Frame:
     if data[:3] != MAGIC:
@@ -69,6 +128,63 @@ def frame_from_savestate(data: bytes) -> Frame:
             f"header says {size}"
         )
     return Frame(width, height, pixels)
+
+
+#: Bytes a pixel takes by PNG color type: RGB and RGBA, 8 bits a channel.
+_PNG_PIXEL_BYTES = {2: 3, 6: 4}
+
+
+def frame_from_png(data: bytes) -> Frame:
+    """The frame of an 8-bit RGB or RGBA non-interlaced PNG, alpha dropped:
+    exactly the frame back for one :meth:`Frame.png` wrote, each channel
+    taken to 5 bits."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG: no PNG signature")
+    at, idat, header = 8, [], None
+    while at < len(data):
+        length, kind = struct.unpack_from(">I4s", data, at)
+        body = data[at + 8 : at + 8 + length]
+        at += 12 + length
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            idat.append(body)
+    width, height, depth, color_type, compression, filtering, interlace = header
+    bpp = _PNG_PIXEL_BYTES.get(color_type)
+    if depth != 8 or bpp is None or compression or filtering or interlace:
+        raise ValueError(
+            f"a PNG of bit depth {depth}, color type {color_type}, "
+            f"interlace {interlace}: only 8-bit RGB (2) or RGBA (6), not interlaced"
+        )
+    raw = zlib.decompress(b"".join(idat))
+    stride = width * bpp
+    previous = bytes(stride)
+    words = []
+    for y in range(height):
+        start = y * (stride + 1)
+        kind, line = raw[start], bytearray(raw[start + 1 : start + 1 + stride])
+        if kind > 4:
+            raise ValueError(f"PNG row {y} has filter type {kind}: 0 to 4")
+        for x in range(stride if kind else 0):
+            left = line[x - bpp] if x >= bpp else 0
+            up = previous[x]
+            if kind == 1:
+                line[x] = (line[x] + left) & 0xFF
+            elif kind == 2:
+                line[x] = (line[x] + up) & 0xFF
+            elif kind == 3:
+                line[x] = (line[x] + (left + up) // 2) & 0xFF
+            elif kind == 4:
+                corner = previous[x - bpp] if x >= bpp else 0
+                guess = left + up - corner
+                near = min(left, up, corner, key=lambda v: abs(guess - v))
+                line[x] = (line[x] + near) & 0xFF
+        words += (
+            line[x] >> 3 | (line[x + 1] >> 3) << 5 | (line[x + 2] >> 3) << 10
+            for x in range(0, stride, bpp)
+        )
+        previous = line
+    return Frame(width, height, struct.pack(f"<{len(words)}H", *words))
 
 
 def encode_png(width: int, height: int, rgb: bytes) -> bytes:

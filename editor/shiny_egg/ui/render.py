@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from enum import Enum
 
-from PySide6.QtCore import QBuffer, QIODevice
+from PySide6.QtCore import QBuffer, QIODevice, Qt
 from PySide6.QtGui import QColor, QImage
 
 from shiny_egg.background import Background, Blend
@@ -108,6 +108,13 @@ def indexed_to_image(
     image = QImage(pixels, width, height, width, QImage.Format.Format_Indexed8)
     image.setColorTable([QColor(*color).rgb() for color in colors])
     return image.copy()
+
+
+def black_image(width: int, height: int) -> QImage:
+    """A black picture, shown before the real one arrives."""
+    image = QImage(width, height, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.black)
+    return image
 
 
 def png_bytes(image: QImage) -> bytes:

@@ -1,5 +1,5 @@
-"""Project > Palettes: the game's colors, seen in the open level and by
-family, and changed.
+"""Project > Palettes and Level > Level Colors: the game's colors, seen in the
+open level and by family, and changed.
 
 Two tabs: **Level**, the current tab's CGRAM as its last picture captured
 it, and its gradient's keyframes when it has one; **All Palettes**, the
@@ -40,7 +40,14 @@ from shiny_egg.palettes import DOCUMENT, Family, Swatch
 from shiny_egg.preview import PALETTE_BLOB
 from shiny_egg.ui.color_change import ColorChange
 from shiny_egg.ui.level_pane import LevelPane
-from shiny_egg.ui.messages import button_row, confirm, heading, note, push_button
+from shiny_egg.ui.messages import (
+    button_row,
+    confirm,
+    heading,
+    note,
+    push_button,
+    scrolled,
+)
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.swatch_grid import SwatchGrid
 from shiny_egg.wording import quantity
@@ -58,6 +65,11 @@ NO_GRADIENT = "This level's backdrop is one color: Background row 1, color 0."
 STREAMS_NONE = "This level replaces its gradient with its own effect: none is shown."
 #: The family list's width beside the entries, in pixels.
 FAMILY_WIDTH = 160
+
+
+#: The Level tab's index, and the All Palettes tab's.
+LEVEL_TAB = 0
+ALL_TAB = 1
 
 
 class PaletteWindow(ProjectWindow):
@@ -112,7 +124,7 @@ class PaletteWindow(ProjectWindow):
         ):
             column.addWidget(widget)
         column.addStretch(1)
-        self.tabs.addTab(_scrolled(level), "Level")
+        self.tabs.addTab(scrolled(level), "Level")
 
         every = QSplitter()
         self.family_list = QListWidget()
@@ -132,8 +144,16 @@ class PaletteWindow(ProjectWindow):
         layout.addWidget(self.line)
         layout.addWidget(note(WARNING))
         self.change_button = push_button("&Change...", self.change)
-        self.revert_button = push_button("Revert C&olor", self.revert_color)
-        self.revert_all_button = push_button("Revert &All", self.revert_all)
+        self.revert_button = push_button(
+            "Revert C&olor",
+            self.revert_color,
+            "Revert to the stock version of the color.",
+        )
+        self.revert_all_button = push_button(
+            "Revert &All",
+            self.revert_all,
+            "Revert to the stock version of every color.",
+        )
         layout.addLayout(
             button_row(
                 self, (self.change_button, self.revert_button, self.revert_all_button)
@@ -230,6 +250,25 @@ class PaletteWindow(ProjectWindow):
         self._entries_area.setWidget(page)
         self._fill_entries()
         self._sync()
+
+    def show_tab(self, tab: int) -> None:
+        """Turn to :data:`LEVEL_TAB` or :data:`ALL_TAB`."""
+        self.tabs.setCurrentIndex(tab)
+
+    def show_entry(self, title: str) -> None:
+        """The All Palettes tab on entry ``title``, its family selected and
+        its grid scrolled into view."""
+        rows = [
+            row
+            for row, family in enumerate(self.families)
+            if any(entry.title == title for entry in family.entries)
+        ]
+        if not rows:
+            raise ValueError(f"no palette entry is titled {title!r}")
+        row = rows[0]
+        self.show_tab(ALL_TAB)
+        self.family_list.setCurrentRow(row)
+        self._entries_area.ensureWidgetVisible(self.entry_grids[title])
 
     @property
     def _family(self) -> Family | None:
@@ -439,10 +478,3 @@ class PaletteWindow(ProjectWindow):
     def _confirm(self, message: str, detail: str, action: str) -> bool:
         """Ask before losing work; a method so a test can answer."""
         return confirm(self, message, detail, action)
-
-
-def _scrolled(page: QWidget) -> QScrollArea:
-    area = QScrollArea()
-    area.setWidgetResizable(True)
-    area.setWidget(page)
-    return area

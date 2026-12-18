@@ -41,10 +41,18 @@ history), which is what the window's save writes.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from shiny_egg import code_tilemaps, graphics, layer_area, tilemaps
+from shiny_egg import (
+    code_tilemaps,
+    graphics,
+    image_import_tilemap,
+    layer_area,
+    tilemaps,
+    title_tiles,
+)
 from shiny_egg.asset_preview import Held, held_graphics
 from shiny_egg.code_tilemaps import EDIT_STEP, CodeTilemapError, Declared
 from shiny_egg.graphics import GraphicsError, GraphicsFile, WithPictures
@@ -63,6 +71,7 @@ from shiny_egg.tilemap_layers import (
     Slot,
     offers,
     pictures_layered,
+    retitled_slot,
     slots_for,
 )
 from shiny_egg.tilemap_rows import AUTOMATIC, PaletteChoice, offer_palettes, screen_text
@@ -115,6 +124,15 @@ DRAWING = "Drawing the layers..."
 UNDRAWN = "The layers cannot be drawn: {reason}"
 UNOFFERED = "The tilemaps each layer can show could not be found: {reason}"
 TOGETHER_LINE = "All layers, BG1 over BG2 over BG3 by priority, for viewing only."
+#: Why the layer on view cannot take an imported picture now
+#: (:meth:`TilemapSession.import_ready`).
+IMPORT_TOGETHER = (
+    "All layers together are for viewing only: press Ctrl+1, Ctrl+2 or Ctrl+3 "
+    "to import into one."
+)
+IMPORT_MODE7 = "A picture cannot be imported into a Mode 7 map."
+IMPORT_DRAWING = "BG{layer} is being drawn again: import once it is drawn."
+IMPORT_PIXELS = "Pictures are imported in Tiles: press E to switch to it."
 
 
 def _slot_text(slot: Slot) -> str:
@@ -149,6 +167,15 @@ class TilemapSession:
         self._vrams: dict[tuple[Path, Scene], bytes] = {}
         self._painted: dict[GraphicsFile, bytes] = {}
         self._painted_vrams: dict[tuple[Path, Scene], bytes] = {}
+        #: The characters the picker offers on each slot's layer
+        #: (:func:`tilemaps.offered_characters`), found with its VRAM and
+        #: dropped with it.
+        self._characters_offered: dict[tuple[Path, Scene], frozenset[int] | None] = {}
+        #: Where each scene's load puts each graphics file, and each file's
+        #: bytes as the layers are drawn over them, kept as the VRAM is.
+        self._vram_files: dict[
+            Scene, tuple[VramFiles, Callable[[GraphicsFile], bytes]]
+        ] = {}
         #: What the VRAM kept was built over beyond the tilemaps: the
         #: overlay's graphics stamps, and the graphics staged.
         self._graphics: dict | None = None
@@ -195,14 +222,44 @@ class TilemapSession:
 
     def heard(self) -> None:
         """The workspace changed, not by the window's own Save: each open
-        file compared with its base (:meth:`look_underneath`), and the VRAM
-        built again where the graphics staged moved."""
+        file compared with its base (:meth:`look_underneath`), the title's
+        tile slots followed (:meth:`follow_title`), and the VRAM built again
+        where the graphics staged moved."""
         self.look_underneath()
+        if self.follow_title():
+            return
         if (
             self._held_graphics is not None
             and held_graphics(self._window.workspace.view()) != self._held_graphics
         ):
             self.redraw()
+
+    def follow_title(self) -> bool:
+        """Where the title's tile slots or the features moved, every slot
+        and the sources take the title's scenes as they now load
+        (:func:`tilemaps.retitled`), the offers are found again and every
+        layer is drawn again. Whether they moved."""
+        known = self.known
+        view = self._window.workspace.view()
+        try:
+            title = title_tiles.loads_in(view, known.graphics)
+        except ValueError as error:
+            self._window.say(UNDRAWN.format(reason=error))
+            return False
+        if title == known.title:
+            return False
+        self.known = tilemaps.retitled(known, title)
+        self.slots = {
+            layer: None if slot is None else retitled_slot(slot, title)
+            for layer, slot in self.slots.items()
+        }
+        self._files = {
+            slot.file.relative: slot.file for slot in self.slots.values() if slot
+        }
+        if self._primary is not None:
+            self._offer()
+        self.redraw()
+        return True
 
     def look_underneath(self) -> None:
         """A file the workspace no longer reads as its base: read again and
@@ -238,6 +295,8 @@ class TilemapSession:
         self._held_graphics = None
         self._vrams = {}
         self._painted_vrams = {}
+        self._characters_offered = {}
+        self._vram_files = {}
         self._stale = set(self.pictures)
         self._draw()
 
@@ -255,6 +314,7 @@ class TilemapSession:
             return
         self._painted = painted
         self._painted_vrams = {}
+        self._vram_files = {}
         self._stale = set(self.pictures)
         self._draw()
 
@@ -284,6 +344,7 @@ class TilemapSession:
             return False
         before()
         self.known = request.known
+        self._vram_files = {}
         self.chosen = request.chosen
         self._hold(slots)
         self._primary = slot.layer
@@ -477,17 +538,26 @@ class TilemapSession:
         self._window.refresh()
         self._drawer.ask(
             lambda: {
-                key: tilemaps.vram(reads, known, slot.file, slot.shown)
+                key: (
+                    tilemaps.vram(reads, known, slot.file, slot.shown),
+                    tilemaps.offered_characters(slot.shown, known),
+                )
                 for key, slot in missing.items()
             },
             self._drawn,
             self._undrawn,
         )
 
-    def _drawn(self, found: dict[tuple[Path, Scene], bytes]) -> None:
+    def _drawn(
+        self,
+        found: dict[tuple[Path, Scene], tuple[bytes, frozenset[int] | None]],
+    ) -> None:
         if self._graphics is None:
             self._graphics = graphics.stamps(self._window.project)
-        (self._painted_vrams if self._painted else self._vrams).update(found)
+        kept = self._painted_vrams if self._painted else self._vrams
+        for key, (image, offered) in found.items():
+            kept[key] = image
+            self._characters_offered[key] = offered
         self._problem = ""
         self._build(self._wanted())
 
@@ -504,8 +574,9 @@ class TilemapSession:
         kept = self._painted_vrams if self._painted else self._vrams
         for layer, slot in wanted.items():
             data = self.document.read(slot.file.relative)
+            key = slot.file.relative, slot.scene
             self.pictures[layer] = LayerPicture(
-                slot, kept[slot.file.relative, slot.scene], data, self.cgram
+                slot, kept[key], data, self.cgram, offered=self._characters_offered[key]
             )
             self._stale.discard(layer)
         self._window.refresh()
@@ -551,12 +622,11 @@ class TilemapSession:
             self._pixels_read = None
             pixels.show_message(self._why_not())
             return
-        slot = picture.slot
-        words = self.document.read(slot.file.relative)
         if self.view in self._stale:
             # Its VRAM is being built again, so its characters cannot be
             # checked against the files: what Pixels read stands while the
             # words are those it read, else it waits for the new one.
+            words = self.document.read(picture.slot.file.relative)
             if self._pixels_read == (self.view, words):
                 pixels.choose_colors()
             else:
@@ -564,17 +634,28 @@ class TilemapSession:
                 pixels.show_message(DRAWING)
             return
         try:
-            picked = self.read_area(picture)
-            if pixels.document is None:
-                document = AreaDocument(picked, slot.scene.screen)
-                surface = document.read(self._window.workspace)
-                pixels.start(document, surface, self.clock, self.view)
-            else:
-                pixels.follow(picked, slot.scene.screen, self.view)
+            self._pixels_stand(picture)
         except GraphicsError as error:
             self._pixels_read = None
-            pixels.show_message(PIXELS_UNREAD.format(layer=slot.layer, reason=error))
-            return
+            pixels.show_message(
+                PIXELS_UNREAD.format(layer=picture.slot.layer, reason=error)
+            )
+
+    def _pixels_stand(self, picture: LayerPicture) -> None:
+        """Make the pixel document ``picture``'s layer as Pixels reads it
+        over the words as they stand (:meth:`read_area`): started on it, or
+        following it there, its steps made at the layer on view; and draw it
+        under its colors. :class:`GraphicsError` where its characters cannot
+        be read, nothing changed."""
+        pixels, slot = self._window.pixels, picture.slot
+        words = self.document.read(slot.file.relative)
+        picked = self.read_area(picture)
+        if pixels.document is None:
+            document = AreaDocument(picked, slot.scene.screen)
+            surface = document.read(self._window.workspace)
+            pixels.start(document, surface, self.clock, self.view)
+        else:
+            pixels.follow(picked, slot.scene.screen, self.view)
         self._pixels_read = (self.view, words)
         pixels.choose_colors()
 
@@ -583,16 +664,84 @@ class TilemapSession:
         its characters' files found by its scene's load
         (:meth:`VramFiles.of_scene`) and checked against the files as the
         layer was drawn over them, under the colors it is drawn with."""
-        slot, known = picture.slot, self.known
-        reads = self._reads(self._window.workspace.view())
+        slot = picture.slot
+        vram, file_bytes = self._layer_files(picture)
         return layer_area.read_tilemap(
             picture.layer,
             slot.shown.depth,
             f"BG{slot.layer}, {slot.file.name}",
-            VramFiles.of_scene(known.graphics, known.read, slot.scene),
-            lambda file: graphics.raw(reads, file),
+            vram,
+            file_bytes,
             picture.cgram,
             self.choice.offsets,
+        )
+
+    def _layer_files(
+        self, picture: LayerPicture
+    ) -> tuple[VramFiles, Callable[[GraphicsFile], bytes]]:
+        """Where ``picture``'s scene loads each graphics file, and each
+        file's bytes as the layer was drawn over them, the paint included:
+        kept per scene until the VRAM is built again, each file read once."""
+        known, scene = self.known, picture.slot.scene
+        found = self._vram_files.get(scene)
+        if found is None:
+            reads = self._reads(self._window.workspace.view())
+            found = self._vram_files[scene] = (
+                VramFiles.of_scene(known.graphics, known.read, scene),
+                cache(lambda file: graphics.raw(reads, file)),
+            )
+        return found
+
+    def tile_text(self, picture: LayerPicture, number: int) -> str:
+        """``picture``'s character ``number`` as the line says it: its tile
+        number, and the graphics file of its scene's load it is drawn from
+        where it is one's (:func:`~shiny_egg.layer_area.character_source`)."""
+        vram, file_bytes = self._layer_files(picture)
+        found = layer_area.character_source(picture.layer, number, vram, file_bytes)
+        return tilemaps.describe_tile(
+            number, picture.slot.shown.mode7, None if found is None else found.name
+        )
+
+    def import_target(
+        self, others: Mapping[layer_area.TileKey, tuple[str, ...]]
+    ) -> image_import_tilemap.Target:
+        """The layer on view as an import reads it
+        (:func:`~shiny_egg.image_import_tilemap.target`), its characters'
+        files read as :meth:`read_area` reads them; ``others`` the
+        characters other tilemaps draw (:meth:`others_reading`)."""
+        picture = self.pictures[self.view]
+        vram, file_bytes = self._layer_files(picture)
+        return image_import_tilemap.target(
+            picture, vram, file_bytes, self.choice.offsets, others
+        )
+
+    def others_reading(
+        self,
+    ) -> Callable[[], dict[layer_area.TileKey, tuple[str, ...]]]:
+        """What finds the characters every other tilemap draws
+        (:func:`~shiny_egg.image_import_tilemap.others_use`), to run off the
+        UI thread: each file a slot holds read as the document holds it, the
+        rest as the workspace reads them now."""
+        known, view = self.known, self._window.workspace.view()
+        own = self.pictures[self.view].slot.file
+        held = {
+            slot.file.relative: self.document.read(slot.file.relative)
+            for slot in self.slots.values()
+            if slot is not None
+        }
+        current = self._window.level_current
+        shown_level = None if current is None else current.scene_key
+
+        def data_of(file: TilemapFile) -> bytes:
+            data = held.get(file.relative)
+            return tilemap_data(view, file) if data is None else data
+
+        return lambda: image_import_tilemap.others_use(
+            known,
+            (*known.files, *tilemaps.code_files(known, view)),
+            data_of,
+            own,
+            shown_level,
         )
 
     def pixels_of(
@@ -658,16 +807,76 @@ class TilemapSession:
         window's own called ``label``; every layer of the file drawn so. A
         tilemap in code's words it cannot hold are said, and nothing is
         made."""
+        if self._refused(path, data):
+            return False
+        self._make(path, data, label)
+        return True
+
+    def _refused(self, path: Path, data: bytes) -> bool:
+        """Whether the file at ``path`` cannot hold ``data``: a tilemap in
+        code whose records cannot hold those words, said."""
         code = self._files[path].code
-        if code is not None:
-            try:
-                code_tilemaps.unlaid(code.declared, self._tilemap(path), data)
-            except CodeTilemapError as error:
-                self._window.say(f"{error}.")
-                return False
+        if code is None:
+            return False
+        try:
+            code_tilemaps.unlaid(code.declared, self._tilemap(path), data)
+        except CodeTilemapError as error:
+            self._window.say(f"{error}.")
+            return True
+        return False
+
+    def _make(self, path: Path, data: bytes, label: str) -> None:
+        """Make ``data`` the document's file at ``path`` as the step
+        ``label``, held to be possible (:meth:`_refused`); every layer of
+        the file drawn so."""
         if self.document.commit(path, data, label, self._held()):
             self.sync_layers([path])
         self._window.sync_actions()
+
+    def import_ready(self) -> str:
+        """Why the layer on view cannot take an imported picture now
+        (:meth:`import_tiles`); ``""`` where it can."""
+        if self.view == TOGETHER:
+            return IMPORT_TOGETHER
+        picture = self.pictures.get(self.view)
+        if picture is None:
+            return self._why_not()
+        if picture.slot.shown.mode7:
+            return IMPORT_MODE7
+        if self.view in self._stale:
+            return IMPORT_DRAWING.format(layer=self.view)
+        window = self._window
+        if window.stack.currentWidget() is window.pixels:
+            return IMPORT_PIXELS
+        return ""
+
+    def import_tiles(
+        self, data: bytes, tiles: Mapping[layer_area.TileKey, bytes], label: str
+    ) -> bool:
+        """Import a picture into the layer on view, in Tiles
+        (:meth:`import_ready` says ``""``): ``data`` its file's whole bytes,
+        and ``tiles`` the 64 color indices of each character the new words
+        draw that the import writes, as one step of both histories called
+        ``label`` (:meth:`~shiny_egg.history.Clock.together`). A tilemap in
+        code that cannot hold ``data``, or a layer whose characters cannot
+        be read, is said and nothing changes (``False``)."""
+        window, picture = self._window, self.pictures[self.view]
+        path = picture.slot.file.relative
+        if self._refused(path, data):
+            return False
+        try:
+            self.read_area(picture)
+        except GraphicsError as error:
+            window.say(PIXELS_UNREAD.format(layer=picture.slot.layer, reason=error))
+            return False
+        with self.clock.together():
+            self._make(path, data, label)
+            # Every character ``tiles`` names is drawn by a new word, so the
+            # layer read again over them holds it.
+            self._pixels_stand(picture)
+            window.pixels.tools.replace_tiles(tiles, label)
+        self.set_painted(window.pixels.painted())
+        window.sync_actions()
         return True
 
     def walk(self, back: bool, *, left: bool) -> None:

@@ -96,6 +96,7 @@ from shiny_egg.level_snapshot import LevelSnapshot
 from shiny_egg.raster import Raster
 from shiny_egg.tilemap_stamps import Cell, Stamp
 from shiny_egg.tilemap_tools import Box, Tools
+from shiny_egg.tilemaps import describe_tile
 from shiny_egg.tiles import CHARACTER_SIDE
 from shiny_egg.ui.custom_tiles_parts import (
     COLLISION,
@@ -415,6 +416,7 @@ class CustomTilesWindow(LevelWindow):
         self.picker.palette_drag_began.connect(self.tools.palette_drag_began)
         self.picker.palette_drag_ended.connect(self.tools.palette_drag_ended)
         self.picker.flag_changed.connect(self.tools.flag_changed)
+        self.picker.pointed.connect(self._picker_pointed)
         standard = QKeySequence.StandardKey
         self.key_actions = window_keys(
             self,
@@ -904,6 +906,13 @@ class CustomTilesWindow(LevelWindow):
             return
         entry = self.held.entry_of(one.cell_word)
         self.sheet.setToolTip(f"{_word(one.cell_word)}  {entry_name(entry)}")
+
+    def _picker_pointed(self, number: int | None) -> None:
+        """The picker's character under the pointer, as its sheet's
+        tooltip."""
+        self.picker.sheet.setToolTip(
+            "" if number is None else describe_tile(number, False, None)
+        )
 
     def _double_clicked(self, cell: Cell | None) -> None:
         if cell is None or self.cells or self.held.tile_at(place_of(cell)) is None:

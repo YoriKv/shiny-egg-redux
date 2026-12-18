@@ -10,6 +10,8 @@
 !RAM_YI_Global_PatchHooksDispatchedGameMode = $000111
 
 !RAM_YI_Global_CurrentGameMode = $000118
+!RAM_YI_TitleScreen_Reason = $00011A				; why the island scene runs: $00 title, $01 file menu next, $80 the night island after World 5's end, $FF a world's end
+!RAM_YI_Cutscene_NintendoPresentsTimer = $00011A		; frames left on "Nintendo Presents" (game mode $03); the same byte as !RAM_YI_TitleScreen_Reason
 !RAM_YI_Global_GameModeCompleteFlag = $00011B			; $00 running (set by NMI/IRQ), $FF complete (set by end of game loop)
 !RAM_YI_Global_NMIAndIRQMode = $00011C				; index into NMI/IRQ dispatchers (Logo/Level/OffsetPerTile/Island/Cutscene/Mode7/Map/Bonus)
 !RAM_YI_Global_BG1HOFSMirrorLo = $00011D			; full 16-bit mirror of $210D (BG1 H scroll); written write-twice
@@ -23,6 +25,7 @@
 !RAM_YI_Global_PatchHooksLastGameMode = $000123
 !RAM_YI_Global_IRQCounter = $000125				; expected 0..2
 !RAM_YI_Global_MainIRQMode = $000126				; $00 default, $02 cutscene, $04 credits, $06 bonus/bandit
+!RAM_YI_Cutscene_TitleSong = $00012B				; 0: the opening asks for its song; bit 7: the title asks for its song, then leaves its number here
 !RAM_YI_Global_SuperFX_SCBRMirror = $00012D			; $3038 mirror; GSU init
 !RAM_YI_Global_SuperFX_SCMRMirror = $00012E			; $303A mirror; GSU init
 !RAM_YI_Debug_FrameAdvanceFlag = $00012F			; debug routine at $0080F8: $00 disable, $01 enable

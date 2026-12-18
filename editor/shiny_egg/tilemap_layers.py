@@ -32,13 +32,13 @@ window (:class:`shiny_egg.custom_tiles_sheet.LevelCharacters`).
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from shiny_egg.background import Layer
 from shiny_egg.mode7 import Mode7Layer, write_map
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster
-from shiny_egg.tilemap_catalog import Scene, TilemapFile
+from shiny_egg.tilemap_catalog import Scene, TilemapFile, title_loaded, with_title_loads
 from shiny_egg.tilemap_edit import CellCodec
 from shiny_egg.tilemap_rows import first_placement
 from shiny_egg.tilemap_stamps import Cell, Stamp, word_of
@@ -51,12 +51,15 @@ from shiny_egg.tilemaps import (
     write_wrapped,
 )
 from shiny_egg.tiles import CHARACTER_SIDE, TILE_NUMBER, VRAM_BYTES, Tiles
+from shiny_egg.title_tiles import Loads
 
 #: The layers the editor has a slot for.
 LAYERS = (1, 2, 3)
 #: The characters a word can name, and how many the picker shows a row.
 CHARACTERS = TILE_NUMBER + 1
 PICKER_COLUMNS = 16
+#: The picker's rows where it shows every character a word can name.
+EVERY_ROW = tuple(range(CHARACTERS // PICKER_COLUMNS))
 #: The colors a row of the picker's palette view holds on a Mode 7 map,
 #: whose character sets are of sixteen.
 MODE7_ROW = 16
@@ -109,11 +112,21 @@ class Slot:
 @dataclass(frozen=True)
 class EditRequest:
     """The editor asked for on ``slot``, read from ``known``, under the
-    colors named ``chosen`` (a palette choice's name, or Automatic)."""
+    colors named ``chosen`` (a palette choice's name, or Automatic), in
+    Tiles, or in Pixels with ``pixels``."""
 
     known: Sources
     slot: Slot
     chosen: str
+    pixels: bool = False
+
+
+def retitled_slot(slot: Slot, title: Loads) -> Slot:
+    """``slot`` with its file's title scenes and its own loading ``title``
+    (:func:`shiny_egg.tilemaps.retitled`)."""
+    (file,) = with_title_loads((slot.file,), title.extra, title.reserved)
+    scene = title_loaded(slot.scene, title.extra, title.reserved)
+    return Slot(file, replace(slot.shown, scene=scene))
 
 
 def placed_on(scene: Scene, known: Sources) -> list[Slot]:
@@ -187,25 +200,33 @@ class CharacterSource(Protocol):
     def palette_rows(self) -> tuple[int, int]:
         """The first CGRAM color of palette row 0, and the colors a row."""
 
+    @property
+    def rows(self) -> tuple[int, ...]:
+        """The rows of :data:`PICKER_COLUMNS` characters the picker shows,
+        top to bottom, each its first character's number over
+        :data:`PICKER_COLUMNS`."""
+
     def characters(self, row: int, flags: int) -> Raster:
-        """Every character offered, :data:`PICKER_COLUMNS` a row, each drawn
-        as a word under palette ``row`` with ``flags`` draws it."""
+        """The characters of :attr:`rows`, :data:`PICKER_COLUMNS` a row,
+        each drawn as a word under palette ``row`` with ``flags`` draws
+        it."""
 
 
-def character_sheet(tiles: Tiles, row: int, flags: int) -> Raster:
-    """Every character a word can name, as ``tiles`` draws it,
-    :data:`PICKER_COLUMNS` a row, each a word under palette ``row`` with
-    ``flags``."""
+def character_sheet(tiles: Tiles, row: int, flags: int, rows: Sequence[int]) -> Raster:
+    """The characters of ``rows``, rows of :data:`PICKER_COLUMNS` a word
+    can name, top to bottom, as ``tiles`` draws them, each a word under
+    palette ``row`` with ``flags``."""
     side = CHARACTER_SIDE
-    raster = Raster.blank(PICKER_COLUMNS * side, CHARACTERS // PICKER_COLUMNS * side)
+    raster = Raster.blank(PICKER_COLUMNS * side, len(rows) * side)
     pixels, stride = raster.pixels, raster.stride
     span = side * BYTES_PER_PIXEL
-    for number in range(CHARACTERS):
-        line, column = divmod(number, PICKER_COLUMNS)
-        start = line * side * stride + column * span
-        for rows in tiles.tile(word_of(number, row, flags)):
-            pixels[start : start + span] = rows
-            start += stride
+    for line, first in enumerate(rows):
+        for column in range(PICKER_COLUMNS):
+            number = first * PICKER_COLUMNS + column
+            start = line * side * stride + column * span
+            for drawn in tiles.tile(word_of(number, row, flags)):
+                pixels[start : start + span] = drawn
+                start += stride
     return raster
 
 
@@ -215,7 +236,15 @@ class LayerPicture:
     ``vram`` where the scene shows it, so the picture is the file's
     whatever ``vram`` held there."""
 
-    def __init__(self, slot: Slot, vram_image: bytes, data: bytes, cgram: bytes):
+    def __init__(
+        self,
+        slot: Slot,
+        vram_image: bytes,
+        data: bytes,
+        cgram: bytes,
+        *,
+        offered: frozenset[int] | None = None,
+    ):
         shown = slot.shown
         self.slot = slot
         self.codec = CellCodec.of(shown)
@@ -228,6 +257,7 @@ class LayerPicture:
         self._cgram = cgram
         self._layer = self._layer_of(cgram)
         self.raster = self._layer.render()
+        self._rows = _picker_rows(shown, offered)
 
     def _layer_of(self, cgram: bytes) -> Layer | Mode7Layer:
         # The layer reads the cells from this VRAM as it stands, so a cell
@@ -271,6 +301,14 @@ class LayerPicture:
         """Whether a cell is a word with a palette, priority and flips: all
         but a Mode 7 map's."""
         return not self.slot.shown.mode7
+
+    @property
+    def rows(self) -> tuple[int, ...]:
+        """The picker's rows: those holding a character of ``offered``
+        (:func:`~shiny_egg.tilemaps.offered_characters`) where it is given,
+        on a Mode 7 map those up to the characters its load unpacks, else
+        all."""
+        return self._rows
 
     def word(self, cell: Cell) -> int:
         """``cell``'s value: its word, or a Mode 7 map's character."""
@@ -333,18 +371,17 @@ class LayerPicture:
         return raster
 
     def characters(self, row: int, flags: int) -> Raster:
-        """Every character the layer's words can name, from its character
-        base, :data:`PICKER_COLUMNS` a row, each drawn as a word under
-        palette ``row`` with ``flags`` draws it: what the picker offers. On
-        a Mode 7 map, the characters its scene's load unpacks, as they are
-        drawn."""
+        """The characters of :attr:`rows`, from the layer's character base,
+        :data:`PICKER_COLUMNS` a row, each drawn as a word under palette
+        ``row`` with ``flags`` draws it: what the picker offers. On a Mode 7
+        map, the characters its scene's load unpacks, as they are drawn."""
         if self.slot.shown.mode7:
             return self._mode7_characters()
         shown = self.slot.shown
         tiles = Tiles(
             self._vram, self._cgram, shown.characters, shown.depth, shown.first
         )
-        return character_sheet(tiles, row, flags)
+        return character_sheet(tiles, row, flags, self._rows)
 
     def _mode7_characters(self) -> Raster:
         side = CHARACTER_SIDE
@@ -359,6 +396,16 @@ class LayerPicture:
                 pixels[start : start + span] = rows
                 start += stride
         return raster
+
+
+def _picker_rows(shown: Shown, offered: frozenset[int] | None) -> tuple[int, ...]:
+    """:attr:`LayerPicture.rows` of a layer ``shown`` offering
+    ``offered``."""
+    if shown.mode7:
+        return tuple(range(-(-shown.loaded // PICKER_COLUMNS)))
+    if offered is not None:
+        return tuple(sorted({number // PICKER_COLUMNS for number in offered}))
+    return EVERY_ROW
 
 
 # -- laid together --------------------------------------------------------------

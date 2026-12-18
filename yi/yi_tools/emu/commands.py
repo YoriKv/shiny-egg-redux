@@ -15,6 +15,7 @@ from pathlib import Path
 
 from yi_tools.build import output_path, symbol_files
 from yi_tools.emu import ram
+from yi_tools.emu.frame import Frame
 from yi_tools.emu.machine_args import (
     BUILD_COMMAND,
     NO_LABELS,
@@ -88,6 +89,30 @@ def _registers(text: str) -> dict[str, int]:
     return values
 
 
+def parse_crop(text: str) -> tuple[int, int, int, int]:
+    """``LEFT,TOP,RIGHT,BOTTOM`` in frame pixels, right and bottom exclusive."""
+    parts = text.split(",")
+    if len(parts) != 4:
+        raise argparse.ArgumentTypeError(
+            f"{text!r}: expected LEFT,TOP,RIGHT,BOTTOM, e.g. 96,80,160,144"
+        )
+    return tuple(parse_number(part) for part in parts)
+
+
+def _zoom(text: str) -> int:
+    factor = parse_number(text)
+    if factor < 1:
+        raise argparse.ArgumentTypeError(f"{text!r}: a zoom factor is 1 or more")
+    return factor
+
+
+def screenshot_frame(
+    picture: Frame, crop: tuple[int, int, int, int] | None, zoom: int
+) -> Frame:
+    """What ``--screenshot`` writes of ``picture``: cropped, then enlarged."""
+    return (picture.crop(*crop) if crop else picture).zoom(zoom)
+
+
 def run_emu(args: argparse.Namespace) -> int:
     from yi_tools.emu.core import EmulatorUnavailable
 
@@ -112,6 +137,8 @@ def _run(args: argparse.Namespace) -> int:
     call = resolve(args.call) if args.call else None
     dumps = [(spec, dump_offset(spec, resolve)) for spec in args.dump]
     symbols = labels if args.labels_run else None
+    if (args.crop or args.zoom != 1) and not args.screenshot:
+        raise ValueError("--crop and --zoom apply to --screenshot, which is not given")
     with MesenCore() as core:
         core.load_rom(rom)
         if args.load_state:
@@ -163,7 +190,9 @@ def _run(args: argparse.Namespace) -> int:
             for label, count in ran.items():
                 print(f"{count:8d}  {label}")
         if args.screenshot:
-            core.screenshot(args.screenshot)
+            picture = screenshot_frame(core.frame_image(), args.crop, args.zoom)
+            args.screenshot.parent.mkdir(parents=True, exist_ok=True)
+            args.screenshot.write_bytes(picture.png())
             print(f"screenshot -> {args.screenshot}")
         if args.save_state:
             core.save_state(args.save_state)
@@ -254,6 +283,19 @@ def add_emu_commands(commands: argparse._SubParsersAction) -> None:
         help="list the labels executed over the frames and the call, with counts",
     )
     run.add_argument("--screenshot", type=Path, metavar="PNG", help="capture the frame")
+    run.add_argument(
+        "--crop",
+        type=parse_crop,
+        metavar="L,T,R,B",
+        help="capture only this rectangle, right and bottom exclusive",
+    )
+    run.add_argument(
+        "--zoom",
+        type=_zoom,
+        default=1,
+        metavar="N",
+        help="enlarge the capture N times each way",
+    )
     run.add_argument("--save-state", type=Path, metavar="FILE", help="save the machine")
     run.add_argument(
         "--trace",

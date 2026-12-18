@@ -110,9 +110,10 @@ def preview_image(
     layer = QImage(spec.width, spec.height, QImage.Format.Format_ARGB32_Premultiplied)
     layer.fill(Qt.GlobalColor.transparent)
     painter = QPainter(layer)
-    for top in copies(settings.top * CELL, height, spec.height, settings.repeat_down):
+    cell = spec.cell
+    for top in copies(settings.top * cell, height, spec.height, settings.repeat_down):
         for left in copies(
-            settings.left * CELL, width, spec.width, settings.repeat_across
+            settings.left * cell, width, spec.width, settings.repeat_across
         ):
             painter.drawImage(left, top, scaled)
     painter.end()
@@ -131,10 +132,12 @@ class LayerCanvas(TileSheet):
         self.ring: QRect | None = None
 
     def show_layer(
-        self, image: QImage, ground: QColor | None, ring: QRect | None
+        self, image: QImage, ground: QColor | None, ring: QRect | None, cell: int
     ) -> None:
+        """``image``, its cells ``cell`` pixels square, over ``ground``,
+        ``ring`` round the picture's place."""
         self.ground, self.ring = ground, ring
-        self.set_sheet(image, None, (CELL, CELL))
+        self.set_sheet(image, None, (cell, cell))
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         if self.image.isNull():
@@ -183,18 +186,25 @@ class LayerView(QWidget):
         column.addLayout(heading)
         column.addWidget(self.area, 1)
 
-    def show_placed(self, image: QImage, ring: QRect | None) -> None:
-        """``image``, the picture placed by Qt, over the checkerboard,
-        ``ring`` round its place, scrolled into view where it moved."""
+    def show_placed(
+        self,
+        image: QImage,
+        ring: QRect | None,
+        ground: QColor | None = None,
+        cell: int = CELL,
+    ) -> None:
+        """``image``, the picture placed by Qt, its cells ``cell`` pixels
+        square, over ``ground`` or the checkerboard, ``ring`` round its
+        place, scrolled into view where it moved."""
         moved = ring is not None and ring != self.canvas.ring
-        self.canvas.show_layer(image, None, ring)
+        self.canvas.show_layer(image, ground, ring, cell)
         if moved:
             self._into_view(ring)
 
-    def show_drawn(self, image: QImage, ground: QColor) -> None:
-        """``image``, the layer as the engine drew it, over ``ground``; the
-        ring stays."""
-        self.canvas.show_layer(image, ground, self.canvas.ring)
+    def show_drawn(self, image: QImage, ground: QColor, cell: int = CELL) -> None:
+        """``image``, the layer as the engine drew it, its cells ``cell``
+        pixels square, over ``ground``; the ring stays."""
+        self.canvas.show_layer(image, ground, self.canvas.ring, cell)
 
     def _into_view(self, ring: QRect) -> None:
         zoom = self.canvas.logical_zoom

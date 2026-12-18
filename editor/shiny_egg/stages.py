@@ -134,6 +134,13 @@ class StageMap:
         held = self.stages_of(level)
         return held[0].world if held else 1
 
+    def slot_of(self, level: int) -> int:
+        """The world-map slot a test run plays ``level`` in: that of the
+        first of :meth:`stages_of`, the stage the picker shows it under; 0
+        for a level no stage reaches."""
+        held = self.stages_of(level)
+        return held[0].slot if held else 0
+
     def short_name(self, level: int) -> str:
         """A tab's name for ``level``: ``1-1 $00`` for a stage's entry,
         ``1-1 #1 $3A`` for a level after an entry, ``Level $B8`` for a level no stage

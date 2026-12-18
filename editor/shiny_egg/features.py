@@ -44,7 +44,9 @@ from shiny_egg import (
     project_audio,
     project_tracks,
     ring_population,
+    title_tiles,
 )
+from shiny_egg import title_island as island
 from shiny_egg.build import BuildError, built_features, hold_tree
 from shiny_egg.graphics_catalog import (
     ADDED_RECORDS,
@@ -73,6 +75,7 @@ from yi_tools.custom_tiles import CustomTilesError
 from yi_tools.features import (
     ADDITIONAL_LEVEL_IDS,
     ADVANCED_LEVEL_SETTINGS,
+    ADVANCED_TITLE_SCREEN_SETTINGS,
     CUSTOM_AUDIO,
     CUSTOM_SPRITES,
     CUSTOM_TILES,
@@ -835,6 +838,66 @@ def _level_files(project: Project) -> set[PurePosixPath]:
     }
 
 
+class _AdvancedTitleScreenSettings(FeatureLifecycle):
+    """Held on while a world's title version, as Save would leave the
+    versions table, is not the original game's, or while a tile slot, as
+    Save would leave the slots' table, names a file: a build without the
+    feature ignores both tables, so the title would show other than the
+    editor does. Nothing holds it on the way on, and nothing is migrated."""
+
+    def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
+        limits = super().disable_limits(project, pending)
+        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        try:
+            changed = [
+                world
+                for world, (now, stock) in enumerate(
+                    zip(
+                        island.versions(reads.read_file),
+                        island.versions(project.stock),
+                        strict=True,
+                    ),
+                    1,
+                )
+                if now != stock
+            ]
+        except ValueError as error:
+            return (*limits, Limit(f"The title versions cannot be read: {error}"))
+        if changed:
+            worlds = (
+                f"World {changed[0]} shows"
+                if len(changed) == 1
+                else f"Worlds {', '.join(str(world) for world in changed)} show"
+            )
+            limits = (
+                *limits,
+                Limit(
+                    f"{worlds} a title version other than the original "
+                    f"game's, which only a build with {self.feature.name} shows: "
+                    f"set them back in Project > Title Screen first."
+                ),
+            )
+        try:
+            slots = title_tiles.tile_slots(reads.read_file)
+        except ValueError as error:
+            return (*limits, Limit(f"The title's tile slots cannot be read: {error}"))
+        named = [
+            title_tiles.slot_range(slot)
+            for slot, number in enumerate(slots)
+            if number is not None
+        ]
+        if not named:
+            return limits
+        return (
+            *limits,
+            Limit(
+                f"The title's extra tiles {' and '.join(named)} name graphics "
+                f"files, which only a build with {self.feature.name} loads: set "
+                f"them to None in Project > Title Screen first."
+            ),
+        )
+
+
 #: The features that switch by more than their declaration, by id.
 LIFECYCLES: dict[str, FeatureLifecycle] = {
     ADVANCED_LEVEL_SETTINGS.id: _AdvancedLevelSettings(ADVANCED_LEVEL_SETTINGS.id),
@@ -848,6 +911,9 @@ LIFECYCLES: dict[str, FeatureLifecycle] = {
     MSU1.id: _Msu1(MSU1.id),
     MSU1_MUSIC.id: _Msu1Music(MSU1_MUSIC.id),
     REMOVE_UNUSED_ASSETS.id: _RemoveUnusedAssets(REMOVE_UNUSED_ASSETS.id),
+    ADVANCED_TITLE_SCREEN_SETTINGS.id: _AdvancedTitleScreenSettings(
+        ADVANCED_TITLE_SCREEN_SETTINGS.id
+    ),
 }
 
 

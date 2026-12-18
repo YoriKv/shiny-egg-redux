@@ -81,6 +81,7 @@ from shiny_egg import (
     graphics_added,
     graphics_source,
     layer_area,
+    title_tiles,
 )
 from shiny_egg.asset_loading import Loading, loading
 from shiny_egg.edit import Item
@@ -232,8 +233,8 @@ DUPLICATE_TIP = "Add a new file that is a copy of this one."
 DESCRIBE_TIP = "Write what this added file is for, shown in the Description column."
 ONE_TO_DESCRIBE = "Select one added file to describe it."
 DELETE_TIP = (
-    "Make each selected game file blank to free its space, and remove each "
-    "file this project added."
+    "Delete selected files. Stock files become blank, freeing space. Files "
+    "that were added are removed."
 )
 #: What Delete's question says deleting does, to a stock file and to an
 #: added one.
@@ -244,11 +245,6 @@ BLANKS = (
 TAKES_AWAY = (
     "A file this project added is deleted, and its number is free again. "
     "This cannot be undone."
-)
-#: Revert writes right away, unlike the Tilemaps and Files windows'.
-REVERT_NOW_TIP = (
-    "Delete the project's copy of each selected file and use the original "
-    "again. This cannot be undone."
 )
 #: Asked when Add or Duplicate finds Expandable graphics off.
 FEATURE_NEEDED = (
@@ -281,6 +277,9 @@ class Reading:
     #: Each file nothing loads, with the Level Graphics headings whose
     #: slots offer it (:func:`~shiny_egg.level_graphics.unused_groups`).
     unused: dict[GraphicsFile, tuple[str, ...]]
+    #: The title's tile slots a build loads, said in a file's purpose
+    #: (:func:`~shiny_egg.title_tiles.purpose`).
+    title_slots: tuple[int | None, ...] = ()
 
 
 def read(view: WorkspaceView) -> Reading:
@@ -296,23 +295,30 @@ def read(view: WorkspaceView) -> Reading:
         graphics.stamps(project),
         load,
         unused_groups(files, load),
+        title_tiles.loading(view),
     )
 
 
 def _cells(
-    file: GraphicsFile, status: Status, groups: Sequence[str] = ()
+    file: GraphicsFile,
+    status: Status,
+    groups: Sequence[str] = (),
+    title_slots: Sequence[int | None] = (),
 ) -> list[QStandardItem]:
+    purpose = title_tiles.purpose(file, tuple(title_slots))
     found = cells(
         (
             file.name,
-            file.purpose,
+            purpose,
             file.layout.label,
             f"{cell_count(file):,}",
             str(status),
         ),
         right=(COLUMNS.index("Tiles"),),
     )
-    found[PURPOSE_COLUMN].setToolTip(purpose_tip(file, groups))
+    found[PURPOSE_COLUMN].setToolTip(
+        purpose if purpose != file.purpose else purpose_tip(file, groups)
+    )
     return found
 
 
@@ -335,10 +341,9 @@ class GraphicsWindow(FilesWindow):
     SELECTION = QAbstractItemView.SelectionMode.ExtendedSelection
     SAMPLES = (*COLUMN_SAMPLES, STATUS_SAMPLE)
     FOLDER = FOLDER
-    CATALOGUE_INPUTS = (ADDED_RECORDS,)
+    CATALOGUE_INPUTS = (ADDED_RECORDS, title_tiles.GRAPHICS)
     FOLDER_NAME = "graphics folder"
     NOUN = GRAPHICS_NOUN
-    REVERT_TIP = REVERT_NOW_TIP
     DUPLICATE_TIP = DUPLICATE_TIP
     ONE_TO_DESCRIBE = ONE_TO_DESCRIBE
     DESCRIBE_TIP = DESCRIBE_TIP
@@ -473,6 +478,7 @@ class GraphicsWindow(FilesWindow):
                     file,
                     self.statuses[file.relative],
                     reading.unused.get(file, ()),
+                    reading.title_slots,
                 )
                 for file in self.files
             ],

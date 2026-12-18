@@ -5,16 +5,18 @@ hand, and the palette rows.
 It shows a :class:`~shiny_egg.tilemap_layers.CharacterSource`: the layer
 being edited (:class:`~shiny_egg.tilemap_layers.LayerPicture`), or a level's
 Layer 1 (:class:`~shiny_egg.custom_tiles_sheet.LevelCharacters`). The tiles,
-as the person reads them, are every character a word can name, sixteen a
-row, each drawn as a click would lay it: under the palette row and with the
-flags the controls hold (``characters``). A
-click takes the character in hand; a right drag takes a rectangle of them,
-a word every cell of the layer -- a character, or on a layer of 16x16 tiles
-the four from the one at the corner. Whatever is in hand, taken here or
+as the person reads them, are the source's rows of sixteen characters
+(``rows``): every character a word can name, or on a resident scene those
+its load draws. Each is drawn as a click would lay it: under the palette
+row and with the flags the controls hold (``characters``). A click takes
+the character in hand; a right drag takes a rectangle of them, a word every
+cell of the layer -- a character, or on a layer of 16x16 tiles the four
+from the one at the corner. The character under the pointer is said
+(:attr:`CharacterPicker.pointed`). Whatever is in hand, taken here or
 picked up on the canvas, is ringed and scrolled into view
 (:meth:`CharacterPicker.show_hand`). Under the sheet, the palette row, X
-flip, Y flip and priority, and :class:`PaletteRows`: the eight rows a
-word's palette field names, the one in use outlined, a click on a row, a
+flip, Y flip and priority, and :class:`PaletteRows`: the eight palettes a
+word's palette field names, the one in use outlined, a click on one, a
 drag across them or an arrow key the same as moving the palette row's box.
 
 The controls say what they changed; :class:`shiny_egg.tilemap_tools.Tools`
@@ -78,27 +80,31 @@ MODE7_CONTROLS = "Mode 7 tiles have no palette, priority or flips"
 ROW_TIP = "The palette row of the tiles you are placing, or of the selection"
 #: A swatch of the palette view, in logical pixels.
 SWATCH = 14
-#: The palette view's columns with no layer shown: a 4bpp row's, so the
-#: picker keeps its size.
-EMPTY_COLUMNS = 16
+#: The palette view's swatches a line: a 4bpp palette's, or four 2bpp ones.
+#: With no layer shown it keeps a line this wide, so the picker keeps its
+#: size.
+LINE = 16
 
 
 class PaletteRows(QWidget):
-    """A layer's palette rows, a swatch a color, the one in use outlined.
+    """A layer's palettes, a swatch a color, :data:`LINE` swatches a line,
+    the one in use outlined: a palette of sixteen colors a line, four of
+    four side by side, a divider between them.
 
-    A click on a row asks for it (:attr:`picked`), a drag for each row it
-    crosses, the press and the release said around them (:attr:`drag_began`,
-    :attr:`drag_ended`), and Up and Down for the row either side of the one
-    outlined, once a click has given the view the keyboard; the outline is
-    set from outside (:meth:`set_rows`). The chrome (lines, outline) reads
-    the theme's palette each paint, as
+    A click on a palette asks for it (:attr:`picked`), a drag for each one
+    nearest the pointer, the press and the release said around them
+    (:attr:`drag_began`, :attr:`drag_ended`); once a click has given the
+    view the keyboard, Up and Down ask for the palette a line above or
+    below, Left and Right for the one beside where a line holds several.
+    The outline is set from outside (:meth:`set_rows`). The chrome (lines,
+    dividers, outline) reads the theme's palette each paint, as
     :class:`~shiny_egg.ui.swatch_grid.SwatchGrid` does; a swatch is its own
     color."""
 
-    #: A row was asked for.
+    #: A palette was asked for.
     picked = Signal(int)
-    #: The left button went down on a row, and came up again: the rows
-    #: asked for between are one gesture.
+    #: The left button went down on a palette, and came up again: the
+    #: palettes asked for between are one gesture.
     drag_began = Signal()
     drag_ended = Signal()
 
@@ -107,7 +113,7 @@ class PaletteRows(QWidget):
         self._rows: tuple[tuple[QColor, ...], ...] = ()
         self._first = 0
         self._selected = 0
-        #: Whether a left press on a row is down.
+        #: Whether a left press on a palette is down.
         self._dragging = False
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -115,6 +121,7 @@ class PaletteRows(QWidget):
 
     @property
     def rows(self) -> tuple[tuple[QColor, ...], ...]:
+        """The palettes shown, each its colors."""
         return self._rows
 
     @property
@@ -124,36 +131,61 @@ class PaletteRows(QWidget):
     def set_rows(
         self, rows: Sequence[Sequence[QColor]], first: int, selected: int
     ) -> None:
-        """Show ``rows``, row 0 from CGRAM color ``first``, row ``selected``
-        outlined; no rows shows nothing."""
+        """Show the palettes ``rows``, palette 0 from CGRAM color ``first``,
+        palette ``selected`` outlined; no palettes shows nothing."""
         self._rows = tuple(tuple(row) for row in rows)
         self._first = first
         self._selected = selected
         self.updateGeometry()
         self.update()
 
-    def _columns(self) -> int:
-        return len(self._rows[0]) if self._rows else EMPTY_COLUMNS
+    def _count(self) -> int:
+        """The colors, and so the swatches, of a palette."""
+        return len(self._rows[0]) if self._rows else LINE
+
+    def _across(self) -> int:
+        """The palettes a line holds."""
+        return LINE // self._count()
+
+    def _lines(self) -> int:
+        if not self._rows:
+            return PALETTE_ROWS
+        return -(-len(self._rows) // self._across())
+
+    def swatches(self, palette: int) -> QRect:
+        """Where ``palette``'s swatches lie, in logical pixels."""
+        line, column = divmod(palette, self._across())
+        count = self._count()
+        return QRect(column * count * SWATCH, line * SWATCH, count * SWATCH, SWATCH)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(self._columns() * SWATCH + 1, PALETTE_ROWS * SWATCH + 1)
+        return QSize(LINE * SWATCH + 1, self._lines() * SWATCH + 1)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return self.sizeHint()
 
-    def row_at(self, x: int, y: int) -> int:
-        """The row of the swatch under ``x``, ``y``, or ``-1``."""
-        row = y // SWATCH
-        inside = 0 <= x < self._columns() * SWATCH and y >= 0
-        return row if inside and row < len(self._rows) else -1
+    def palette_at(self, x: int, y: int) -> int:
+        """The palette of the swatch under ``x``, ``y``, or ``-1``."""
+        if not (0 <= x < LINE * SWATCH and y >= 0):
+            return -1
+        palette = y // SWATCH * self._across() + x // SWATCH // self._count()
+        return palette if palette < len(self._rows) else -1
+
+    def _nearest(self, x: int, y: int) -> int:
+        """The palette nearest ``x``, ``y``: its line and its place on the
+        line clamped to those shown."""
+        across = self._across()
+        line = min(max(y // SWATCH, 0), self._lines() - 1)
+        column = min(max(x // SWATCH // self._count(), 0), across - 1)
+        return line * across + column
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
         point = event.position().toPoint()
-        row = self.row_at(point.x(), point.y())
-        if event.button() is Qt.MouseButton.LeftButton and row >= 0:
+        palette = self.palette_at(point.x(), point.y())
+        if event.button() is Qt.MouseButton.LeftButton and palette >= 0:
             self._dragging = True
             self.drag_began.emit()
-            self.picked.emit(row)
+            self.picked.emit(palette)
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
@@ -163,28 +195,35 @@ class PaletteRows(QWidget):
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
-        step = {Qt.Key.Key_Up: -1, Qt.Key.Key_Down: 1}.get(Qt.Key(event.key()))
+        across = self._across()
+        steps = {Qt.Key.Key_Up: -across, Qt.Key.Key_Down: across}
+        if across > 1:
+            steps |= {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}
+        step = steps.get(Qt.Key(event.key()))
         if step is None or not self._rows:
             super().keyPressEvent(event)
             return
         self._ask(self._selected + step)
 
-    def _ask(self, row: int) -> None:
-        """Ask for the row nearest ``row``, unless it is the one outlined."""
-        row = max(0, min(row, len(self._rows) - 1))
-        if row != self._selected:
-            self.picked.emit(row)
+    def _ask(self, palette: int) -> None:
+        """Ask for the palette nearest ``palette``, unless it is the one
+        outlined."""
+        palette = max(0, min(palette, len(self._rows) - 1))
+        if palette != self._selected:
+            self.picked.emit(palette)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
         point = event.position().toPoint()
-        # A drag keeps the row beside the pointer once it leaves the view.
+        # A drag keeps the palette nearest the pointer once it leaves the
+        # view.
         if event.buttons() & Qt.MouseButton.LeftButton and self._rows:
-            self._ask(point.y() // SWATCH)
-        row = self.row_at(point.x(), point.y())
+            self._ask(self._nearest(point.x(), point.y()))
+        palette = self.palette_at(point.x(), point.y())
         text = ""
-        if row >= 0:
-            index = self._first + row * self._columns() + point.x() // SWATCH
-            text = f"Palette {row}: color {index} (${index:02X})\nClick to use it"
+        if palette >= 0:
+            count = self._count()
+            index = self._first + palette * count + point.x() // SWATCH % count
+            text = f"Palette {palette}: color {index} (${index:02X})\nClick to use it"
         QToolTip.showText(event.globalPosition().toPoint(), text, self)
         super().mouseMoveEvent(event)
 
@@ -194,14 +233,21 @@ class PaletteRows(QWidget):
         painter = QPainter(self)
         chrome = self.palette()
         painter.setPen(QPen(chrome.mid().color(), 1))
-        for row, found in enumerate(self._rows):
+        for palette, found in enumerate(self._rows):
+            corner = self.swatches(palette).topLeft()
             for column, color in enumerate(found):
-                where = QRect(column * SWATCH, row * SWATCH, SWATCH, SWATCH)
+                where = QRect(corner.x() + column * SWATCH, corner.y(), SWATCH, SWATCH)
                 painter.fillRect(where, color)
                 painter.drawRect(where)
+        # Where a line holds several palettes, a line between neighbors so
+        # each group reads.
+        painter.setPen(QPen(chrome.text().color(), 1))
+        span = self._count() * SWATCH
+        for column in range(1, self._across()):
+            painter.drawLine(column * span, 0, column * span, self._lines() * SWATCH)
         # Two rings, the text's color and the ground's: one alone
-        # disappears into a row of its color.
-        where = QRect(0, self._selected * SWATCH, self._columns() * SWATCH, SWATCH)
+        # disappears into a palette of its color.
+        where = self.swatches(self._selected)
         painter.setPen(QPen(chrome.text().color(), 2))
         painter.drawRect(where.adjusted(1, 1, -1, -1))
         painter.setPen(QPen(chrome.base().color(), 1))
@@ -220,6 +266,9 @@ class CharacterPicker(QWidget):
     #: :class:`PaletteRows`' press and release, around the rows it asks for.
     palette_drag_began = Signal()
     palette_drag_ended = Signal()
+    #: The character under the pointer, the number a click there puts in a
+    #: word, or ``None`` once the pointer leaves the tiles.
+    pointed = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -239,6 +288,7 @@ class CharacterPicker(QWidget):
         self.sheet.right_clicked.connect(lambda cell: self._pressed(cell, False))
         self.sheet.grab_moved.connect(self._grab_moved)
         self.sheet.grabbed.connect(self._grabbed)
+        self.sheet.pointed.connect(self._pointed)
 
         controls = QHBoxLayout()
         controls.addWidget(QLabel("Palette:"))
@@ -328,18 +378,16 @@ class CharacterPicker(QWidget):
             )
 
     def _ring(self, hand: Stamp | None) -> Box | None:
+        """The picker's cells ``hand`` names, as :meth:`show_hand` rings
+        them; none where a word's character is in no row shown."""
         picture = self._picture
         if hand is None or picture is None or self.sheet.image.isNull():
             return None
         step = picture.side // CHARACTER_SIDE
-        rows = self.sheet.image.height() // CHARACTER_SIDE
-        taken = {
-            (
-                (word & TILE_NUMBER) % PICKER_COLUMNS,
-                (word & TILE_NUMBER) // PICKER_COLUMNS,
-            )
-            for word in hand.words
-        }
+        cells = [self._cell(picture.rows, word) for word in hand.words]
+        if None in cells:
+            return None
+        taken = set(cells)
         left = min(x for x, _ in taken)
         top = min(y for _, y in taken)
         wide, tall = hand.width, hand.height
@@ -348,11 +396,16 @@ class CharacterPicker(QWidget):
             for dy in range(tall)
             for dx in range(wide)
         }:
-            first = hand.words[0] & TILE_NUMBER
-            left, top = first % PICKER_COLUMNS, first // PICKER_COLUMNS
+            left, top = cells[0]
             wide = tall = 1
-        ring = Box(left, top, (wide - 1) * step + 1, (tall - 1) * step + 1)
-        return ring if top + ring.height <= rows else None
+        return Box(left, top, (wide - 1) * step + 1, (tall - 1) * step + 1)
+
+    @staticmethod
+    def _cell(rows: Sequence[int], word: int) -> Cell | None:
+        """The picker's cell of ``word``'s character, or ``None`` where its
+        row is not shown."""
+        row, column = divmod(word & TILE_NUMBER, PICKER_COLUMNS)
+        return (column, rows.index(row)) if row in rows else None
 
     def _redraw(self) -> None:
         picture = self._picture
@@ -391,9 +444,18 @@ class CharacterPicker(QWidget):
 
     # -- taking characters -------------------------------------------------------------
 
-    def _word(self, cell: Cell) -> int:
+    def _number(self, cell: Cell) -> int:
+        """The character at the picker's ``cell``."""
         x, y = cell
-        return self.attributes | (y * PICKER_COLUMNS + x) & TILE_NUMBER
+        return self._picture.rows[y] * PICKER_COLUMNS + x
+
+    def _word(self, cell: Cell) -> int:
+        return self.attributes | self._number(cell) & TILE_NUMBER
+
+    def _pointed(self, cell: Cell | None) -> None:
+        if self._picture is None:
+            return
+        self.pointed.emit(None if cell is None else self._number(cell))
 
     def _pressed(self, cell: Cell | None, alt: bool) -> None:
         if cell is None:
@@ -401,6 +463,7 @@ class CharacterPicker(QWidget):
         self.armed.emit(Stamp.single(self._word(cell)))
 
     def _clamped(self, cell: Cell) -> Cell:
+        """``cell`` kept inside the picker's cells."""
         rows = self.sheet.image.height() // CHARACTER_SIDE
         return (
             min(max(cell[0], 0), PICKER_COLUMNS - 1),

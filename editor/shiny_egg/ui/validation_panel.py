@@ -10,7 +10,7 @@ a dock whose tab is behind another's reads nothing.
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from shiny_egg.findings import shown, tally
 from shiny_egg.level_report import LevelReport
@@ -25,6 +25,7 @@ from shiny_egg.ui.findings_view import (
     text_label,
 )
 from shiny_egg.ui.level_pane import LevelPane
+from shiny_egg.ui.messages import scrolled
 from shiny_egg.ui.report_source import ReportSource
 from shiny_egg.ui.theme import follow_theme
 
@@ -43,9 +44,7 @@ class ValidationPanel(QWidget):
         self._body = QWidget()
         self._sections = QVBoxLayout(self._body)
         self._sections.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(self._body)
+        scroll = scrolled(self._body)
         #: Each severity's filter, over every list, under the scroll.
         self.filters = SeverityFilters("validation")
         self.filters.changed.connect(self._render)

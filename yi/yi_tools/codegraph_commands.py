@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from yi_tools.closure import bundle, closure
-from yi_tools.codegraph import CodeGraph, Label, is_memory, load_graph
+from yi_tools.codegraph import CodeGraph, Label, Site, is_memory, load_graph
 from yi_tools.features import add_feature_argument, checked
 from yi_tools.paths import add_tree_arguments
 from yi_tools.rom_versions import DEFAULT_VERSION
@@ -46,10 +46,11 @@ from yi_tools.symbols_memory import MemoryMap, canonical
 BRIEF = 8
 
 _NOTE = (
-    "  note: these are the sites whose operand names this address, read under\n"
-    "  the direct page and data bank where known (by DP/DBR), else at direct\n"
-    "  page $0000. An indexed access to a table below it, a pointer, or an\n"
-    "  unknown direct page or data bank reaches it without naming it."
+    "  note: one row per instruction whose operand names this address, under\n"
+    "  the label it sits under, read under the direct page and data bank where\n"
+    "  known (by DP/DBR), else at direct page $0000. An indexed access to a\n"
+    "  table below it, a pointer, or an unknown direct page or data bank\n"
+    "  reaches it without naming it."
 )
 
 
@@ -109,9 +110,8 @@ def _collapse(graph: CodeGraph, names) -> list[str]:
     return sorted(preferred(group) for group in by_addr.values())
 
 
-def _rows(graph: CodeGraph, title: str, names, at: int | None = None) -> None:
-    """``names`` a row each; with ``at``, each says what its access to that
-    address rests on, when a direct page or data bank (:func:`_based`)."""
+def _rows(graph: CodeGraph, title: str, names) -> None:
+    """``names`` a row each, the labels at one address once."""
     shown = _collapse(graph, names)
     print(f"  {title} ({len(shown)})")
     if not shown:
@@ -120,8 +120,26 @@ def _rows(graph: CodeGraph, title: str, names, at: int | None = None) -> None:
     width = max(len(n) for n in shown)
     for name in shown:
         rec = graph.labels[name]
-        row = f"    {name:<{width}}  {format_address(rec.addr)}  {rec.where}".rstrip()
-        print(row + _based(rec, at))
+        print(f"    {name:<{width}}  {format_address(rec.addr)}  {rec.where}".rstrip())
+
+
+def _site_rows(graph: CodeGraph, title: str, sites: list[Site]) -> None:
+    """``sites`` a row each: the label it sits under, that label's address,
+    the instruction's line and what an access rests on (``by DBR $7E``)."""
+    print(f"  {title} ({len(sites)})")
+    if not sites:
+        print("    -")
+        return
+    width = max(len(s.label) for s in sites)
+    for site in sites:
+        addr = format_address(graph.labels[site.label].addr)
+        based = f"  (by {', '.join(site.based)})" if site.based else ""
+        print(f"    {site.label:<{width}}  {addr}  {site.where}{based}")
+
+
+def _site_labels(sites: list[Site]) -> list[str]:
+    """The labels ``sites`` sit under, once each."""
+    return sorted({s.label for s in sites})
 
 
 def _brief(title: str, items: list[str]) -> None:
@@ -248,7 +266,7 @@ def run_symbol(args: argparse.Namespace) -> int:
     print(query)
     print(f"  {format_address(rec.addr)}  {where}".rstrip())
     _brief("aliases", [n for n in graph.by_addr[rec.addr] if n != query])
-    _brief("called by", _collapse(graph, rec.called_by))
+    _brief("called by", _site_labels(graph.call_sites(query)))
     _brief("calls", rec.calls)
     _brief("reads", [f"!{d}" for d in rec.reads])
     _brief("writes", [f"!{d}" for d in rec.writes])
@@ -364,10 +382,10 @@ def _xref_label(graph: CodeGraph, name: str) -> None:
     aliases = [n for n in graph.by_addr[rec.addr] if n != name]
     if aliases:
         print(f"  aliases  {', '.join(aliases)}")
-    _rows(graph, "called by", rec.called_by)
+    _site_rows(graph, "called by", graph.call_sites(name))
     _rows(graph, "calls", rec.calls)
     _rows(graph, "refs", rec.refs)
-    _rows(graph, "referenced by", rec.referenced_by)
+    _site_rows(graph, "referenced by", graph.ref_sites(name))
     if rec.code and not (rec.file or "").startswith(SUPERFX_FOLDER):
         print("\n".join(_runs_under(rec)))
     _define_rows(graph, rec, "reads", rec.reads, rec.reads_at)
@@ -389,8 +407,7 @@ def _accessors(
         named = _named(graph.memory(), addr)
         if named is not None:
             print(f"  named  {named}")
-    found = graph.accessors(addr) if addr is not None else {}
-    by_name = {"read": "reads", "write": "writes", "rmw": "rmw"}
+    found = graph.accessors(addr, name)
     for kind, title in (
         ("read", "read by"),
         ("write", "written by"),
@@ -403,12 +420,7 @@ def _accessors(
             and kind == "read"
         ):
             continue
-        names = set(found.get(kind, ()))
-        if name:
-            names |= {
-                n for n, r in graph.labels.items() if name in getattr(r, by_name[kind])
-            }
-        _rows(graph, title, names, canonical(addr) if addr is not None else None)
+        _site_rows(graph, title, found[kind])
     print(_NOTE)
 
 
@@ -437,9 +449,8 @@ def _xref_stats(graph: CodeGraph) -> int:
     for name in graph.unresolved:
         print(f"    {name}")
     top = sorted(
-        (-len(_collapse(graph, graph.labels[names[0]].called_by)), preferred(names))
-        for names in graph.by_addr.values()
-        if graph.labels[names[0]].called_by
+        (-len(graph.callers[addr]), preferred(graph.by_addr[addr]))
+        for addr in graph.callers
     )[:15]
     print("\n  most-called")
     for count, name in ((-c, n) for c, n in top):
@@ -514,13 +525,18 @@ def add_analysis_commands(commands) -> None:
 
     xref = commands.add_parser(
         "xref",
-        help="callers, callees, reads and writes of a label or memory",
+        help="a label's call and reference sites, callees and accesses; the "
+        "instructions reading and writing memory",
         description=ADDRESS_GRAMMAR,
     )
     xref.add_argument("name", nargs="?", help="a label, a !define or an address")
     xref.add_argument("--search", metavar="REGEX", help="labels and defines matching")
-    xref.add_argument("--readers", metavar="NAME", help="what reads a !define/address")
-    xref.add_argument("--writers", metavar="NAME", help="what writes a !define/address")
+    xref.add_argument(
+        "--readers", metavar="NAME", help="the instructions reading a !define/address"
+    )
+    xref.add_argument(
+        "--writers", metavar="NAME", help="the instructions writing a !define/address"
+    )
     xref.add_argument("--stats", action="store_true", help="graph summary")
     add_tree_arguments(xref, _ASSETS, _OUTPUT)
     add_feature_argument(xref, _FEATURE)

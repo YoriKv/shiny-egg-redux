@@ -59,7 +59,8 @@ class WrappedLabel(QLabel):
         scroll area sizes the column from that: the text would be cut."""
         # QLabel's height for a width is never under its minimum.
         self.setMinimumHeight(0)
-        self.setMinimumHeight(self.heightForWidth(self.width()))
+        # It answers -1 at no width, before the label is laid out.
+        self.setMinimumHeight(max(0, self.heightForWidth(self.width())))
 
     def _show_tip(self) -> None:
         cut = super().minimumSizeHint().width() > self.width()

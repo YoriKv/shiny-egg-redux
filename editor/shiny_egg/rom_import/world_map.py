@@ -1,6 +1,7 @@
 """The World map kind of the ROM import: the entrance and midway tables and
-their index tables, the Yoshi colors, the map Yoshi colors, the map positions
-and the walk points, as :mod:`shiny_egg.world_map` holds them.
+their index tables, the Yoshi colors, the path Yoshi colors, the map positions,
+the walk points and the standing Yoshis' tile words, as
+:mod:`shiny_egg.world_map` holds them.
 
 **Found as the game finds them**, each table through the operands of the
 instructions that read it (:data:`READERS`), less the byte of a record each
@@ -14,11 +15,13 @@ its readers point: the game reads them through the index tables, which are
 imported with them, so a hack that laid its slots out otherwise reads the
 same. A value the World map's model cannot hold is skipped (:func:`refused`):
 an index word whose record lies past its table, a Yoshi color past the
-eight, a map Yoshi color past ``DATA_map_active_yoshi_color_ptr``'s ten.
+eight, a path Yoshi color past ``DATA_map_active_yoshi_color_ptr``'s ten, a
+standing Yoshi's word that is none of the looks.
 
 **The plan** makes the project's tables the image's, the cartridge's where
 a table or a value is skipped: an entry that ends up stock's puts back a
-project's edit of it. It names each slot that changes by its parts, asks
+project's edit of it. It names each slot that changes by its parts, a
+standing Yoshi Worlds 1-5 share once by its stage, asks
 for Additional level IDs, with Expandable levels it is built on, when an
 entrance or a midway entrance plays a level that feature adds
 (:data:`yi_tools.level_data.ADDED_LEVELS`), and writes
@@ -39,6 +42,7 @@ from shiny_egg.stages import ENTRANCE_LENGTH, entrance_offset, slot_label
 from shiny_egg.wording import plural
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.foreign import CannotLocate, Range, Rom, Site
+from yi_tools.level_data import SLOTS_PER_WORLD
 
 #: The bank the midway reader puts in the data bank before its 16-bit reads.
 MIDWAY_BANK = Site("CODE_01E652", 0x04, 1)
@@ -74,7 +78,7 @@ READERS: dict[str, tuple[tuple[Site, int], ...]] = {
         (Site("CODE_17E729", 0x03), 0),
         (Site("CODE_goal_ring_state_01_activate_goal", 0x75), 1),
     ),
-    "map_yoshi_colors": ((_w("CODE_17C6F7", 0x00), 0), (_w("CODE_17C6F7", 0x0D), 1)),
+    "path_yoshi_colors": ((_w("CODE_17C6F7", 0x00), 0), (_w("CODE_17C6F7", 0x0D), 1)),
     "dots_x": tuple(
         (_w(label, offset), 0)
         for label, offset in (
@@ -113,6 +117,8 @@ READERS: dict[str, tuple[tuple[Site, int], ...]] = {
             ("CODE_17BCBF", 0x1C),
         )
     ),
+    "standing_yoshis": ((_w("CODE_17C0B2", 0x00), 0), (_w("CODE_17C1FD", 0x41), 0)),
+    "standing_yoshis_world6": ((_w("CODE_17C05C", 0x51), 0),),
 }
 
 #: Each table as a plan names it.
@@ -122,11 +128,13 @@ TITLES = {
     "midway_indexes": "Midway entrance indexes",
     "midways": "Midway entrances",
     "yoshi_colors": "Yoshi colors",
-    "map_yoshi_colors": "Map Yoshi colors",
+    "path_yoshi_colors": "Path Yoshi colors",
     "dots_x": "Map positions, x",
     "dots_y": "Map positions, y",
     "walk_x": "Walk points, x",
     "walk_y": "Walk points, y",
+    "standing_yoshis": "Standing Yoshis, Worlds 1-5",
+    "standing_yoshis_world6": "Standing Yoshis, World 6",
 }
 
 #: Each index table, the table its words are offsets into, and that
@@ -138,7 +146,13 @@ _INDEXED = {
 #: Each table of a byte per slot, and the values the model holds.
 _COLORS = {
     "yoshi_colors": world_map.YOSHI_COLOR_COUNT,
-    "map_yoshi_colors": world_map.MAP_YOSHI_COLOR_COUNT,
+    "path_yoshi_colors": world_map.PATH_YOSHI_COLOR_COUNT,
+}
+#: Each standing Yoshi table, and the world of its slots it names, from 0:
+#: World 1's for the table Worlds 1-5 share, which a plan names by stage.
+_STANDING = {
+    "standing_yoshis": 0,
+    "standing_yoshis_world6": world_map.OWN_STANDING_WORLD,
 }
 
 #: The values a plan names of those a table cannot hold; the rest it counts.
@@ -183,12 +197,27 @@ def refused(field: str, data: bytes, lengths: Mapping[str, int]) -> dict[int, st
         for slot, value in enumerate(data):
             if value >= _COLORS[field]:
                 found[slot] = f"{slot_label(slot)} has ${value:02X}"
+    elif field in _STANDING:
+        for place in range(len(data) // world_map.WORD):
+            at = place * world_map.WORD
+            word = int.from_bytes(data[at : at + world_map.WORD], "little")
+            if word not in world_map.STANDING_YOSHI_WORDS:
+                slot = _STANDING[field] * SLOTS_PER_WORLD + place
+                found[at] = f"{_standing_subject(slot)} has ${word:04X}"
     return found
+
+
+def _standing_subject(slot: int) -> str:
+    """``slot``'s standing Yoshi as a plan names it: by its stage for one
+    Worlds 1-5 share, else by the slot."""
+    if world_map.shares_standing_yoshi(slot):
+        return f"Stage {slot % SLOTS_PER_WORLD + 1} in Worlds 1-5"
+    return slot_label(slot)
 
 
 def _width(field: str) -> int:
     """The bytes of one entry of :func:`refused`'s."""
-    return 2 if field in _INDEXED else 1
+    return 2 if field in _INDEXED or field in _STANDING else 1
 
 
 class WorldMapKind:
@@ -249,9 +278,26 @@ class WorldMapKind:
             for field in world_map.TABLES
             for start, end in _runs(target[field], getattr(have, field))
         )
-        lands = [
-            Item(slot_label(slot), self._detail(after, cartridge, slot, parts))
-            for slot, parts in sorted(world_map.changed(after, have).items())
+        lands = []
+        shared = set()
+        for slot, parts in sorted(world_map.changed(after, have).items()):
+            if world_map.shares_standing_yoshi(slot):
+                if world_map.Part.STANDING_YOSHI in parts:
+                    shared.add(slot % SLOTS_PER_WORLD)
+                parts -= {world_map.Part.STANDING_YOSHI}
+            if parts:
+                lands.append(
+                    Item(slot_label(slot), self._detail(after, cartridge, slot, parts))
+                )
+        # A standing Yoshi Worlds 1-5 share is named once, by World 1's slot.
+        lands += [
+            Item(
+                _standing_subject(place),
+                self._detail(
+                    after, cartridge, place, frozenset({world_map.Part.STANDING_YOSHI})
+                ),
+            )
+            for place in sorted(shared)
         ]
         if writes and not lands:
             lands.append(Item("World map tables", "laid out otherwise, read the same"))

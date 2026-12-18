@@ -8,7 +8,8 @@ its opcode is stock's; a :class:`Step` is one in a routine a build of this
 editor adds. A feature's ``identify(rom)`` (:data:`yi_tools.features.IDENTIFIED_BY`)
 answers an :class:`Identified`: whether the image holds the feature, what of
 the image is its own, and the places a reader of its data needs.
-:func:`hooked` is the check every hooking feature starts with.
+:func:`hooked` is the check every hooking feature starts with, and
+:func:`hook_ranges` its hooks' image ranges.
 
 Standard library only.
 """
@@ -121,17 +122,23 @@ class Hook:
     opcode: int = JSL
 
 
+def hook_ranges(rom: Rom, hooks: Iterable[Hook]) -> tuple[Range, ...]:
+    """The image range of each of ``hooks``' sites in ``rom``: its
+    ``displaced`` bytes."""
+    return tuple(
+        (at, at + hook.displaced)
+        for hook in hooks
+        for at in (rom.site_offset(hook.site),)
+    )
+
+
 def hooked(rom: Rom, hooks: Iterable[Hook], name: str) -> Identified | None:
     """``None`` where every one of ``hooks`` holds its opcode in ``rom``;
     otherwise the feature ``name`` identified from them alone: not held
     where every site holds stock's bytes, partly held, said why, where some
     do and others hold their opcode or a site holds neither."""
     hooks = tuple(hooks)
-    sites = tuple(
-        (at, at + hook.displaced)
-        for hook in hooks
-        for at in (rom.site_offset(hook.site),)
-    )
+    sites = hook_ranges(rom, hooks)
     stock: list[str] = []
     jsl: list[str] = []
     for hook, (start, end) in zip(hooks, sites, strict=True):

@@ -27,6 +27,13 @@ CGRAM_ROW = 16
 _ROW_BYTES = CHARACTER_SIDE * BYTES_PER_PIXEL
 
 
+def character_address(base: int, entry: int, depth: int) -> int:
+    """The VRAM byte address of the character a tilemap word ``entry``
+    names, for a layer whose characters start at byte ``base``, ``depth``
+    bits a pixel: an address wraps at VRAM's end."""
+    return (base + (entry & TILE_NUMBER) * depth * 8) % VRAM_BYTES
+
+
 def palette_row(word: int) -> int:
     """A tilemap word's palette field, 0 to 7."""
     return (word & PALETTE) >> PALETTE_SHIFT
@@ -78,7 +85,7 @@ class Tiles:
 
     def address(self, entry: int) -> int:
         """The VRAM byte address of a tilemap word's character."""
-        return (self._base + (entry & TILE_NUMBER) * self._bytes) % VRAM_BYTES
+        return character_address(self._base, entry, self._depth)
 
     def raw(self, entry: int) -> bytes:
         """A tilemap word's character as VRAM holds it, its bitplanes."""

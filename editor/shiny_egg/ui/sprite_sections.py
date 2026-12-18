@@ -241,8 +241,7 @@ class PropertySections:
     def _spin_box(self, field: Field, tip: str) -> StillSpinBox:
         """A number's spin box, as wide as its widest value and a little
         more: one of :data:`HEX_BITS` or more that is not signed in hex."""
-        control = StillSpinBox(field.highest, tip)
-        control.setMinimum(field.lowest)
+        control = StillSpinBox(field.highest, tip, field.lowest)
         if not field.signed and field.width >= HEX_BITS:
             control.setDisplayIntegerBase(16)
             control.setPrefix("$")

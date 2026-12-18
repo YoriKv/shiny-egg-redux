@@ -1,13 +1,13 @@
 ; @name Title Logo Colors
-; @description Recolours the small "SUPER MARIO" line of the title-screen logo in red, yellow and green.
-; @description Only each cell's colour changes; the letters stay. Edit the palette digit of each line to
-; @description recolour it: 0 green, 2 red, 3 yellow.
+; @description Recolors the small "SUPER MARIO" line of the title-screen logo in red, yellow and green.
+; @description Only each cell's color changes; the letters stay. Edit the palette digit of each line to
+; @description recolor it: 0 green, 2 red, 3 yellow.
 ; @author Shiny Egg
 ; @category Cosmetic
 ;
 ; The line is rows 2 and 3, columns 4 to 14, of DATA_title_screen_logo_tilemap, a 32-column BG2 tilemap.
 ; Each word is $2000 (priority) | the character | the palette << 10; the logo's palettes have three usable
-; fill colours, 0, 2 and 3. A row is 64 bytes, so row r, column c is at +(r*32+c)*2.
+; fill colors, 0, 2 and 3. A row is 64 bytes, so row r, column c is at +(r*32+c)*2.
 
 !TitleLogoColors_Green = $00
 !TitleLogoColors_Red = $02

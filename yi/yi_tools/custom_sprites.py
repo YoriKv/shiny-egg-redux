@@ -80,6 +80,7 @@ from yi_tools.sites import (
     Site,
     Step,
     agreed,
+    hook_ranges,
     hooked,
     listed,
 )
@@ -859,11 +860,7 @@ def identify(rom: Rom) -> Identified:
     found = hooked(rom, every, CUSTOM_SPRITES.name)
     if found is not None:
         return found
-    sites = tuple(
-        (at, at + hook.displaced)
-        for hook in every
-        for at in (rom.site_offset(hook.site),)
-    )
+    sites = hook_ranges(rom, every)
     try:
         wrapper = agreed(
             listed((rom.hook(hook.site, JSL), str(hook.site)) for hook in INIT_SITES),

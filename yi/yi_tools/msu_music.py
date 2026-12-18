@@ -62,7 +62,16 @@ from yi_tools.custom_songs import (
 from yi_tools.features import MSU1_MUSIC
 from yi_tools.msu import MsuError
 from yi_tools.paths import DEFAULTS, GAME_FOLDER, replace_file, write_overlay
-from yi_tools.sites import JSL, CannotLocate, Holding, Hook, Identified, Site, hooked
+from yi_tools.sites import (
+    JSL,
+    CannotLocate,
+    Holding,
+    Hook,
+    Identified,
+    Site,
+    hook_ranges,
+    hooked,
+)
 from yi_tools.wav import WavError, layout
 
 if TYPE_CHECKING:
@@ -706,11 +715,7 @@ def identify(rom: Rom) -> Identified:
     found = hooked(rom, (UPLOAD_HOOK,), MSU1_MUSIC.name)
     if found is not None:
         return found
-    sites = tuple(
-        (at, at + hook.displaced)
-        for hook in (UPLOAD_HOOK, *TAIL_HOOKS)
-        for at in (rom.site_offset(hook.site),)
-    )
+    sites = hook_ranges(rom, (UPLOAD_HOOK, *TAIL_HOOKS))
     end = rom.address(BLOCK_END)
     try:
         start = rom.hook(UPLOAD_HOOK.site, JSL)

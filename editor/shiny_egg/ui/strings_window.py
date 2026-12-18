@@ -182,7 +182,8 @@ class StringsWindow(ProjectWindow):
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
         self.messages = self._body_tab(MESSAGES)
-        self.tabs.addTab(self._slots_tab(), "Message Slots")
+        self.slots_tab = self._slots_tab()
+        self.tabs.addTab(self.slots_tab, "Message Slots")
         self._names_page = self._names_tab()
         self.tabs.addTab(self._names_page, NAMES)
         self.intro = self._body_tab(INTRO)
@@ -599,6 +600,14 @@ class StringsWindow(ProjectWindow):
         Records nothing."""
         self.tabs.setCurrentWidget(self.messages)
         self.messages.show_body(self.text.shows(slot).label)
+
+    def show_slot(self, slot: int) -> None:
+        """Show ``slot``'s row in Message Slots. Records nothing."""
+        self.tabs.setCurrentWidget(self.slots_tab)
+        self.slot_table.setCurrentCell(slot, 0)
+        self.slot_table.scrollToItem(
+            self.slot_table.item(slot, 0), QTableWidget.ScrollHint.PositionAtCenter
+        )
 
     def _keep_slot(self, slot: int, label: str | None) -> None:
         """Have ``slot`` show the body ``label``, the empty message for

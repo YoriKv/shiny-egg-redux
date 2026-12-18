@@ -200,12 +200,19 @@ class PixelsPane(QWidget):
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        #: The canvas's column: the window's header row
+        #: (:attr:`~shiny_egg.ui.editor_window.EditorWindow.bar`) while this
+        #: mode is on, over the rail and the canvas.
+        self.left = QVBoxLayout()
+        working = QHBoxLayout()
+        self.left.addLayout(working, 1)
+        layout.addLayout(self.left, 1)
         rail_column = QVBoxLayout()
         self.rail = ToolRail(TOOL_SPECS, pixel_face)
         self.rail.tool_selected.connect(self.set_tool)
         rail_column.addWidget(self.rail)
         rail_column.addStretch(1)
-        layout.addLayout(rail_column)
+        working.addLayout(rail_column)
         self.pages = QStackedWidget()
         self.sheet = PixelSheet()
         self.area = MarkedArea(self.sheet, zoom)
@@ -219,7 +226,7 @@ class PixelsPane(QWidget):
         )
         self.message.setMargin(8)
         self.pages.addWidget(self.message)
-        layout.addWidget(self.pages, 1)
+        working.addWidget(self.pages, 1)
         side = QVBoxLayout()
         grid_row = QHBoxLayout()
         grid_row.addWidget(QLabel("Grid:"))

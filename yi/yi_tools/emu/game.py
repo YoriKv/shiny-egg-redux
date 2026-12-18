@@ -127,6 +127,15 @@ def set_world(core: MesenCore, world: int) -> None:
     core.write_word(MemoryType.SNES_WORK_RAM, CURRENT_WORLD, (world - 1) * 2)
 
 
+def set_slot(core: MesenCore, slot: int) -> None:
+    """Make world-map ``slot`` the current one (:data:`LEVEL_FROM_MAP`): what
+    a level's tutorials, Message Boxes, restart after a death and goal read
+    as its stage."""
+    if not 0 <= slot < SLOTS_PER_WORLD * WORLDS:
+        raise ValueError(f"there is no world-map slot {slot}")
+    core.write_word(MemoryType.SNES_WORK_RAM, LEVEL_FROM_MAP, slot)
+
+
 def boot(core: MesenCore) -> int:
     """From power-on, run to the first frame of the intro cutscene (game mode
     ``$07``), the earliest point every route below starts from. Returns the
@@ -305,6 +314,142 @@ def enter_map(core: MesenCore, world: int, worlds: int, hasty: bool = False) -> 
     if not 1 <= world <= worlds:
         raise ValueError(f"world {world} is not one of the {worlds} unlocked")
     return run_out(taking(core, map_route(world, worlds, hasty)))
+
+
+# -- the title screen --------------------------------------------------------------
+
+#: Why the title loads (``docs/yi/title-screen.md``, "Which version shows"):
+#: the title itself, or a world's end.
+TITLE_REASON = ram.wram("RAM_YI_TitleScreen_Reason")
+REASON_TITLE = 0x00
+REASON_WORLD_CLEARED = 0xFF
+#: Bit 7 makes the title's load ask for its song (``CODE_1785FC``).
+TITLE_SONG = ram.wram("RAM_YI_Cutscene_TitleSong")
+ASK_TITLE_SONG = 0x80
+#: Whether the final world is open: the night island and its song.
+FINAL_WORLD_OPEN = ram.wram("RAM_YI_Level_FinalWorldUnlockedFlagLo")
+#: The fade's direction, which the island's fade-in reads: 0 fades in.
+FADE_DIRECTION = ram.wram("RAM_YI_Global_FadeInOutMode")
+#: Yoshi's height over the island as the load places him.
+TITLE_YOSHI_HEIGHT = ram.gsuram("EXRAM_YI_TitleScreen_YoshiHeightLo")
+#: The save data the title's load reads (``CODE_gm_load_title_screen``):
+#: the file last used, and that file's last level beaten and high scores, a
+#: byte a map slot with bit 7 for cleared. The route uses file 1.
+SAVE_FILE = ram.gsuram("EXRAM_YI_Global_CurrentSaveFileIndexLo")
+LAST_LEVEL_BEATEN = ram.gsuram("EXRAM_YI_Global_SaveFile1_LastLevelBeaten")
+SAVED_SCORES = ram.gsuram("EXRAM_YI_Global_SaveFile1_LevelHighScores")
+#: A world's Extra, whose score of ``!Define_YI_Title_StarScore`` or more
+#: stamps its star (``CODE_1782CB``), and 6-8, whose bit 7 flags Bowser's
+#: castle (``DATA_save_data_6_8_ptr``): places in a world's twelve slots.
+EXTRA_PLACE = 8
+LAST_PLACE = 7
+#: The best score, at least any star score the logo's define can ask.
+TOP_SCORE = 100
+SAVED_CLEARED = 0x80
+#: ``!Define_YI_WorldID_FinalCutscene``: the world after 6-8, as
+#: ``CODE_gm17_final_cinema_sequence`` writes it.
+WORLD_FINAL_CUTSCENE = 0x0C
+#: Game modes the title passes through: the fade ``CODE_17A9DE`` asks for
+#: (``!Define_YI_GameMode08``), then ``$09`` loads the title and ``$0A`` runs
+#: it; after Bowser the final cinema goes on to ``$18``, the same load, and
+#: ``$19``, the same run.
+MODE_FADE_TO_TITLE = 0x08
+MODE_LOAD_FINAL_ISLAND = 0x18
+MODE_FINAL_ISLAND = 0x19
+#: Frames the way to the title may take, with room to spare.
+TITLE_FRAMES = 300
+
+
+def title_route(
+    world: int, cleared: bool = False, stars: int = 0, final_cleared: bool = False
+) -> Route:
+    """From the intro cutscene to World ``world``'s title, or with
+    ``cleared`` to the island after World ``world`` is cleared, until it runs
+    (game mode ``$0A``, or ``$19`` after World 6).
+
+    The title takes its world from the save file last used: the route makes
+    that file 1 and writes its last level beaten in ``world``, the Extras of
+    worlds 1 to ``stars`` at :data:`TOP_SCORE` and the rest at 0, and 6-8
+    cleared with ``final_cleared`` (World 6 only) and not without; then asks
+    for the title's song and fades to the title as the opening's Start does.
+    The island after a world is cleared is written as ``CODE_17A9DE`` leaves
+    it for worlds 1 to 5 and ``CODE_gm17_final_cinema_sequence`` for World 6,
+    Yoshi at height 0. From a running level the screens are the same, but the
+    title's song is not in the sound CPU's memory there, and the level's
+    plays on."""
+    if not 1 <= world <= WORLDS:
+        raise ValueError(f"there is no world {world}")
+    if not 0 <= stars <= WORLDS:
+        raise ValueError(f"{stars} stars: a title shows 0 to {WORLDS}")
+    if cleared and (stars or final_cleared):
+        raise ValueError(
+            "the island after a world is cleared shows neither the stars nor 6-8 "
+            "cleared"
+        )
+    if final_cleared and world != WORLDS:
+        raise ValueError(f"6-8 cleared shows on World 6's title, not World {world}'s")
+    if cleared:
+        return _cleared_route(world)
+    scores = tuple(
+        Write(
+            SAVED_SCORES + (shown - 1) * SLOTS_PER_WORLD + EXTRA_PLACE,
+            bytes((TOP_SCORE if shown <= stars else 0,)),
+            "gsuram",
+        )
+        for shown in range(1, WORLDS + 1)
+    )
+    return (
+        Write(SAVE_FILE, bytes(2), "gsuram"),
+        Write(LAST_LEVEL_BEATEN, bytes(((world - 1) * SLOTS_PER_WORLD,)), "gsuram"),
+        *scores,
+        Write(
+            SAVED_SCORES + (WORLDS - 1) * SLOTS_PER_WORLD + LAST_PLACE,
+            bytes((SAVED_CLEARED if final_cleared else 0,)),
+            "gsuram",
+        ),
+        Write(TITLE_SONG, bytes((ASK_TITLE_SONG,))),
+        Write(TITLE_REASON, bytes((REASON_TITLE,))),
+        Write(GAME_MODE, bytes((MODE_FADE_TO_TITLE,))),
+        Wait(MODE_TITLE, TITLE_FRAMES),
+    )
+
+
+def _cleared_route(world: int) -> Route:
+    """The island after World ``world`` is cleared, from the fade on."""
+    height = Write(TITLE_YOSHI_HEIGHT, bytes(2), "gsuram")
+    reason = Write(TITLE_REASON, bytes((REASON_WORLD_CLEARED,)))
+    if world == WORLDS:
+        return (
+            height,
+            reason,
+            Write(CURRENT_WORLD, WORLD_FINAL_CUTSCENE.to_bytes(2, "little")),
+            Write(FINAL_WORLD_OPEN, (1).to_bytes(2, "little")),
+            Write(FADE_DIRECTION, bytes(1)),
+            Write(GAME_MODE, bytes((MODE_LOAD_FINAL_ISLAND,))),
+            Wait(MODE_FINAL_ISLAND, TITLE_FRAMES),
+        )
+    return (
+        height,
+        reason,
+        # The world advanced to the next, whose first slot opens.
+        Write(CURRENT_WORLD, (world * 2).to_bytes(2, "little")),
+        Write(CLEAR_FLAGS + world * SLOTS_PER_WORLD, bytes((OPEN,))),
+        Write(FINAL_WORLD_OPEN, bytes(2)),
+        Write(GAME_MODE, bytes((MODE_FADE_TO_TITLE,))),
+        Wait(MODE_TITLE, TITLE_FRAMES),
+    )
+
+
+def enter_title(
+    core: MesenCore,
+    world: int,
+    cleared: bool = False,
+    stars: int = 0,
+    final_cleared: bool = False,
+) -> int:
+    """From the intro cutscene, run :func:`title_route` until the title or
+    the island runs. Returns the frame."""
+    return run_out(taking(core, title_route(world, cleared, stars, final_cleared)))
 
 
 # -- the egg inventory -------------------------------------------------------------

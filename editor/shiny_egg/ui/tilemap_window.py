@@ -61,7 +61,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import added_files, graphics, tilemap_added
+from shiny_egg import added_files, graphics, tilemap_added, title_tiles
 from shiny_egg.asset_preview import Held, held_graphics
 from shiny_egg.graphics import State, Status
 from shiny_egg.level_colors import LevelCurrent
@@ -130,10 +130,10 @@ from shiny_egg.ui.graphics_asks import (
     DuplicateDialog,
 )
 from shiny_egg.ui.image_import_dialog import (
-    IMPORT_IMAGE,
     enable_import,
     import_dialog,
 )
+from shiny_egg.ui.image_import_parts import IMPORT_IMAGE
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import button_row, failure_text, push_button
 from shiny_egg.ui.render import raster_to_image
@@ -156,9 +156,8 @@ EDIT_TIP = "Edit the file in the Tilemap Editor, on this screen and in these col
 #: Said by Copy to Project Overlay on a tilemap in code.
 IN_CODE_SAID = "{name} cannot be copied: " + IN_CODE
 DELETE_TIP = (
-    "Make each selected game file blank, freeing nearly all of its space in "
-    "the cartridge once the project is saved, and remove each tilemap this "
-    "project added"
+    "Delete selected files. Stock files become blank, freeing space. Files "
+    "that were added are removed."
 )
 #: What Delete's question says deleting does, to a stock file and to an
 #: added one.
@@ -888,8 +887,18 @@ class TilemapWindow(FilesWindow):
     def _graphics_written(self) -> None:
         """Graphics were written to the project's files, by an import or a
         revert in another window: where they moved, the file selected is
-        drawn again over them, every drawing kept being over those before."""
+        drawn again over them, every drawing kept being over those before.
+        Where what the title's scenes load moved, a feature switched among
+        it, the catalog is read again."""
         if not self.files or self.reading:
+            return
+        try:
+            title = title_tiles.loads_in(self._workspace.view(), self.known.graphics)
+        except ValueError:
+            # The reading says why.
+            title = None
+        if title != self.known.title:
+            self.reload()
             return
         pictures = graphics.stamps(self.project)
         if pictures != self._graphics:

@@ -40,6 +40,14 @@ So the bytes the text block has grown by (:func:`text_growth`) come off that
 tail's room in Expandable levels' plan (:func:`with_text`), and either build
 refuses by name text past the whole tail.
 
+**A run may count its room from a block ahead of it**: a bank that sets
+``!LevelPool_<name>_Start`` to a label after ``%LEVEL_DATA_POOL`` has the
+data from that label to the run counted in the room, so the block can change
+length. Bank ``$10``'s is the title screen's (:data:`TITLE_BLOCK`): its list
+pointers and its object and slot lists. :func:`pools` measures the block as
+the source has it (:func:`block_size`) and takes it off the run's room
+(:attr:`Pool.ahead`); the generated file declares the room with it.
+
 **Expandable strings claims room too** (:class:`Claim`, worked out by
 :mod:`yi_tools.strings_layout`): the intro story and the ending it moves
 after bank ``$51``'s tail come off that tail's room with the text block's
@@ -87,7 +95,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from yi_tools import asm_lex, asm_text, packed
+from yi_tools import asm_data, asm_lex, asm_text, packed
 from yi_tools.assets import (
     AssetError,
     declared_number,
@@ -129,6 +137,8 @@ GENERATED_FOLDER = "ExpandableLevels"
 
 POOL = "pool"
 TAIL = "tail"
+#: What a refusal calls the block ahead of a run.
+AHEAD_NAME = "title screen's object lists"
 
 
 class LayoutError(AssetError):
@@ -233,6 +243,9 @@ class Pool:
     #: The bytes at the end of its free bytes a feature's code takes
     #: (:func:`yi_tools.msu_music.reserved`).
     reserved: int = 0
+    #: The bytes of the block ahead of the run its room counts from
+    #: (:func:`block_size`), which :attr:`room` is without.
+    ahead: int = 0
 
 
 _LABEL = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
@@ -286,12 +299,57 @@ def pools(src_dir: Path, features: Sequence[str] = ()) -> tuple[Pool, ...]:
     if not found:
         raise LayoutError(f"{folder} declares no level pools")
     taken = reserved(src_dir, features)
-    return tuple(
-        Pool(pool.name, pool.room - taken[pool.name], pool.entries, taken[pool.name])
-        if pool.name in taken
-        else pool
-        for pool in found
-    )
+    measured = []
+    for pool in found:
+        ahead = block_size(src_dir, pool.name)
+        less = taken.get(pool.name, 0)
+        if ahead > pool.room - less:
+            raise LayoutError(
+                f"the {AHEAD_NAME} are {bytes_text(ahead)}, past the "
+                f"{pool.room - less:,} bytes of {pool.name}'s room"
+            )
+        measured.append(
+            replace(pool, room=pool.room - less - ahead, reserved=less, ahead=ahead)
+        )
+    return tuple(measured)
+
+
+_PINNED = re.compile(r"^\s*!LevelPool_(\w+)_Start\s*=\s*(\w+)", re.MULTILINE)
+_INCSRC = re.compile(r'^\s*incsrc\s+"([^"]+)"\s*$')
+
+
+def block_size(src_dir: Path, name: str) -> int:
+    """The bytes of the block ahead of run ``name`` that its room counts
+    from, as its bank's file pins it (``!LevelPool_<name>_Start``): from
+    that label on, its labels, ``dw`` lines and table files up to the first
+    line that is none of these; none for a run that pins nothing. The bank
+    is the run's name up to a ``_``: ``Bank15_A`` and ``Bank15_B`` are
+    ``Banks/Bank15.asm``'s."""
+    path = src_dir / GAME_FOLDER / "Banks" / f"{name.split('_')[0]}.asm"
+    text = path.read_text(encoding="utf-8")
+    pinned = [label for run, label in _PINNED.findall(text) if run == name]
+    if not pinned:
+        return 0
+    found = re.search(rf"^{pinned[0]}:", text, re.MULTILINE)
+    if found is None:
+        raise LayoutError(f"{path} has no label {pinned[0]}")
+    size = 0
+    for line in text[found.end() :].splitlines():
+        code = asm_lex.code(line).strip()
+        if not code or asm_lex.label(code) is not None:
+            continue
+        if code.startswith("dw "):
+            size += 2 * len(code[3:].split(","))
+        elif included := _INCSRC.match(code):
+            table = src_dir / GAME_FOLDER / included[1]
+            table_text = table.read_text(encoding="utf-8")
+            first = re.search(r"^(\w+):", table_text, re.MULTILINE)
+            if first is None:
+                raise LayoutError(f"{table} has no label")
+            size += len(asm_data.run(table_text, first[1], None, str(table)).data)
+        else:
+            return size
+    return size
 
 
 #: What a tail's region name starts with.
@@ -477,6 +535,9 @@ class Region:
     #: The bytes a feature's code takes of a run's room
     #: (:attr:`Pool.reserved`), which :attr:`room` is without.
     reserved: int = 0
+    #: The bytes of the block ahead of a run (:attr:`Pool.ahead`), which
+    #: :attr:`room` is without.
+    ahead: int = 0
     #: Where each of :attr:`entries` starts, as bus addresses: the tail
     #: after the compressed streams only.
     starts: tuple[int, ...] = ()
@@ -694,7 +755,16 @@ def arrange(
             kept = [entry for at, entry in enumerate(held) if at not in gone]
         used = sum(sizes[entry.label] for entry in kept)
         runs.append(
-            Region(pool.name, POOL, room, tuple(kept), used, claimed, pool.reserved)
+            Region(
+                pool.name,
+                POOL,
+                room,
+                tuple(kept),
+                used,
+                claimed,
+                pool.reserved,
+                ahead=pool.ahead,
+            )
         )
     if not expandable:
         placed = {entry.label: run.name for run in runs for entry in run.entries}
@@ -950,7 +1020,7 @@ def write(found: Plan, output_dir: Path) -> Path:
             "",
         ]
         if region.kind == POOL:
-            declared = region.room + region.claimed + region.reserved
+            declared = region.room + region.claimed + region.reserved + region.ahead
             lines += [f"!LevelPool_{region.name}_Room = {declared}", ""]
         elif region.name == tail_name(TAILS[0]) and found.blank:
             lines += _blank_lines(found.blank)
@@ -1051,7 +1121,8 @@ def bytes_text(count: int) -> str:
 
 def overflowing_text(over: Sequence[Region]) -> str:
     """The runs of ``over`` as a refusal names them: each by the bytes it is
-    over, and the room the credits and MSU-1 music's code take of it."""
+    over, and the room the credits, MSU-1 music's code and the title
+    screen's object lists take of it."""
     return ", ".join(
         f"{run.name} by {bytes_text(run.over)}" + _taken(run) for run in over
     )
@@ -1063,6 +1134,7 @@ def _taken(run: Region) -> str:
         for what, count in (
             ("credits", run.claimed),
             ("MSU-1 music's code and tracks", run.reserved),
+            (AHEAD_NAME, run.ahead),
         )
         if count
     ]

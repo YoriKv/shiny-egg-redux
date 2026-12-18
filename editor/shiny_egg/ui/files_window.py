@@ -99,7 +99,7 @@ HELD_ONLY = "Only files this project changed or added"
 COPY_TO_OVERLAY = "&Copy to Project Overlay"
 OPEN_FOLDER = "Open &Folder"
 REVERT = "&Revert"
-REVERT_TIP = "Go back to the original file once the project is saved"
+REVERT_TIP = "Revert to the stock version of the file."
 DELETE = "De&lete"
 #: Delete's button in its question.
 DELETE_ACTION = "Delete"

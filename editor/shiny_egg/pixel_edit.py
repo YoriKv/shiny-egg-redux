@@ -682,7 +682,13 @@ class TiledSurface:
             columns, rows, tuple(cells), {**extra, **self.tiles}, colors
         )
 
-    def _with(self, changed: Mapping[Hashable, bytearray]) -> TiledSurface:
+    def with_tiles(self, changed: Mapping[Hashable, bytes]) -> TiledSurface:
+        """This surface with each tile of ``changed`` made those 64
+        indices, every cell drawing it showing them; ``self`` when none
+        moved. A key the store does not hold raises :class:`KeyError`."""
+        return self._with(changed)
+
+    def _with(self, changed: Mapping[Hashable, bytes | bytearray]) -> TiledSurface:
         moved = {
             key: bytes(tile) for key, tile in changed.items() if tile != self.tiles[key]
         }

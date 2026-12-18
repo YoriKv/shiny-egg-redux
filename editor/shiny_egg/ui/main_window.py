@@ -34,11 +34,12 @@ Search dock follows the workspace. Panels > Reset Layout puts the docks back
 as the window first lays them out.
 
 Project > Memory Map, Project > Files, Project > Levels, Project > Palettes,
-Project > Graphics, Project > Tilemaps, Project > World Map, Project > Strings,
-Project > Sprites, Level > Level Header, Level > Level Graphics,
-Level > Custom Tiles and Level > Exits Map are modeless windows the window
-keeps, each closed with the project, and so is the editor window opened from
-them (Tilemap Editor in Tiles, Pixel Editor in Pixels), whose edits are staged
+Project > Graphics, Project > Tilemaps, Project > World Map, Project > Title
+Screen, Project > Strings, Project > Sprites, Level > Level Header, Level >
+Level Graphics, Level > Custom Tiles and Level > Exits Map are modeless
+windows the window keeps, each closed with the project, and so is the
+editor window opened from them (Tilemap Editor in Tiles, Pixel Editor in
+Pixels), whose edits are staged
 as every other window's and whose undo is its own. All but the Level Header,
 Level Graphics and Custom Tiles, made with the window, are made as first
 asked for and kept in :attr:`project_windows`.
@@ -97,6 +98,7 @@ from shiny_egg.level_icons import LevelIcons
 from shiny_egg.level_usage import revert
 from shiny_egg.levels import label, level_files
 from shiny_egg.nicknames import long_name, short_name
+from shiny_egg.play_request import TitleRun
 from shiny_egg.project import Project, ProjectError, projects, projects_root
 from shiny_egg.setup import Readiness, assets_ready, readiness
 from shiny_egg.source_files import Kind as DataKind
@@ -143,7 +145,7 @@ from shiny_egg.ui.messages import (
 )
 from shiny_egg.ui.minimap import Minimap
 from shiny_egg.ui.object_panel import ObjectPanel
-from shiny_egg.ui.palette_window import PaletteWindow
+from shiny_egg.ui.palette_window import ALL_TAB, LEVEL_TAB, PaletteWindow
 from shiny_egg.ui.patches_dialog import PatchesDialog
 from shiny_egg.ui.play_controller import RunSupervisor
 from shiny_egg.ui.project_dialog import ChooseProjectDialog, NameDialog, reveal_projects
@@ -179,6 +181,7 @@ from shiny_egg.ui.strings_window import StringsWindow
 from shiny_egg.ui.testing import Testing, external_emulator
 from shiny_egg.ui.theme import THEME_KEY, Theme, apply_theme
 from shiny_egg.ui.tilemap_window import TilemapWindow
+from shiny_egg.ui.title_screen_window import TitleScreenWindow
 from shiny_egg.ui.validation_panel import ValidationPanel
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.ui.world_map_window import WorldMapWindow
@@ -323,6 +326,7 @@ class MainWindow(QMainWindow):
         self.minimap_dock.raise_()
         self.properties_panel = PropertiesPanel(self.level_pane)
         self.properties_panel.strings_asked.connect(self.show_in_strings)
+        self.properties_panel.slot_asked.connect(self.show_message_slot)
         self.properties_panel.sprite_asked.connect(self.show_in_sprites)
         self.properties_dock = self._dock(
             "Properties", "properties-dock", self.properties_panel, right
@@ -1258,20 +1262,30 @@ class MainWindow(QMainWindow):
             pane.stages_changed,
         )
         levels.features_requested.connect(self.edit_features)
-        # Delete and Restore are undo steps.
+        # Delete and Revert are undo steps.
         return self._undoable(levels)
 
-    def view_palettes(self) -> None:
-        """Open the project's colors, or bring them forward and read them
-        again. One window, kept while the project is open, as the Levels
-        window is."""
+    def view_palettes(self, tab: int = ALL_TAB) -> None:
+        """Open the project's colors on ``tab``, or bring them forward and
+        read them again. One window, kept while the project is open, as the
+        Levels window is."""
         # A color's change is an undo step.
-        bring_forward(
-            self.project_windows.show(
-                PaletteWindow,
-                lambda: self._undoable(PaletteWindow(self.level_pane, self)),
-            )
+        palettes = self.project_windows.show(
+            PaletteWindow,
+            lambda: self._undoable(PaletteWindow(self.level_pane, self)),
         )
+        palettes.show_tab(tab)
+        bring_forward(palettes)
+
+    def view_level_colors(self) -> None:
+        """Open the project's colors on the current level's."""
+        self.view_palettes(LEVEL_TAB)
+
+    def view_palette_entry(self, title: str) -> None:
+        """Open the project's colors on the palette catalogue's entry
+        ``title``."""
+        self.view_palettes()
+        self.project_windows.get(PaletteWindow).show_entry(title)
 
     def view_graphics(self) -> None:
         """Open the project's graphics files, or bring them forward and read
@@ -1348,6 +1362,31 @@ class MainWindow(QMainWindow):
         # An edit is an undo step.
         return self._undoable(world_map)
 
+    def view_title_screen(self) -> None:
+        """Open the title screen, or bring it forward and read it again. One
+        window, kept while the project is open, as the World Map is."""
+        bring_forward(
+            self.project_windows.show(TitleScreenWindow, self._make_title_screen)
+        )
+
+    def _make_title_screen(self) -> TitleScreenWindow:
+        title_screen = TitleScreenWindow(self)
+        title_screen.edit_requested.connect(self.edit_tilemap)
+        title_screen.graphics_requested.connect(self.edit_pixels)
+        title_screen.palette_requested.connect(self.view_palette_entry)
+        title_screen.test_requested.connect(self.test_title_screen)
+        # A band color's change is an undo step.
+        return self._undoable(title_screen)
+
+    def test_title_screen(self, asked: TitleRun) -> None:
+        """Play the title ``asked`` names in the test window. Unsaved edits
+        are built first, through the build's own question about them: the
+        island's tables show only in a build. With nothing unsaved the run's
+        own check builds when the disk is ahead of the ROM."""
+        if self._unsaved and self.build_project() is None:
+            return
+        self.testing.test_title(asked)
+
     def view_strings(self) -> None:
         """Open the project's text, or bring it forward and read it again.
         One window, kept while the project is open, as the Palettes window
@@ -1363,6 +1402,12 @@ class MainWindow(QMainWindow):
         """Open Project > Strings on the message slot ``slot`` shows."""
         self.view_strings()
         self.project_windows.get(StringsWindow).edit_slot_message(slot)
+
+    def show_message_slot(self, slot: int) -> None:
+        """Open Project > Strings on message slot ``slot``'s row in Message
+        Slots."""
+        self.view_strings()
+        self.project_windows.get(StringsWindow).show_slot(slot)
 
     def view_sprites(self) -> None:
         """Open the sprites, or bring them forward and read them
@@ -1387,8 +1432,9 @@ class MainWindow(QMainWindow):
 
     def edit_tilemap(self, request: EditRequest) -> None:
         """Open the editor window on ``request``'s file, in Tiles: Project >
-        Tilemaps' Edit, Project > World Map's Edit Map Tilemap and a Level >
-        Level Graphics tilemap row's Edit. One
+        Tilemaps' Edit, Project > World Map's Edit Map Tilemap, Project >
+        Title Screen's Edit Tilemap and Edit Graphics (in Pixels) and a
+        Level > Level Graphics tilemap row's Edit. One
         window, kept while the project is open, as the Tilemaps window
         is."""
         editor = self.project_windows.show(EditorWindow, self._editor_window)
@@ -1533,7 +1579,7 @@ class MainWindow(QMainWindow):
 
     def revert_level(self) -> None:
         """Level > Revert Level: the current tab's level back to the
-        cartridge's once asked, as Project > Levels' Restore puts it, one
+        cartridge's once asked, as Project > Levels' Revert puts it, one
         step of the project's history; the tab is made anew from the stock
         files."""
         pane = self.level_pane

@@ -67,7 +67,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QScrollArea,
     QSplitter,
     QStyle,
     QStyledItemDelegate,
@@ -125,6 +124,7 @@ from shiny_egg.ui.messages import (
     heading,
     note,
     push_button,
+    scrolled,
     show_folder,
 )
 from shiny_egg.ui.project_windows import ProjectWindow
@@ -413,9 +413,7 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         for section in self.sections:
             self._column.addWidget(section.fold)
         self._column.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(right)
+        scroll = scrolled(right)
         split.addWidget(scroll)
         split.setStretchFactor(1, 1)
         split.setSizes([LIST_WIDTH, 2 * LIST_WIDTH])

@@ -1,19 +1,21 @@
-"""A picture as a level layer's characters and tilemap: the engine of Import
+"""A picture as a layer's characters and tilemap: the engine of Import
 Image, pixels and settings in, the layer's graphics files, its tilemap file
 and a report out. It knows no project: :mod:`shiny_egg.image_import_level`
-gives it a level's colors and takes its files.
+gives it a level's colors and takes its files, and
+:mod:`shiny_egg.image_import_tilemap` a box of a tilemap's.
 
 - A :class:`Picture` arrives as RGBA, read by the dialog; :func:`scaled`
   and :func:`placed` set it on the layer, cell-aligned, scaled and repeated as
   :class:`Settings` say, alpha made binary; :func:`aligned` is the cell an
   :class:`Alignment` puts it at.
-- :func:`matched` gives each 16x16 cell the one :class:`Row` that draws it
-  best, and each pixel that row's nearest color, dithered or not;
-  :func:`made_rows` makes the rows' colors from the picture first.
+- :func:`matched` gives each cell (16x16 pixels, or 8x8) the one
+  :class:`Row` that draws it best, and each pixel that row's nearest color,
+  or a :class:`Dither` of them; :func:`made_rows` makes the rows' colors
+  from the picture first.
 - :func:`cut` keeps each distinct cell once, flips included; below full
   Detail, cells alike enough are drawn by one
   (:mod:`shiny_egg.image_import_detail`); :func:`pack` lays them in the
-  layer's sheets, sharing characters where cells overlap
+  layer's sheets, sharing characters where 16x16 cells overlap
   (:mod:`shiny_egg.image_import_pack`); :func:`tilemap` is the words that
   name them.
 - :func:`convert` is the whole run, a :class:`Result`, lowering Detail
@@ -34,7 +36,8 @@ from array import array
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
-from enum import Enum
+from enum import Enum, auto
+from math import isqrt
 from typing import NamedTuple
 
 from shiny_egg import raster
@@ -57,6 +60,10 @@ type CellPixels = bytes
 
 #: The 4x4 ordered-dither matrix, by row then column.
 BAYER = (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
+#: :data:`BAYER` as the threshold each position sets for
+#: :attr:`Dither.BLEND`: a pixel takes the far color where its share of the
+#: way to it passes ``(2 * m + 1) / 32``.
+_THRESHOLDS = tuple(2 * m + 1 for m in BAYER)
 #: How far apart, in 8-bit steps, dithering moves a channel from its least
 #: to its most: wide enough to cross between neighboring colors of a row.
 DITHER_SPREAD = 48
@@ -78,6 +85,13 @@ _OPAQUE = 128
 MAKE_ROUNDS = 4
 #: The most k-means passes refining a row's colors after the median cut.
 REFINE_PASSES = 8
+#: The most colors of a made row :class:`EdgeColors` trades.
+EDGE_SWAPS = 2
+#: The colors of a row's cells, the worst drawn first, each step of
+#: :class:`EdgeColors` tries in the row.
+EDGE_CANDIDATES = 6
+#: The most Lloyd passes moving a row's other colors after a trade.
+EDGE_REFIT_PASSES = 4
 
 
 @dataclass(frozen=True)
@@ -93,8 +107,9 @@ class Picture:
 class LayerSpec:
     """What a layer the engine fills is: its size in cells, the layout of
     its characters, the colors of a row a cell may draw besides transparent
-    0, and the tile numbers its own characters take, an ordered tuple of
-    graphics files, each ``(first_tile, count)``."""
+    0, the tile numbers its own characters take, an ordered tuple of
+    graphics files, each ``(first_tile, count)``, and a cell's side in
+    pixels: 16, four characters a word, or 8, one."""
 
     name: str
     cells_wide: int
@@ -102,14 +117,15 @@ class LayerSpec:
     layout: Layout
     colors: int
     sheets: tuple[tuple[int, int], ...]
+    cell: int = CELL
 
     @property
     def width(self) -> int:
-        return self.cells_wide * CELL
+        return self.cells_wide * self.cell
 
     @property
     def height(self) -> int:
-        return self.cells_high * CELL
+        return self.cells_high * self.cell
 
     @property
     def row_length(self) -> int:
@@ -146,19 +162,48 @@ LAYER2_LAYER3 = replace(LAYER2, sheets=(*LAYER2.sheets, (0x380, 64), (0x3C0, 64)
 LAYER3 = LayerSpec("Layer 3", 32, 32, PLANAR_2BPP, 3, ((0x100, 128), (0x180, 128)))
 
 
+class Dither(Enum):
+    """How a cell's pixels are drawn from its row's colors: each the
+    nearest; each the nearest once moved by :data:`BAYER` at its place, so
+    even a flat area gets a crosshatch; or a mix of the two colors the
+    pixel lies between, in the share it lies between them and by
+    :data:`BAYER`'s thresholds, so a color the row holds stays flat."""
+
+    OFF = auto()
+    ORDERED = auto()
+    BLEND = auto()
+
+
+class EdgeColors(Enum):
+    """Whether a made palette then trades colors of each row for those its
+    worst-drawn pixels need, so a cell where two areas meet draws both
+    (:func:`made_rows`): not at all; weighing a pixel's error ``e`` as
+    ``e * isqrt(e)``; or as ``e * e``, which favors the worst cells more."""
+
+    OFF = auto()
+    GENTLE = auto()
+    STRONG = auto()
+
+    def weight(self, error: int) -> int:
+        """``error`` weighed as this setting weighs a pixel's."""
+        if self is EdgeColors.STRONG:
+            return error * error
+        return error * isqrt(error)
+
+
 @dataclass(frozen=True)
 class Settings:
     """Where and how the picture sits: its top-left cell, the size in
     pixels it is scaled to (``None``, its own), and whether it repeats
-    across the layer's width and down its height from its place, whether
-    it is dithered, whether the rows' colors are made from it
+    across the layer's width and down its height from its place, how it
+    is dithered, whether the rows' colors are made from it
     (:func:`made_rows`) rather than matched as given, its Detail (0 to
     100: at 100 only identical cells share; below, cells within
     :func:`~shiny_egg.image_import_detail.tolerance` of each other are
     drawn by one), whether Detail is lowered until the cells fit where
     they do not at the Detail asked, and whether the tilemap's words set
     their priority bit, which puts a Layer 3 cell in front of every other
-    layer."""
+    layer, and, for a made palette, its :class:`EdgeColors`."""
 
     left: int = 0
     top: int = 0
@@ -166,11 +211,12 @@ class Settings:
     height: int | None = None
     repeat_across: bool = False
     repeat_down: bool = False
-    dither: bool = False
+    dither: Dither = Dither.OFF
     make_palette: bool = False
     detail: int = LOSSLESS
     fit: bool = False
     front: bool = False
+    edge_colors: EdgeColors = EdgeColors.OFF
 
 
 @dataclass(frozen=True)
@@ -220,7 +266,8 @@ class Result:
     """A conversion: its report, and where it fits the layer's files and
     tilemap (``None`` where it does not); the matched layer, a color index
     a pixel and a row's value a cell, row-major, and the rows, for a
-    preview."""
+    preview; and the tile numbers a character was written at, none where
+    it does not fit."""
 
     report: Report
     sheets: tuple[bytes, ...] | None
@@ -229,6 +276,7 @@ class Result:
     values: tuple[int, ...]
     rows: tuple[Row, ...]
     spec: LayerSpec
+    written: tuple[int, ...]
 
     @property
     def fits(self) -> bool:
@@ -315,8 +363,8 @@ def placed(picture: Picture, spec: LayerSpec, settings: Settings) -> Picture:
     whole width or down the whole height, in step with that place."""
     width, height = placed_size(picture, settings)
     picture = scaled(picture, width, height)
-    xs = copies(settings.left * CELL, width, spec.width, settings.repeat_across)
-    ys = copies(settings.top * CELL, height, spec.height, settings.repeat_down)
+    xs = copies(settings.left * spec.cell, width, spec.width, settings.repeat_across)
+    ys = copies(settings.top * spec.cell, height, spec.height, settings.repeat_down)
     stride = spec.width * 4
     out = bytearray(spec.height * stride)
     source = picture.rgba
@@ -372,35 +420,38 @@ def aligned(
     at least as long as the layer, 0."""
     across, down = alignment.value
     return (
-        _offset(across, spec.width, width),
-        _offset(down, spec.height, height),
+        _offset(across, spec.width, width, spec.cell),
+        _offset(down, spec.height, height, spec.cell),
     )
 
 
-def _offset(place: int, layer: int, size: int) -> int:
+def _offset(place: int, layer: int, size: int, cell: int) -> int:
     room = max(0, layer - size)
-    return (0, room // 2, room)[place] // CELL
+    return (0, room // 2, room)[place] // cell
 
 
 # -- color ------------------------------------------------------------------------
 
 
-def matched(canvas: Picture, rows: Sequence[Row], dither: bool) -> list[Cell]:
-    """Each 16x16 cell of ``canvas``, row-major: the one of ``rows`` whose
-    nearest colors differ least from its opaque pixels in total, the lowest
-    value among equals, and each pixel the nearest color of that row
-    (indexes 1 up; transparent pixels 0). Colors are compared at the
-    console's 15 bits. With ``dither``, each pixel is moved by the 4x4
-    Bayer matrix at its place in the layer before it is matched; the row is
+def matched(
+    canvas: Picture, rows: Sequence[Row], dither: Dither, cell: int = CELL
+) -> list[Cell]:
+    """Each cell of ``canvas``, ``cell`` pixels a side, row-major: the one
+    of ``rows`` whose nearest colors differ least from its opaque pixels in
+    total, the lowest value among equals, and each pixel the nearest color
+    of that row (indexes 1 up; transparent pixels 0). Colors are compared
+    at the console's 15 bits. ``dither`` says how a pixel is drawn, by the 4x4
+    Bayer matrix at its place in the layer (:class:`Dither`); the row is
     chosen undithered. A fully transparent cell takes the lowest value."""
-    return _matched(_read(canvas), rows, dither)
+    return _matched(_read(canvas, cell), rows, dither)
 
 
 class _Read(NamedTuple):
-    """A cell of the canvas as matching reads it: its top-left pixel, its
-    pixels' RGBA values, each one's 15-bit color (-1 for transparent), and
-    how many pixels have each 15-bit color."""
+    """A cell of the canvas as matching reads it: its side and top-left
+    pixel, its pixels' RGBA values, each one's 15-bit color (-1 for
+    transparent), and how many pixels have each 15-bit color."""
 
+    side: int
     left: int
     top: int
     pixels: list[int]
@@ -408,40 +459,41 @@ class _Read(NamedTuple):
     counts: Counter[int]
 
 
-def _read(canvas: Picture) -> list[_Read]:
-    """Each 16x16 cell of ``canvas``, row-major."""
+def _read(canvas: Picture, side: int) -> list[_Read]:
+    """Each cell of ``canvas``, ``side`` pixels a side, row-major."""
     width = canvas.width
     values = array("I")
     values.frombytes(canvas.rgba)
     if sys.byteorder == "big":
         values.byteswap()
     cells = []
-    for top in range(0, canvas.height, CELL):
-        for left in range(0, width, CELL):
+    for top in range(0, canvas.height, side):
+        for left in range(0, width, side):
             pixels = [
                 values[at]
-                for y in range(top, top + CELL)
-                for at in range(y * width + left, y * width + left + CELL)
+                for y in range(top, top + side)
+                for at in range(y * width + left, y * width + left + side)
             ]
             keys = [_key(value) if value >= 0x80000000 else -1 for value in pixels]
             counts = Counter(key for key in keys if key >= 0)
-            cells.append(_Read(left, top, pixels, keys, counts))
+            cells.append(_Read(side, left, top, pixels, keys, counts))
     return cells
 
 
-def _matched(read: Sequence[_Read], rows: Sequence[Row], dither: bool) -> list[Cell]:
+def _matched(read: Sequence[_Read], rows: Sequence[Row], dither: Dither) -> list[Cell]:
     order = sorted(rows, key=_value)
     nearest = [_Nearest(row) for row in order]
     cells = []
-    blank = bytes(CELL * CELL)
-    for left, top, pixels, keys, counts in read:
+    for side, left, top, pixels, keys, counts in read:
         if not counts:
-            cells.append(Cell(order[0].value, blank, 0))
+            cells.append(Cell(order[0].value, bytes(side * side), 0))
             continue
         best = _best(counts, nearest)
         chosen = nearest[best]
-        if dither:
-            indexes, error = _dithered(pixels, keys, chosen, left, top)
+        if dither is Dither.ORDERED:
+            indexes, error = _dithered(pixels, keys, chosen, side, left, top)
+        elif dither is Dither.BLEND:
+            indexes, error = _blended(keys, chosen, side, left, top)
         else:
             indexes = bytes(chosen.index(key) if key >= 0 else 0 for key in keys)
             error = _error(counts, chosen)
@@ -475,7 +527,12 @@ def _key(value: int) -> int:
 
 
 def _dithered(
-    pixels: list[int], keys: list[int], chosen: _Nearest, left: int, top: int
+    pixels: list[int],
+    keys: list[int],
+    chosen: _Nearest,
+    side: int,
+    left: int,
+    top: int,
 ) -> tuple[bytes, int]:
     """A cell's indexes in ``chosen``'s row, each opaque pixel moved by
     :data:`BAYER` at its place first, and their error from the pixels as
@@ -486,7 +543,7 @@ def _dithered(
         key = keys[at]
         if key < 0:
             continue
-        x, y = left + at % CELL, top + at // CELL
+        x, y = left + at % side, top + at // side
         offset = _OFFSETS[(y & 3) << 2 | (x & 3)] + _PAD
         moved = (
             _FIVE[(value & 0xFF) + offset] << 10
@@ -499,12 +556,49 @@ def _dithered(
     return bytes(out), error
 
 
+def _blended(
+    keys: list[int], chosen: _Nearest, side: int, left: int, top: int
+) -> tuple[bytes, int]:
+    """A cell's indexes in ``chosen``'s row as :attr:`Dither.BLEND` draws
+    them, and their error from the pixels as they were."""
+    out = bytearray(len(keys))
+    error = 0
+    for at, key in enumerate(keys):
+        if key < 0:
+            continue
+        x, y = left + at % side, top + at // side
+        pair = chosen.pair(key)
+        if pair.share * 32 > _THRESHOLDS[(y & 3) << 2 | (x & 3)] * pair.span:
+            out[at] = pair.far
+            error += pair.far_error
+        else:
+            out[at] = pair.near
+            error += pair.near_error
+    return bytes(out), error
+
+
+class _Pair(NamedTuple):
+    """The two colors of a row a 15-bit color lies between, as
+    :attr:`Dither.BLEND` mixes them: the nearest and the far one, the
+    color's share of the way from the first to the second as
+    ``share / span`` (``span`` positive), and its error in each."""
+
+    near: int
+    far: int
+    share: int
+    span: int
+    near_error: int
+    far_error: int
+
+
 class _Nearest:
-    """A row's nearest color to each 15-bit color, worked out once."""
+    """A row's nearest color to each 15-bit color, and the pair it lies
+    between, each worked out once."""
 
     def __init__(self, row: Row) -> None:
         self.colors = row.colors
         self._found: dict[int, tuple[int, int]] = {}
+        self._pairs: dict[int, _Pair] = {}
 
     def _find(self, key: int) -> tuple[int, int]:
         found = self._found.get(key)
@@ -528,6 +622,45 @@ class _Nearest:
     def distance(self, key: int, index: int) -> int:
         return redmean(_color(key), self.colors[index])
 
+    def pair(self, key: int) -> _Pair:
+        """The nearest color to ``key`` and the one, by
+        :func:`~shiny_egg.graphics_png.redmean`, nearest the color reflected
+        through it (``2 * color - nearest``, clamped), among indexes 1 up of
+        another color, the lowest among equals; the share is the projection
+        of ``color - nearest`` onto ``far - nearest`` in plain RGB. With no
+        other color, the far one is the nearest and never taken."""
+        pair = self._pairs.get(key)
+        if pair is None:
+            color = _color(key)
+            near, near_error = self._find(key)
+            nearest = self.colors[near]
+            reflected = tuple(
+                min(max(2 * c - n, 0), 255) for c, n in zip(color, nearest, strict=True)
+            )
+            others = [
+                (redmean(reflected, self.colors[n]), n)
+                for n in range(1, len(self.colors))
+                if self.colors[n] != nearest
+            ]
+            if not others:
+                pair = _Pair(near, near, 0, 1, near_error, near_error)
+            else:
+                far = min(others)[1]
+                step = [f - n for f, n in zip(self.colors[far], nearest, strict=True)]
+                pair = _Pair(
+                    near,
+                    far,
+                    sum(
+                        (c - n) * d
+                        for c, n, d in zip(color, nearest, step, strict=True)
+                    ),
+                    sum(d * d for d in step),
+                    near_error,
+                    self.distance(key, far),
+                )
+            self._pairs[key] = pair
+        return pair
+
 
 def _color(key: int) -> Color:
     return _EIGHT[key >> 10], _EIGHT[key >> 5 & 0x1F], _EIGHT[key & 0x1F]
@@ -536,7 +669,12 @@ def _color(key: int) -> Color:
 # -- a palette made ---------------------------------------------------------------
 
 
-def made_rows(canvas: Picture, spec: LayerSpec, rows: Sequence[Row]) -> tuple[Row, ...]:
+def made_rows(
+    canvas: Picture,
+    spec: LayerSpec,
+    rows: Sequence[Row],
+    edge_colors: EdgeColors = EdgeColors.OFF,
+) -> tuple[Row, ...]:
     """``rows``, by value, with colors made to draw ``canvas``: each cell
     that draws a pixel is given a row by a median cut of the cells' mean
     colors, each row's colors are reduced from its cells' pixels, and each
@@ -547,12 +685,16 @@ def made_rows(canvas: Picture, spec: LayerSpec, rows: Sequence[Row]) -> tuple[Ro
     :func:`~shiny_egg.graphics_png.redmean`. Every color is a 15-bit one,
     each kept at an index of the row already holding it, and an index left
     over keeps the row's color, as does color 0 and a row no cell takes.
-    Deterministic."""
-    return _made(_read(canvas), spec, rows)
+    Then ``edge_colors`` trades colors for those the worst-drawn pixels
+    need (:func:`_edged`). Deterministic."""
+    return _made(_read(canvas, spec.cell), spec, rows, edge_colors)
 
 
 def _made(
-    read: Sequence[_Read], spec: LayerSpec, rows: Sequence[Row]
+    read: Sequence[_Read],
+    spec: LayerSpec,
+    rows: Sequence[Row],
+    edge_colors: EdgeColors = EdgeColors.OFF,
 ) -> tuple[Row, ...]:
     order = sorted(rows, key=_value)
     drawn = [cell.counts for cell in read if cell.counts]
@@ -573,6 +715,8 @@ def _made(
         if again == assignment:
             break
         assignment = again
+    if edge_colors is not EdgeColors.OFF:
+        made = _edged(drawn, made, edge_colors)
     return tuple(made)
 
 
@@ -736,6 +880,275 @@ def _averaged_color(sums: Sequence[int], total: int) -> Color:
     return red, green, blue
 
 
+# -- a made palette's edge colors -------------------------------------------------
+
+
+class _Edging:
+    """What :func:`_edged` reads once: each drawn cell's 15-bit colors and
+    their counts, each 15-bit color drawn and the cells holding it with
+    its count in each, and how a pixel's error is weighed."""
+
+    def __init__(
+        self, drawn: Sequence[Counter[int]], weight: Callable[[int], int]
+    ) -> None:
+        self.drawn = drawn
+        self.weight = weight
+        self.colors = {key: _color(key) for key in sorted(set().union(*drawn))}
+        self.where: dict[int, list[tuple[int, int]]] = {key: [] for key in self.colors}
+        for cell, counts in enumerate(drawn):
+            for key, count in counts.items():
+                self.where[key].append((cell, count))
+
+
+class _EdgeRow:
+    """A row as :func:`_edged` weighs it: each drawn 15-bit color's nearest
+    color past 0 (the first among equals) and its error there and at the
+    next nearest, and each cell's summed error and summed weight in it."""
+
+    def __init__(self, colors: Sequence[Color], edging: _Edging) -> None:
+        self.colors = tuple(colors)
+        self.near: dict[int, int] = {}
+        self.first: dict[int, int] = {}
+        self.second: dict[int, int] = {}
+        self.weights: dict[int, int] = {}
+        self._lost: dict[int, list[int]] = {n: [] for n in range(1, len(colors))}
+        weight = edging.weight
+        for key, color in edging.colors.items():
+            (first, near), (second, _) = sorted(
+                (redmean(color, colors[n]), n) for n in range(1, len(colors))
+            )[:2]
+            self.near[key] = near
+            self.first[key] = first
+            self.second[key] = second
+            self.weights[key] = weight(first)
+            self._lost[near].append(key)
+        self.plain = [
+            sum(self.first[key] * count for key, count in counts.items())
+            for counts in edging.drawn
+        ]
+        self.weighed = [
+            sum(self.weights[key] * count for key, count in counts.items())
+            for counts in edging.drawn
+        ]
+        self._removed: dict[int, dict[int, list[int]]] = {}
+
+    def removed(self, out: int, edging: _Edging) -> dict[int, list[int]]:
+        """How each cell's summed error and weight change, by the cell,
+        where color ``out`` is gone and the pixels it drew take their next
+        nearest; worked out once."""
+        found = self._removed.get(out)
+        if found is None:
+            found = self._removed[out] = {}
+            weight = edging.weight
+            for key in self._lost[out]:
+                plain = self.second[key] - self.first[key]
+                weighed = weight(self.second[key]) - self.weights[key]
+                for cell, count in edging.where[key]:
+                    _add(found, cell, plain * count, weighed * count)
+        return found
+
+
+def _add(changes: dict[int, list[int]], cell: int, plain: int, weighed: int) -> None:
+    held = changes.get(cell)
+    if held is None:
+        changes[cell] = [plain, weighed]
+    else:
+        held[0] += plain
+        held[1] += weighed
+
+
+def _edged(
+    drawn: Sequence[Counter[int]], rows: Sequence[Row], edge_colors: EdgeColors
+) -> list[Row]:
+    """``rows``, by value, with colors traded for those the worst-drawn
+    pixels of ``drawn``'s cells need, as ``edge_colors`` weighs a pixel's
+    error. A cell's row is the one with the least summed error, the lowest
+    value among equals; the objective is the cells' summed weights in
+    their rows. Each step tries, in each row with fewer than
+    :data:`EDGE_SWAPS` trades, each of the :data:`EDGE_CANDIDATES` colors
+    of its cells of most weight in place of each color past 0 not traded
+    in, and takes the trial that lowers the objective most (the lowest
+    value, then the worst color, then the lowest index among equals), then
+    moves the row's other colors to their pixels' means
+    (:data:`EDGE_REFIT_PASSES`) where that lowers it no less; with no
+    trial lowering it, it stops."""
+    edging = _Edging(drawn, edge_colors.weight)
+    states = [_EdgeRow(row.colors, edging) for row in rows]
+    traded: list[set[int]] = [set() for _ in rows]
+    while True:
+        assignment, total = _edge_assigned(states)
+        best = None
+        for at, state in enumerate(states):
+            if len(traded[at]) >= EDGE_SWAPS:
+                continue
+            rivals = _rivals(states, at)
+            for color in _edge_candidates(edging, state, assignment, at):
+                for out, found in _edge_trials(
+                    edging, states, at, color, traded[at], rivals, assignment, total
+                ):
+                    if found < total and (best is None or found < best[0]):
+                        best = (found, at, out, color)
+        if best is None:
+            break
+        _, at, out, color = best
+        colors = list(states[at].colors)
+        colors[out] = color
+        traded[at].add(out)
+        states[at] = _EdgeRow(colors, edging)
+        assignment, total = _edge_assigned(states)
+        fitted = _refitted(edging, colors, assignment, at, traded[at])
+        if fitted != colors:
+            kept = states[at]
+            states[at] = _EdgeRow(fitted, edging)
+            if _edge_assigned(states)[1] > total:
+                states[at] = kept
+    return [
+        Row(row.value, state.colors) for row, state in zip(rows, states, strict=True)
+    ]
+
+
+def _edge_assigned(states: Sequence[_EdgeRow]) -> tuple[list[int], int]:
+    """Each cell's row, the one with the least summed error, the first
+    among equals, and the cells' summed weights in their rows."""
+    assignment = []
+    total = 0
+    rows = range(len(states))
+    for cell, plains in enumerate(zip(*(state.plain for state in states), strict=True)):
+        at = min(rows, key=plains.__getitem__)
+        assignment.append(at)
+        total += states[at].weighed[cell]
+    return assignment, total
+
+
+def _rivals(states: Sequence[_EdgeRow], at: int) -> list[int]:
+    """Each cell's row other than ``at`` with the least summed error, the
+    first among equals; -1 with no other row."""
+    others = [n for n in range(len(states)) if n != at]
+    if not others:
+        return [-1] * len(states[at].plain)
+    return [
+        min(others, key=plains.__getitem__)
+        for plains in zip(*(state.plain for state in states), strict=True)
+    ]
+
+
+def _edge_candidates(
+    edging: _Edging, state: _EdgeRow, assignment: Sequence[int], at: int
+) -> list[Color]:
+    """The :data:`EDGE_CANDIDATES` 15-bit colors of row ``at``'s cells of
+    most summed weight in it, the lowest color among equals, none of no
+    weight."""
+    weighed: Counter[int] = Counter()
+    for counts, row in zip(edging.drawn, assignment, strict=True):
+        if row == at:
+            for key, count in counts.items():
+                weighed[key] += state.weights[key] * count
+    worst = sorted(
+        (key for key, weight in weighed.items() if weight),
+        key=lambda key: (-weighed[key], key),
+    )
+    return [edging.colors[key] for key in worst[:EDGE_CANDIDATES]]
+
+
+def _edge_trials(
+    edging: _Edging,
+    states: Sequence[_EdgeRow],
+    at: int,
+    color: Color,
+    traded: Collection[int],
+    rivals: Sequence[int],
+    assignment: Sequence[int],
+    total: int,
+) -> list[tuple[int, int]]:
+    """The objective with ``color`` in place of each index past 0 of row
+    ``at`` not in ``traded``, by the index. Only what the trial changes is
+    worked out: the pixels the color draws better than their nearest
+    (``common``), each index's own (:meth:`_EdgeRow.removed`), and the
+    pixels an index drew that the color draws better than their next
+    nearest (``fixes``)."""
+    state = states[at]
+    weight = edging.weight
+    common: dict[int, list[int]] = {}
+    fixes: dict[int, dict[int, list[int]]] = {}
+    for key, drawn in edging.colors.items():
+        distance = redmean(drawn, color)
+        first, second = state.first[key], state.second[key]
+        if distance < first:
+            plain, weighed = distance - first, weight(distance) - state.weights[key]
+            fixed = fixes.setdefault(state.near[key], {})
+            fix_plain, fix_weighed = first - second, state.weights[key] - weight(second)
+            for cell, count in edging.where[key]:
+                _add(common, cell, plain * count, weighed * count)
+                _add(fixed, cell, fix_plain * count, fix_weighed * count)
+        elif distance < second:
+            fixed = fixes.setdefault(state.near[key], {})
+            plain, weighed = distance - second, weight(distance) - weight(second)
+            for cell, count in edging.where[key]:
+                _add(fixed, cell, plain * count, weighed * count)
+    trials = []
+    none: dict[int, list[int]] = {}
+    for out in range(1, len(state.colors)):
+        if out in traded:
+            continue
+        removed = state.removed(out, edging)
+        fixed = fixes.get(out, none)
+        found = total
+        for cell in removed.keys() | common.keys() | fixed.keys():
+            plain = state.plain[cell]
+            weighed = state.weighed[cell]
+            for changes in (removed, common, fixed):
+                held = changes.get(cell)
+                if held is not None:
+                    plain += held[0]
+                    weighed += held[1]
+            rival = rivals[cell]
+            if rival >= 0:
+                other = states[rival].plain[cell]
+                if other < plain or (other == plain and rival < at):
+                    weighed = states[rival].weighed[cell]
+            found += weighed - states[assignment[cell]].weighed[cell]
+        trials.append((out, found))
+    return trials
+
+
+def _refitted(
+    edging: _Edging,
+    colors: Sequence[Color],
+    assignment: Sequence[int],
+    at: int,
+    traded: Collection[int],
+) -> list[Color]:
+    """``colors``, row ``at``'s, after Lloyd passes over the pixels of the
+    cells ``assignment`` gives it (:data:`EDGE_REFIT_PASSES`): each pixel
+    taking its nearest color past 0, the first among equals, and each
+    color not in ``traded`` that draws a pixel moved to the 15-bit color
+    nearest their mean."""
+    counts: Counter[int] = Counter()
+    for held, row in zip(edging.drawn, assignment, strict=True):
+        if row == at:
+            counts.update(held)
+    colors = list(colors)
+    indexes = range(1, len(colors))
+    for _ in range(EDGE_REFIT_PASSES):
+        sums: dict[int, list[int]] = {}
+        for key, count in counts.items():
+            drawn = edging.colors[key]
+            near = min(indexes, key=lambda n: redmean(drawn, colors[n]))
+            held = sums.setdefault(near, [0, 0, 0, 0])
+            held[0] += drawn[0] * count
+            held[1] += drawn[1] * count
+            held[2] += drawn[2] * count
+            held[3] += count
+        moved = list(colors)
+        for near, held in sums.items():
+            if near not in traded:
+                moved[near] = _averaged_color(held[:3], held[3])
+        if moved == colors:
+            break
+        colors = moved
+    return colors
+
+
 # -- characters -------------------------------------------------------------------
 
 
@@ -797,9 +1210,9 @@ def convert(
     the layer's count of characters leaves out. Past the layer's characters
     the result says so and holds no files."""
     canvas = placed(picture, spec, settings)
-    read = _read(canvas)
+    read = _read(canvas, spec.cell)
     if settings.make_palette:
-        rows = _made(read, spec, rows)
+        rows = _made(read, spec, rows, settings.edge_colors)
     reserved = spec.held(reserved)
     attempts = _Attempts(
         _matched(read, rows, settings.dither), read, rows, spec, reserved
@@ -808,7 +1221,7 @@ def convert(
     if settings.fit and not isinstance(made.packed, Laid):
         made = attempts.fitted(settings.detail)
     cells, distinct, words, packed = made.cells, made.distinct, made.words, made.packed
-    opaque = sum(CELL * CELL - cell.pixels.count(0) for cell in cells)
+    opaque = sum(len(cell.pixels) - cell.pixels.count(0) for cell in cells)
     fits = isinstance(packed, Laid)
     report = Report(
         len(distinct),
@@ -828,6 +1241,7 @@ def convert(
         tuple(cell.value for cell in cells),
         tuple(rows),
         spec,
+        packed.written if fits else (),
     )
 
 
@@ -971,12 +1385,13 @@ def _stored(words: Sequence[Word], flips: Sequence[tuple[bool, bool]]) -> list[W
 def _indexed(cells: Sequence[Cell], spec: LayerSpec) -> bytes:
     """The cells' pixels laid back into the layer, row-major."""
     out = bytearray(spec.width * spec.height)
+    side = spec.cell
     for number, cell in enumerate(cells):
-        left = number % spec.cells_wide * CELL
-        top = number // spec.cells_wide * CELL
-        for y in range(CELL):
+        left = number % spec.cells_wide * side
+        top = number // spec.cells_wide * side
+        for y in range(side):
             at = (top + y) * spec.width + left
-            out[at : at + CELL] = cell.pixels[y * CELL : (y + 1) * CELL]
+            out[at : at + side] = cell.pixels[y * side : (y + 1) * side]
     return bytes(out)
 
 
@@ -988,17 +1403,17 @@ def rendered(result: Result) -> Picture:
         row.value: [b"\0\0\0\0"] + [bytes((*color, 255)) for color in row.colors[1:]]
         for row in result.rows
     }
-    width = spec.width
+    width, side = spec.width, spec.cell
     canvas = result.canvas
     lines = []
     for y in range(spec.height):
         start = y * width
-        cell_row = y // CELL * spec.cells_wide
+        cell_row = y // side * spec.cells_wide
         line = []
         for column in range(spec.cells_wide):
             table = colors[result.values[cell_row + column]]
-            at = start + column * CELL
-            line.extend(table[index] for index in canvas[at : at + CELL])
+            at = start + column * side
+            line.extend(table[index] for index in canvas[at : at + side])
         lines.append(b"".join(line))
     return Picture(width, spec.height, b"".join(lines))
 

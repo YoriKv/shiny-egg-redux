@@ -7858,7 +7858,7 @@ DATA_0FBDB6:
 ;   5. JSL CODE_00BB05 X=$0050 (load cutscene palette).
 ;   6. JSL CODE_init_scene_regs X=$24 (init scene regs).
 ;   7. Set BG4 base = $7C.
-;   8. If $012B == 0 then queue music ID $02.
+;   8. If !RAM_YI_Cutscene_TitleSong == 0 then queue music ID $02.
 ;   9. Bulk-copy 5 HDMA channel parameter sets from DATA_0FBCB8/_0FBCC5/
 ;      _0FBCD4/_0FBCE9/_0FBCFB into channels 3..7, fill indirect bank = $7E.
 ;  10. Bulk-copy 21 bytes of HDMA table seed data into WRAM staging area
@@ -7904,7 +7904,7 @@ CODE_gm05_load_cutscene:                             ; Raiden alias
 	JSL.l CODE_init_scene_regs
 	LDA.b #$7C
 	STA.w !REGISTER_BG4AddressAndSize
-	LDA.w $012B
+	LDA.w !RAM_YI_Cutscene_TitleSong
 	BNE.b CODE_0FBDFE
 	LDA.b #!Define_YI_MusicID02_StoryAndLevelTheme
 	STA.w !RAM_YI_Global_PlayMusicLo
@@ -7990,7 +7990,7 @@ CODE_0FBEB2:
 ;   - When the timer hits 0, OR a Start/Select button is pressed
 ;     ($35 & $C0) | ($36 & $D0), advance to the next game mode (INC
 ;     !RAM_YI_Global_CurrentGameMode), queue the "fade music" SPC command
-;     once (gated on $012B sentinel), and exit early.
+;     once (gated on !RAM_YI_Cutscene_TitleSong sentinel), and exit early.
 ;   - Otherwise, do per-frame cutscene render: init OAM buffer, run the
 ;     script tick at CODE_cutscene_script_tick (decodes the per-frame timeline tables
 ;     starting around $0FCF2D), then the shared sprite step + edge
@@ -8027,11 +8027,11 @@ CODE_gm07_cutscene:                                  ; Raiden alias
 	BEQ.b CODE_0FBEE5
 CODE_0FBED3:
 	INC.w !RAM_YI_Global_CurrentGameMode
-	LDA.w $012B
+	LDA.w !RAM_YI_Cutscene_TitleSong
 	BNE.b CODE_0FBF12
 	LDA.b #!Define_YI_MusicID_FadeMusicCommand
 	STA.w !RAM_YI_Global_PlayMusicLo
-	STA.w $012B
+	STA.w !RAM_YI_Cutscene_TitleSong
 	BRA.b CODE_0FBF12
 
 CODE_0FBEE5:

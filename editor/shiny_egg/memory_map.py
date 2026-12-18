@@ -14,8 +14,8 @@ wrote:
 - **free**: each run of free bytes either pass labelled
   (:func:`yi_tools.symbols.free_runs`);
 - **text**: the text Expandable strings moved and the fill it left in each
-  home (:data:`yi_tools.strings_layout.MOVED_TEXT_LABEL`,
-  :data:`~yi_tools.strings_layout.TEXT_FILL_LABEL`).
+  home (:data:`yi_tools.symbols.MOVED_TEXT_LABEL`,
+  :data:`~yi_tools.symbols.TEXT_FILL_LABEL`).
 
 Everything else is ``other``, and is not materialised: a bank is the ground
 its runs lie on. Runs are measured in image offsets, and one that crosses a
@@ -41,17 +41,13 @@ from shiny_egg.project import TARGET, Project
 from yi_tools import msu, rom_map
 from yi_tools.packed import RUN_END, RUN_START
 from yi_tools.paths import GAME_FOLDER
-from yi_tools.strings_layout import (
-    CREDITS_POOL,
-    HOMES,
-    MOVED_TEXT_LABEL,
-    TAIL_FILE,
-    TEXT_FILL_LABEL,
-)
+from yi_tools.strings_layout import CREDITS_POOL, HOMES, TAIL_FILE
 from yi_tools.symbols import (
     BANK_MARKER_LABEL,
     FREE_BYTES_LABEL,
+    MOVED_TEXT_LABEL,
     SUPERFX_CLAIMED_LABEL,
+    TEXT_FILL_LABEL,
     SymbolFile,
     SymbolTable,
     load_symbol_file,

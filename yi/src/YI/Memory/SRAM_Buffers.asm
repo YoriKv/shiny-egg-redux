@@ -45,6 +45,16 @@
 !EXRAM_YI_Global_IslandAngleLo #= $000CA0|!SRAMBankBaseAddress
 !EXRAM_YI_Global_IslandAngleHi = !EXRAM_YI_Global_IslandAngleLo+$01
 
+!EXRAM_YI_TitleScreen_YoshiState #= $000CA2|!SRAMBankBaseAddress	; Yoshi's state, an even index into DATA_178B45: 0 idle
+
+; Yoshi on the title's island, each 8.8: the high byte is his record's x, y or height.
+!EXRAM_YI_TitleScreen_YoshiXLo #= $000CA4|!SRAMBankBaseAddress		; Yoshi's x on the island, 8.8
+!EXRAM_YI_TitleScreen_YoshiXHi = !EXRAM_YI_TitleScreen_YoshiXLo+$01
+!EXRAM_YI_TitleScreen_YoshiYLo #= $000CA6|!SRAMBankBaseAddress		; Yoshi's y on the island, 8.8
+!EXRAM_YI_TitleScreen_YoshiYHi = !EXRAM_YI_TitleScreen_YoshiYLo+$01
+!EXRAM_YI_TitleScreen_YoshiHeightLo #= $000CA8|!SRAMBankBaseAddress	; Yoshi's height over the island, 8.8
+!EXRAM_YI_TitleScreen_YoshiHeightHi = !EXRAM_YI_TitleScreen_YoshiHeightLo+$01
+
 ;-------------------------------------------------------------------------
 ; Screen ID table ($0CAA-$0D29, 128 B)
 ;-------------------------------------------------------------------------

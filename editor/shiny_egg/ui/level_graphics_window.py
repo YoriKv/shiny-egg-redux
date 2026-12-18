@@ -118,11 +118,11 @@ from shiny_egg.ui.file_list import GRAPHICS_READING, GRAPHICS_UNREAD, ROW_SAMPLE
 from shiny_egg.ui.files_window import REFUSALS
 from shiny_egg.ui.header_fields import HeaderFields
 from shiny_egg.ui.image_import_dialog import (
-    IMPORT_IMAGE,
     ImportImageDialog,
     enable_import,
     import_dialog,
 )
+from shiny_egg.ui.image_import_parts import IMPORT_IMAGE
 from shiny_egg.ui.level_current import ColorFollower
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.level_window import LevelWindow
