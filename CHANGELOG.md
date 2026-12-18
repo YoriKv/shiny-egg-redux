@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.6 - 2026-12-18
+
+- Project > Sprites: added an Edit button next to graphics file dropdowns
+- Pixel Editor paste and Import PNG: fixed import and paste matching color 0 as anything other than transparent
+- Pixel Editor: added a Replace Color tool
+- Some more bug fixes and cleanup
+
 ## v0.2.5 - 2026-12-18
 
 - Project > Strings: added file select title and prompt, also supported for import

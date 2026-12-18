@@ -19,11 +19,12 @@ Two surfaces, one :class:`PixelSurface` to the tools:
 
 The shape tools return **coordinates**, never pixels (:func:`line`,
 :func:`rect_outline`, :func:`rect_filled`, :func:`ellipse_outline`,
-:func:`ellipse_filled`, :func:`flood_fill`); the caller pairs them with the
-pen and hands the pairs to :meth:`Surface.painted`. That is what makes the
-selection one rule -- it clips the coordinates before they reach the
-surface -- and keeps the fill's walk apart from the write, so a fill of the
-color already there paints nothing and costs no step.
+:func:`ellipse_filled`, :func:`flood_fill`, :func:`matching`); the caller
+pairs them with the pen and hands the pairs to :meth:`Surface.painted`.
+That is what makes the selection one rule -- it clips the coordinates
+before they reach the surface -- and keeps the fill's walk apart from the
+write, so a fill of the color already there paints nothing and costs no
+step.
 
 **A surface is immutable, and every operation returns a new one or
 ``self``**, so :class:`shiny_egg.history.History` recognises a no-op by
@@ -37,7 +38,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Protocol
 
-from shiny_egg.graphics_png import Color, match_pixels
+from shiny_egg.graphics_png import Color, nearest_index
 
 __all__ = [
     "Cell",
@@ -51,6 +52,7 @@ __all__ = [
     "flood_fill",
     "line",
     "matched",
+    "matching",
     "rect_filled",
     "rect_outline",
 ]
@@ -243,6 +245,26 @@ def flood_fill(
     return pixels
 
 
+def matching(
+    surface: PixelSurface,
+    index: int,
+    bounds: tuple[int, int, int, int] | None = None,
+) -> list[Coord]:
+    """Every pixel of ``surface`` that shows ``index``, inside ``bounds`` --
+    ``(left, top, right, bottom)``, inclusive -- where given."""
+    w, h = surface.width, surface.height
+    x0, y0, x1, y1 = bounds if bounds is not None else (0, 0, w - 1, h - 1)
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w - 1, x1), min(h - 1, y1)
+    picture = surface.pixels
+    return [
+        (x, y)
+        for y in range(y0, y1 + 1)
+        for x in range(x0, x1 + 1)
+        if picture[y * w + x] == index
+    ]
+
+
 # -- a rectangle of pixels on its own ------------------------------------------
 
 
@@ -287,13 +309,26 @@ class Region:
         return self.flipped_h().transposed()
 
 
-def matched(rows: Sequence[bytes], palette: Sequence[Color]) -> Region:
-    """A picture from anywhere, RGBA scanlines, as indices of ``palette``:
-    each pixel the nearest color by redmean, a transparent one color 0 --
-    :func:`shiny_egg.graphics_png.match_pixels` over a blank picture."""
+def matched(
+    rows: Sequence[bytes], palette: Sequence[Color], color_0_drawn: bool = False
+) -> Region:
+    """A picture from anywhere, RGBA scanlines, as indices of ``palette``: a
+    fully transparent pixel color 0, any other the nearest color by redmean
+    from color 1 up, whatever color 0 is -- or from color 0 up where
+    ``color_0_drawn``, color 0 being a color the game draws."""
     width = len(rows[0]) // 4
-    blank = bytes(width * len(rows))
-    return Region(width, len(rows), match_pixels(rows, blank, palette))
+    first = 0 if color_0_drawn else 1
+    nearest: dict[Color, int] = {}
+    out = bytearray()
+    for line in rows:
+        for x in range(0, width * 4, 4):
+            red, green, blue, alpha = line[x : x + 4]
+            out.append(
+                0
+                if alpha == 0
+                else nearest_index((red, green, blue), palette, nearest, first)
+            )
+    return Region(width, len(rows), bytes(out))
 
 
 # -- the surface ---------------------------------------------------------------

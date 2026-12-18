@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -82,6 +83,11 @@ GRAPHICS_SAMPLE = "LZ16 $AB  Sprite tiles, and more MM"
 #: What graphics number 0 is called where a file's name would be.
 COMMON_NAME = "the common sprite page"
 COMMON_SAID = "Draws from the common sprite page, no graphics file of its own."
+#: The Edit button beside a graphics file dropdown: its tooltip, and why it
+#: is disabled.
+EDIT = "Edit"
+EDIT_TIP = "Edit {name}'s pixels in the Pixel Editor, in the sprite's palette row"
+EDIT_NONE = "There is no graphics file to edit."
 PALETTE_TIP = (
     "Shown in the colors of a level with default settings. Rows 5 to 7 "
     "change with the level and Yoshi's color."
@@ -159,15 +165,22 @@ class PropertySection:
 class PropertySections:
     """Every section's controls. ``commit`` is told each field's new value
     as it is chosen; ``graphics_chosen`` a custom sprite's graphics file,
-    :data:`OWN_GRAPHICS` for its own row's."""
+    :data:`OWN_GRAPHICS` for its own row's; ``edit_graphics`` the file shown,
+    as an Edit button beside a graphics file dropdown is clicked."""
 
     def __init__(
         self,
         commit: Callable[[Field, int], None],
         graphics_chosen: Callable[[int | None], None],
+        edit_graphics: Callable[[GraphicsFile], None],
     ) -> None:
         self._commit = commit
         self._graphics_chosen = graphics_chosen
+        self._edit_graphics = edit_graphics
+        #: The graphics file Edit opens, ``None`` where there is none, and
+        #: the Edit button beside each graphics file dropdown.
+        self.graphics_file: GraphicsFile | None = None
+        self.edit_buttons: list[QPushButton] = []
         self.sections = tuple(PropertySection(table) for table in SECTION_ORDER)
         #: Each field's control, and the label of its form row and the
         #: widget the row holds.
@@ -257,6 +270,8 @@ class PropertySections:
             "palette": self.swatches,
             "spit-column": self.spit_view,
         }.get(field.id)
+        if field.kind is Kind.GRAPHICS:
+            preview = self._edit_button()
         if preview is None:
             return control
         held = QWidget()
@@ -268,6 +283,26 @@ class PropertySections:
         row.addWidget(preview, 0, Qt.AlignmentFlag.AlignTop)
         row.addStretch(1)
         return held
+
+    def _edit_button(self) -> QPushButton:
+        """An Edit button for the graphics file shown, the common page's
+        for number 0, off until there is one (:meth:`show_graphics`)."""
+        button = QPushButton(EDIT)
+        button.setAutoDefault(False)
+        button.setEnabled(False)
+        button.setToolTip(EDIT_NONE)
+        button.clicked.connect(lambda: self._edit_graphics(self.graphics_file))
+        self.edit_buttons.append(button)
+        return button
+
+    def _editable(self, file: GraphicsFile | None) -> None:
+        """Make ``file`` the one the Edit buttons open, off for ``None``."""
+        self.graphics_file = file
+        for button in self.edit_buttons:
+            button.setEnabled(file is not None)
+            button.setToolTip(
+                EDIT_NONE if file is None else EDIT_TIP.format(name=file.name)
+            )
 
     def _add_spit(self) -> None:
         """The spit-out picture, enlarged to :data:`SPIT_SIDE`, or a line
@@ -298,6 +333,7 @@ class PropertySections:
         choice.setContentsMargins(0, 0, 0, 0)
         choice.addWidget(QLabel("Graphics file:"))
         choice.addWidget(self.graphics_choice)
+        choice.addWidget(self._edit_button())
         choice.addStretch(1)
         section.column.insertWidget(0, self.choice_row)
         self.graphics_line = note()
@@ -460,6 +496,9 @@ class PropertySections:
         common = number == COMMON_PAGE
         self._tools.setVisible(not common)
         self.sheet.setVisible(not common)
+        self._editable(
+            custom_sprite_choices.common_file(reads.project) if common else None
+        )
         if common:
             self.graphics_line.setText(COMMON_SAID)
             self.sheet.say("")
@@ -470,6 +509,7 @@ class PropertySections:
             self.graphics_line.setText("")
             self.sheet.say(f"No picture: {error}.")
             return
+        self._editable(file)
         self.graphics_line.setText(f"{file.name}: {file.purpose}")
         width, height = file.shape
         image = raster_to_image(

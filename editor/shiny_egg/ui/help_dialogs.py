@@ -217,11 +217,14 @@ STRINGS: tuple[tuple[str, str], ...] = (
 def _tool_row(
     specs: Sequence[pixel_tools.ToolSpec] | Sequence[tilemap_tools.ToolSpec],
 ) -> tuple[str, str]:
-    """An editor's tools, in its rail's order, and their number keys."""
+    """An editor's tools, in its rail's order, and their number keys: a run
+    from 1, and the 0 after the 9 said on its own."""
     labels = [spec.label for spec in specs]
+    run = specs[:-1] if specs[-1].key == "0" else specs
+    keys = f"{run[0].key} to {run[-1].key}"
     return (
         f"Choose the {', '.join(labels[:-1])} or {labels[-1]} tool",
-        f"{specs[0].key} to {specs[-1].key}",
+        keys if run is specs else f"{keys}, 0",
     )
 
 

@@ -364,9 +364,8 @@ class EditorWindow(DocumentWindow):
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
         self._leave()
         self.session.close_readers()
-        # Nothing is edited once closed, so nothing is held from Delete;
-        # what was shown stays until the window is shown again.
-        self.pixels.document = None
+        # Nothing is edited once closed, so nothing is held from Delete.
+        self.pixels.close()
         super().done(result)
 
     @property

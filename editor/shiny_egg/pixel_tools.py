@@ -2,7 +2,7 @@
 :class:`~shiny_egg.pixel_edit.PixelSurface`, with no window.
 
 :data:`TOOL_SPECS` is what the rail draws, what the number keys pick and how
-a tool reads the mouse; its order is the rail's and the ``1``-``9`` keys'.
+a tool reads the mouse; its order is the rail's and the ``1``-``9`` then ``0`` keys'.
 :class:`Tools` turns presses, drags and keys into new surfaces and keeps
 the undo history over them; the window reads :attr:`Tools.surface` when it
 saves.
@@ -50,6 +50,8 @@ class Gesture(Enum):
     SHAPE = "shape"
     #: A click floods the region under it.
     FILL = "fill"
+    #: A click replaces the color under it everywhere it shows.
+    REPLACE = "replace"
     #: A click takes the color under it; nothing is painted.
     SAMPLE = "sample"
     #: A drag selects a rectangle of pixels.
@@ -69,6 +71,7 @@ class Tool(Enum):
     RECT_FILLED = "rect_filled"
     ELLIPSE = "ellipse"
     ELLIPSE_FILLED = "ellipse_filled"
+    REPLACE = "replace"
 
 
 class GridMode(Enum):
@@ -157,11 +160,19 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         Gesture.SHAPE,
         pixel_edit.ellipse_filled,
     ),
+    ToolSpec(
+        Tool.REPLACE,
+        "Replace Color",
+        "Replace the color you click with the pen's, everywhere or inside the "
+        "selection.",
+        "0",
+        Gesture.REPLACE,
+    ),
 )
 
 SPEC_BY_TOOL: dict[Tool, ToolSpec] = {spec.tool: spec for spec in TOOL_SPECS}
 #: The tools that paint with the pen, so the pointer previews it.
-PAINTING = frozenset({Gesture.FREEHAND, Gesture.SHAPE, Gesture.FILL})
+PAINTING = frozenset({Gesture.FREEHAND, Gesture.SHAPE, Gesture.FILL, Gesture.REPLACE})
 
 
 class Rect(NamedTuple):
@@ -398,6 +409,8 @@ class Tools:
         self.land(keep_selection=True)
         if spec.gesture is Gesture.FILL:
             self._fill(x, y)
+        elif spec.gesture is Gesture.REPLACE:
+            self._replace(x, y)
         else:
             self._stroke_base = self._stroke = self.surface
             self._anchor = self._last = (x, y)
@@ -479,6 +492,17 @@ class Tools:
             surface.filled(pixel_edit.flood_fill(surface, x, y, bounds), self.pen),
             "Fill",
         )
+
+    def _replace(self, x: int, y: int) -> None:
+        """Every pixel showing the index under ``(x, y)`` painted with the
+        pen, inside the selection where one is up; the click itself may fall
+        outside it."""
+        surface = self.surface
+        if not surface.contains(x, y):
+            return
+        bounds = None if self.marquee is None else self.marquee.bounds
+        matching = pixel_edit.matching(surface, surface.get(x, y), bounds)
+        self._step(surface.filled(matching, self.pen), "Replace Color")
 
     def _step(
         self, surface: PixelSurface, label: str, before: Selection | None = None

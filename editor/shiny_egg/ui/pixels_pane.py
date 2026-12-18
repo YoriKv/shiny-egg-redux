@@ -95,8 +95,8 @@ if TYPE_CHECKING:
 type Usage = Callable[[GraphicsFile, int], Mapping[int, int]]
 
 HINT = (
-    "Paint with the tools on the left (keys 1 to 9); right-click picks the "
-    "color under the pointer. The pens are the palette row's colors, which "
+    "Paint with the tools on the left (keys 1 to 9, and 0); right-click "
+    "picks the color under the pointer. The pens are the palette row's colors, which "
     "are not saved with the file; double-click one to change that color in "
     "the game, which the project's Undo can take back. Edits stay in this "
     "window until Save (Ctrl+S) writes them to the project, and Undo here "
@@ -625,7 +625,7 @@ class PixelsPane(QWidget):
         self.tools.delete()
 
     def paste(self) -> None:
-        region = pixel_clipboard.taken(self.colors)
+        region = pixel_clipboard.taken(self.colors, self.document.color_0_drawn)
         say = self._window.say
         if region is None:
             say(EMPTY_CLIPBOARD)

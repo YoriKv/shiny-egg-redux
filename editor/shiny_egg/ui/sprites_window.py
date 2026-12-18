@@ -77,6 +77,8 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import (
     custom_sprites,
+    graphics_rows,
+    palettes,
     patches,
     sprite_catalog,
     sprite_draft,
@@ -86,6 +88,7 @@ from shiny_egg import (
 )
 from shiny_egg.custom_sprite_choices import Census
 from shiny_egg.editor_settings import ThumbnailSize
+from shiny_egg.graphics_catalog import GraphicsFile
 from shiny_egg.project import Project
 from shiny_egg.sprite_catalog import IDS, NEW_COMMANDS
 from shiny_egg.sprite_draft import (
@@ -271,6 +274,9 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
     sprites_changed = Signal()
     #: The window was closed or hidden by the person or the program.
     closed = Signal()
+    #: A graphics file's Edit was asked for: the file, and the palette entry
+    #: to draw it under, the level's row of the sprite's palette row.
+    graphics_requested = Signal(object, str)
 
     def __init__(self, portraits, placed: Census, parent: QWidget | None = None):
         super().__init__(parent)
@@ -402,7 +408,9 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self._same_row.setLayout(same)
         same.setContentsMargins(0, 0, 0, 0)
         self._column.addWidget(self._same_row)
-        self.property_sections = PropertySections(self._commit, self._graphics_chosen)
+        self.property_sections = PropertySections(
+            self._commit, self._graphics_chosen, self._edit_graphics
+        )
         view = self.property_sections
         self.sections = view.sections
         self.controls = view.controls
@@ -1014,6 +1022,15 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
             with self._draft.step(GRAPHICS_STEP):
                 self._draft.set_custom(self._held(), replace(sprite, graphics=chosen))
             self._show_sprite()
+
+    def _edit_graphics(self, file: GraphicsFile) -> None:
+        """Ask for the Pixel Editor on ``file``, under the pending Palette
+        row as the current level has it."""
+        word = self._draft.word(self._held(), PRIORITY)
+        row = self.property_sections.field_of("palette").get(word)
+        self.graphics_requested.emit(
+            file, graphics_rows.row_name(palettes.BACKGROUND_ROWS + row)
+        )
 
     # -- undo and redo ---------------------------------------------------------
 

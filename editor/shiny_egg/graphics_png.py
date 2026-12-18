@@ -266,17 +266,24 @@ def rgba_line(line: bytes, channels: int, width: int) -> bytes:
 
 
 def match_pixels(
-    rows: Sequence[bytes], baseline: bytes, palette: Sequence[Color]
+    rows: Sequence[bytes],
+    baseline: bytes,
+    palette: Sequence[Color],
+    *,
+    color_0_drawn: bool,
 ) -> bytes:
     """RGBA scanlines as color indices, each pixel read **base-aware**: a
     pixel whose color is still what ``palette`` gives the ``baseline`` index
     at that position keeps that index -- so two indices sharing a color
-    survive the round trip -- and any other takes the nearest of ``palette``
-    by :func:`redmean`. A fully transparent pixel is index 0. ``baseline``
-    is the picture the pixels are read over, row-major."""
+    survive the round trip, color 0 included -- and any other takes the
+    nearest by :func:`redmean` of colors 1 up, color 0 being the transparent
+    one, or of every color where ``color_0_drawn``. A fully transparent
+    pixel is index 0. ``baseline`` is the picture the pixels are read over,
+    row-major."""
     width = len(rows[0]) // 4 if rows else 0
     out = bytearray(len(rows) * width)
     nearest: dict[Color, int] = {}
+    first = 0 if color_0_drawn else 1
     at = 0
     for line in rows:
         for x in range(width):
@@ -287,21 +294,22 @@ def match_pixels(
                 color = (pixel[0], pixel[1], pixel[2])
                 index = baseline[at]
                 if palette[index] != color:
-                    index = nearest_index(color, palette, nearest)
+                    index = nearest_index(color, palette, nearest, first)
             out[at] = index
             at += 1
     return bytes(out)
 
 
 def nearest_index(
-    color: Color, palette: Sequence[Color], cache: dict[Color, int]
+    color: Color, palette: Sequence[Color], cache: dict[Color, int], first: int = 0
 ) -> int:
-    """Which of ``palette`` is nearest ``color`` by :func:`redmean`, the
-    lowest index among equals. ``cache`` is one the caller keeps for one
-    palette, so a picture asks each color once."""
+    """Which of ``palette`` from index ``first`` up is nearest ``color`` by
+    :func:`redmean`, the lowest index among equals. ``cache`` is one the
+    caller keeps for one palette and one ``first``, so a picture asks each
+    color once."""
     if color not in cache:
         cache[color] = min(
-            range(len(palette)), key=lambda n: redmean(color, palette[n])
+            range(first, len(palette)), key=lambda n: redmean(color, palette[n])
         )
     return cache[color]
 

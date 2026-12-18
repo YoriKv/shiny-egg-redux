@@ -84,6 +84,12 @@ class PixelDocument(Protocol):
     @property
     def picks_row(self) -> bool: ...
 
+    #: Whether color index 0 is a color the game draws, so a pasted picture
+    #: may match it: where a file it draws has
+    #: :attr:`~shiny_egg.graphics_catalog.GraphicsFile.color_0_drawn`.
+    @property
+    def color_0_drawn(self) -> bool: ...
+
     def rows(
         self,
         current: LevelCurrent | None,
@@ -169,6 +175,10 @@ class FileDocument:
     @property
     def colors(self) -> int:
         return self.file.colors
+
+    @property
+    def color_0_drawn(self) -> bool:
+        return self.file.color_0_drawn
 
     def rows(
         self,
@@ -329,6 +339,10 @@ class AreaDocument(_TiledDocument):
         return self.picked.colors
 
     @property
+    def color_0_drawn(self) -> bool:
+        return any(file.color_0_drawn for file in self.files)
+
+    @property
     def keys(self) -> frozenset[TileKey]:
         """Every tile the surface holds: the area's and its earlier
         readings'."""
@@ -447,6 +461,7 @@ class IconsDocument(_TiledDocument):
     picks_row = False
     cell = (level_icons.SIDE, level_icons.SIDE)
     colors = ROW_COLORS
+    color_0_drawn = False
 
     @property
     def name(self) -> str:

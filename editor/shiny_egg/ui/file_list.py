@@ -5,14 +5,16 @@ its one selected row.
 
 The table elides on the right and never wraps; one column, the purpose,
 takes the stretch, some are narrowed to a sample and elide (the whole text is
-the tooltip), and the rest fit their contents.
+the tooltip), and the rest fit their contents. Qt fits a column again when a
+cell changes and not when a row is added, so :func:`file_table` asks for it
+once a burst of added rows has settled.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView
 
@@ -53,6 +55,11 @@ def file_table(
     for column, sample in narrowed.items():
         header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
         table.setColumnWidth(column, text_width(table, sample))
+    fit = QTimer(table)
+    fit.setSingleShot(True)
+    fit.setInterval(0)
+    fit.timeout.connect(header.resizeSections)
+    model.rowsInserted.connect(fit.start)
     return table
 
 

@@ -316,6 +316,15 @@ class GraphicsFile:
         return self.layout.shape(self.size)
 
     @property
+    def color_0_drawn(self) -> bool:
+        """Whether color index 0 is a color the game draws, so a picture
+        brought in may match it; elsewhere it is the transparent color. A
+        1bpp file's two colors are paper and ink, and a Mode 7 file unpacked
+        with :attr:`rows` ORs its row into index 0, so index 0 of a
+        character in rows 1-4 is a nonzero byte, drawn."""
+        return self.layout in (FONT_1BPP, BITMAP_1BPP) or bool(self.rows)
+
+    @property
     def colors(self) -> int:
         """How many color indices its pixels may take."""
         return self.layout.colors

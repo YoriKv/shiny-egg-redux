@@ -1419,6 +1419,7 @@ class MainWindow(QMainWindow):
         sprites = SpritesWindow(self.level_pane.sprite_portraits, self._placed, self)
         sprites.sprites_changed.connect(self._custom_sprites_changed)
         sprites.closed.connect(self._sprites_closed)
+        sprites.graphics_requested.connect(self.edit_pixels)
         # Applied, a sprite's properties are an undo step; the keys undo
         # the pending changes first.
         rows = self.menu_actions
@@ -1446,9 +1447,10 @@ class MainWindow(QMainWindow):
 
     def edit_pixels(self, file: GraphicsFile, chosen: str) -> None:
         """Open the editor window on ``file`` alone under the palette entry
-        ``chosen``: Project > Graphics' Edit Pixels and Level > Level
-        Graphics' Edit. Its document, its undo and its Save are its own. A
-        file it cannot open, said, leaves the window as it was."""
+        ``chosen``: Project > Graphics' Edit Pixels, Level > Level
+        Graphics' Edit and Project > Sprites' Graphics file Edit. Its
+        document, its undo and its Save are its own. A file it cannot open,
+        said, leaves the window as it was."""
         editor = self.project_windows.show(EditorWindow, self._editor_window)
         if editor.open_file(file, chosen):
             bring_forward(editor)

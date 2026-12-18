@@ -281,6 +281,16 @@ def graphics_file(project: Project, number: int) -> GraphicsFile | None:
     return by_slot(catalogue(project)).get((table_of(True), number))
 
 
+#: The LZ16 file every level loads as the common page.
+COMMON_FILE = 0x72
+
+
+def common_file(project: Project) -> GraphicsFile | None:
+    """The file the common page's tiles come from (:data:`COMMON_FILE`),
+    ``None`` where the catalogue has none."""
+    return by_slot(catalogue(project)).get((table_of(True), COMMON_FILE))
+
+
 def picture(reads: Reads, number: int) -> tuple[GraphicsFile, bytes]:
     """The spriteset's graphics file ``number`` names and its picture as
     ``reads`` has it (:func:`shiny_egg.graphics.picture`).

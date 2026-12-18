@@ -151,6 +151,8 @@ def pixel_face(painter: QPainter, tool: Enum, ink: QColor) -> None:
         _pencil(painter, ink)
     elif tool is PixelTool.FILL:
         _bucket(painter, ink)
+    elif tool is PixelTool.REPLACE:
+        _replace(painter, ink)
     else:
         _dropper(painter, ink)
 

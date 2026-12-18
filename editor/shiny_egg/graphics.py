@@ -316,7 +316,9 @@ def import_png(
     refused. One some editor flattened to greyscale, RGB or RGBA is read
     base-aware against the project's current picture under ``palette``
     (:func:`shiny_egg.graphics_png.match_pixels`), or against the stock one
-    where the overlay's own picture is the flattened one being brought in.
+    where the overlay's own picture is the flattened one being brought in;
+    a changed opaque pixel never takes color 0 unless the file draws it
+    (:attr:`~shiny_egg.graphics_catalog.GraphicsFile.color_0_drawn`).
     It must be the file's own size; one that records another layout is
     refused, one that records another file's name is not, since that is a
     thing to do on purpose. The picture written carries ``palette`` as its
@@ -346,7 +348,12 @@ def png_pixels(
         if png.indexed:
             return indices(file, png)
         rows = [rgba_line(line, png.channels, png.width) for line in png.rows]
-        return match_pixels(rows, base(), palette_for(file, palette))
+        return match_pixels(
+            rows,
+            base(),
+            palette_for(file, palette),
+            color_0_drawn=file.color_0_drawn,
+        )
     except GraphicsError as error:
         raise _error(file, error) from None
 

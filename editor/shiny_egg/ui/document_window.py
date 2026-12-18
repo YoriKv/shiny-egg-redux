@@ -42,13 +42,6 @@ from shiny_egg.ui.preview_set import PreviewSet
 from shiny_egg.ui.theme import follow_theme, paint_error
 from shiny_egg.workspace import Workspace
 
-#: The refusal line: the level pane's asset set refused, by a save in this
-#: window or in any other.
-REFUSED = (
-    "The edited graphics and tilemaps cannot be built, so the level and test "
-    "runs do not show them: {reason}"
-)
-
 
 class History(Protocol):
     """What the buttons read of an undo history."""
@@ -122,7 +115,7 @@ class DocumentWindow(QDialog):
             self._refusal = None
 
     def _show_refusal(self, reason: str) -> None:
-        self.refusal_line.setText(REFUSED.format(reason=reason) if reason else "")
+        self.refusal_line.setText(reason)
         self.refusal_line.setVisible(bool(reason))
 
     def _closing_row(self, save_tip: str) -> QHBoxLayout:
