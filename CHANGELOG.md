@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.4 - 2026-12-18
+
+- Fixed World Map Revert All bug
+
 ## v0.2.3 - 2026-12-18
 
 - Added Project > Title Screen: Full title screen editing support

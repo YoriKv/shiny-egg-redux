@@ -1453,19 +1453,20 @@ class WorldMapWindow(ProjectWindow):
         label: str,
         slot: int | None = None,
     ) -> None:
-        """Make one step called ``label`` of the edit ``make`` answers, for
-        ``slot`` (the selected one by default). What the model refuses is
-        said in the line and nothing is made."""
+        """Make one step called ``label`` of the edit ``make`` answers. A
+        label with a ``{}`` names ``slot`` (the selected one by default).
+        What the model refuses is said in the line and nothing is made."""
         if self._filling:
             return
-        slot = self.slot if slot is None else slot
+        if "{}" in label:
+            label = label.format(slot_label(self.slot if slot is None else slot))
         try:
             texts = make(self._workspace.read_file)
         except ValueError as error:
             self._fill()
             self._say(str(error))
             return
-        world_map.edit(self._workspace, texts, label.format(slot_label(slot)))
+        world_map.edit(self._workspace, texts, label)
         self.refresh()
 
     def _say(self, text: str) -> None:
