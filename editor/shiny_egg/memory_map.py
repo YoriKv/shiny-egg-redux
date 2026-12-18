@@ -63,7 +63,8 @@ STAMP = "stamp"
 
 #: What each run of moved text holds, by its file's name.
 _MOVED = {
-    TAIL_FILE: "the intro story and the ending",
+    TAIL_FILE: "the intro story, the ending, the file select's text and the "
+    "boot screens",
     CREDITS_POOL: "the credits pages moved out of their original place",
 }
 

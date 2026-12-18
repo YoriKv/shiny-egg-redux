@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.5 - 2026-12-18
+
+- Project > Strings: added file select title and prompt, also supported for import
+- Project > World Map: added Icon Palette column
+
 ## v0.2.4 - 2026-12-18
 
 - Fixed World Map Revert All bug

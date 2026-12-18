@@ -257,12 +257,13 @@ class Pointer:
     end: int
 
 
-def pointers(text: str, label: str) -> tuple[Pointer, ...]:
-    """The entries of the ``dw`` table ``label`` heads, up to the next
-    label."""
+def pointers(text: str, label: str, where: str = str(TEXT_FILE)) -> tuple[Pointer, ...]:
+    """The entries of the ``dw`` table ``label`` heads in ``text``, the file
+    ``where``'s text, up to the next label or the first statement after its
+    rows that is no data."""
     found = []
     began = False
-    for offset, line, number in _lines(text, _label_line(text, label)):
+    for offset, line, number in _lines(text, _label_line(text, label, where)):
         code = asm_lex.code(line)
         if asm_lex.label(code) is not None:
             if began:
@@ -270,18 +271,20 @@ def pointers(text: str, label: str) -> tuple[Pointer, ...]:
             continue
         if not code.strip():
             continue
+        if began and _text_directive(code) is None:
+            break
         began = True
-        where = f"{TEXT_FILE} line {number}"
-        for directive, values in _statements(code, offset, where):
+        at = f"{where} line {number}"
+        for directive, values in _statements(code, offset, at):
             if directive.mnemonic != "dw":
-                raise TextError(f"{where}: {label} holds a {directive.mnemonic} row")
+                raise TextError(f"{at}: {label} holds a {directive.mnemonic} row")
             for value in values:
                 if asm_lex.NAME.fullmatch(value.written):
                     target = value.written
-                elif _number(value.written, 2, where) == 0:
+                elif _number(value.written, 2, at) == 0:
                     target = None
                 else:
-                    raise TextError(f"{where}: {value.written} is no label")
+                    raise TextError(f"{at}: {value.written} is no label")
                 found.append(Pointer(target, value.start, value.end))
     return tuple(found)
 

@@ -23,7 +23,8 @@ body a slot names in the project takes the slot's text. So:
   one. Several slots showing one text share one body, whatever bodies the
   image gave them.
 - **Level names, credits pages, the file select's text, the boot screens
-  and the score rows**: the body a slot names takes its text;
+  and the score rows**: the body a slot names takes its text (the file
+  select's opening text, which code names, its one body);
   slots sharing a body in the project that the image shows differently keep
   the first slot's text, and the others are skipped, showing that text. The
   level names' sentinel is never edited.
@@ -34,14 +35,12 @@ body a slot names in the project takes the slot's text. So:
   relocates, and are claimed (``strings_read``).
 
 **Room**: a plan that lands any of the image's text Expandable strings
-moves asks for the feature, and is measured with it on: text past the room
-it then has, or bank ``$51``'s block past its own, is a problem
-(:func:`shiny_egg.strings_budget.rooms`). The text that stays in its bank
-(:class:`~shiny_egg.strings_kinds.RoomsKind`) asks for nothing: a room that
-cannot hold the image's text skips its grown bodies, the last first
-(:func:`_fits`). A message the window
-would refuse for how it draws (a line past the wrap column) is imported as
-the image has it.
+moves, every kind's but the score rows', asks for the feature, and is
+measured with it on: text past the room it then has, or bank ``$51``'s
+block past its own, is a problem (:func:`shiny_egg.strings_budget.rooms`).
+A score row has the length its readers read, which an image cannot change.
+A message the window would refuse for how it draws (a line past the wrap
+column) is imported as the image has it.
 
 Qt-free.
 """
@@ -271,14 +270,11 @@ def _by_body(
     write: Callable[[str, str, bytes], str],
     fixed: frozenset[str] = frozenset(),
     refuse: Callable[[bytes], str] = lambda _: "",
-    fits: Callable[[Mapping[str, bytes]], Mapping[str, str]] | None = None,
 ) -> _Part:
     """Each body ``slots`` name, made what the first of its slots shows in
     ``found``; the slots that show other text, text ``refuse`` gives a
     reason for, and those of a ``fixed`` body, skipped: one of a ``fixed``
-    body that cannot be read without a word. ``fits``, given the text each
-    changed body would take, names the bodies whose text its room cannot
-    hold, and why: their slots are skipped. A slot skipped on a body that
+    body that cannot be read without a word. A slot skipped on a body that
     takes another slot's text shows that text."""
     bodies: dict[str, list[int]] = {}
     for slot, label in enumerate(slots):
@@ -313,25 +309,11 @@ def _by_body(
                     )
                 )
         decided.append((label, now, wanted, landing, left))
-    over: Mapping[str, str] = {}
-    if fits is not None:
-        over = fits(
-            {
-                label: wanted
-                for label, now, wanted, _landing, _left in decided
-                if wanted is not None and wanted != now
-            }
-        )
     lands: list[Item] = []
     skipped: list[Item] = []
     edits: list[Edit] = []
     unchecked: list[str] = []
     for label, now, wanted, landing, left in decided:
-        if label in over:
-            left = sorted(
-                [*((slot, f"not imported: {over[label]}") for slot in landing), *left]
-            )
-            wanted, landing = None, []
         changed = wanted is not None and wanted != now
         for slot, detail in left:
             if changed:
@@ -378,7 +360,10 @@ def _body(text: str, label: str, font: Font, kind: FixedKind | RoomsKind) -> byt
 
 def _credits(theirs: Strings, text: str, font: Font, bank: str) -> _Part:
     slots = [
-        entry.target for entry in asm_text.pointers(bank, scene_text.CREDITS_PAGES)
+        entry.target
+        for entry in asm_text.pointers(
+            bank, scene_text.CREDITS_PAGES, CREDITS.bank.as_posix()
+        )
     ]
     return _by_body(
         slots,  # type: ignore[arg-type]
@@ -450,61 +435,58 @@ def _intro(theirs: Strings, text: str, font: Font, bank: str) -> _Part:
     )
 
 
-def _fits(kind: RoomsKind, text: str, font: Font):
-    """What :func:`_by_body`'s ``fits`` asks of ``kind``'s rooms in
-    ``text``: a room that cannot hold its changed bodies' text skips the
-    text of its grown bodies, the last first, until it can."""
-    reading = kind.read({kind.document: text}, font)
-
-    def fits(wanted: Mapping[str, bytes]) -> dict[str, str]:
-        over: dict[str, str] = {}
-        for room in reading.rooms:
-            sizes = {
-                key: len(wanted[key]) if key in wanted else reading.sizes[key]
-                for key in room.keys
-            }
-            for key in reversed(room.keys):
-                total = sum(sizes.values())
-                if total <= room.size:
-                    break
-                if sizes[key] > reading.sizes[key]:
-                    over[key] = (
-                        f"the cartridge has {room.size:,} bytes for "
-                        f"{room.what[:1].lower()}{room.what[1:]}, and with it they "
-                        f"would take {total:,}"
-                    )
-                    sizes[key] = reading.sizes[key]
-        return over
-
-    return fits
-
-
 def _menus(theirs: Strings, text: str, font: Font) -> _Part:
     where = FILE_SELECT.document.as_posix()
 
     def key(label: str) -> str:
         return asm_text.body(text, label, font.table, where).labels[0]
 
-    refuse = _refuse(
-        screen_text.menu_text,
-        lambda items: strings_screens.menu_markup(items, font.codec),
-        lambda markup: strings_screens.parse_menu(markup, font),
-    )
-    fits = _fits(FILE_SELECT, text, font)
-    parts = [
-        _by_body(
-            [key(one.target) for one in asm_text.pointers(text, table)],  # type: ignore[arg-type]
+    def part(slots, found, subject, title: bool) -> _Part:
+        def decode(data: bytes):
+            return screen_text.menu_text(data, title)
+
+        return _by_body(
+            slots,
             found,
             lambda label: _body(text, label, font, FILE_SELECT),
             subject,
-            _fixed(FILE_SELECT, font, screen_text.menu_text),
-            refuse=refuse,
-            fits=fits,
+            _fixed(FILE_SELECT, font, decode),
+            refuse=_refuse(
+                decode,
+                lambda items: strings_screens.menu_markup(items, font.codec),
+                lambda markup: strings_screens.parse_menu(markup, font),
+            ),
         )
-        for table, found, subject in (
-            (screen_text.TITLE_POINTERS, theirs.titles, strings_read.title_subject),
-            (screen_text.PROMPT_POINTERS, theirs.prompts, strings_read.prompt_subject),
-        )
+
+    parts = [
+        part(
+            [screen_text.OPENING],
+            [theirs.opening],
+            lambda _: strings_read.OPENING_SUBJECT,
+            True,
+        ),
+        *(
+            part(
+                [key(one.target) for one in asm_text.pointers(text, table, where)],  # type: ignore[misc]
+                found,
+                subject,
+                title,
+            )
+            for table, found, subject, title in (
+                (
+                    screen_text.TITLE_POINTERS,
+                    theirs.titles,
+                    strings_read.title_subject,
+                    True,
+                ),
+                (
+                    screen_text.PROMPT_POINTERS,
+                    theirs.prompts,
+                    strings_read.prompt_subject,
+                    False,
+                ),
+            )
+        ),
     ]
     return _Part(
         *(
@@ -526,7 +508,6 @@ def _boot(theirs: Strings, text: str, font: Font) -> _Part:
             lambda items: strings_scenes.intro_markup(items, font.codec),
             lambda markup: strings_scenes.parse_intro(markup, font),
         ),
-        fits=_fits(BOOT_SCREENS, text, font),
     )
 
 
@@ -550,14 +531,14 @@ def _counts(shape: Sequence[int]) -> str:
 #: Each document, the bank file whose text its parts read beside it (the
 #: intro's timeline, the credits' page table) and never write, what plans
 #: it, in the order a plan lists them, and whether its text landing asks for
-#: Expandable strings: the kinds that stay in their banks' rooms do not.
+#: Expandable strings: the score rows' does not.
 _PARTS = (
     (model.DOCUMENT, None, (_messages, _names), True),
     (INTRO.document, INTRO.bank, (_intro,), True),
     (ENDING.document, None, (_ending,), True),
     (CREDITS.document, CREDITS.bank, (_credits,), True),
-    (FILE_SELECT.document, None, (_menus,), False),
-    (BOOT_SCREENS.document, None, (_boot,), False),
+    (FILE_SELECT.document, None, (_menus,), True),
+    (BOOT_SCREENS.document, None, (_boot,), True),
     (SCORE_ROWS.document, None, (_score_rows,), False),
 )
 
@@ -664,29 +645,16 @@ def _room(
     if not made:
         return (), ()
     project = view.project
-    texts = {
-        home: made.get(path) or view.read_file(path).decode("utf-8")
-        for home, path in (
-            (strings_layout.INTRO, INTRO.document),
-            (strings_layout.ENDING, ENDING.document),
-            (strings_layout.CREDITS, CREDITS.document),
-        )
-    }
-    sizes = strings_layout.Sizes(
-        *(
-            tuple(
-                len(body.data)
-                for body in strings_layout.bodies(texts[home], home, font.table)
-            )
-            for home in strings_layout.HOMES
-        )
+    pages = made.get(CREDITS.document) or view.read_file(CREDITS.document).decode(
+        "utf-8"
     )
-    homes = {
-        kind.home.name: strings_layout.home_room(
-            view.read_file(kind.bank).decode("utf-8"), kind.home
-        )
-        for kind in (INTRO, ENDING, CREDITS)
-    }
+    sizes = [
+        len(body.data)
+        for body in strings_layout.bodies(pages, CREDITS.home, font.table)
+    ]
+    home = strings_layout.home_room(
+        view.read_file(CREDITS.bank).decode("utf-8"), CREDITS.home
+    )
     levels = read_level_data(project, fill_cold=True)
     features: tuple[str, ...] = ()
     if levels.scenes is None and landing:
@@ -702,9 +670,7 @@ def _room(
         rooms.shared_used(asm_text.block_size(bank))
     ).problems
     if levels.scenes is not None:
-        found = rooms.credits_budget(
-            sizes.credits, homes[strings_layout.CREDITS.name], CREDITS.what
-        )
+        found = rooms.credits_budget(sizes, home, CREDITS.what)
         problems += found.problems
     return features, tuple(problems)
 

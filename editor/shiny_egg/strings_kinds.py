@@ -16,8 +16,9 @@ cartridge gives them, which the build fills to its end
 has depends on Expandable strings and the level data, and is the window's
 to work out (:func:`shiny_egg.strings_budget.rooms`); a kind's reading carries only
 its bytes and its home. The file select, the boot screens and the score rows
-stay in the rooms the cartridge gives them in the bank that reads them
-(:class:`RoomsKind`), and an edit counts against its body's room.
+are edited in the bank that reads them, in rooms (:class:`RoomsKind`): the
+file select's and the boot screens' are homes Expandable strings moves as
+it does the intro story's, a score row is a room of its own length.
 ``docs/editor/strings.md`` is the design. Qt-free.
 """
 
@@ -64,7 +65,7 @@ class Entry:
 
 @dataclass(frozen=True)
 class Room:
-    """A room of a kind whose bodies stay in their bank (:class:`RoomsKind`):
+    """A room of a kind edited in its bank (:class:`RoomsKind`):
     its bodies by key, and the bytes they may take."""
 
     #: Its name: its home's, or for a body that is its own room its key.
@@ -425,7 +426,7 @@ class CreditsKind(FixedKind):
     templates = {"at": "[at 128 168]", "gap": "[gap 4]"}
 
     def entries_of(self, bank, bodies, font):
-        slots = asm_text.pointers(bank, scene_text.CREDITS_PAGES)
+        slots = asm_text.pointers(bank, scene_text.CREDITS_PAGES, self.bank.as_posix())
         found = []
         for body in bodies:
             lines = scene_text.credits_page(body.data)
@@ -465,15 +466,15 @@ class CreditsKind(FixedKind):
         return strings_scenes.credits_picture(model, font)
 
 
-# -- the kinds that stay in their banks -----------------------------------------
+# -- the kinds edited in their banks ---------------------------------------------
 
 
 class RoomsKind(Kind):
     """A kind of text whose document is the bank file whose code reads it:
-    its bodies are edited in place there, and stay in the rooms the
-    cartridge gives them (:attr:`homes`, each closed by its ``%TEXT_FILL``;
-    a kind of fixed-length bodies has none, each body its own room). No
-    feature moves them."""
+    its bodies are edited in place there, in rooms: :attr:`homes`, each
+    closed by its ``%TEXT_FILL``, whose bodies Expandable strings moves
+    (:mod:`yi_tools.strings_layout`); a kind of fixed-length bodies has
+    none, each body its own room."""
 
     bank: PurePosixPath
     homes: tuple[Home, ...] = ()
@@ -489,7 +490,7 @@ class RoomsKind(Kind):
         """Each room of ``text``, the bank's, and its bodies."""
         found = []
         for home in self.homes:
-            bodies = screen_text.room_bodies(text, home, font.table)
+            bodies = strings_layout.bodies(text, home, font.table)
             room = Room(
                 home.name,
                 home.what[:1].upper() + home.what[1:],
@@ -555,13 +556,13 @@ class RoomsKind(Kind):
 
 
 class FileSelectKind(RoomsKind):
-    """The file select's menu titles and prompts, each with the slots that
-    show it."""
+    """The file select's opening text, its menu titles and its prompts, each
+    title and prompt with the slots that show it."""
 
     name = "File Select"
     noun = "file select text"
     bank = screen_text.FILE_SELECT_BANK
-    homes = (screen_text.TITLES, screen_text.PROMPTS)
+    homes = (strings_layout.OPENING, strings_layout.TITLES, strings_layout.PROMPTS)
     encode = staticmethod(screen_text.menu_text_bytes)
     controls = (
         Token(
@@ -569,24 +570,50 @@ class FileSelectKind(RoomsKind):
             label="Draw from column x, row y",
             group=LINES_GROUP,
         ),
+        Token(
+            strings_screens.PROMPT_WORD,
+            label="Draw the rest as the prompt (the opening text only)",
+            group=LINES_GROUP,
+        ),
     )
-    templates = {strings_screens.AT_WORD: "[at 0 18]"}
+    templates = {
+        strings_screens.AT_WORD: "[at 0 18]",
+        strings_screens.PROMPT_WORD: "\n[prompt]\n[at 0 18]",
+    }
+    #: The opening text's entry.
+    OPENING_TITLE = "Opening title and prompt"
+    OPENING_DETAIL = (
+        "the title and the prompt the file select opens with, FILE MENU over "
+        "PLAY WHICH FILE? in the stock game"
+    )
 
     def read(self, texts, font):
         found = super().read(texts, font)
         text = texts[self.document]
         shows = {
-            home.first: [one.target for one in asm_text.pointers(text, table)]
+            home.first: [
+                one.target
+                for one in asm_text.pointers(text, table, self.document.as_posix())
+            ]
             for home, table in (
-                (screen_text.TITLES, screen_text.TITLE_POINTERS),
-                (screen_text.PROMPTS, screen_text.PROMPT_POINTERS),
+                (strings_layout.TITLES, screen_text.TITLE_POINTERS),
+                (strings_layout.PROMPTS, screen_text.PROMPT_POINTERS),
             )
         }
         entries = []
         for entry in found.entries:
             room = found.room_of(entry.key)
             first = room.keys[0]
-            noun = "Title" if first == screen_text.TITLES.first else "Prompt"
+            if room.name == strings_layout.OPENING.name:
+                entries.append(
+                    replace(
+                        entry,
+                        title=self.OPENING_TITLE,
+                        detail=f"{entry.key}: {self.OPENING_DETAIL}",
+                    )
+                )
+                continue
+            noun = "Title" if first == strings_layout.TITLES.first else "Prompt"
             body = asm_text.body(text, entry.key, font.table, self.document.as_posix())
             slots = [at for at, one in enumerate(shows[first]) if one in body.labels]
             listed = _listed(slots) or "-"
@@ -601,11 +628,25 @@ class FileSelectKind(RoomsKind):
             )
         return replace(found, entries=tuple(entries))
 
+    @staticmethod
+    def shape(room: Room) -> str:
+        """How ``room``'s bodies are drawn (:data:`strings_screens.SHAPES`)."""
+        return {
+            strings_layout.OPENING.name: strings_screens.OPENING,
+            strings_layout.TITLES.name: strings_screens.TITLE,
+        }.get(room.name, strings_screens.PROMPT)
+
     def entry(self, key, body, room, font):
-        items = screen_text.menu_text(body.data)
-        words = font.codec.plain(
-            [one.code for one in items if isinstance(one, scene_text.Glyph)]
-        ).strip()
+        items = screen_text.menu_text(
+            body.data, self.shape(room) != strings_screens.PROMPT
+        )
+        runs: list[list[int]] = [[]]
+        for one in items:
+            if isinstance(one, scene_text.Glyph):
+                runs[-1].append(one.code)
+            elif runs[-1]:
+                runs.append([])
+        words = " ".join(font.codec.plain(run).strip() for run in runs if run)
         return Entry(
             key,
             "",
@@ -622,12 +663,10 @@ class FileSelectKind(RoomsKind):
         return strings_screens.parse_menu(markup, font)
 
     def problems(self, room, model, font):
-        title = room.name == screen_text.TITLES.name
-        return strings_screens.menu_problems(model, font, title)
+        return strings_screens.menu_problems(model, font, self.shape(room))
 
     def picture(self, room, model, font):
-        title = room.name == screen_text.TITLES.name
-        return strings_screens.menu_picture(model, font, title)
+        return strings_screens.menu_picture(model, font, self.shape(room))
 
 
 class BootScreensKind(RoomsKind):
@@ -637,7 +676,7 @@ class BootScreensKind(RoomsKind):
     name = "Boot Screens"
     noun = "boot screen text"
     bank = screen_text.BOOT_BANK
-    homes = (screen_text.PAL_CONSOLE_ROOM, screen_text.CONTROLLER_ERROR_ROOM)
+    homes = (strings_layout.PAL_CONSOLE, strings_layout.CONTROLLER_ERROR)
     encode = staticmethod(scene_text.intro_bytes)
     controls = IntroKind.controls
     templates = IntroKind.templates
@@ -736,7 +775,7 @@ SCENES = (INTRO, ENDING, CREDITS)
 FILE_SELECT = FileSelectKind()
 BOOT_SCREENS = BootScreensKind()
 SCORE_ROWS = ScoreRowsKind()
-#: The kinds that stay in their banks' rooms.
+#: The kinds edited in their banks' rooms.
 PINNED = (FILE_SELECT, BOOT_SCREENS, SCORE_ROWS)
 KINDS = (MESSAGES, *SCENES, *PINNED)
 GROUPS = (GLYPHS_GROUP, LINES_GROUP, OTHERS_GROUP)

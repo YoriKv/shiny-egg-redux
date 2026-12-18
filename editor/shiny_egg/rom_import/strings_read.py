@@ -10,7 +10,8 @@ timeline through its two readers and its bodies' bank through
 ``CODE_0FCCF5``, the ending through ``CODE_0DF3A4``'s word and
 ``CODE_0DF4F7``'s bank, the credits' page table through the WRAM copy
 of bank ``$00``'s block that ``CODE_00CBB5`` reads, mapped back to the image
-by the copy ``CODE_008062`` makes, the file select's two pointer tables
+by the copy ``CODE_008062`` makes, the file select's opening text through
+the word and bank ``CODE_179466`` hands the GSU, its two pointer tables
 through ``CODE_179A92``'s and ``CODE_179B6E``'s reads and the bodies' bank
 each hands the GSU, the boot screens' three texts through the words and
 banks ``CODE_1086EC`` and ``CODE_108A6D`` hand it, and each score row
@@ -21,7 +22,9 @@ at, within what the reader reaches: a message to a control word ``$61FF``
 or above (written ``$FFFF``, the one the editor writes, since every one
 ends it alike), a level name to ``$FD`` within its 64 bytes, an intro body
 or a boot screen's text to ``$FF``, the ending to ``$FFFF``, a credits page
-to ``$FF $00``, a file select title or prompt to ``$FF $FF``, a score row
+to ``$FF $00``, the file select's opening text, a title or a prompt to
+``$FF $FF`` (a title's ``$FF`` and a byte of ``$80`` or more going on as a
+prompt), a score row
 for the bytes its readers read. Then it
 must read back through the editor's own codec (:mod:`yi_tools.asm_text`,
 :mod:`yi_tools.scene_text`) to its bytes, or the entry is unreadable, said
@@ -30,17 +33,17 @@ in the plan, and claims nothing.
 **The content is what each slot shows**, never where: a message slot's
 bytes (``None`` for a ``$0000`` slot), each level-name slot's, the intro
 story's timeline as its bodies and page breaks, the ending's bytes, each
-credits slot's page, each file select title and prompt slot's text, the
+credits slot's page, the file select's opening text and each title and
+prompt slot's text, the
 three boot screen texts, each score row. Which slots share a body is not
 content: the game
 shows the same either way. How that content lands on the project's bodies
 is :mod:`shiny_egg.rom_import.strings`'.
 
 **Homes**: bank ``$51``'s text block, from the message table to the end of
-the level names' sentinel, the three ``%TEXT_FILL`` homes, which a build of
-this editor relocates, and the file select's and the boot screens' homes,
-which it fills; a stale or unread byte in them is not a change of the
-image's that no kind imports.
+the level names' sentinel, and every ``%TEXT_FILL`` home, which a build of
+this editor relocates or fills; a stale or unread byte in them is not a
+change of the image's that no kind imports.
 
 Qt-free.
 """
@@ -91,6 +94,8 @@ COPY_TO = Site("CODE_008062", 0x0A, 2, Site("CODE_008062", 0x0F, 1))
 COPY_FROM = Site("CODE_008062", 0x13, 2, Site("CODE_008062", 0x18, 1))
 COPY_LENGTH = Site("CODE_008062", 0x1C, 2)
 
+#: The file select's opening text: the word handed the GSU, and its bank.
+OPENING = Site("CODE_179466", 0x07, 2, Site("CODE_179466", 0x00, 1))
 #: The file select's pointer tables, each read in its code's bank, and the
 #: bank each hands the GSU the bodies in.
 TITLE_TABLE = Site("CODE_179A92", 0x0C, 2)
@@ -126,6 +131,7 @@ CLAIMED_SITES = (
     ENDING_TEXT,
     CREDITS_TABLE,
     CREDITS_BANK,
+    OPENING,
     TITLE_TABLE,
     TITLE_BANK,
     PROMPT_TABLE,
@@ -173,7 +179,9 @@ class Strings:
     ending: Entry
     #: Each credits slot's page.
     credits: tuple[Entry, ...]
-    #: Each file select title slot's text, and each prompt slot's.
+    #: The file select's opening text, each title slot's text, and each
+    #: prompt slot's.
+    opening: Entry
     titles: tuple[Entry, ...]
     prompts: tuple[Entry, ...]
     #: The boot screens' texts, as :data:`BOOT_TEXTS` name them.
@@ -271,8 +279,8 @@ def _credits_length(data: bytes) -> int:
 def _menu_length(data: bytes, title: bool) -> int:
     """``FXCODE_09EB9E``'s reading of a title (``title``) or
     ``FXCODE_09EC41``'s of a prompt: a glyph a byte, ``$FF x y`` a place,
-    ``$FF $FF`` the end; a title's ``x`` of ``$80`` or more leaves for the
-    prompt routine's start."""
+    ``$FF $FF`` the end; a title's ``$FF`` and a byte of ``$80`` or more
+    leaves for the prompt routine's start, which reads the rest."""
     at = 0
     while at + 1 < len(data):
         if data[at] != screen_text.ESCAPE:
@@ -280,8 +288,10 @@ def _menu_length(data: bytes, title: bool) -> int:
             continue
         if data[at + 1] == screen_text.ESCAPE:
             return at + 2
-        if title and data[at + 1] >= 0x80:
-            raise _Unreadable(f"a title's column ${data[at + 1]:02X} is $80 or more")
+        if title and data[at + 1] >= screen_text.TO_PROMPT:
+            title = False
+            at += 2
+            continue
         at += 3
     raise _Unreadable("no $FF $FF end within what the renderer reaches")
 
@@ -372,16 +382,21 @@ def read(rom: Rom) -> Reading:
         scene_text.ending_bytes,
         claims,
     )
+
+    def menu(address: int, title: bool) -> Entry:
+        return _entry(
+            rom,
+            address,
+            lambda data: _menu_length(data, title),
+            lambda data: screen_text.menu_text(data, title),
+            screen_text.menu_text_bytes,
+            claims,
+        )
+
+    opening = menu(rom.target(OPENING), True)
     menus = [
         tuple(
-            _entry(
-                rom,
-                _bank(rom, bank) << 16 | word,
-                lambda data, title=title: _menu_length(data, title),
-                screen_text.menu_text,
-                screen_text.menu_text_bytes,
-                claims,
-            )
+            menu(_bank(rom, bank) << 16 | word, title)
             for word in _words(rom, rom.target(table), count, claims)
         )
         for table, bank, count, title in (
@@ -407,6 +422,7 @@ def read(rom: Rom) -> Reading:
         _intro(rom, claims),
         ending,
         _credits(rom, claims),
+        opening,
         *menus,
         boot,
         _score_rows(rom, claims),
@@ -437,6 +453,10 @@ BOOT_SUBJECTS = (
     "PAL console text, page 2",
     "Controller error text",
 )
+
+
+#: What the plan and :func:`compare` call the file select's opening text.
+OPENING_SUBJECT = "File select opening text"
 
 
 def title_subject(slot: int) -> str:
@@ -526,6 +546,7 @@ def compare(
         zip(theirs.credits, stock.credits, built.credits, strict=True)
     ):
         differ(f"Credits slot {slot}", one, base, other)
+    differ(OPENING_SUBJECT, theirs.opening, stock.opening, built.opening)
     for name, subject in (("titles", title_subject), ("prompts", prompt_subject)):
         for slot, (one, base, other) in enumerate(
             zip(
@@ -635,7 +656,7 @@ def _homes(rom: Rom) -> tuple[Range, ...]:
             reached,
         )
     homes = [(start, max(end for _, end in reached))]
-    for home in (*strings_layout.HOMES, *screen_text.ROOMS):
+    for home in strings_layout.HOMES:
         homes.append(
             (
                 stock.stock_offset(home.first),

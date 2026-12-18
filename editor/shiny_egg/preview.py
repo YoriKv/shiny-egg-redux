@@ -12,11 +12,11 @@ of the tables its patches wrote (:func:`held_by_build`), and the gather
 leaves them out, so a patch's bytes are shown as built. :class:`Gather`
 keeps one project's set between gathers. :func:`layer` merges two sets. The
 tables are the palette blob, the world map's Yoshi colors, map positions,
-walk points, and entrance and midway tables, the sprites' property
-tables, the mini-battles' result banners, and the autoscroll tracks, the
-tail's only in a ROM built with Expandable levels (:func:`tables`). A
-change only to tables no level's picture depends on (:data:`UNDRAWN`) loads
-no level again.
+walk points, level icon palettes, and entrance and midway tables, the
+sprites' property tables, the mini-battles' result banners, and the
+autoscroll tracks, the tail's only in a ROM built with Expandable levels
+(:func:`tables`). A change only to tables no level's picture depends on
+(:data:`UNDRAWN`) loads no level again.
 ``docs/editor/preview.md`` is the design.
 
 Qt-free.
@@ -157,6 +157,10 @@ STANDING_YOSHIS_WORLD6 = _world_map(
     "DATA_map_standing_yoshi_tiles_world6",
     "DATA_17BEF2",
 )
+#: Each place's level panel picture's palette word, twelve a world.
+LEVEL_ICON_PALETTES = _world_map(
+    "LevelIconPalettes", _BANK17, "DATA_map_level_icon_palettes", "DATA_17DCDF"
+)
 
 # The entrance and midway tables and their index tables, which the game reads
 # from ROM as a level is chosen. The records' last byte is written as a
@@ -247,7 +251,21 @@ MINI_BATTLE_BANNERS = _table_file(
 #: The tables a level's picture does not depend on: a set that moves only
 #: their bytes is carried by a test run and loads no level again.
 UNDRAWN: frozenset[SourceTable] = frozenset(
-    (AUTOSCROLL_STARTS, AUTOSCROLL_CHECKPOINTS, AUTOSCROLL_TAIL, MINI_BATTLE_BANNERS)
+    (
+        AUTOSCROLL_STARTS,
+        AUTOSCROLL_CHECKPOINTS,
+        AUTOSCROLL_TAIL,
+        MINI_BATTLE_BANNERS,
+        # Read by the world map's code alone.
+        PATH_YOSHI_COLORS,
+        DOTS_X,
+        DOTS_Y,
+        WALK_X,
+        WALK_Y,
+        STANDING_YOSHIS,
+        STANDING_YOSHIS_WORLD6,
+        LEVEL_ICON_PALETTES,
+    )
 )
 
 #: The source data the layer previews in every ROM.
@@ -261,6 +279,7 @@ TABLES: tuple[SourceTable, ...] = (
     WALK_Y,
     STANDING_YOSHIS,
     STANDING_YOSHIS_WORLD6,
+    LEVEL_ICON_PALETTES,
     ENTRANCE_INDEXES,
     ENTRANCES,
     MIDWAY_INDEXES,

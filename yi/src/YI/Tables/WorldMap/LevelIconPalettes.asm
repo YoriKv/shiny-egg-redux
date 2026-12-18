@@ -1,0 +1,26 @@
+; The palette word of each world-map place's level panel picture, twelve a world.
+; Included by Banks/Bank17.asm.
+
+DATA_map_level_icon_palettes:
+	dw $0C00,$1000,$1000,$0C00,$0C00,$0C00,$1000,$1000
+	dw $0C00,$0C00,$1800,$1800
+
+DATA_17DC67:
+	dw $0C00,$1000,$1000,$1000,$0C00,$1000,$0C00,$0C00
+	dw $0C00,$0C00,$1800,$1800
+
+DATA_17DC7F:
+	dw $1000,$0C00,$0C00,$0C00,$0C00,$0C00,$1000,$1000
+	dw $0C00,$0C00,$1800,$1800
+
+DATA_17DC97:
+	dw $0C00,$1000,$0C00,$0C00,$1000,$0C00,$0C00,$0C00
+	dw $0C00,$0C00,$1800,$1800
+
+DATA_17DCAF:
+	dw $0C00,$1000,$0C00,$1000,$0C00,$0C00,$1000,$0C00
+	dw $0C00,$0C00,$1800,$1800
+
+DATA_17DCC7:
+	dw $0C00,$0C00,$1000,$1000,$0C00,$0C00,$1000,$0C00
+	dw $0C00,$0C00,$1800,$1800

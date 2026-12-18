@@ -12,7 +12,7 @@ computed on the UI thread per edit from a snapshot and the pending changes.
 pending bytes' length, the stock file's size when it waits to be put back,
 or its size as saved. So is bank ``$51``'s text block
 (:meth:`LevelData.text_growth`), which shares the first tail, and with
-Expandable strings the intro story, the ending and the credits, whose claim
+Expandable strings the text of every home it moves, whose claim
 on the level data's room (:meth:`LevelData.claim`) comes off that tail and
 off bank ``$00``'s run. :meth:`LevelData.rooms` is the one place both this
 budget and Project > Strings' work the tails' rooms out.
@@ -89,12 +89,15 @@ TEXT_BANK_FILE = Path(GAME_FOLDER, "Banks", f"{TEXT_BANK}.asm")
 
 
 def scene_document(home: Home) -> Path:
-    """The project path of the table file ``home``'s bodies are in."""
+    """The project path of the file ``home``'s bodies are in: its table file
+    or its bank."""
     return Path(GAME_FOLDER) / home.file
 
 
 #: Every document whose text takes room from the level data's.
-TEXT_DOCUMENTS = (TEXT_DOCUMENT, *(scene_document(home) for home in HOMES))
+TEXT_DOCUMENTS = tuple(
+    dict.fromkeys((TEXT_DOCUMENT, *(scene_document(home) for home in HOMES)))
+)
 
 
 @functools.lru_cache(maxsize=8)
@@ -113,13 +116,13 @@ def _scanned(folder: Path, extracted: int) -> dict[str, int]:
         return {entry.name: entry.stat().st_size for entry in found}
 
 
-@functools.lru_cache(maxsize=16)
+@functools.lru_cache(maxsize=32)
 def scene_sizes(
     data: bytes, home: Home, table: tuple[tuple[str, int], ...]
 ) -> tuple[int, ...]:
-    """The bytes of each of ``home``'s bodies in the table file ``data``,
-    read through the font ``table``: kept for the last few, as a budget is
-    worked out per edit."""
+    """The bytes of each of ``home``'s bodies in the file ``data``, read
+    through the font ``table``: kept for the last few, as a budget is worked
+    out per edit."""
     found = strings_layout.bodies(data.decode("utf-8"), home, dict(table))
     return tuple(len(body.data) for body in found)
 
@@ -140,16 +143,16 @@ class SceneData:
     def sizes(self, changes: Mapping[Path, bytes | None]) -> Sizes:
         """The bodies' sizes as Save would leave them, with ``changes`` the
         pending ones."""
-        found = []
+        found = {}
         for home in HOMES:
             path = scene_document(home)
             if path not in changes:
-                found.append(self.saved.of(home))
+                found[home.name] = self.saved.of(home)
             elif (held := changes[path]) is None:
-                found.append(self.stock.of(home))
+                found[home.name] = self.stock.of(home)
             else:
-                found.append(scene_sizes(held, home, self.table))
-        return Sizes(*found)
+                found[home.name] = scene_sizes(held, home, self.table)
+        return Sizes(found)
 
 
 def read_scene_data(project: Project) -> SceneData:
@@ -163,16 +166,16 @@ def read_scene_data(project: Project) -> SceneData:
     return SceneData(
         rooms,
         Sizes(
-            *(
-                scene_sizes(project.read(scene_document(home)), home, table)
+            {
+                home.name: scene_sizes(project.read(scene_document(home)), home, table)
                 for home in HOMES
-            )
+            }
         ),
         Sizes(
-            *(
-                scene_sizes(project.stock(scene_document(home)), home, table)
+            {
+                home.name: scene_sizes(project.stock(scene_document(home)), home, table)
                 for home in HOMES
-            )
+            }
         ),
         table,
     )

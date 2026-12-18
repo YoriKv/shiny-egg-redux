@@ -139,7 +139,7 @@ class PreviewSet(QObject):
     def regather(self) -> bool:
         """Gather the tables, the settings and the custom tiles again;
         whether the set changed where a picture depends on it: a change to
-        the autoscroll tables alone (``preview.UNDRAWN``) loads no level
+        the tables no picture depends on (``preview.UNDRAWN``) loads no level
         again, and a test run carries it all the same. One that cannot be
         gathered is said, and none is shown."""
         before = self._drawn_set

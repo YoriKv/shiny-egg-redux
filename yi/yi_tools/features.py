@@ -321,8 +321,9 @@ IDENTIFIES_NONE: dict[str, str] = {
         "that moves a level does; it adds no code"
     ),
     EXPANDABLE_STRINGS.id: (
-        "it re-points the intro text's readers, as a hack that moves that text "
-        "does; it adds no code"
+        "it re-points the readers of the text it moves (the intro story, the "
+        "ending, the file select's, the boot screens'), as a hack that moves "
+        "that text does; it adds no code"
     ),
     REMOVE_UNUSED_ASSETS.id: (
         "it writes stand-ins over data no code reads, which leaves no sign in code"

@@ -160,8 +160,18 @@ COLUMNS = (
     "Yoshi",
     "Path Yoshi",
     "Standing Yoshi",
+    "Icon Palette",
 )
-LEVEL, NAME, PLAYS, UNLOCKS, YOSHI, PATH_YOSHI, STANDING_YOSHI = range(len(COLUMNS))
+(
+    LEVEL,
+    NAME,
+    PLAYS,
+    UNLOCKS,
+    YOSHI,
+    PATH_YOSHI,
+    STANDING_YOSHI,
+    ICON_PALETTE,
+) = range(len(COLUMNS))
 #: What each column is, as its title's tooltip says.
 COLUMN_TIPS = {
     PLAYS: "The level the slot plays",
@@ -171,6 +181,10 @@ COLUMN_TIPS = {
         "The palette of the Yoshi carrying Baby Mario on the map at this level"
     ),
     STANDING_YOSHI: "The look of the small Yoshi standing at the stage on the map",
+    ICON_PALETTE: (
+        "The background palette row the level panel's picture is drawn in once "
+        "the stage is cleared"
+    ),
 }
 #: A standing Yoshi cell's tooltip in Worlds 1-5, formatted with its stage.
 SHARED_STANDING = (
@@ -194,7 +208,7 @@ EDIT_ROWS = 7
 NAME_WIDTH = 150
 #: The columns given more than their contents, and by how much: room round
 #: a swatch and its name.
-WIDENED = (YOSHI, PATH_YOSHI, STANDING_YOSHI)
+WIDENED = (YOSHI, PATH_YOSHI, STANDING_YOSHI, ICON_PALETTE)
 WIDENING = 1.3
 #: A swatch strip's size, in logical pixels.
 SWATCH = (30, 12)
@@ -336,6 +350,8 @@ class WorldMapWindow(ProjectWindow):
         self._path_palettes: tuple[tuple[int, ...], ...] = ()
         #: Each standing Yoshi look's colors, by world, then look.
         self._standing_palettes: dict[int, tuple[tuple[int, ...], ...]] = {}
+        #: Each BG palette row's colors, by world, then row.
+        self._icon_colors: dict[int, tuple[tuple[int, ...], ...]] = {}
         self._levels: tuple[int, ...] = ()
         self._families: tuple[palettes.Family, ...] = ()
         self.world = 1
@@ -734,6 +750,7 @@ class WorldMapWindow(ProjectWindow):
                 maps = rows.path_yoshi_palettes(self._families, blob.data)
                 yoshis = rows.yoshi_palettes(self._families, blob.data)
                 standing = rows.standing_yoshi_palettes(self._families, blob.data)
+                icon_colors = rows.icon_palette_colors(self._families, blob.data)
                 edited = (
                     {} if self._stock is None else world_map.changed(found, self._stock)
                 )
@@ -748,6 +765,7 @@ class WorldMapWindow(ProjectWindow):
             self.found, self._blob = found, blob.data
             self._path_palettes, self._yoshi_palettes = maps, yoshis
             self._standing_palettes = standing
+            self._icon_colors = icon_colors
             self.edited = edited
         self._fill()
         self._ask_picture()
@@ -941,7 +959,11 @@ class WorldMapWindow(ProjectWindow):
         name = rows.slot_name(slot, stage_map)
         cells = [_cell(slot_label(slot), slot), _cell(name)]
         if entrance is None:
-            cells += [_cell(rows.BONUS), *(_cell("") for _ in range(4))]
+            cells += [
+                _cell(rows.BONUS),
+                *(_cell("") for _ in range(4)),
+                self._icon_palette_cell(found, slot),
+            ]
         else:
             cells += [
                 _cell(rows.level_text(entrance.plays, stage_map), entrance.plays),
@@ -949,6 +971,7 @@ class WorldMapWindow(ProjectWindow):
                 self._yoshi_cell(found, slot),
                 self._path_yoshi_cell(found, slot),
                 self._standing_yoshi_cell(found, slot),
+                self._icon_palette_cell(found, slot),
             ]
             for column in (PLAYS, UNLOCKS):
                 cells[column].setEditable(True)
@@ -995,6 +1018,15 @@ class WorldMapWindow(ProjectWindow):
         cell.setIcon(swatch_icon(self._standing_palettes[rows.world_of(slot)][look]))
         if world_map.shares_standing_yoshi(slot):
             cell.setToolTip(SHARED_STANDING.format(slot % SLOTS_PER_WORLD + 1))
+        cell.setEditable(True)
+        return cell
+
+    def _icon_palette_cell(self, found: WorldMap, slot: int) -> QStandardItem:
+        row = found.icon_palette(slot)
+        if row is None:
+            return _cell("")
+        cell = _cell(rows.icon_palette_name(row), row)
+        cell.setIcon(swatch_icon(self._icon_colors[rows.world_of(slot)][row]))
         cell.setEditable(True)
         return cell
 
@@ -1304,6 +1336,12 @@ class WorldMapWindow(ProjectWindow):
             for look in range(world_map.STANDING_YOSHI_LOOKS):
                 box.addItem(swatch_icon(colors[look]), rows.path_yoshi_name(look), look)
             return box
+        if column == ICON_PALETTE:
+            box = QComboBox(parent)
+            colors = self._icon_colors[rows.world_of(self._slots[row])]
+            for one in world_map.ICON_ROWS:
+                box.addItem(swatch_icon(colors[one]), rows.icon_palette_name(one), one)
+            return box
         raise ValueError(f"column {column} of row {row} has no picker")
 
     def _cell_committed(self, row: int, column: int, value: int) -> None:
@@ -1328,6 +1366,12 @@ class WorldMapWindow(ProjectWindow):
             self._apply(
                 lambda read: world_map.set_standing_yoshi(read, slot, value),
                 world_map.standing_yoshi_step(slot),
+                slot,
+            )
+        elif column == ICON_PALETTE:
+            self._apply(
+                lambda read: world_map.set_icon_palette(read, slot, value),
+                world_map.ICON_PALETTE_STEP,
                 slot,
             )
 

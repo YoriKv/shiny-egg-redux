@@ -608,10 +608,11 @@ def _strings_on(project: Project) -> bool:
 
 
 class _ExpandableStrings(FeatureLifecycle):
-    """Held on while the intro story, the ending or the credits is past the
-    home the cartridge gives it (:mod:`yi_tools.strings_layout`), measured
-    from the text as the workspace has it, saved and pending: the three bank
-    files are read, and no tree is merged."""
+    """Held on while the text of any home it moves (the intro story, the
+    ending, the credits, the file select's text, the boot screens) is past
+    the size the cartridge gives it (:mod:`yi_tools.strings_layout`),
+    measured from the text as the workspace has it, saved and pending: the
+    files holding the homes are read, and no tree is merged."""
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
         limits = super().disable_limits(project, pending)
@@ -622,8 +623,7 @@ class _ExpandableStrings(FeatureLifecycle):
             return (
                 *limits,
                 Limit(
-                    f"The intro story, the ending and the credits cannot be "
-                    f"measured: {error}"
+                    f"The text {self.feature.name} moves cannot be measured: {error}"
                 ),
             )
         if over := over_homes(sizes, data.rooms):

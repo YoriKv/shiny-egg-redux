@@ -39,6 +39,11 @@ def palette_row(word: int) -> int:
     return (word & PALETTE) >> PALETTE_SHIFT
 
 
+def with_palette_row(word: int, row: int) -> int:
+    """A tilemap word with its palette field made ``row``, 0 to 7."""
+    return word & ~PALETTE | row << PALETTE_SHIFT
+
+
 class Tiles:
     """One layer's tilemap words as pixels: its characters at ``base`` in
     ``vram``, ``depth`` bits a pixel (2 or 4), colored from ``cgram`` with

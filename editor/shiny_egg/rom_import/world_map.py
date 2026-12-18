@@ -1,6 +1,6 @@
 """The World map kind of the ROM import: the entrance and midway tables and
 their index tables, the Yoshi colors, the path Yoshi colors, the map positions,
-the walk points and the standing Yoshis' tile words, as
+the walk points, the standing Yoshis' tile words and the level icon palettes, as
 :mod:`shiny_egg.world_map` holds them.
 
 **Found as the game finds them**, each table through the operands of the
@@ -119,6 +119,11 @@ READERS: dict[str, tuple[tuple[Site, int], ...]] = {
     ),
     "standing_yoshis": ((_w("CODE_17C0B2", 0x00), 0), (_w("CODE_17C1FD", 0x41), 0)),
     "standing_yoshis_world6": ((_w("CODE_17C05C", 0x51), 0),),
+    "icon_palettes": (
+        (Site("CODE_17B097", 0x1C), 0),
+        (Site("CODE_17B0E7", 0x1C), 0),
+        (_w("CODE_17B706", 0x0D), 0),
+    ),
 }
 
 #: Each table as a plan names it.
@@ -135,6 +140,7 @@ TITLES = {
     "walk_y": "Walk points, y",
     "standing_yoshis": "Standing Yoshis, Worlds 1-5",
     "standing_yoshis_world6": "Standing Yoshis, World 6",
+    "icon_palettes": "Level icon palettes",
 }
 
 #: Each index table, the table its words are offsets into, and that

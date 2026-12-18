@@ -6,8 +6,9 @@ bitmap, six rows of ten.
 world-map.md`` §8 is what they mean): :data:`POINTERS` gives each world's
 table of ``dl`` pointers, one a place, each a bitmap file's label plus an
 offset into it; :data:`MODES` each world's ``CMODE`` bytes, whose bit 2
-picks the high nibble; :data:`WORDS` each world's tilemap words, whose
-palette field is the row a cleared place is drawn in. A pointer that names
+picks the high nibble; ``preview.LEVEL_ICON_PALETTES`` each place's tilemap
+word, twelve a world, whose palette field is the row a cleared place is
+drawn in. A pointer that names
 no SuperFX bitmap, an offset whose picture runs past the bitmap's edge and a
 place with no ``CMODE`` byte leave that picture unresolved: its cells take
 no paint.
@@ -31,6 +32,8 @@ from pathlib import Path
 from shiny_egg.graphics_catalog import GraphicsFile
 from shiny_egg.graphics_layouts import CHUNKY
 from shiny_egg.pixel_edit import TILE_SIDE, Cell, TiledSurface
+from shiny_egg.preview import LEVEL_ICON_PALETTES
+from shiny_egg.raster import words
 from shiny_egg.stages import EXTRA_PLACE, slot_label
 from shiny_egg.tilemap_rows import scene_colors
 from shiny_egg.tilemaps import Sources
@@ -56,7 +59,6 @@ BANK17 = Path("YI/Banks/Bank17.asm")
 #: ``dw`` run of one table label a world.
 POINTERS = (BANK08, "DATA_08DA16", "DATA_08DA2E")
 MODES = (BANK17, "DATA_17DBA3", "DATA_17DBAF")
-WORDS = (BANK17, "DATA_17DC43", "DATA_17DC4F")
 #: The palette row of a stage open and not cleared, the grey look:
 #: ``CODE_17D6A2``'s.
 UNCLEARED_ROW = 5
@@ -200,12 +202,17 @@ def pictures(
     bitmaps = {file.name: file for file in files if file.layout is CHUNKY}
     pointers = _per_world(text, POINTERS, "dl")
     modes = _per_world(text, MODES, "db")
-    words = _per_world(text, WORDS, "dw")
+    palettes = words(LEVEL_ICON_PALETTES.data(read_file))
     found = []
     for world in range(WORLDS):
         for place in range(PLACES):
             slot = world * SLOTS_PER_WORLD + place
-            row = _row(words[world], place, WORDS)
+            if slot >= len(palettes):
+                raise asm_data.AsmDataError(
+                    f"{LEVEL_ICON_PALETTES.path.as_posix()} gives {slot_label(slot)} "
+                    f"no tilemap word"
+                )
+            row = palette_row(palettes[slot])
             found.append(
                 _picture(slot, row, pointers[world], modes[world], place, bitmaps)
             )
@@ -231,16 +238,6 @@ def _per_world(
             raise asm_data.AsmDataError(f"{name} has no label {label}")
         found.append(operands)
     return found
-
-
-def _row(words: list[str], place: int, table: tuple[Path, str, str]) -> int:
-    """The palette row of a place's tilemap word."""
-    path, start, _ = table
-    if place >= len(words) or (word := asm_lex.number(words[place])) is None:
-        raise asm_data.AsmDataError(
-            f"{path.as_posix()}'s {start} gives place {place} no tilemap word"
-        )
-    return palette_row(word)
 
 
 def _picture(

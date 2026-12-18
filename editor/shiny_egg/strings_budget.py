@@ -1,10 +1,11 @@
 """Project > Strings' budgets: each kind of text against the room it has,
 by Expandable strings' state (:func:`rooms`, :class:`Rooms`). The text
-block, and with the feature the intro story and the ending, against the
+block, and with the feature the text of every home it moves after bank
+``$51``'s tail (:data:`yi_tools.strings_layout.TAIL_HOMES`), against the
 bytes the cartridge gives the block and the free bytes after it, less what
-Expandable levels places there; without it the intro story, the ending and
-the credits each against their home; with it the credits against their home
-and what bank ``$00``'s run leaves.
+Expandable levels places there; without it each home against its size;
+with it the credits against their home and what bank ``$00``'s run leaves.
+A score row has its own length either way.
 
 ``docs/editor/strings.md`` is the design. Qt-free.
 """
@@ -12,7 +13,7 @@ and what bank ``$00``'s run leaves.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from shiny_egg.level_budget import LevelData
@@ -25,7 +26,10 @@ from yi_tools.level_layout import (
     leaving,
     tail_name,
 )
-from yi_tools.strings_layout import CREDITS_POOL
+from yi_tools.strings_layout import CREDITS_POOL, TAIL_HOMES
+
+#: The names of the homes Expandable strings moves after bank ``$51``'s tail.
+MOVED = frozenset(home.name for home in TAIL_HOMES)
 
 #: What the budget line calls bank ``$51``'s room.
 SHARED = "Text in bank $51"
@@ -112,24 +116,18 @@ class Rooms:
     #: worked out.
     credits_left: int = 0
     credits_problem: str = ""
-    #: With Expandable strings, the intro story's and the ending's bytes as
-    #: they stand, which share bank ``$51``'s room with the text block.
-    intro: int = 0
-    ending: int = 0
+    #: With Expandable strings, the bytes of each home it moves after bank
+    #: ``$51``'s tail as they stand, by the home's name, which share bank
+    #: ``$51``'s room with the text block.
+    moved: Mapping[str, int] = field(default_factory=dict)
 
-    def shared_used(
-        self, block: int, intro: int | None = None, ending: int | None = None
-    ) -> int:
+    def shared_used(self, block: int, typed: Mapping[str, int] | None = None) -> int:
         """The bytes in bank ``$51``'s room: the text block's ``block``, and
-        with Expandable strings the intro story's and the ending's, as they
-        stand unless given."""
+        with Expandable strings each moved home's, as it stands unless
+        ``typed`` gives it by name."""
         if not self.expandable:
             return block
-        return (
-            block
-            + (self.intro if intro is None else intro)
-            + (self.ending if ending is None else ending)
-        )
+        return block + sum({**self.moved, **(typed or {})}.values())
 
     def shared_budget(self, used: int) -> TextBudget:
         """The budget of bank ``$51``'s text of ``used`` bytes."""
@@ -139,6 +137,20 @@ class Rooms:
         """The budget of a kind of ``used`` bytes, ``what``, in a home of
         ``home`` bytes and nothing else: without Expandable strings."""
         return TextBudget(used, home, what=what, hint=FEATURE_HINT)
+
+    def room_budget(
+        self, block: int, name: str, what: str, size: int, used: int
+    ) -> TextBudget:
+        """The budget of the room ``name``, ``what``, of ``size`` bytes, which
+        holds ``used``, the text block being ``block`` bytes: a home
+        Expandable strings moves counts against its size without the feature
+        and against bank ``$51``'s room with it; any other room, a score
+        row, against its size."""
+        if name not in MOVED:
+            return TextBudget(used, size, what=what)
+        if not self.expandable:
+            return self.home_budget(used, size, what)
+        return self.shared_budget(self.shared_used(block, {name: used}))
 
     def credits_budget(self, sizes: Sequence[int], home: int, what: str) -> TextBudget:
         """The budget, with Expandable strings, of the credits pages of
@@ -167,7 +179,7 @@ def rooms(levels: LevelData, changes: Mapping[Path, bytes | None]) -> Rooms:
     stand = {}
     if on:
         sizes = levels.scenes.sizes(changes)
-        stand = {"intro": sum(sizes.intro), "ending": sum(sizes.ending)}
+        stand = {"moved": {home.name: sizes.used(home) for home in TAIL_HOMES}}
     if not levels.expandable:
         left = 0
         if on:

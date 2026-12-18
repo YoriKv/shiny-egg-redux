@@ -49,8 +49,9 @@ the source has it (:func:`block_size`) and takes it off the run's room
 (:attr:`Pool.ahead`); the generated file declares the room with it.
 
 **Expandable strings claims room too** (:class:`Claim`, worked out by
-:mod:`yi_tools.strings_layout`): the intro story and the ending it moves
-after bank ``$51``'s tail come off that tail's room with the text block's
+:mod:`yi_tools.strings_layout`): the text it moves after bank ``$51``'s
+tail (the intro story, the ending, the file select's, the boot screens')
+comes off that tail's room with the text block's
 growth, and the credits pages it moves to the end of a run come off that
 run's room. A run keeps the room it declares (the generated file says so to
 ``%LEVEL_DATA_POOL_END``); its level files have that room less the claim.
@@ -440,8 +441,8 @@ def text_growth(src_dir: Path) -> int:
 class Claim:
     """The room Expandable strings' text takes from the level data's."""
 
-    #: The bytes of the intro story and the ending moved after
-    #: :data:`TEXT_BANK`'s tail, which come off it.
+    #: The bytes of the text moved after :data:`TEXT_BANK`'s tail
+    #: (:data:`yi_tools.strings_layout.TAIL_HOMES`), which come off it.
     tail: int = 0
     #: The bytes of the credits pages moved to the end of a run, by the
     #: run's name, which come off its room.
@@ -464,7 +465,7 @@ def with_text(
         what = f"the text in bank $51 has grown by {bytes_text(growth)}"
         if claim.tail:
             what += (
-                f" and the intro story and the ending moved after it take "
+                f" and the text Expandable strings moves after it takes "
                 f"{bytes_text(claim.tail)}"
             )
         raise LayoutError(

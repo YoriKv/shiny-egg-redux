@@ -31,12 +31,14 @@ from pathlib import Path
 
 from shiny_egg import raster
 from shiny_egg.background import Layer
+from shiny_egg.palettes import BACKGROUND_ROWS
 from shiny_egg.preview import (
     DOTS_X,
     DOTS_Y,
     ENTRANCE_INDEXES,
     ENTRANCES,
     ENTRANCES_FILE,
+    LEVEL_ICON_PALETTES,
     LEVEL_IDS,
     MIDWAY_INDEXES,
     MIDWAYS,
@@ -62,6 +64,7 @@ from shiny_egg.tilemap_catalog import Group, Scene
 from shiny_egg.tilemap_layers import Slot, layered
 from shiny_egg.tilemap_rows import scene_colors
 from shiny_egg.tilemaps import Shown, Sources, placement, shown_layer, vram
+from shiny_egg.tiles import palette_row, with_palette_row
 from shiny_egg.workspace import Reads, Workspace
 from yi_tools import asm_data
 from yi_tools.level_data import ADDED_LEVELS, SLOTS, SLOTS_PER_WORLD
@@ -87,6 +90,7 @@ TABLES: dict[str, SourceTable] = {
     "walk_y": WALK_Y,
     "standing_yoshis": STANDING_YOSHIS,
     "standing_yoshis_world6": STANDING_YOSHIS_WORLD6,
+    "icon_palettes": LEVEL_ICON_PALETTES,
 }
 #: The files edited: the entrance tables', then each table file.
 DOCUMENTS: tuple[Path, ...] = (
@@ -123,6 +127,12 @@ STANDING_YOSHI_LOOKS = len(STANDING_YOSHI_WORDS)
 #: The world, from 0, whose standing Yoshis have a table of their own; the
 #: others share one, a word a place.
 OWN_STANDING_WORLD = 5
+#: The places with a level panel picture's palette word to edit: the
+#: stages, the Extra and the bonus; places 10 and 11 are the Score box's.
+ICON_PLACES = EXTRA_PLACE + 2
+#: The rows an icon palette can be set to: ``CODE_17B706`` makes an OBJ
+#: palette of the row less 3, so a lower one corrupts that sprite.
+ICON_ROWS = range(3, BACKGROUND_ROWS)
 
 #: The rows of the map picture the screen's map band shows, top and past the
 #: bottom (``docs/yi/world-map.md`` §1).
@@ -144,6 +154,7 @@ CLEAR_MIDWAY_STEP = "Clear {}'s Checkpoint"
 YOSHI_COLOR_STEP = "Change {}'s Yoshi Color"
 PATH_YOSHI_COLOR_STEP = "Change {}'s Path Yoshi Color"
 STANDING_YOSHI_STEP = "Change {}'s Standing Yoshi"
+ICON_PALETTE_STEP = "Change {}'s Icon Palette"
 #: The step of a standing Yoshi Worlds 1-5 share, formatted with its stage
 #: number (:func:`standing_yoshi_step`).
 SHARED_STANDING_YOSHI_STEP = "Change Stage {}'s Standing Yoshi in Worlds 1-5"
@@ -163,6 +174,7 @@ class Part(enum.Enum):
     YOSHI_COLOR = "Yoshi color"
     PATH_YOSHI_COLOR = "path Yoshi color"
     STANDING_YOSHI = "standing Yoshi"
+    ICON_PALETTE = "icon palette"
     DOT = "map position"
     WALK = "walk points"
 
@@ -217,6 +229,7 @@ class WorldMap:
     walk_y: bytes
     standing_yoshis: bytes
     standing_yoshis_world6: bytes
+    icon_palettes: bytes
 
     def entrance_offset(self, slot: int) -> int | None:
         """The byte offset of ``slot``'s entrance record; ``None`` for no
@@ -262,6 +275,15 @@ class WorldMap:
                 f"{STANDING_YOSHI_LOOKS} looks"
             )
         return STANDING_YOSHI_WORDS.index(word)
+
+    def icon_palette(self, slot: int) -> int | None:
+        """The BG palette row ``slot``'s level panel picture is drawn in once
+        cleared, 0 to 7; ``None`` for the Score box's places and past the
+        table."""
+        at = icon_palette_at(slot)
+        if at is None or at + WORD > len(self.icon_palettes):
+            return None
+        return palette_row(int.from_bytes(self.icon_palettes[at : at + WORD], "little"))
 
     def dot(self, slot: int) -> tuple[int, int] | None:
         """Where ``slot``'s Yoshi stands on the map; ``None`` for a place
@@ -334,6 +356,13 @@ def _map_index(slot: int) -> int | None:
     stages after another's; ``None`` for a place that is not a stage."""
     world, place = divmod(_checked(slot), SLOTS_PER_WORLD)
     return world * MAP_PLACES + place if place < MAP_PLACES else None
+
+
+def icon_palette_at(slot: int) -> int | None:
+    """The byte offset of ``slot``'s level panel picture's palette word;
+    ``None`` for the Score box's places."""
+    place = _checked(slot) % SLOTS_PER_WORLD
+    return slot * WORD if place < ICON_PLACES else None
 
 
 def standing_at(slot: int) -> tuple[SourceTable, int] | None:
@@ -487,6 +516,22 @@ def set_standing_yoshi(read_file: Read, slot: int, look: int) -> Texts:
     return written(read_file, [(table, offset, word)])
 
 
+def set_icon_palette(read_file: Read, slot: int, row: int) -> Texts:
+    """``slot``'s level panel picture drawn in BG palette row ``row`` once
+    cleared: its word's palette field alone."""
+    if row not in ICON_ROWS:
+        raise ValueError(
+            f"icon palette row {row} is not {ICON_ROWS[0]} to {ICON_ROWS[-1]}"
+        )
+    found = read(read_file)
+    if found.icon_palette(slot) is None:
+        raise ValueError(f"{slot_label(slot)} has no icon palette")
+    at = icon_palette_at(slot)
+    word = int.from_bytes(found.icon_palettes[at : at + WORD], "little")
+    data = with_palette_row(word, row).to_bytes(WORD, "little")
+    return written(read_file, [(LEVEL_ICON_PALETTES, at, data)])
+
+
 def _point(x: int, y: int) -> tuple[bytes, bytes]:
     _fits("x", x, 0x10000)
     _fits("y", y, 0x10000)
@@ -608,6 +653,8 @@ def spans(
         held[Part.WALK] = ((WALK_X, index * walk, walk), (WALK_Y, index * walk, walk))
         table, offset = standing_at(slot)
         held[Part.STANDING_YOSHI] = ((table, offset, WORD),)
+    if found.icon_palette(slot) is not None:
+        held[Part.ICON_PALETTE] = ((LEVEL_ICON_PALETTES, icon_palette_at(slot), WORD),)
     return held
 
 

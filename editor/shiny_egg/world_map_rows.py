@@ -13,12 +13,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from shiny_egg import palettes
+from shiny_egg import palettes, raster
 from shiny_egg.levels import label
 from shiny_egg.marks import Box
 from shiny_egg.palette_map import ROW, word
 from shiny_egg.palettes import BACKGROUND_ROWS, Family
 from shiny_egg.stages import WORLD_ONE_PLACES, StageMap, slot_label
+from shiny_egg.tilemap_rows import cgram
 from shiny_egg.world_map import (
     BAND_HEIGHT,
     BODY,
@@ -299,6 +300,28 @@ def standing_yoshi_palettes(
         found[world] = tuple(
             tuple(word(blob, offsets[cgram]) for cgram in _look_colors(tile))
             for tile in STANDING_YOSHI_WORDS
+        )
+    return found
+
+
+def icon_palette_name(row: int) -> str:
+    """A level panel picture's BG palette row, as Icon Palette names it."""
+    return f"Row {row}"
+
+
+def icon_palette_colors(
+    families: Iterable[Family], blob: bytes
+) -> dict[int, tuple[tuple[int, ...], ...]]:
+    """Each BG palette row's sixteen colors as words of ``blob``, by world,
+    then row: the world's map screen colors of the palette catalogue's World
+    maps family, black where the screen writes none, as the Pixel Editor's
+    level icon pens draw them (``tilemap_rows.scene_colors``)."""
+    entries = palettes.family(families, palettes.WORLD_MAP_FAMILY).entries
+    found = {}
+    for world, entry in enumerate(entries, 1):
+        colors = raster.words(cgram(palettes.cgram_offsets(entry), blob))
+        found[world] = tuple(
+            colors[row * ROW : (row + 1) * ROW] for row in range(BACKGROUND_ROWS)
         )
     return found
 

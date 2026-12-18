@@ -39,9 +39,10 @@ if !Define_YI_Feature_AdditionalLevelIDs == !TRUE && !Define_YI_Feature_Expandab
 	error "Additional level IDs is built on Expandable levels, which is not switched on."
 endif
 
-; Expandable strings: the intro story and the ending move to the free bytes of bank $51, and the credits
-; pages that outgrow their home move to the end of bank $00's level data, as yi_tools/strings_layout.py
-; places them (%MOVED_TEXT); each home keeps its bytes as a fill (%TEXT_FILL).
+; Expandable strings: the intro story, the ending, the file select's text and the boot screens move to the
+; free bytes of bank $51, and the credits pages that outgrow their home move to the end of bank $00's level
+; data, as yi_tools/strings_layout.py places them (%MOVED_TEXT); each home keeps its bytes as a fill
+; (%TEXT_FILL).
 %FEATURE_SWITCH(ExpandableStrings)
 
 ; Advanced title screen settings (Features/AdvancedTitleScreenSettings.asm, docs/yi/title-screen.md): each

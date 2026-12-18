@@ -498,10 +498,11 @@ class StringsWindow(ProjectWindow):
     ) -> TextBudget:
         """The budget of ``tab``'s kind, of ``edit`` when one is typed; with
         no tab, bank ``$51``'s, its text block ``block`` bytes when a name is
-        typed. With Expandable strings the intro story and the ending share
-        bank ``$51``'s room, and the credits have their home and what bank
-        ``$00``'s run leaves; without it each of the three has its home. A
-        kind that stays in its bank has the room of the selected body."""
+        typed. Without Expandable strings each home has its size; with it the
+        intro story, the ending and the file select's and the boot screens'
+        homes share bank ``$51``'s room, and the credits have their home and
+        what bank ``$00``'s run leaves. A kind in its bank's rooms has the
+        room of the selected body (:meth:`Rooms.room_budget`)."""
         rooms = self._rooms
         kind = None if tab is None else tab.kind
         if kind is None or kind is MESSAGES:
@@ -514,7 +515,9 @@ class StringsWindow(ProjectWindow):
         if reading.rooms:
             room = reading.room_of(tab.key)
             used = reading.room_used(tab.key) if edit is None else edit.used
-            return TextBudget(used, room.size, what=room.what)
+            return rooms.room_budget(
+                self.text.size, room.name, room.what, room.size, used
+            )
         used = reading.used if edit is None else edit.used
         if not rooms.expandable:
             return rooms.home_budget(used, reading.home, kind.what)
@@ -525,8 +528,9 @@ class StringsWindow(ProjectWindow):
                 else reading.sizes_with(tab.key, edit.size)
             )
             return rooms.credits_budget(sizes, reading.home, kind.what)
-        typed = {"intro": used} if kind is INTRO else {"ending": used}
-        return rooms.shared_budget(rooms.shared_used(self.text.size, **typed))
+        return rooms.shared_budget(
+            rooms.shared_used(self.text.size, {kind.home.name: used})
+        )
 
     def _tab_budget(self, edit: Edit | None, block: int | None) -> TextBudget:
         """The budget of the current tab, of ``edit`` or the text block's

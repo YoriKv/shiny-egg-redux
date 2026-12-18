@@ -538,11 +538,14 @@ CODE_1083E7:
 ; (docs/yi/text.md), into the GSU buffer at $70:4C00: the first to VRAM
 ; $6000, "THIS GAME PAK IS NOT DESIGNED FOR YOUR SUPER FAMICOM OR", the
 ; second to $6400, "SUPER NES." / "NINTENDO CO.,LTD.". It then moves to game
-; mode $43. The home is fixed in size (%TEXT_FILL), so DATA_10846A stays
-; where it is.
+; mode $43. Each page's bank is handed in $60AA, which sets ROMB, so they may
+; sit in any bank: Expandable strings moves them after bank $51's tail
+; (yi_tools/strings_layout.py). The home, here, is fixed in size (%TEXT_FILL),
+; so DATA_10846A stays where it is.
 ;-------------------------------------------------------------------------
 table "Tables/Fonts/Main.txt"
 
+if !Define_YI_Feature_ExpandableStrings == !FALSE
 DATA_pal_console_text:
 DATA_1083F0:
 	db $FE,$00,$FD,$00,$FC,$30,$BD,$B1,$B2,$BC,$D0,$B0,$AA,$B6,$AE,$D0
@@ -557,6 +560,7 @@ DATA_pal_console_text_page2:
 	db $B8,$F3,$FC,$64,$CF,$D0,$FC,$74,$B5,$BD,$AD,$F3,$FF
 
 DATA_pal_console_text_end:
+endif
 	%TEXT_FILL(PalConsoleText, $1083F0, 122)
 
 cleartable
@@ -984,11 +988,14 @@ CODE_1089C0:
 ; START PLAYING.": game mode $00 on a 60 Hz console draws it with
 ; FXCODE_09E9AF (CODE_108A6D), the intro story's renderer and format
 ; (docs/yi/text.md), to VRAM $6000, where game modes $41-$42 show it when
-; game mode $01 finds a pad that is not a standard controller. The home is
-; fixed in size (%TEXT_FILL), so CODE_108A6D stays where it is.
+; game mode $01 finds a pad that is not a standard controller. Its bank is
+; handed in $60AA, which sets ROMB, so it may sit in any bank: Expandable
+; strings moves it after bank $51's tail (yi_tools/strings_layout.py). The
+; home, here, is fixed in size (%TEXT_FILL), so CODE_108A6D stays where it is.
 ;-------------------------------------------------------------------------
 table "Tables/Fonts/Main.txt"
 
+if !Define_YI_Feature_ExpandableStrings == !FALSE
 DATA_controller_error_text:
 DATA_1089DC:
 	db $FE,$00,$FD,$00,$FC,$00,$BD,$B1,$B2,$BC,$D0,$B0,$AA,$B6,$AE,$D0
@@ -1003,6 +1010,7 @@ DATA_1089DC:
 	db $FF
 
 DATA_controller_error_text_end:
+endif
 	%TEXT_FILL(ControllerErrorText, $1089DC, 145)
 
 cleartable
