@@ -84,7 +84,7 @@ def tracks_left(plan: ImportPlan) -> str:
         return ""
     return (
         f"Not imported: {MSU1_MUSIC.name}'s tracks, the .pcm files beside the "
-        "ROM; import each recording in Project > Audio"
+        "ROM; add each recording in Project > Audio"
     )
 
 

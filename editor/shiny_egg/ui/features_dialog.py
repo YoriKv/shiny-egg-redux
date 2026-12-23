@@ -1,16 +1,18 @@
 """Project > Features: which features the project's cartridge is built with.
 
-A view over :mod:`shiny_egg.features` that writes through as a box is ticked:
+A view over :mod:`shiny_egg.features` that writes through as a box is checked:
 ``project.json`` is the state, so there is no OK and Cancel. Every declared
 feature has a row. One whose switch cannot move keeps its row and loses its
-tick, and the pane under the list says why; the pane renders
+check box, and the pane beside the list says why; the pane renders
 :attr:`yi_tools.features.Feature.described` and adds only what is true of this
-project.
+project, with :attr:`~yi_tools.features.Feature.technical` under a toggle,
+closed at first. The pane scrolls and the list keeps one width, so no
+feature's text resizes the dialog.
 
 What measures the project over its merged tree (a feature's way off that
 :meth:`~shiny_egg.features.FeatureLifecycle.measures`) runs off the UI thread
-(:class:`~shiny_egg.ui.reader.Reader`): its row is drawn at once as being
-measured, without a tick, and switching it off runs there too, the list
+(:class:`~shiny_egg.ui.reader.Reader`): its row is drawn immediately as being
+measured, without a check box, and switching it off runs there too, the list
 disabled until it lands. Closing waits for a switch in flight. The
 workspace's pending files, as the dialog opened, count where a feature's
 way off measures what the person has typed (:data:`shiny_egg.features.
@@ -24,21 +26,34 @@ from dataclasses import replace
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
+    QFrame,
+    QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
 
 from shiny_egg import APP_NAME, features
 from shiny_egg.project import Project, ProjectError
-from shiny_egg.ui.messages import close_box, failure_text, warn
+from shiny_egg.ui.messages import (
+    close_box,
+    disclosure,
+    failure_text,
+    heading,
+    scrolled,
+    warn,
+)
 from shiny_egg.ui.reader import Reader
+from yi_tools.features import FEATURES
 
 #: The item data slot holding the feature's id.
 _ID_ROLE = Qt.ItemDataRole.UserRole
 
+#: A row the next build changes: its title's mark.
+STALE_MARK = "(at the next build)"
 #: A row whose limits are being measured: its title's mark, and its detail.
 MEASURING_MARK = "(being measured)"
 MEASURING = (
@@ -46,15 +61,33 @@ MEASURING = (
 )
 #: The detail while a switch runs off the UI thread.
 SWITCHING = "Switching {name} off..."
+#: Over a feature's technical paragraph, which is shown when asked for.
+TECHNICAL = "Technical details"
+
+#: The dialog's size as it opens, in average characters across and lines
+#: down: room for the longest shipped description with its technical
+#: details closed. The pane scrolls past it.
+START_CHARACTERS, START_LINES = 125, 28
+#: The least the dialog shrinks to, in the same units.
+LEAST_CHARACTERS, LEAST_LINES = 90, 18
 
 
 def _title(row: features.FeatureRow) -> str:
     title = row.feature.name
     if row.stale:
-        title += "  (at the next build)"
+        title += f"  {STALE_MARK}"
     if row.measuring:
         title += f"  {MEASURING_MARK}"
     return title
+
+
+def _wrapped() -> QLabel:
+    """Plain text wrapped to the pane's width, to be selected and copied."""
+    label = QLabel()
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return label
 
 
 class FeaturesDialog(QDialog):
@@ -66,12 +99,13 @@ class FeaturesDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} - Features of {project.name}")
-        self.setMinimumSize(480, 360)
         self._project = project
         self._pending = pending
         self._opened_with = project.feature_state
         self._rows: tuple[features.FeatureRow, ...] = ()
         self._reader = Reader(self)
+        #: What the reader runs switches a feature off, not only measures.
+        self._switching = False
 
         self._hint = QLabel(
             "A checked feature is added to the cartridge at the next build."
@@ -80,20 +114,57 @@ class FeaturesDialog(QDialog):
         self._list = QListWidget()
         self._list.itemChanged.connect(self._toggled)
         self._list.currentRowChanged.connect(lambda _row: self._describe())
-        self._detail = QLabel()
-        self._detail.setTextFormat(Qt.TextFormat.PlainText)
-        self._detail.setWordWrap(True)
-        self._detail.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        self._list.setFixedWidth(self._list_width())
+        self._name = heading("")
+        self._name.setWordWrap(True)
+        self._detail = _wrapped()
+        self._technical = _wrapped()
+        self._technical_toggle = disclosure(
+            TECHNICAL,
+            "Show how the feature works and what it uses in the cartridge.",
+            self._technical,
         )
-        buttons = close_box(self)
+        pane = QWidget()
+        column = QVBoxLayout(pane)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(self._name)
+        column.addWidget(self._detail)
+        column.addWidget(self._technical_toggle, 0, Qt.AlignmentFlag.AlignLeft)
+        column.addWidget(self._technical)
+        column.addStretch(1)
+        self._pane = scrolled(pane)
+        self._pane.setFrameShape(QFrame.Shape.NoFrame)
+        self._pane.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
+        row = QHBoxLayout()
+        row.addWidget(self._list)
+        row.addWidget(self._pane, 1)
         layout = QVBoxLayout(self)
         layout.addWidget(self._hint)
-        layout.addWidget(self._list, 1)
-        layout.addWidget(self._detail)
-        layout.addWidget(buttons)
+        layout.addLayout(row, 1)
+        layout.addWidget(close_box(self))
+        metrics = self.fontMetrics()
+        across, down = metrics.averageCharWidth(), metrics.lineSpacing()
+        self.setMinimumSize(LEAST_CHARACTERS * across, LEAST_LINES * down)
+        self.resize(START_CHARACTERS * across, START_LINES * down)
         self._refill()
+
+    def _list_width(self) -> int:
+        """Room for the widest title a declared feature can have, beside its
+        check box, with a scroll bar: the list keeps it whatever is shown."""
+        style = self._list.style()
+        metrics = self._list.fontMetrics()
+        widest = max(
+            metrics.horizontalAdvance(f"{found.name}  {STALE_MARK}")
+            for found in FEATURES.values()
+        )
+        return (
+            widest
+            + style.pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth)
+            + style.pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+            + 2 * self._list.frameWidth()
+            + 4 * metrics.averageCharWidth()
+        )
 
     @property
     def changed(self) -> bool:
@@ -126,6 +197,7 @@ class FeaturesDialog(QDialog):
         """Draw ``rows``, keeping ``select`` (or the row that was selected)
         selected."""
         chosen = select or self._current_id()
+        self._switching = False
         self._rows = rows
         self._list.setEnabled(True)
         self._list.blockSignals(True)
@@ -135,10 +207,10 @@ class FeaturesDialog(QDialog):
             item.setData(_ID_ROLE, row.feature.id)
             flags = item.flags() | Qt.ItemFlag.ItemIsUserCheckable
             if not row.movable:
-                # The tick goes, not the row: selecting it is how the reason
+                # The check box goes, not the row: selecting it is how the reason
                 # is read.
                 flags &= ~Qt.ItemFlag.ItemIsUserCheckable
-                item.setToolTip("\n".join(limit.reason for limit in row.limits))
+            item.setToolTip(row.feature.opening)
             item.setFlags(flags)
             item.setCheckState(
                 Qt.CheckState.Checked if row.on else Qt.CheckState.Unchecked
@@ -159,7 +231,8 @@ class FeaturesDialog(QDialog):
         """Say what the selected feature is, then what is true of it in this
         project: a build it is waiting on, and what holds its switch."""
         row = next(r for r in self._rows if r.feature.id == self._current_id())
-        lines = [row.feature.name, *row.feature.described]
+        self._name.setText(row.feature.name)
+        lines = list(row.feature.described)
         if row.stale:
             lines.append(
                 "In the cartridge at the next build."
@@ -170,10 +243,16 @@ class FeaturesDialog(QDialog):
             lines.append(MEASURING)
         lines += [limit.reason for limit in row.limits]
         self._detail.setText("\n\n".join(lines))
+        technical = row.feature.technical
+        self._technical.setText(technical)
+        self._technical_toggle.setVisible(bool(technical))
+        self._technical.setVisible(
+            bool(technical) and self._technical_toggle.isChecked()
+        )
 
     def _toggled(self, item: QListWidgetItem) -> None:
-        """Switch the feature whose box was ticked. Every way out redraws the
-        rows from the project, which puts a refused tick back."""
+        """Switch the feature whose box was checked. Every way out redraws
+        the rows from the project, which puts a refused check back."""
         feature_id = item.data(_ID_ROLE)
         on = item.checkState() == Qt.CheckState.Checked
         if not on and features.lifecycle(feature_id).measures(self._project):
@@ -198,6 +277,7 @@ class FeaturesDialog(QDialog):
         UI thread, then draw the rows measured; the list takes nothing
         meanwhile."""
         project, pending = self._project, self._pending
+        self._switching = True
         self._list.setEnabled(False)
         self._detail.setText(
             SWITCHING.format(name=features.lifecycle(feature_id).feature.name)
@@ -236,8 +316,11 @@ class FeaturesDialog(QDialog):
         )
 
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
-        # Waits for a switch in flight, so :attr:`changed` reads what it did.
-        self._reader.close()
+        if self._switching:
+            # So :attr:`changed` reads what the switch did.
+            self._reader.wait_and_close()
+        else:
+            self._reader.close()
         super().done(result)
 
     def _alert(self, message: str, detail: str) -> None:

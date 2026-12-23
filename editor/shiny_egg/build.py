@@ -66,21 +66,22 @@ into both digests by file and SHA-256. Their rows are derived at the build,
 so they are recorded as held too (:func:`held_rows`), and the state records
 each file's SHA-256 and each sprite's base.
 
-**A project's songs** (:mod:`shiny_egg.project_audio`) go to
+**A project's songs and sets** (:mod:`shiny_egg.project_audio`) go to
 :func:`~yi_tools.build.build_rom` as its music folder, and the folder's files
 are folded into both digests by name and stamp; an overlay sample whose size
 is not its stock file's is refused by name before anything runs. What the
-build made of each song is recorded in the state (:func:`_songs_built`), and
-each song's ``.spc`` is written beside the ROM.
+build made of each set is recorded in the state, under ``sets``
+(:func:`_sets_built`) with the bytes of bank ``$50``'s tail they took of
+those free (``music_rom``).
 
 **A project's tracks** (:mod:`shiny_egg.project_tracks`) are songs of the
-same folder whose source is a recording. Before the build runs, the
-decoder the caller hands :func:`build` writes each track whose file beside
-the ROM was not made from its recording; called without one, the build
-writes a recording that is a 44.1 kHz 16-bit stereo WAV and refuses any
-other by name. The state records each track's number, setting and file
-size, and with MSU-1 music on a ROM whose recorded track file is missing is
-a build owed: a level of its setting would play the chip's song.
+same folder whose source is a recording, built where a song set plays one.
+Before the build runs, the decoder the caller hands :func:`build` writes
+each track whose file beside the ROM was not made from its recording; called
+without one, the build writes a recording that is a 44.1 kHz 16-bit stereo
+WAV and refuses any other by name. The state records each track's number and
+file size, and with MSU-1 music on a ROM whose recorded track file is missing
+is a build owed: a level that plays it would play the chip's song, or none.
 
 **What the preview layer shows, and a run holds, needs no build to be
 seen.** Beside the fingerprint the build records a second digest, of the
@@ -108,7 +109,6 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from shiny_egg import audio as built_audio
 from shiny_egg import custom_sprites, project_audio, project_tracks, ring_checkpoints
 from shiny_egg import patches as project_patches
 from shiny_egg.custom_tiles import RECORDS as TILE_RECORDS
@@ -150,7 +150,6 @@ from shiny_egg.workspace import saved
 from yi_tools.advanced_level_settings import LevelSettings, SettingsError
 from yi_tools.asar import AsarError
 from yi_tools.assets import AssetError, read_state
-from yi_tools.audio import AudioError
 from yi_tools.build import WORKERS as ASSEMBLERS
 from yi_tools.build import build_rom, symbol_files
 from yi_tools.custom_songs import CustomSongError
@@ -875,46 +874,45 @@ def _level_settings(project: Project) -> tuple[LevelSettings, ...]:
     return ring_checkpoints.built_settings(project.read, level_ids(project), settings)
 
 
-def _songs_built(rom: Path, placed: Sequence, in_file: bool) -> dict[str, dict]:
-    """Each song a build placed (:class:`yi_tools.audio_songs.Placed`), by
-    id, as the build state records it, its stream's bytes in the MSU-1 data
-    file when ``in_file``, else in the cartridge; and its ``.spc`` written
-    beside ``rom`` (:func:`shiny_egg.audio.song_spc`), its level's audio RAM
-    from a cold start playing it, read with the data file beside ``rom``.
-    The folder holds the songs of the last build alone."""
-    folder = rom.parent / built_audio.SONG_SPC_DIR
-    shutil.rmtree(folder, ignore_errors=True)
-    if not placed:
-        return {}
-    folder.mkdir()
-    try:
-        tables = built_audio.read(rom).tables
-    except (AudioError, OSError) as error:
-        raise BuildError(f"the built songs cannot be read: {error}") from error
-    found = {}
-    for one in placed:
-        song = one.song
-        route = built_audio.level_route(song.setting)
-        built_audio.song_spc(rom, song.id).write_bytes(
-            built_audio.song_image(tables, route, one.song_id, song.name)
-        )
-        layout = one.layout
-        found[song.id] = {
-            "setting": song.setting,
-            "set": song.set,
-            "song_id": one.song_id,
+def _sets_built(placed: Sequence, in_file: bool) -> dict[str, dict]:
+    """Each song set a build placed (:class:`yi_tools.audio_songs.Placed`), by
+    id, as the build state records it, the stream's bytes in the MSU-1 data
+    file when ``in_file``, else in the cartridge."""
+    return {
+        one.group.id: {
+            "settings": list(one.group.settings),
+            "set": one.group.set,
+            "template": one.group.template,
             "row": one.row,
             "block": one.block,
             "report": list(one.report),
-            "used": layout.used,
-            "room": layout.room,
-            "echo": [layout.echo_asked, layout.echo_delay],
-            "sequence": one.sequence,
-            "samples": one.samples,
+            "used": one.layout.used,
+            "room": one.layout.room,
+            "echo": [one.layout.echo_asked, one.layout.echo_delay],
             "stream": len(one.stream),
             "in_file": in_file,
+            # Each setting's entry song, the JSON's keys being text: its
+            # music IDs', or a bound template's setting's.
+            "entries": {
+                str(setting): one.entry_of(setting) for setting in one.group.sent_for
+            },
+            "slots": [
+                {
+                    "key": cast.slot.key,
+                    "song_id": cast.song_id,
+                    "song": cast.song,
+                    "via": cast.via,
+                    "echo": cast.echo,
+                }
+                for cast in one.cast
+            ],
+            "songs": [
+                {"id": id, "sequence": sequence, "samples": samples}
+                for id, sequence, samples in one.member_bytes
+            ],
         }
-    return found
+        for one in placed
+    }
 
 
 def _msu_parts(laid: MsuFile | None) -> list[list] | None:
@@ -1136,7 +1134,6 @@ def _assemble(
         else {}
     )
     write_held(built, held | held_rows(built, result.rows))
-    songs = _songs_built(built, result.songs, result.msu is not None)
     _state_file(project).write_text(
         json.dumps(
             {
@@ -1150,8 +1147,13 @@ def _assemble(
                 "sprite_patches": merged.sprite_patches,
                 # The emulator worker reads which IDs are clones of what.
                 "bases": {f"{sprite.id:03X}": sprite.base for sprite in merged.sprites},
-                # The Audio window reads what the build made of each song.
-                "songs": songs,
+                # The Audio window reads what the build made of each song set.
+                "sets": _sets_built(result.sets, result.msu is not None),
+                # The bytes of bank $50's tail the sets took, of those free
+                # for them; none without sets.
+                "music_rom": None
+                if result.song_room is None
+                else list(result.song_room),
                 # The Memory Map reads the data file's parts.
                 "msu": _msu_parts(result.msu),
                 # The Audio window and the export read the tracks.

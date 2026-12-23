@@ -12,7 +12,7 @@ command changes the policy here, not the parser.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from yi_tools import audio
@@ -46,11 +46,6 @@ class Target:
         default=MappingProxyType(audio.HANDLERS), hash=False
     )
     call_depth: int = audio.STOCK_CALL_DEPTH
-
-    def with_gap(self, name: str, policy: Callable) -> Target:
-        if name not in self.gaps:
-            raise KeyError(f"no gap named {name!r}")
-        return replace(self, gaps=MappingProxyType({**self.gaps, name: policy}))
 
 
 #: The stock driver in the stock layout.

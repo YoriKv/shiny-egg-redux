@@ -3,22 +3,27 @@ MSU-1 device in place of the sound chip's song, with
 :data:`yi_tools.features.MSU1_MUSIC` on (``docs/yi/msu1.md#tracks``).
 
 **A track** is a song whose source is not a package
-(:attr:`yi_tools.custom_songs.CustomSong.track`). It takes its set's entry
-song, ``DATA_01B24B``'s for the set (:func:`entry_songs`), and is numbered
-from 1 in the songs' order (:func:`tracks`). The set of a track on a stock
-setting is the setting; a track on ``$0E`` or ``$0F`` names its own, and its
-setting takes that set's row, entry song and item flag. Its file is
+(:attr:`yi_tools.custom_songs.CustomSong.track`) that a song set's slot names;
+one no set plays builds nothing. The tracks are numbered from 1 in the songs'
+order (:func:`tracks`). For each setting of the set the track plays in place
+of one song ID (:class:`Play`): the slot's. A set of the track alone
+(:func:`yi_tools.custom_songs.only_track`) leaves a stock setting its own set,
+and gives one no stock level uses
+(:data:`~yi_tools.custom_songs.OWN_SETTINGS`) the row and entry song of its
+template's stock setting; any other set has a row of its own
+(:mod:`yi_tools.audio_songs`). A track's file is
 :func:`pcm_path` beside the ROM: :data:`MARK`, the loop point as a 32-bit
 little-endian sample, then 44.1 kHz 16-bit stereo little-endian samples.
 
 **The table** (:func:`fragment`): a column per setting of
-:data:`~yi_tools.custom_songs.SETTINGS` (``!MSU1Music_Settings``),
-written as ``MSU1Music/Tracks.asm`` on the include path (:func:`write_table`)
-ahead of the source's own, which holds none; beside it, for a track on ``$0E``
-or ``$0F``, ``MSU1Music/Settings.asm`` (:func:`settings_fragment`), the
-defines of those settings' entries in the three stock tables, read from the
-source's tables (:func:`stock_tables`). The code and the table take the
-last ``!MSU1Music_ReservedBytes`` of bank ``$00``'s free bytes, which
+:data:`COLUMNS` (``!MSU1Music_Settings``), written as
+``MSU1Music/Tracks.asm`` on the include path (:func:`write_table`) ahead of
+the source's own, which holds none; beside it, for a set of a track alone on a
+setting no stock level uses, ``MSU1Music/Settings.asm``
+(:func:`settings_fragment`), the defines of those settings' entries in the
+three stock tables, or for an added one in a custom-audio build's copies, read
+from the source's tables (:func:`stock_tables`). The code and the table take
+the last ``!MSU1Music_ReservedBytes`` of bank ``$00``'s free bytes, which
 :func:`reserved` takes off bank ``$00``'s level data pool for both planners
 (:func:`yi_tools.level_layout.pools`).
 
@@ -53,11 +58,16 @@ from typing import TYPE_CHECKING
 from yi_tools import asm_lex
 from yi_tools.assets import declared_number
 from yi_tools.custom_songs import (
+    ADDED_SETTINGS,
     OWN_SETTINGS,
-    SETTINGS,
+    SPARE_SETTINGS,
+    TEMPLATES,
     CustomSong,
     CustomSongError,
+    SongSet,
+    only_track,
     spelled,
+    track_slot,
 )
 from yi_tools.features import MSU1_MUSIC
 from yi_tools.msu import MsuError
@@ -84,16 +94,17 @@ RESERVED_POOL = "Bank00"
 #: Where each setting's entry song is.
 ENTRY_SONGS_FILE = PurePosixPath(GAME_FOLDER, "Banks", "Bank01.asm")
 ENTRY_SONGS = "DATA_01B24B"
-#: Where each setting's row (``DATA_spc_block_set_indexes``, 1-based) and
-#: item flag are.
+#: Where each setting's row (``DATA_spc_block_set_indexes``, 1-based) is.
 ROWS_FILE = PurePosixPath(GAME_FOLDER, "Banks", "Bank00.asm")
 BLOCK_SET_INDEXES = "DATA_spc_block_set_indexes"
-ITEM_DENIAL = "DATA_item_denial_table"
 #: The table as the include path names it, as the source holds it, and a
 #: build's include root for it.
 INCLUDED = PurePosixPath("MSU1Music/Tracks.asm")
 DEFAULT = PurePosixPath(GAME_FOLDER, DEFAULTS) / INCLUDED
-#: The defines of settings ``$0E`` and ``$0F``'s entries, likewise.
+#: The settings the table has a column for, up to the last a level may name;
+#: the game's own among them have no track.
+COLUMNS = range(ADDED_SETTINGS[-1] + 1)
+#: The defines of the entries of the settings no stock level uses, likewise.
 SETTINGS_INCLUDED = PurePosixPath("MSU1Music/Settings.asm")
 SETTINGS_DEFAULT = PurePosixPath(GAME_FOLDER, DEFAULTS) / SETTINGS_INCLUDED
 ROOT_DIR = ".msu1-music"
@@ -155,22 +166,20 @@ def entry_songs(src_dir: Path) -> bytes:
 
 @dataclass(frozen=True)
 class StockTables:
-    """What ``src_dir``'s tables give each stock setting: its entry song,
-    its row (``DATA_spc_block_set_indexes``, 1-based, its first entry the
-    sentinel) and its item flag."""
+    """What ``src_dir``'s tables give each stock setting: its entry song
+    and its row (``DATA_spc_block_set_indexes``, 1-based, its first entry the
+    sentinel)."""
 
     entry_songs: bytes
     block_set_indexes: bytes
-    item_denial: bytes
 
 
 def stock_tables(src_dir: Path) -> StockTables:
-    """The three tables as ``src_dir`` holds them, each up to the entries
+    """The two tables as ``src_dir`` holds them, each up to the entries
     MSU-1 music's defines take."""
     return StockTables(
         entry_songs(src_dir),
         _table(src_dir, ROWS_FILE, BLOCK_SET_INDEXES),
-        _table(src_dir, ROWS_FILE, ITEM_DENIAL),
     )
 
 
@@ -186,30 +195,51 @@ def record_path(rom: Path) -> Path:
 
 
 @dataclass(frozen=True)
+class Entries:
+    """A setting's entries in the three tables the game reads it by
+    (:class:`StockTables`)."""
+
+    block_set_index: int
+    entry_song: int
+    item_denial: int
+
+
+@dataclass(frozen=True)
+class Play:
+    """A setting that plays a track, and the song ID the track plays in place
+    of there."""
+
+    setting: int
+    song_id: int
+    #: What the setting's entries become: a stock setting's row and entry song
+    #: and the set's item flag, for one no stock level uses with a set of the
+    #: track alone; ``None`` for a stock setting, which keeps its own, and for
+    #: any other set, whose row :mod:`yi_tools.audio_songs` writes.
+    entries: Entries | None = None
+
+
+@dataclass(frozen=True)
 class Track:
-    """A track of a build: its song, its number, the song ID it plays in
-    place of (its set's entry song), its recording and its file beside the
-    ROM; and, on a setting of its own, its set's row and item flag, which
-    that setting takes."""
+    """A track of a build: its song, its number, the settings that play it,
+    its recording and its file beside the ROM."""
 
     song: CustomSong
     number: int
-    song_id: int
+    #: One for each music ID of the sets that name it, none for a set no
+    #: level plays.
+    plays: tuple[Play, ...]
     source: Path
     #: The ROM it is built for, and its file beside it.
     rom: Path
-    #: Its set's ``DATA_spc_block_set_indexes`` and ``DATA_item_denial_table``
-    #: entries, on a setting of its own; 0 on a stock one.
-    block_set_index: int
-    item_denial: int
 
     @property
     def path(self) -> Path:
         return pcm_path(self.rom, self.number)
 
     @property
-    def setting(self) -> int:
-        return self.song.setting
+    def settings(self) -> tuple[int, ...]:
+        """The settings that play it, ascending."""
+        return tuple(sorted(play.setting for play in self.plays))
 
     @property
     def control(self) -> int:
@@ -224,42 +254,77 @@ class Track:
 
 
 def tracks(
-    music: Path, songs: Iterable[CustomSong], rom: Path, src_dir: Path
+    music: Path,
+    songs: Iterable[CustomSong],
+    sets: Iterable[SongSet],
+    rom: Path,
+    src_dir: Path,
 ) -> tuple[Track, ...]:
-    """The tracks among ``songs`` of the music folder ``music``, numbered
-    from 1 in their order, for the ROM at ``rom`` built from ``src_dir``:
-    refused by name for a set that starts no song and a recording not in
-    the song's folder."""
-    starts = entry_songs(src_dir)
+    """The tracks among ``songs`` of the music folder ``music`` that ``sets``
+    play (:func:`yi_tools.custom_songs.checked`), numbered from 1 in the
+    songs' order, for the ROM at ``rom`` built from ``src_dir``: refused by
+    name for a setting that a set of a track alone cannot play it for
+    (:func:`_plays_alone`) and a recording not in the song's folder."""
+    songs = tuple(songs)
+    by_id = {song.id: song for song in songs}
+    plays: dict[str, list[Play]] = {}
     stock = None
+    for group in sets:
+        slot = track_slot(group, by_id)
+        if slot is None:
+            continue
+        if only_track(group, by_id):
+            stock = stock or stock_tables(src_dir)
+            found_here = _plays_alone(group, slot, stock)
+        else:
+            song_id = TEMPLATES[group.template].slot(slot).song_id
+            assert song_id is not None  # a template of one slot has no other
+            found_here = [Play(setting, song_id) for setting in group.settings]
+        plays.setdefault(group.slots[slot], []).extend(found_here)
     found = []
     for song in songs:
-        if not song.track:
+        if song.id not in plays:
             continue
-        song_id = starts[song.set]
-        if not song_id:
-            named = (
-                f"setting {spelled(song.setting)}"
-                if song.replaces
-                else f"set {spelled(song.set)}"
-            )
-            raise CustomSongError(
-                f"{song.filename}: {named} starts no song ({ENTRY_SONGS} holds "
-                "$00), so a track has none to play in place of"
-            )
         source = music / song.id / song.source
         if not source.is_file():
             raise CustomSongError(
                 f"{song.filename}: there is no {song.source} in {song.id}/"
             )
         number = len(found) + 1
-        row = item = 0
-        if not song.replaces:
-            stock = stock or stock_tables(src_dir)
-            row = stock.block_set_indexes[song.set + 1]
-            item = stock.item_denial[song.set]
-        found.append(Track(song, number, song_id, source, rom, row, item))
+        found.append(Track(song, number, tuple(plays[song.id]), source, rom))
     return tuple(found)
+
+
+def _plays_alone(group: SongSet, slot: str, stock: StockTables) -> list[Play]:
+    """The plays of ``group``, a set of the track of ``slot`` alone: for a
+    stock setting in its own set, for any other in its template's stock
+    setting's. Refused by name for a setting that starts no song, or another
+    than the slot's, whose level would not start the track."""
+    template = TEMPLATES[group.template]
+    answered = template.slot(slot).song_id
+    found = []
+    for setting in group.settings:
+        own = setting in OWN_SETTINGS
+        base = template.stock if own else setting
+        song_id = stock.entry_songs[base]
+        if not song_id:
+            raise CustomSongError(
+                f"{group.filename}: setting {spelled(setting)} starts no song "
+                f"({ENTRY_SONGS} holds $00), so its track has none to play in "
+                "place of"
+            )
+        if answered not in (None, song_id):
+            raise CustomSongError(
+                f"{group.filename}: setting {spelled(setting)} starts song "
+                f"{spelled(song_id)}, and the track of slot {slot} plays in place "
+                f"of song {spelled(answered)}: a set on the Level template plays "
+                "its track in place of the song a setting starts"
+            )
+        entries = Entries(
+            stock.block_set_indexes[base + 1], song_id, int(group.deny_items)
+        )
+        found.append(Play(setting, song_id, entries if own else None))
+    return found
 
 
 # --- the table ------------------------------------------------------------------
@@ -267,20 +332,20 @@ def tracks(
 
 def fragment(found: Sequence[Track]) -> str:
     """``MSU1Music/Tracks.asm`` for ``found``: each column a setting's of
-    :data:`~yi_tools.custom_songs.SETTINGS`; a setting without a track has
-    song 0. The levels are the volume, then the ducked volume
-    (:data:`DUCK_LEVEL` of :data:`DUCK_BASE`); the steps a fade's from each,
-    8.8, over :data:`FADE_FRAMES`."""
-    by = {track.setting: track for track in found}
-    songs = [by[s].song_id if s in by else 0 for s in SETTINGS]
-    numbers = [by[s].number if s in by else 0 for s in SETTINGS]
-    controls = [by[s].control if s in by else 0 for s in SETTINGS]
-    volumes = [by[s].song.volume if s in by else 0 for s in SETTINGS]
+    :data:`COLUMNS`; a setting without a track has song 0. The levels are the
+    volume, then the ducked volume (:data:`DUCK_LEVEL` of :data:`DUCK_BASE`);
+    the steps a fade's from each, 8.8, over :data:`FADE_FRAMES`."""
+    by = _by_setting(found)
+    songs = [by[s][1].song_id if s in by else 0 for s in COLUMNS]
+    numbers = [by[s][0].number if s in by else 0 for s in COLUMNS]
+    controls = [by[s][0].control if s in by else 0 for s in COLUMNS]
+    volumes = [by[s][0].song.volume if s in by else 0 for s in COLUMNS]
     ducked = [volume * DUCK_LEVEL // DUCK_BASE for volume in volumes]
     lines = [
         _RULE,
-        ";# MSU1Music/Tracks.asm -- the track a setting's entry song plays as, a "
-        "column per setting $00-$0F.",
+        ";# MSU1Music/Tracks.asm -- the song ID a setting's track plays in place "
+        "of, and the track, a column per",
+        ";# setting $00-$3F.",
         ";#",
         ";# Features/MSU1Music.asm includes this from the include path: a build "
         "with tracks writes its own into its",
@@ -289,16 +354,15 @@ def fragment(found: Sequence[Track]) -> str:
         _RULE,
         "",
         "MSU1Music_Songs:",
-        _bytes(f"${value:02X}" for value in songs),
+        *_rows("db", songs),
         "MSU1Music_Tracks:",
-        _bytes(f"${value:02X}" for value in numbers),
+        *_rows("db", numbers),
         "MSU1Music_Controls:",
-        _bytes(f"${value:02X}" for value in controls),
+        *_rows("db", controls),
         "MSU1Music_Levels:",
-        _bytes(f"${value:02X}" for value in (*volumes, *ducked)),
+        *_rows("db", (*volumes, *ducked)),
         "MSU1Music_Steps:",
-        "\tdw " + ",".join(f"${(value << 8) // FADE_FRAMES:04X}" for value in volumes),
-        "\tdw " + ",".join(f"${(value << 8) // FADE_FRAMES:04X}" for value in ducked),
+        *_rows("dw", [(v << 8) // FADE_FRAMES for v in (*volumes, *ducked)]),
         "",
     ]
     return "\n".join(lines)
@@ -307,16 +371,39 @@ def fragment(found: Sequence[Track]) -> str:
 _RULE = ";" + "#" * 109
 
 
-def _bytes(values: Iterable[str]) -> str:
-    return "\tdb " + ",".join(values)
+def _by_setting(found: Sequence[Track]) -> dict[int, tuple[Track, Play]]:
+    """Each setting that plays one of ``found``, with its track and how it
+    plays it."""
+    return {play.setting: (track, play) for track in found for play in track.plays}
+
+
+def _entries(found: Sequence[Track]) -> dict[int, Entries]:
+    """Each setting that plays one of ``found`` in a stock setting's set, with
+    its entries (:attr:`Play.entries`)."""
+    return {
+        play.setting: play.entries
+        for track in found
+        for play in track.plays
+        if play.entries is not None
+    }
+
+
+def _rows(directive: str, values: Sequence[int]) -> list[str]:
+    """``values`` as lines of ``directive``, ``db`` or ``dw``, sixteen a
+    line."""
+    digits = 2 if directive == "db" else 4
+    return [
+        f"\t{directive} " + ",".join(f"${v:0{digits}X}" for v in values[at : at + 16])
+        for at in range(0, len(values), 16)
+    ]
 
 
 #: The defines :func:`settings_fragment` writes, each beside the
-#: :class:`Track` attribute it takes: a setting's row, its entry song and its
+#: :class:`Entries` attribute it takes: a setting's row, its entry song and its
 #: item flag.
 SETTINGS_DEFINES = (
     ("BlockSetIndex", "block_set_index"),
-    ("EntrySong", "song_id"),
+    ("EntrySong", "entry_song"),
     ("ItemDenial", "item_denial"),
 )
 
@@ -330,7 +417,7 @@ def stock_settings(src_dir: Path) -> dict[str, int]:
         held = asm_lex.assignment(asm_lex.code(line).strip())
         if held is not None:
             found[held[0]] = asm_lex.number(held[1])
-    names = [_define(name, s) for name, _ in SETTINGS_DEFINES for s in OWN_SETTINGS]
+    names = [_define(name, s) for name, _ in SETTINGS_DEFINES for s in SPARE_SETTINGS]
     held = {name: value for name in names if (value := found.get(name)) is not None}
     if len(held) != len(names):
         raise ValueError(f"{path} does not set each of {', '.join(names)} to a number")
@@ -343,20 +430,25 @@ def _define(name: str, setting: int) -> str:
 
 def settings_fragment(found: Sequence[Track], stock: Mapping[str, int]) -> str:
     """``MSU1Music/Settings.asm`` for ``found``: the row, entry song and item
-    flag of settings ``$0E`` and ``$0F``, a track's set's where one is on
-    the setting, ``stock``'s (:func:`stock_settings`) otherwise."""
-    by = {track.setting: track for track in found}
+    flag of settings ``$0E`` and ``$0F``, its :attr:`Play.entries` where a
+    track has them on the setting, ``stock``'s (:func:`stock_settings`)
+    otherwise; and of each added setting a track has them on."""
+    by = _entries(found)
     lines = [
         _RULE,
         ";# MSU1Music/Settings.asm -- the row, entry song and item flag of settings "
         "$0E and $0F with MSU-1 music on:",
-        ";# a track's set's for a track on one, the cartridge's otherwise (the "
-        "title's row, no song, items allowed).",
+        ";# for a song set of a track alone on one, a stock setting's row and entry "
+        "song and the flag the song set says;",
+        ";# the cartridge's otherwise (the title's row, no song, items allowed).",
         ";#",
-        ";# Features_YI.asm includes this from the include path: a build with a "
-        "track on $0E or $0F writes its own",
-        ";# into its output directory (yi_tools/msu_music.py); Features/Defaults/ "
-        "holds this one with none.",
+        ";# Features_YI.asm includes this from the include path: a build with such "
+        "a song set writes its own into its",
+        ";# output directory (yi_tools/msu_music.py); Features/Defaults/ holds this "
+        "one with none. One on an added music",
+        ";# ID, $14-$3F, has its entries defined too, which the tables' copies of a "
+        "custom-audio build read",
+        ";# (CustomAudio/Songs.asm).",
         ";# DATA_item_denial_table, DATA_spc_block_set_indexes (Banks/Bank00.asm) "
         "and DATA_01B24B (Banks/Bank01.asm)",
         ";# read these for the two settings' entries.",
@@ -364,12 +456,12 @@ def settings_fragment(found: Sequence[Track], stock: Mapping[str, int]) -> str:
         "",
     ]
     for name, attribute in SETTINGS_DEFINES:
-        for setting in OWN_SETTINGS:
-            track = by.get(setting)
+        for setting in (*SPARE_SETTINGS, *(s for s in ADDED_SETTINGS if s in by)):
+            entries = by.get(setting)
             value = (
                 stock[_define(name, setting)]
-                if track is None
-                else getattr(track, attribute)
+                if entries is None
+                else getattr(entries, attribute)
             )
             lines.append(f"!{_define(name, setting)} = ${value:02X}")
     return "\n".join([*lines, ""])
@@ -377,14 +469,14 @@ def settings_fragment(found: Sequence[Track], stock: Mapping[str, int]) -> str:
 
 def write_table(output_dir: Path, found: Sequence[Track], src_dir: Path) -> Path | None:
     """Write :func:`fragment` of ``found`` into ``output_dir``/:data:`ROOT_DIR`,
-    and :func:`settings_fragment` beside it when a track is on a setting of
-    its own, the other's entries ``src_dir``'s, and return that root for the
-    include path; with none, clear it and return ``None``, so the source's
-    own are read."""
+    and :func:`settings_fragment` beside it when a track gives a setting
+    entries (:attr:`Play.entries`), the others' ``src_dir``'s, and return that
+    root for the include path; with none, clear it and return ``None``, so the
+    source's own are read."""
     root = write_overlay(
         output_dir, ROOT_DIR, INCLUDED, fragment(found) if found else None
     )
-    if root is not None and any(track.setting in OWN_SETTINGS for track in found):
+    if root is not None and _entries(found):
         (root / SETTINGS_INCLUDED).write_text(
             settings_fragment(found, stock_settings(src_dir)),
             encoding="utf-8",
@@ -536,7 +628,8 @@ def wav_samples(source: Path) -> Iterator[bytes]:
 
 def _wav_frames(track: Track) -> int | None:
     """The frames of ``track``'s recording where it is a WAV the build can
-    copy as it is; ``None`` otherwise."""
+    copy as it is; ``None`` otherwise. Refused by name when they are not
+    whole."""
     if track.source.suffix.lower() != _WAV:
         return None
     try:
@@ -545,6 +638,12 @@ def _wav_frames(track: Track) -> int | None:
         return None
     if (found.tag, found.rate, found.bits, found.channels) != (1, RATE, BITS, CHANNELS):
         return None
+    if found.data_size % FRAME_BYTES:
+        raise CustomSongError(
+            f"{track.song.filename}: {track.song.source} holds "
+            f"{found.data_size:,} bytes of samples, not whole {FRAME_BYTES}-byte "
+            "stereo frames: save it as a WAV again"
+        )
     return found.data_size // FRAME_BYTES
 
 
@@ -594,8 +693,8 @@ def check_files(found: Sequence[Track]) -> Files:
     from them and their record: a current file is kept, one made from the
     same recording under another number is renamed, and a recording that
     is a 44.1 kHz 16-bit stereo WAV is copied; refused by name for any other
-    recording, which the editor decodes first, and a loop point past the
-    end."""
+    recording, which the editor decodes first, a WAV that ends inside a
+    frame, and a loop point past the end."""
     if not found:
         return Files({}, (), {})
     rom = found[0].rom

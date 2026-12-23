@@ -12,13 +12,14 @@ to another run or a tail. The sizes and the totals are
 **Deleting a level stages its two files as no bytes**, a blank level
 (:func:`shiny_egg.levels.blank_level`), which only a build with Expandable
 levels places, so with the feature off :func:`delete` raises
-:class:`LevelsLocked`. **Reverting one stages its stock files back**, and
+:class:`LevelsLocked`. **Reverting one stages its stock files back** and
+takes its added music ID away, its header's playing again, and
 Level > Revert Level (:func:`revert`) is that for one level, with the feature
 on or off, but a stock file of no bytes. **Duplicating one** (:func:`duplicate`)
-stages another level's two files and graphics setting over a target's, as far
-as the next build reads the target's files. Each is one step of the project's
-history (``Workspace.history``). ``docs/editor/levels-window.md`` is the
-design.
+stages another level's two files, graphics setting and music over a target's,
+as far as the next build reads the target's files. Each is one step of the
+project's history (``Workspace.history``). ``docs/editor/levels-window.md`` is
+the design.
 
 Qt-free.
 """
@@ -31,7 +32,12 @@ from enum import Enum
 from pathlib import Path, PurePosixPath
 
 from shiny_egg.level_budget import TEXT_DOCUMENTS, read_level_data, totals
-from shiny_egg.level_settings import RECORDS, level_graphics, with_graphics
+from shiny_egg.level_settings import (
+    RECORDS,
+    holds_music,
+    with_duplicated,
+    without_music,
+)
 from shiny_egg.levels import (
     LEVEL_FOLDER,
     blank_level,
@@ -42,10 +48,9 @@ from shiny_egg.levels import (
     reading_feature,
     unread_names,
 )
-from shiny_egg.project_history import FileContent, FilesChange, record_files, stock
+from shiny_egg.project_history import record_files, stock
 from shiny_egg.stages import StageMap
 from shiny_egg.workspace import Reads, Workspace
-from yi_tools.advanced_level_settings import GRAPHICS_SLOTS
 from yi_tools.features import EXPANDABLE_LEVELS
 from yi_tools.level_layout import Plan, tail_name
 
@@ -192,11 +197,11 @@ def moved_to(plan: Plan) -> dict[str, tuple[str, ...]]:
 
 
 def has_edits(workspace: Workspace, level: int) -> bool:
-    """Whether ``level``'s files, as Save would leave them, hold edits of the
-    person's own: a file that differs from its stock file and is not blank.
-    Deleting or restoring the level loses them."""
+    """Whether ``level``, as Save would leave it, holds edits of the
+    person's own: a file that differs from its stock file and is not blank,
+    or an added music ID."""
     project = workspace.project
-    return any(
+    return holds_music(workspace, level) or any(
         (data := workspace.read_file(path)) and data != stock(project, path)
         for path in level_files(level)
     )
@@ -204,9 +209,10 @@ def has_edits(workspace: Workspace, level: int) -> bool:
 
 def differs_from_stock(workspace: Workspace, level: int) -> bool:
     """Whether a file of ``level``, as Save would leave it, is other than its
-    stock file, a blank one included: what :func:`revert` puts back."""
+    stock file, a blank one included, or it has an added music ID: what
+    :func:`revert` puts back."""
     project = workspace.project
-    return any(
+    return holds_music(workspace, level) or any(
         workspace.read_file(path) != stock(project, path) for path in level_files(level)
     )
 
@@ -222,14 +228,16 @@ def delete(workspace: Workspace, levels: Iterable[int]) -> None:
         )
     levels = tuple(levels)
     before = _contents(workspace, levels)
+    changed = [lv for lv in levels if any(before[path] for path in level_files(lv))]
     for path in before:
         workspace.put(path, b"")
-    _record(workspace, levels, before, "Delete")
+    _record(workspace, levels, changed, before, "Delete")
 
 
 def restore(workspace: Workspace, levels: Iterable[int]) -> None:
     """Stage each of ``levels`` back to the cartridge's: both its files as
-    their stock files, one step called "Revert Level" or "Revert Levels"."""
+    their stock files and no added music ID, one step called "Revert Level"
+    or "Revert Levels"."""
     _put_back(workspace, tuple(levels), "Revert")
 
 
@@ -269,14 +277,14 @@ def duplicate_refusal(workspace: Workspace, source: int, target: int | None) -> 
 def duplicate(workspace: Workspace, source: int, target: int) -> None:
     """Stage ``source`` over ``target``, one step called
     :data:`DUPLICATE_LABEL`: its two files as Save would leave them, and its
-    graphics setting, or none when it has none (``target``'s map arrival
-    kept). What :func:`duplicate_refusal` refuses raises
-    :class:`DuplicateRefused`, and nothing is staged."""
+    graphics setting and music, or none when it has none
+    (:func:`~shiny_egg.level_settings.with_duplicated`). What
+    :func:`duplicate_refusal` refuses raises :class:`DuplicateRefused`, and
+    nothing is staged."""
     refused = duplicate_refusal(workspace, source, target)
     if refused:
         raise DuplicateRefused(refused)
-    graphics = level_graphics(workspace, source) or (None,) * GRAPHICS_SLOTS
-    records = with_graphics(workspace, target, graphics)
+    records = with_duplicated(workspace, source, target)
     copies = {
         path: workspace.read_file(copied)
         for copied, path in zip(level_files(source), level_files(target), strict=True)
@@ -289,11 +297,12 @@ def duplicate(workspace: Workspace, source: int, target: int) -> None:
 
 
 def _put_back(workspace: Workspace, levels: tuple[int, ...], verb: str) -> None:
-    """Stage both files of each of ``levels`` as their stock files, one step
-    called ``verb``. A stock file of no bytes, as the empty slots' are,
-    raises :class:`LevelsLocked` with Expandable levels off: only that
-    feature's build places one. A level with no stock file is one the
-    editor never makes, and raises."""
+    """Stage both files of each of ``levels`` as their stock files, and the
+    level settings without their added music IDs, one step called ``verb``. A
+    stock file of no bytes, as the empty slots' are, raises
+    :class:`LevelsLocked` with Expandable levels off: only that feature's
+    build places one. A level with no stock file is one the editor never
+    makes, and raises."""
     project = workspace.project
     stocks = {
         path: stock(project, path) for level in levels for path in level_files(level)
@@ -306,10 +315,15 @@ def _put_back(workspace: Workspace, levels: tuple[int, ...], verb: str) -> None:
                 f"{path.name} is empty in the original game: restoring it "
                 "needs Expandable levels on"
             )
+    changed = [level for level in levels if differs_from_stock(workspace, level)]
     before = _contents(workspace, levels)
+    before[RECORDS] = workspace.read_file(RECORDS)
     for path, data in stocks.items():
         workspace.put(path, data)
-    _record(workspace, levels, before, verb)
+    for level in changed:
+        if holds_music(workspace, level):
+            workspace.put(RECORDS, without_music(workspace, level))
+    _record(workspace, levels, changed, before, verb)
 
 
 def _contents(workspace: Workspace, levels: tuple[int, ...]) -> dict[Path, bytes]:
@@ -324,21 +338,12 @@ def _contents(workspace: Workspace, levels: tuple[int, ...]) -> dict[Path, bytes
 def _record(
     workspace: Workspace,
     levels: tuple[int, ...],
+    changed: Iterable[int],
     before: dict[Path, bytes],
     verb: str,
 ) -> None:
-    """One step of the project's history called ``verb`` and the levels'
-    count, of the files that changed from ``before``; none when none did."""
-    files = tuple(
-        FileContent(path, data, after)
-        for path, data in before.items()
-        if (after := workspace.read_file(path)) != data
-    )
-    if files:
-        changed = tuple(
-            level
-            for level in levels
-            if any(item.path in level_files(level) for item in files)
-        )
-        noun = "Level" if len(levels) == 1 else "Levels"
-        workspace.history.record(FilesChange(files, changed), f"{verb} {noun}")
+    """One step of the project's history called ``verb`` and the count of
+    ``levels``, of the files that changed from ``before`` and the levels
+    ``changed``; none when no file did."""
+    noun = "Level" if len(levels) == 1 else "Levels"
+    record_files(workspace, before, f"{verb} {noun}", changed)

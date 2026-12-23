@@ -271,7 +271,7 @@ def build(window: MainWindow) -> Actions:
     )
     export_patch = _action(file_menu, "Export &BPS Patch...", None, window.export_patch)
     import_rom = _action(file_menu, "&Import ROM...", None, window.import_rom)
-    import_music = _action(file_menu, "Import &Music...", None, window.import_music)
+    add_song = _action(file_menu, "&Add Song...", None, window.add_song)
     file_menu.addSeparator()
     _action(file_menu, "Open Projects &Folder", None, window.reveal_projects)
     _action(file_menu, "Bac&kup Settings...", None, window.backup_settings)
@@ -661,7 +661,7 @@ def build(window: MainWindow) -> Actions:
             export_headered,
             export_patch,
             import_rom,
-            import_music,
+            add_song,
             features,
             patches,
             memory_map,

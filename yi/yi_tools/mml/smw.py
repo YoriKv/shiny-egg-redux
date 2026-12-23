@@ -9,7 +9,9 @@ The rows are AddmusicK's documented defaults as shiny-egg tabulated them
 
 from __future__ import annotations
 
-#: ``@0``-``@18``: sample, ADSR1, ADSR2, GAIN, tuning (whole), tuning (fraction).
+#: The driver's instrument table, ``@0``-``@18`` and the bass drum row only
+#: ``@@19`` and ``$DA $13`` select: sample, ADSR1, ADSR2, GAIN, tuning (whole),
+#: tuning (fraction).
 INSTRUMENTS = (
     (0x00, 0xFE, 0x6A, 0xB8, 0x06, 0x00),
     (0x01, 0xFA, 0x6A, 0xB8, 0x03, 0x00),
@@ -30,16 +32,16 @@ INSTRUMENTS = (
     (0x0C, 0xFE, 0x70, 0xB8, 0x03, 0x00),
     (0x11, 0xFE, 0x6A, 0xB8, 0x05, 0x00),
     (0x01, 0xE9, 0x6A, 0xB8, 0x03, 0x00),
+    (0x0F, 0x0F, 0x6A, 0x7F, 0x03, 0x00),
 )
 #: The semitones AddmusicK subtracts from the notes it writes for each of
-#: ``@0``-``@18``. Notes here are written as the song spells them, so the
-#: row's tuning is lowered by as many semitones instead.
+#: ``@0``-``@18``, unless ``h`` gives the transpose.
 TRANSPOSE = (0, 0, 5, 0, 0, 0, 0, 0, 0, -5, 6, 0, -5, 0, 0, 8, 0, 0, 0)
-#: ``@19`` and ``@20`` name no sample: AddmusicK writes nothing for them.
+#: ``@19`` and ``@20`` select nothing: AddmusicK writes no command for them.
 NO_SAMPLE = (19, 20)
 
-#: ``@21``-``@29``, the percussion: the six bytes above, then the note it
-#: always plays, whatever note is written.
+#: ``@21``-``@29``, the percussion: the six bytes above, then the note its
+#: drum hit plays, whatever note is written.
 PERCUSSION = (
     (0x0F, 0x0F, 0x6A, 0x7F, 0x03, 0x00, 0xA8),
     (0x06, 0x0E, 0x6A, 0x40, 0x07, 0x00, 0xA4),
@@ -51,6 +53,10 @@ PERCUSSION = (
     (0x0B, 0x7E, 0x6A, 0x30, 0x08, 0x00, 0xA6),
     (0x0E, 0x0E, 0x6A, 0x7F, 0x03, 0x00, 0xA1),
 )
+#: The last instrument ``@`` selects a row of :data:`INSTRUMENTS` for, and
+#: the last row ``@@`` and ``$DA`` do.
+LAST_MELODIC = 18
+LAST_ROW = 19
 FIRST_PERCUSSION = 21
 LAST = 29
 
@@ -78,6 +84,9 @@ SAMPLE_FILES = {
     0x12: "Orchestra Hit.brr",
     0x13: "Thunder.brr",
 }
+#: AddmusicK's ``#samples`` groups of SMW's samples: each lists all of them, in
+#: sample number order.
+GROUPS = ("default", "optimized")
 
 
 def row(instrument: int) -> tuple[int, ...]:

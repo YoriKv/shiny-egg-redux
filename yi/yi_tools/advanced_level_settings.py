@@ -30,9 +30,11 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from yi_tools.added_graphics import LZ2, LZ16, TILEMAP, AddedFile, AddedKind
+from yi_tools.custom_songs import ADDED_SETTINGS
 from yi_tools.features import (
     ADDITIONAL_LEVEL_IDS,
     ADVANCED_LEVEL_SETTINGS,
+    CUSTOM_AUDIO,
     EXPANDABLE_GRAPHICS,
 )
 from yi_tools.level_data import ADDED_LEVELS, ANY_LEVEL, LEVELS, built_levels
@@ -130,7 +132,9 @@ class LevelSettings:
     intro. ``tilemaps`` is the file Layer 2's tilemap and Layer 3's
     decompress, ``None`` for a layer that keeps the file its tileset gives.
     ``checkpoints`` is one entry a middle ring of the level: a restart after
-    touching it enters there.
+    touching it enters there. ``music`` is the added music ID
+    (:data:`~yi_tools.custom_songs.ADDED_SETTINGS`) the level loads in place
+    of its header's.
     """
 
     level: int
@@ -138,6 +142,7 @@ class LevelSettings:
     map_arrival: int | None = None
     tilemaps: tuple[int | None, ...] | None = None
     checkpoints: tuple[Checkpoint, ...] | None = None
+    music: int | None = None
 
 
 def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
@@ -145,9 +150,10 @@ def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
     level of any build (:data:`SETTABLE`), one given twice or given no
     setting, a graphics setting that is not thirteen files, a file number
     outside ``$00``-``$FE``, a map arrival outside ``$00``-``$09``, tilemaps
-    that are not two files of :data:`TILEMAP_FILES`, and checkpoints of no
+    that are not two files of :data:`TILEMAP_FILES`, checkpoints of no
     ring or more than :data:`MAX_RINGS`, of two rings on one cell, or naming
-    a level, a cell or an arrival out of range. Whether a build has the
+    a level, a cell or an arrival out of range, and music that is no added
+    music ID. Whether a build has the
     levels named is :func:`check_built`'s."""
     seen: dict[int, LevelSettings] = {}
     for one in settings:
@@ -159,12 +165,7 @@ def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
         name = f"level ${one.level:02X}"
         if one.level in seen:
             raise SettingsError(f"{name} is given settings twice")
-        if (
-            one.graphics is None
-            and one.map_arrival is None
-            and one.tilemaps is None
-            and one.checkpoints is None
-        ):
+        if one == LevelSettings(one.level):
             raise SettingsError(f"{name} is given no setting")
         if one.graphics is not None:
             _check_graphics(name, one.graphics)
@@ -175,6 +176,11 @@ def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
         if one.map_arrival is not None and one.map_arrival not in ARRIVALS:
             raise SettingsError(
                 f"{name}'s map arrival is {one.map_arrival:#x}; an arrival is $00-$09"
+            )
+        if one.music is not None and one.music not in ADDED_SETTINGS:
+            raise SettingsError(
+                f"{name}'s music is {one.music:#x}; an added music ID is "
+                f"${ADDED_SETTINGS[0]:02X}-${ADDED_SETTINGS[-1]:02X}"
             )
         seen[one.level] = one
     return tuple(seen[level] for level in sorted(seen))
@@ -255,8 +261,8 @@ def _spelled(levels: tuple[int, ...]) -> str:
 def check_built(settings: Iterable[LevelSettings], features: Iterable[str]) -> None:
     """Refuses, by level, a setting of a level, or a checkpoint restarting in
     one, that a build with ``features`` on does not have
-    (:func:`yi_tools.level_data.built_levels`), and a tilemap naming an added
-    tilemap without Expandable graphics."""
+    (:func:`yi_tools.level_data.built_levels`), a tilemap naming an added
+    tilemap without Expandable graphics, and music without Custom audio."""
     features = tuple(features)
     have = built_levels(features)
     tilemaps = EXPANDABLE_GRAPHICS.on(features)
@@ -275,6 +281,12 @@ def check_built(settings: Iterable[LevelSettings], features: Iterable[str]) -> N
                     f"{TILEMAP.file_name(file)}, which only a build with "
                     f"{EXPANDABLE_GRAPHICS.name} on carries"
                 )
+        if one.music is not None and not CUSTOM_AUDIO.on(features):
+            raise SettingsError(
+                f"level ${one.level:02X}'s music is the added music ID "
+                f"${one.music:02X}, which only a build with {CUSTOM_AUDIO.name} on "
+                "carries"
+            )
 
 
 def check_declared(
@@ -317,6 +329,8 @@ MAP_ARRIVAL_TAG = 0x02
 TILEMAPS_TAG = 0x03
 #: The checkpoints setting's tag.
 CHECKPOINTS_TAG = 0x04
+#: The music setting's tag.
+MUSIC_TAG = 0x05
 #: A checkpoint's bytes in the list.
 CHECKPOINT_LENGTH = 6
 #: What ends the list, in an entry's level byte; also a graphics slot's
@@ -333,6 +347,7 @@ _MACROS = {
     MAP_ARRIVAL_TAG: "LEVEL_MAP_ARRIVAL",
     TILEMAPS_TAG: "LEVEL_TILEMAPS",
     CHECKPOINTS_TAG: "LEVEL_CHECKPOINTS",
+    MUSIC_TAG: "LEVEL_MUSIC",
 }
 
 _GRAPHICS_LINE = re.compile(
@@ -347,6 +362,8 @@ _TILEMAPS_LINE = re.compile(
 _CHECKPOINTS_LINE = re.compile(
     r"^%LEVEL_CHECKPOINTS\(\$([0-9A-F]{2}), ((?:\$[0-9A-F]{2}, )*\$[0-9A-F]{2})\)$"
 )
+
+_MUSIC_LINE = re.compile(r"^%LEVEL_MUSIC\(\$([0-9A-F]{2}), \$([0-9A-F]{2})\)$")
 
 
 def _words(payload: bytes) -> list[int]:
@@ -386,6 +403,8 @@ def _entries(settings: Iterable[LevelSettings]) -> list[tuple[int, int, bytes]]:
         if one.checkpoints is not None:
             rings = b"".join(ring.payload() for ring in one.checkpoints)
             entries.append((one.level, CHECKPOINTS_TAG, rings))
+        if one.music is not None:
+            entries.append((one.level, MUSIC_TAG, bytes((one.music,))))
     return sorted(entries)
 
 
@@ -418,8 +437,8 @@ def encode(settings: Iterable[LevelSettings]) -> bytes:
 def decode(data: bytes) -> tuple[LevelSettings, ...]:
     """The settings of the list :func:`encode` makes, read from ``data``'s
     first entry up to its ``$FF``; what follows it is not read. Checked; an
-    entry of another tag, a map arrival, tilemaps or checkpoints of another
-    length and a setting given twice are refused."""
+    entry of another tag, a map arrival, tilemaps, checkpoints or music of
+    another length and a setting given twice are refused."""
     found: dict[int, dict[str, object]] = {}
     at = 0
     while at < len(data) and data[at] != END:
@@ -441,6 +460,10 @@ def decode(data: bytes) -> tuple[LevelSettings, ...]:
             field, value = "checkpoints", _checkpoints(payload)
         elif tag == CHECKPOINTS_TAG:
             raise SettingsError(f"{name}'s checkpoints are {length} bytes")
+        elif tag == MUSIC_TAG and length == 1:
+            field, value = "music", payload[0]
+        elif tag == MUSIC_TAG:
+            raise SettingsError(f"{name}'s music is {length} bytes")
         else:
             raise SettingsError(f"{name}'s entry has tag {tag:#04x}")
         fields = found.setdefault(level, {})
@@ -477,6 +500,9 @@ def parse(text: str) -> tuple[LevelSettings, ...]:
         ) % CHECKPOINT_LENGTH == 0:
             field, what = "checkpoints", "checkpoints"
             value = _checkpoints(bytes(int(b[1:], 16) for b in given[2].split(", ")))
+        elif given := _MUSIC_LINE.match(line):
+            field, what = "music", "music"
+            value = int(given[2], 16)
         else:
             raise SettingsError(
                 f"line {number} is not a line of Advanced level settings' "
@@ -543,6 +569,7 @@ ARRIVAL_KEEP = Hook(Site("CODE_108DB5", 0x00), 6)
 MIDDLE_RING = Hook(Site("CODE_02949D", 0x0D), 4)  # JSL.l CODE_029507
 # STA.l !RAM_YI_Level_ScreenExitTable+$03
 CHECKPOINT = Hook(Site("CODE_01E652", 0x2E), 4)
+MUSIC = Hook(Site("CODE_01B0DA", 0x00), 4)  # JSL.l CODE_upload_music_data
 HOOKS: tuple[tuple[Hook, Routine], ...] = (
     (KEEP_LEVEL, Routine("CODE_KeepLevelID", 9)),
     (LOAD_GRAPHICS, Routine("CODE_AdvancedLevelSettings_LoadGraphics", 50)),
@@ -553,13 +580,15 @@ HOOKS: tuple[tuple[Hook, Routine], ...] = (
     (ARRIVAL_KEEP, Routine("CODE_AdvancedLevelSettings_MapArrivalKeep", 22)),
     (MIDDLE_RING, Routine("CODE_AdvancedLevelSettings_MiddleRing", 62)),
     (CHECKPOINT, Routine("CODE_AdvancedLevelSettings_Checkpoint", 33)),
+    (MUSIC, Routine("CODE_AdvancedLevelSettings_Music", 26)),
 )
-#: The tilemap setting's hooks and the checkpoints', each pair added after
-#: the feature's first build: an image built before one has neither of its
-#: pair and still holds the feature, its list read without that setting.
+#: The tilemap setting's hooks, the checkpoints' and the music's, each added
+#: after the feature's first build: an image built before one has none of its
+#: hooks and still holds the feature, its list read without that setting.
 TILEMAP_HOOKS = (BG2_TILEMAP, BG3_TILEMAP)
 CHECKPOINT_HOOKS = (MIDDLE_RING, CHECKPOINT)
-LATER_HOOKS = (TILEMAP_HOOKS, CHECKPOINT_HOOKS)
+MUSIC_HOOKS = (MUSIC,)
+LATER_HOOKS = (TILEMAP_HOOKS, CHECKPOINT_HOOKS, MUSIC_HOOKS)
 FIND = Routine("CODE_AdvancedLevelSettings_Find", 62)
 #: The hooks whose routine looks a setting up, and the step into that routine
 #: to its ``JSL.l CODE_AdvancedLevelSettings_Find``.
@@ -579,6 +608,8 @@ FINDERS: tuple[tuple[Hook, Step], ...] = (
     (ARRIVAL_KEEP, Step("CODE_AdvancedLevelSettings_MapArrivalKeep", 0x09, JSL)),
     # The ring's cell, LDA.w #!AdvancedLevelSettings_Tag_Checkpoints : JSL.l <Find>
     (MIDDLE_RING, Step("CODE_AdvancedLevelSettings_MiddleRing", 0x17, JSL)),
+    # REP.b #$20 : LDA.w #!AdvancedLevelSettings_Tag_Music : JSL.l <Find>
+    (MUSIC, Step("CODE_AdvancedLevelSettings_Music", 0x05, JSL)),
 )
 #: Find's reads of the list, and the byte of an entry each names:
 #: ``.Entry``'s ``LDA.l YI_AdvancedLevelSettings_Records,x`` and the
@@ -604,6 +635,12 @@ def carries_checkpoints(rom: Rom) -> bool:
     return hooked(rom, CHECKPOINT_HOOKS, _NAME) is None
 
 
+def carries_music(rom: Rom) -> bool:
+    """Whether :data:`MUSIC_HOOKS`' site holds its ``JSL`` in ``rom``, as
+    :func:`carries_tilemaps` for the music setting."""
+    return hooked(rom, MUSIC_HOOKS, _NAME) is None
+
+
 def identify(rom: Rom) -> Identified:
     """Whether ``rom`` holds the feature: every hook a ``JSL`` to its
     routine, the finders' ``JSL`` to Find agreeing, and Find's reads of the
@@ -612,11 +649,11 @@ def identify(rom: Rom) -> Identified:
     reader of the list claims.
 
     A build made before a setting of :data:`LATER_HOOKS` holds every hook
-    but that setting's pair, both sites stock's: it holds the feature, those
-    hooks left out (:func:`carries_tilemaps`, :func:`carries_checkpoints`).
-    One of a pair without the other is part of it. :data:`KEEP_LEVEL` alone
-    is a build's with level patches (:mod:`yi_tools.patch_hooks`), which
-    plant it too: not the feature."""
+    but that setting's, each site stock's: it holds the feature, those
+    hooks left out (:func:`carries_tilemaps`, :func:`carries_checkpoints`,
+    :func:`carries_music`). One of a pair without the other is part of it.
+    :data:`KEEP_LEVEL` alone is a build's with level patches
+    (:mod:`yi_tools.patch_hooks`), which plant it too: not the feature."""
     every = tuple(hook for hook, _ in HOOKS)
     # KEEP_LEVEL's site is planted for level patches too (CODE_KeepLevelID):
     # an image whose other hooks are all stock's does not hold the feature.
@@ -629,10 +666,10 @@ def identify(rom: Rom) -> Identified:
     found = hooked(rom, every, _NAME)
     left_out = tuple(
         hook
-        for pair in LATER_HOOKS
-        if (stock := hooked(rom, pair, _NAME)) is not None
+        for later in LATER_HOOKS
+        if (stock := hooked(rom, later, _NAME)) is not None
         and stock.state is Holding.NONE
-        for hook in pair
+        for hook in later
     )
     older = (
         found is not None

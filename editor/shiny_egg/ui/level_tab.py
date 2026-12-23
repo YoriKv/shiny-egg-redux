@@ -52,7 +52,7 @@ from shiny_egg.ui.render import (
     start_plane,
 )
 from shiny_egg.warps import WarpKey
-from yi_tools.advanced_level_settings import Checkpoint
+from yi_tools.advanced_level_settings import LevelSettings
 
 #: The zooms Camera Preview pins the view to.
 CAMERA_ZOOMS = (1, 2, 3, 4)
@@ -112,11 +112,9 @@ class LevelTab(QWidget):
         self.previewed: (
             tuple[bytes, tuple[Changer, ...], LevelSnapshot, Picture] | None
         ) = None
-        #: The level's stored ring checkpoints its document is opened with,
-        #: ``None`` for a document carrying none: the pane's to set.
-        self.stored_checkpoints: Callable[[], tuple[Checkpoint, ...] | None] = lambda: (
-            None
-        )
+        #: The level's settings its document is opened with, ``None`` for a
+        #: document carrying none: the pane's to set.
+        self.stored_settings: Callable[[], LevelSettings | None] = lambda: None
         #: The collision overlay of :attr:`snapshot`, while View shows it:
         #: ``None`` for a picture loaded while it was hidden.
         self.collision: Raster | None = None
@@ -352,7 +350,7 @@ class LevelTab(QWidget):
                 sprites,
                 sprite_files=tables.sprite_files,
                 spriteset_files=tables.spriteset_files,
-                checkpoints=self.stored_checkpoints(),
+                settings=self.stored_settings(),
             )
         )
 

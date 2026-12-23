@@ -132,7 +132,7 @@ def use_custom(sprites: Iterable[CustomSprite]) -> None:
     The swap itself is one assignment, so a reader sees one catalog or the
     other per call; what must not land is a reading or a count that read
     both. A project opening or closing closes that window before it swaps
-    (``MainWindow._close_windows``), which ends the reading and drops the
+    (``MainWindow._close_windows``), which drops the reading and the
     counts. Project > Sprites and Project > Patches swap while that window
     may be open and counting, and build only once closed, so each of their
     swaps drops the loader's counts, the running one's answer included, and

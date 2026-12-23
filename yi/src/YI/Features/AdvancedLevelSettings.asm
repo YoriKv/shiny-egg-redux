@@ -18,6 +18,7 @@
 ;	%LEVEL_MAP_ARRIVAL($1F, $02)		; the map arrival, the same around its one byte
 ;	%LEVEL_TILEMAPS($1F, $00E5, $FFFF)	; the tilemaps, the same around their two words
 ;	%LEVEL_CHECKPOINTS($1F, $42, $50, $1F, $40, $50, $00)	; the checkpoints, six bytes a middle ring
+;	%LEVEL_MUSIC($1F, $14)			; the music, the same around its one byte
 ;
 ; <length> is counted by the assembler: written as a placeholder and filled in where the setting closes.
 
@@ -26,6 +27,7 @@
 !AdvancedLevelSettings_Tag_MapArrival = $02
 !AdvancedLevelSettings_Tag_Tilemaps = $03
 !AdvancedLevelSettings_Tag_Checkpoints = $04
+!AdvancedLevelSettings_Tag_Music = $05
 
 ; Sets !AdvancedLevelSettings_IsLevel to 1 when <ID> is a level-data ID of this build: $00-$DD, and with
 ; Additional level IDs the IDs from !AdditionalLevelIDs_First up; to 0 otherwise. Two ifs: an assert's
@@ -145,6 +147,17 @@ macro LEVEL_CHECKPOINTS(Level, ...)
 		endwhile
 		%LEVEL_SETTING_END()
 	endif
+endmacro
+
+; <Level>'s music: the added music ID, $14-$3F, it loads in place of its header's. $10-$13 are the game's own.
+; Only a custom-audio build's copies of the audio tables have the added IDs' entries
+; (Features/Defaults/CustomAudio/Songs.asm).
+macro LEVEL_MUSIC(Level, ID)
+	assert !Define_YI_Feature_CustomAudio == !TRUE, "%LEVEL_MUSIC(<Level>, <ID>): only a build with Custom audio has the added music IDs."
+	assert <ID> >= $14 && <ID> <= $3F, "%LEVEL_MUSIC(<Level>, <ID>): an added music ID is $14-$3F."
+	%LEVEL_SETTING(<Level>, !AdvancedLevelSettings_Tag_Music)
+	db <ID>
+	%LEVEL_SETTING_END()
 endmacro
 
 %patchcode()
@@ -494,5 +507,29 @@ CODE_AdvancedLevelSettings_Checkpoint:
 	SEP.b #$20
 .Done:
 	RTL
+
+;---------------------------------------------------------------------------
+; CODE_AdvancedLevelSettings_Music -- the music setting. JSLed from the level
+; load (CODE_01B0DA) once the header is unpacked, in place of
+; JSL.l CODE_upload_music_data, which it ends in. With the setting the
+; level's music ID is the setting's in place of the header's, and of the $11
+; that CODE_01B0CC gives Welcome to Yoshi's Island.
+;
+; INPUTS:   M and X 8-bit, DBR a bank that mirrors low work RAM.
+; OUTPUTS:  M and X 8-bit, as CODE_upload_music_data leaves them.
+; MODIFIES: with the setting !RAM_YI_Level_LevelHeaderMusicSettingLo; what
+;           CODE_upload_music_data does.
+;---------------------------------------------------------------------------
+CODE_AdvancedLevelSettings_Music:
+	REP.b #$20
+	LDA.w #!AdvancedLevelSettings_Tag_Music
+	JSL.l CODE_AdvancedLevelSettings_Find
+	SEP.b #$20
+	BCC.b .Header
+	LDA.l YI_AdvancedLevelSettings_Records,x
+	STA.w !RAM_YI_Level_LevelHeaderMusicSettingLo
+.Header:
+	SEP.b #$10
+	JML.l CODE_upload_music_data
 
 %endpatchcode()

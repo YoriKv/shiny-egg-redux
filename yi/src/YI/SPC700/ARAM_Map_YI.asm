@@ -34,7 +34,7 @@
 ;#   $3FE8-$3FFF   Note gate lengths ($3FE8, 8) and velocities ($3FF0, 16).
 ;#   $4000-$CFDF   BRR samples: the global pack to $B95F, a level pack from $B960.
 ;#   $D000-$FF8F   Song data.
-;#   $FF90-$FFB5   Song pointers, a word per music ID $01-$13.
+;#   $FF90-$FFB5   Song pointers, a word per song ID $01-$13.
 ;#   That is the stock layout. Under custom-audio the build plans its own (AudioLayout/Layout.asm, from
 ;#   yi_tools/audio_plan.py): everything after the SFX block moves. docs/yi/audio-layout.md has both.
 ;#   What each upload writes, and how ARAM builds up over the route, is in

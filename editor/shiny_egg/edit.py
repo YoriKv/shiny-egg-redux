@@ -15,7 +15,7 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
 
 from shiny_egg import catalog, sprite_catalog
-from shiny_egg.header import fields, packed, unsigned_widths
+from shiny_egg.header import MUSIC, fields, packed, unsigned_widths
 from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE, drawn_row
 from shiny_egg.levels import label
 from shiny_egg.marks import Box
@@ -48,7 +48,8 @@ from shiny_egg.ring_checkpoints import (
 from shiny_egg.sprites import LevelSprite, SpriteStream
 from shiny_egg.sprites import parse as parse_sprites
 from shiny_egg.sprites import serialize as serialize_sprites
-from yi_tools.advanced_level_settings import Checkpoint
+from yi_tools.advanced_level_settings import Checkpoint, LevelSettings
+from yi_tools.custom_songs import ADDED_SETTINGS
 from yi_tools.custom_tiles import DIRECT_TILE, TILE_PATTERN
 from yi_tools.level_data import pattern_carried, word_carried
 
@@ -124,6 +125,10 @@ class Level:
     #: document carries none, the feature off. Not part of either file: its
     #: tab writes it to the level settings' records file.
     ring_targets: tuple[tuple[int, Target], ...] | None = None
+    #: The added music ID the level's settings give it in place of its
+    #: header's, ``None`` for none; carried and written as
+    #: :attr:`ring_targets` are.
+    added_music: int | None = None
 
     @classmethod
     def read(
@@ -136,11 +141,11 @@ class Level:
         *,
         sprite_files: bytes,
         spriteset_files: bytes,
-        checkpoints: Iterable[Checkpoint] | None = None,
+        settings: LevelSettings | None = None,
     ) -> Level:
         """The document of ``stream``, a level's object file, and of
-        ``sprites``, its sprite file, carrying ``checkpoints``, the level's
-        stored ring checkpoints, unless ``None``. The other bytes are the
+        ``sprites``, its sprite file, carrying ``settings``
+        (:meth:`carrying`). The other bytes are the
         cartridge's tables, as
         :class:`~shiny_egg.level_snapshot.LevelSnapshot` holds them."""
         parsed = parse(
@@ -170,11 +175,7 @@ class Level:
             ),
             listed.tail,
         )
-        if checkpoints is None:
-            return document
-        return replace(
-            document, ring_targets=targets(document.rings_placed(), checkpoints)
-        )
+        return document.carrying(settings)
 
     def stream(self) -> bytes:
         """The object file this document is."""
@@ -244,6 +245,53 @@ class Level:
             if placed.uid == uid:
                 return placed.object
         return self.sprite(uid)
+
+    # -- the level's settings ---------------------------------------------------
+
+    @property
+    def carries_settings(self) -> bool:
+        """Whether the document carries its tab's part of the level's
+        settings (:data:`~shiny_egg.level_settings.TAB_FIELDS`), as it does
+        while Advanced level settings is on."""
+        return self.ring_targets is not None
+
+    def carrying(self, settings: LevelSettings | None) -> Level:
+        """The level carrying its tab's part of ``settings``, or none for
+        ``None``."""
+        if settings is None:
+            return replace(self, ring_targets=None, added_music=None)
+        return replace(
+            self,
+            ring_targets=targets(self.rings_placed(), settings.checkpoints or ()),
+            added_music=settings.music,
+        )
+
+    def stored_settings(self) -> LevelSettings:
+        """The level's :func:`~shiny_egg.level_settings.tab_part` the records
+        file is to hold."""
+        return LevelSettings(
+            self.level,
+            checkpoints=self.stored_checkpoints() or None,
+            music=self.added_music,
+        )
+
+    def with_music(self, music: int) -> Level:
+        """The level playing music ID ``music``: an added one in its settings,
+        its header as it is; one of the header's in the header, with none in
+        the settings."""
+        if music in ADDED_SETTINGS:
+            if not self.carries_settings:
+                raise ValueError(
+                    f"level ${self.level:02X} carries no settings to hold music "
+                    f"ID ${music:02X}"
+                )
+            if music == self.added_music:
+                return self
+            return replace(self, added_music=music)
+        changed = self.with_field(MUSIC, music)
+        if changed.added_music is None:
+            return changed
+        return replace(changed, added_music=None)
 
     # -- the middle rings' checkpoints ------------------------------------------
 

@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleOption,
     QStyleOptionFocusRect,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -156,6 +157,17 @@ def choose(
     return next((at for at, b in enumerate(buttons) if b is pressed), None)
 
 
+#: The answers to :func:`ask_pending`, by their index.
+PENDING_ACTIONS = ("Apply", "Discard")
+APPLY, DISCARD = range(len(PENDING_ACTIONS))
+
+
+def ask_pending(parent: QWidget, message: str) -> int | None:
+    """Ask ``message`` of changes not applied yet: :data:`APPLY`,
+    :data:`DISCARD`, ``None`` for Cancel."""
+    return choose(parent, message, "", PENDING_ACTIONS)
+
+
 def failure_text(
     error: Exception, refusal: type[Exception] | tuple[type[Exception], ...]
 ) -> str:
@@ -262,6 +274,28 @@ def note(text: str = "") -> QLabel:
     label.setWordWrap(True)
     label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
     return label
+
+
+def disclosure(text: str, tip: str, body: QWidget) -> QToolButton:
+    """A flat button that shows and hides ``body``, hidden at first: its
+    arrow points right while ``body`` is hidden and down while shown."""
+    button = QToolButton()
+    button.setText(text)
+    button.setToolTip(tip)
+    button.setCheckable(True)
+    button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    button.setAutoRaise(True)
+    button.setArrowType(Qt.ArrowType.RightArrow)
+    body.hide()
+
+    def toggled(shown: bool) -> None:
+        button.setArrowType(
+            Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow
+        )
+        body.setVisible(shown)
+
+    button.toggled.connect(toggled)
+    return button
 
 
 def filter_line(placeholder: str) -> QLineEdit:

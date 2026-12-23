@@ -297,11 +297,13 @@ def stats_of(
     blank: Collection[int] = frozenset(),
     *,
     graphics: Sequence[int | None] | None,
+    music: int | None = None,
 ) -> LevelStats:
     """``level``'s counts from its object and sprite streams, its files
     being ``sizes`` bytes long (:func:`file_bytes`), ``blank`` the levels
     with no data a warp may lead to, ``graphics`` its graphics setting as a
-    load lays it. A stream that does not parse raises:
+    load lays it, ``music`` the added music ID it loads in place of its
+    header's. A stream that does not parse raises:
     every file is the cartridge's or the editor's."""
     parsed = objects.parse(stream, properties)
     placed = sprites.parse(sprite_stream).sprites
@@ -365,7 +367,7 @@ def stats_of(
         object_bytes=sizes[0],
         sprite_bytes=sizes[1],
         item_memory=fields[header.ITEM_MEMORY],
-        music=fields[header.MUSIC],
+        music=fields[header.MUSIC] if music is None else music,
         mode=fields[header.MODE_FIELD],
         red_coins=gains["red_coins"],
         flowers=gains["flowers"],

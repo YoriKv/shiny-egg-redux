@@ -149,7 +149,9 @@ class Backups(QObject):
             self._unfollow()
             self._unfollow = None
         self._workspace = None
-        self._reader.close()
+        # The next backup reads and prunes the same folder, and the project
+        # may be written to next.
+        self._reader.wait_and_close()
 
     def tick(self) -> None:
         """Take a short-term backup of the workspace as Save would leave it,

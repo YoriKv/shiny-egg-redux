@@ -23,7 +23,7 @@ from yi_tools.mml.core import Reader
 from yi_tools.mml.scanner import MmlError
 from yi_tools.mml.target import CUSTOM, STOCK, Target
 from yi_tools.mml.text import amk_preprocess, amy_macros, replace_names, strip_comments
-from yi_tools.sequence import Compiled, strip_echo
+from yi_tools.sequence import Compiled
 
 __all__ = [
     "CUSTOM",
@@ -36,7 +36,6 @@ __all__ = [
     "compile_file",
     "compile_mml",
     "detect_dialect",
-    "strip_echo",
 ]
 
 COMPILERS = {"amk": AmkCompiler, "amy": AmyCompiler}
@@ -91,13 +90,12 @@ def compile_as(
     notes: list[str] = []
     if dialect == "amk":
         source, notes = amk_preprocess(source, file)
-        source = replace_names(source, "amk", file)
     else:
-        source = amy_macros(replace_names(source, "amy", file), file)
+        source = amy_macros(replace_names(source, file), file)
     compiler = COMPILERS[dialect](file, read, target)
     for message in notes:
         compiler.note(report.OTHER, message)
-    compiler.src = source
+    compiler.load(source)
     compiler.run()
     return compiler.finish()
 

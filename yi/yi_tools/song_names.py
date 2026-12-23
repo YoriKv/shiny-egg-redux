@@ -9,11 +9,34 @@ every set that uploads or keeps it. A song two blocks carry, as ``$1C`` and
 
 The names are the soundtrack's track titles; a song the soundtrack has no
 track for is named for what plays it. ``docs/yi/engine-core.md`` "The stock
-songs" has what ties each name down.
+songs" has what ties each name down. :func:`define_names` reads the names
+the constants files give each music and sound ID.
+
 Stdlib-only and Qt-free.
 """
 
 from __future__ import annotations
+
+import re
+
+_DEFINE = re.compile(r"^!Define_YI_(Music|Sound)ID([0-9A-F]{2})_(\w+)\s*=", re.M)
+_WORD = re.compile(r"[A-Z]?[a-z]+|[0-9]+[a-z]*|[A-Z]+(?![a-z])")
+
+
+def define_names(text: str, kind: str) -> dict[int, str]:
+    """Each ID's name from a constants file's ``!Define_YI_<kind>IDxx_Name``
+    lines, ``kind`` ``Music`` or ``Sound``, its words spaced:
+    ``MapAndLevelTheme`` reads ``Map and level theme``."""
+    found = {}
+    for which, number, name in _DEFINE.findall(text):
+        if which == kind:
+            words = _WORD.findall(name.replace("_", " ")) or [name]
+            spaced = " ".join(
+                w if w.isupper() or i == 0 else w.lower() for i, w in enumerate(words)
+            )
+            found[int(number, 16)] = spaced
+    return found
+
 
 #: Each stock song's name, by its block and its song ID.
 SONG_NAMES: dict[tuple[int, int], str] = {
@@ -72,7 +95,12 @@ SONG_NAMES: dict[tuple[int, int], str] = {
 }
 
 
+#: A custom-audio build's title stream (Banks/Bank50.asm), which holds the
+#: songs the cartridge's engine stream does, and its block there.
+CUSTOM_TITLE, ENGINE = 0x3D, 0x2B
+
+
 def song_name(block: int, song: int) -> str | None:
     """Song ``song`` of block ``block``'s name; ``None`` for a song that is
     not stock, as a project's is."""
-    return SONG_NAMES.get((block, song))
+    return SONG_NAMES.get((ENGINE if block == CUSTOM_TITLE else block, song))

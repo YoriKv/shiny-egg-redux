@@ -1,5 +1,5 @@
 ;#############################################################################################################
-;# MSU1Music.asm -- MSU-1 music: a setting's entry song played as an audio track of the MSU-1 device, in the
+;# MSU1Music.asm -- MSU-1 music: one song ID of a setting played as an audio track of the MSU-1 device, in the
 ;# sound chip's song's place (docs/yi/msu1.md#tracks).
 ;#
 ;# Included by Banks/Bank00.asm when !Define_YI_Feature_MSU1Music is on, as the last !MSU1Music_ReservedBytes of
@@ -11,11 +11,12 @@
 ;# tail runs with data bank $7E, where an absolute $2000 is work RAM.
 ;#
 ;# The track table (MSU1Music/Tracks.asm on the include path: the build's own, written by yi_tools/msu_music.py,
-;# or the source's, in Features/Defaults/, with no track) has a column per music setting $00-$0F: the entry song
-;# that setting's level asks for, and the track that plays in its place. The key is the setting the game holds
-;# when it asks, !RAM_YI_Global_MusicHeaderMirrorLo less one, with the song's ID. A track on $0E or $0F plays
-;# in a stock setting's set: MSU1Music/Settings.asm (Features_YI.asm) gives its setting that set's row, entry
-;# song and item flag, so the level asks for the set's entry song, which the column maps to the track.
+;# or the source's, in Features/Defaults/, with no track) has a column per music setting $00-$3F: the song ID the
+;# track of the setting's song set plays in place of, and that track. The key is the setting the game holds when
+;# it asks, !RAM_YI_Global_MusicHeaderMirrorLo less one, with the song's ID, the one its level starts with or one
+;# asked for later. A song set of a track alone on $0E, $0F or an added music ID, $14-$3F, plays among a stock
+;# setting's songs: MSU1Music/Settings.asm (Features_YI.asm) gives its setting that one's row and entry song, and
+;# the item flag the song set says.
 ;#
 ;# The hooks, each over stock instructions with NOP padding, so nothing in bank $00 moves:
 ;# - CODE_play_music_track (a JMP.w to CODE_MSU1Music_Play): every song and command the game sends to port 0.
@@ -30,9 +31,11 @@
 
 incsrc "../../Global/HardwareRegisters/MSU1.asm"
 
-; The settings the table has a column for: every one a level header names, $00-$0F
-; (yi_tools.msu_music.SETTINGS).
-!MSU1Music_Settings = $10
+; The settings the table has a column for, $00-$3F: a level header's, the game's own, which have no track, and
+; the added music IDs (yi_tools.msu_music.COLUMNS). At most $40: CODE_MSU1Music_Play doubles an index into
+; MSU1Music_Levels, two columns of them, in 8 bits.
+!MSU1Music_Settings = $40
+assert !MSU1Music_Settings <= $40, "MSU-1 music's columns are over the 64 its 8-bit indexes reach."
 
 ; What a block address adds to be its work RAM copy's.
 !MSU1Music_WRAM = $7E0000-(YI_MainRAMCodeBlock&$FF0000)
@@ -339,8 +342,8 @@ CODE_MSU1Music_Sound:
 	JMP.w CODE_00C06C
 
 ;---------------------------------------------------------------------------
-; The track table, a column per setting $00-$0F (MSU1Music/Tracks.asm):
-; MSU1Music_Songs, the entry song a track takes, 0 for none; MSU1Music_Tracks,
+; The track table, a column per setting $00-$3F (MSU1Music/Tracks.asm):
+; MSU1Music_Songs, the song ID its track plays in place of, 0 for none; MSU1Music_Tracks,
 ; its track number; MSU1Music_Controls, play with or without repeat;
 ; MSU1Music_Levels, its volume, then the ducked volume; MSU1Music_Steps, a
 ; fade's step a frame from each, 8.8.

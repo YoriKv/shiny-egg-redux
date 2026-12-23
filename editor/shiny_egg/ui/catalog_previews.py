@@ -305,7 +305,8 @@ class CatalogPreviews(QObject):
         yet written are written, waiting for it."""
         self._closed = True
         self._save_timer.stop()
-        self._writer.close()
+        # The flush writes the same file.
+        self._writer.wait_and_close()
         self._flush()
 
     def advance(self) -> None:

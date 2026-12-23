@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 def remote_key_on(c: Compiler, events: tuple[Event, ...] | None) -> None:
     """``(!n, -1)``: the remote code is written before every note after it;
-    ``(!n, 0)`` (``None``) stops that."""
+    ``(!n, 0)``, ``(!!0)`` and ``(!!-1)`` (``None``) stop that."""
     c.channel().key_on = events
     if events is not None:
         c.warn_once(
@@ -35,8 +35,11 @@ def remote_key_on(c: Compiler, events: tuple[Event, ...] | None) -> None:
         )
 
 
-def remote_timed(c: Compiler, kind: int) -> None:
-    """``(!n, kind)`` for a timed or key-off event: dropped."""
+def remote_timed(c: Compiler, kind: int | None) -> None:
+    """``(!n, kind)`` for a timed or key-off event: dropped, so there is
+    nothing for ``(!!0)`` and ``(!!1)`` (``None``) to turn off."""
+    if kind is None:
+        return
     c.warn_once(
         f"remote-timed-{kind}",
         f"remote event type {kind} (timed or key-off) has no hook in this "
@@ -107,16 +110,6 @@ def light_staccato(c: Compiler) -> None:
         "staccato",
         "$F4 $02 light staccato: full-gate notes are written as a note and a "
         "2-tick tie, ringing a tick longer as under AddmusicK (2-3 bytes a note)",
-        report.TIMING,
-    )
-
-
-def light_staccato_dropped(c: Compiler) -> None:
-    """``$F4 $02`` dropped, the policy to save the bytes the split costs."""
-    c.warn_once(
-        "staccato",
-        "$F4 $02 light staccato not written: full-gate notes ring a tick "
-        "shorter than under AddmusicK",
         report.TIMING,
     )
 

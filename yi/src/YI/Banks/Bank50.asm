@@ -27,7 +27,24 @@ macro YIBank50Macros(StartBank, EndBank)
 
 YI_SPCEngine:							; SPC700 driver image -- uploaded to ARAM at boot.
 ;$500342
+if !Define_YI_Feature_CustomAudio == !TRUE
+	; Two streams: the engine's, to its first zero size and the engine's start after it, then the title's
+	; (SPC700_Engine_YI.asm). The title's is left out where a project's Title set takes its place
+	; (!CustomAudio_StockTitle, CustomAudio/Songs.asm).
+	!SPCEngineBin = "SPC700/SPC700_Engine_YI.bin"
+	!SPCEngineEnd #= 0
+	while readfile2("!SPCEngineBin", !SPCEngineEnd) != 0
+		!SPCEngineEnd #= !SPCEngineEnd+4+readfile2("!SPCEngineBin", !SPCEngineEnd)
+	endwhile
+	!SPCEngineEnd #= !SPCEngineEnd+4
+	incbin "!SPCEngineBin":0..!SPCEngineEnd
+	if !CustomAudio_StockTitle == !TRUE
+YI_SPCTitle:								; the title's song, its pointers, instrument table, directory and samples
+		incbin "!SPCEngineBin":!SPCEngineEnd..filesize("!SPCEngineBin")
+	endif
+else
 	incbin "SPC700/SPC700_Engine_YI.bin"
+endif
 	%CustomAudioSongs()						; a custom-audio build's songs and the tables that send them; none in the cartridge (Features/Defaults/CustomAudio/Songs.asm)
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00

@@ -59,7 +59,8 @@ endif
 ; Advanced level settings: a level may name settings beyond its header, kept in a list last in the default
 ; patch freespace (Features/AdvancedLevelSettings_Records.asm), read by the code of
 ; Features/AdvancedLevelSettings.asm from its hooks (docs/yi/advanced-level-settings.md): the graphics file
-; each of the level's thirteen slots loads, and how the player arrives from the world map.
+; each of the level's thirteen slots loads, how the player arrives from the world map, Layer 2's and Layer 3's
+; tilemaps, its middle rings' checkpoints and an added music ID.
 %FEATURE_SWITCH(AdvancedLevelSettings)
 
 ; Custom tiles: Map16 pages $A8-$FF past the cartridge's, each with a collision entry and its tiles, declared by
@@ -73,7 +74,7 @@ endif
 ; Custom audio (docs/yi/audio-custom-driver.md): the sound engine adds the commands $FB-$FE and a second
 ; subroutine level in SPC700/SPC700_Engine_YI.asm itself, and the build lays audio RAM out again from the
 ; stand-in Defaults/AudioLayout/Layout.asm (docs/yi/audio-layout.md). The engine stream grows by the longer
-; code, which bank $50's free tail absorbs.
+; code, which bank $50's free tail absorbs, and the title's song and samples are a stream of their own after it.
 %FEATURE_SWITCH(CustomAudio)
 
 ; MSU-1 data (docs/yi/msu1.md#the-builds-file): the ROM reads a data file beside it, whose stamp
@@ -84,14 +85,15 @@ endif
 ; and Features/CustomAudioMSU1.asm uploads them from it.
 %FEATURE_SWITCH(MSU1)
 
-; MSU-1 music (docs/yi/msu1.md#tracks), on MSU-1 data: a setting's entry song may be an audio track the device
-; plays in the sound chip's song's place. Features/MSU1Music.asm is the code and its track table, which take
+; MSU-1 music (docs/yi/msu1.md#tracks), on MSU-1 data: one song ID of a setting may be an audio track the
+; device plays in the sound chip's song's place. Features/MSU1Music.asm is the code and its track table, which take
 ; the last !MSU1Music_ReservedBytes of bank $00's free bytes (Banks/Bank00.asm), inside the block copied to
 ; work RAM, where the NMI's tail reaches them; yi_tools/msu_music.py takes the same bytes off bank $00's level
 ; data pool. MSU1Music/Settings.asm, from the include path, holds what settings $0E and $0F upload, start and
-; allow: the cartridge's, or a track's set's for a track on one of them.
+; allow: the cartridge's, or what a song set of a track alone on one of them gives it; and that of one on an added
+; music ID.
 %FEATURE_SWITCH(MSU1Music)
-!MSU1Music_ReservedBytes = 639
+!MSU1Music_ReservedBytes = 1071
 if !Define_YI_Feature_MSU1Music == !TRUE
 	incsrc "MSU1Music/Settings.asm"
 endif
@@ -99,7 +101,8 @@ endif
 ; A custom-audio build's songs (docs/yi/audio-songs.md): their upload streams after the sound engine's in bank
 ; $50 (%CustomAudioSongs), and the defines CODE_upload_music_data and CODE_01B25E read the audio tables by, from
 ; the include path: the build's own CustomAudio/Songs.asm (yi_tools/audio_songs.py), or the source's, in
-; Features/Defaults/, with none and the cartridge's tables. Not a feature: a build's songs switch it.
+; Features/Defaults/, with none: copies of the cartridge's tables with the title's stream added. Not a feature:
+; a build's songs switch it.
 incsrc "CustomAudio/Songs.asm"
 
 ; The hooks of level and game-mode patches (Features/PatchHooks.asm): a switch a kind's entry point, on where

@@ -1,15 +1,15 @@
 """BRR, the S-DSP's sample format: decoded to 16-bit PCM as the DSP decodes
-it, encoded from PCM with an optional loop, and read and written in its two
-file forms.
+it, encoded from PCM with an optional loop, read and written in its two file
+forms, and read out of an AddmusicK sample bank.
 
 The block format, the DSP's arithmetic, what the encoder searches and
-guarantees, and the two file forms are in ``docs/yi/audio-samples.md``. In
+guarantees, and the file forms are in ``docs/yi/audio-samples.md``. In
 short: :func:`decode` is the DSP's decode, wrap included, entered with a zero
 state; :func:`encode` searches every filter and shift 0-12 per block, puts the
 first block and the loop-start block on filter 0, and puts the loop start on a
 block boundary with silence ahead of the sample; :func:`resample` fits a loop
 to whole blocks; :func:`parse` and :func:`write` are the raw and the
-AddmusicK file forms.
+AddmusicK file forms, and :func:`bank_sample` a slot of a bank.
 
 Ported from shiny-egg (GPL-3.0). Stdlib-only and Qt-free.
 """
@@ -31,6 +31,15 @@ _SHIFTS = range(13)
 
 #: AddmusicK's loop header ahead of the blocks.
 ADDMUSICK_HEADER = 2
+
+#: AddmusicK's sample bank: its file's extension and size, the bytes ahead of
+#: the slots, and the slots, each a start and a loop address. The addresses
+#: count from :data:`_BANK_BASE` at the first slot.
+BANK_SUFFIX = ".bnk"
+BANK_SIZE = 0x8000
+BANK_HEADER = 12
+BANK_SLOTS = 64
+_BANK_BASE = 0x8000
 
 
 class BrrError(ValueError):
@@ -123,6 +132,38 @@ def decode(data: bytes) -> Decoded:
                 p2 = p1
                 p1 = s >> 1
     return Decoded(pcm, bool(data[size - BRR_BLOCK] & _LOOP), size)
+
+
+#: The silent blocks :func:`trimmed` keeps, the end block the last. The DSP
+#: stops the voice once it has decoded the end block, a few samples before
+#: they play, so one silent block would cut the interpolation of the sound's
+#: last samples into silence; two keep the output as it was.
+_SILENT_KEPT = 2
+
+
+def trimmed(data: bytes, loop: int) -> bytes:
+    """``data``, a sample looping from byte ``loop`` when it loops, without
+    what the DSP never plays or plays as silence: the blocks after its end
+    block, unless the loop starts there, and, for a sample that does not
+    loop, the blocks that end it in silence past the second of them, that
+    one made its end block (:data:`_SILENT_KEPT`). The DSP stops a voice
+    whose sample ends without a loop, which outputs nothing as the silent
+    blocks would, so the output is the same."""
+    size = sample_end(data)
+    decoded = decode(data)
+    if decoded.loops:
+        return data if loop >= size else data[:size]
+    blocks = size // BRR_BLOCK
+    kept = blocks
+    while kept and not any(
+        decoded.pcm[(kept - 1) * BLOCK_SAMPLES : kept * BLOCK_SAMPLES]
+    ):
+        kept -= 1
+    if blocks - kept < 1 + _SILENT_KEPT:
+        return data[:size]
+    at = (kept + _SILENT_KEPT - 1) * BRR_BLOCK
+    head = (data[at] | _END) & ~_LOOP
+    return data[:at] + bytes((head,)) + data[at + 1 : at + BRR_BLOCK]
 
 
 # --- Encode -------------------------------------------------------------------
@@ -319,6 +360,31 @@ def parse(data: bytes, addmusick: bool) -> Sample:
     loop = int.from_bytes(data[:ADDMUSICK_HEADER], "little")
     check_loop(loop, len(blocks))
     return Sample(blocks, loop)
+
+
+def bank_sample(bank: bytes, slot: int) -> Sample | None:
+    """The sample in ``slot`` of an AddmusicK sample bank's bytes, through its
+    end block, or ``None`` for an empty slot; :class:`BrrError` for a bank of
+    another size or a slot that names no whole sample in it. The loop start
+    is as the bank gives it: :func:`check_loop` rules on it."""
+    if len(bank) != BANK_SIZE:
+        raise BrrError(f"{len(bank)} bytes, not the {BANK_SIZE} of a sample bank")
+    body = bank[BANK_HEADER:]
+    at = slot * 4
+    start = int.from_bytes(body[at : at + 2], "little")
+    loop = int.from_bytes(body[at + 2 : at + 4], "little")
+    if start == loop == 0:
+        return None
+    offset = start - _BANK_BASE
+    if not 0 <= offset < len(body):
+        raise BrrError(f"start ${start:04X} is outside the bank")
+    data = body[offset:]
+    sample = Sample(data[: sample_end(data)])
+    if not sample.loops:
+        return sample
+    if loop < start:
+        raise BrrError(f"loop start ${loop:04X} is ahead of its start ${start:04X}")
+    return Sample(sample.data, loop - start)
 
 
 def write(sample: Sample, addmusick: bool) -> bytes:

@@ -397,20 +397,27 @@ PHASE_GIANT_FIGHT = 0x1C
 GIANT_FRAMES = 3000
 
 
-def defeat_baby_bowser(core: MesenCore) -> tuple[int, ...]:
-    """From the giant Baby Bowser (:func:`grow_baby_bowser`), once his fight
-    loops (:data:`PHASE_GIANT_FIGHT`), give him his last hit as a giant
-    egg's impact does: the impact flag set (``main_baby_bowser_egg``) over
-    six hits counted, so the giant's next frame counts the seventh. Then
-    run his fall, Kamek's flight, the stork and the ending text
-    (``CODE_0DF4F7``) until ``CODE_0DF5F7`` asks for game mode ``$16``.
-    Returns the phases passed through, in order."""
-    _playing(
+def fight_giant_baby_bowser(core: MesenCore) -> int:
+    """From the giant Baby Bowser (:func:`grow_baby_bowser`), run until his
+    fight loops (:data:`PHASE_GIANT_FIGHT`), past the upload of setting
+    ``$0C`` (``CODE_0DD300``). Returns the frame."""
+    return _playing(
         core,
         lambda core: bowser_phase(core) >= PHASE_GIANT_FIGHT,
         GIANT_FRAMES,
         "the giant Baby Bowser's fight did not start",
     )
+
+
+def defeat_baby_bowser(core: MesenCore) -> tuple[int, ...]:
+    """From the giant Baby Bowser (:func:`grow_baby_bowser`), once his fight
+    loops (:func:`fight_giant_baby_bowser`), give him his last hit as a
+    giant egg's impact does: the impact flag set (``main_baby_bowser_egg``)
+    over six hits counted, so the giant's next frame counts the seventh.
+    Then run his fall, Kamek's flight, the stork and the ending text
+    (``CODE_0DF4F7``) until ``CODE_0DF5F7`` asks for game mode ``$16``.
+    Returns the phases passed through, in order."""
+    fight_giant_baby_bowser(core)
     game.to_quiet_frame_end(core)
     core.write_word("wram", GIANT_HITS, GIANT_LAST_HIT - 1)
     core.write_word("wram", GIANT_HIT, 1)

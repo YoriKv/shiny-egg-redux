@@ -45,7 +45,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -71,6 +70,7 @@ from shiny_egg.objects import (
     size_range,
 )
 from shiny_egg.project import STRINGS_TABLE
+from shiny_egg.record_wording import HIDDEN, counted
 from shiny_egg.sprite_facts import (
     CHOMP_ROCK,
     MESSAGE_BOX,
@@ -86,6 +86,7 @@ from shiny_egg.strings import DOCUMENT as TEXT_DOCUMENT
 from shiny_egg.ui.autoscroll_page import CheckpointPage, TrackRows
 from shiny_egg.ui.editing_kinds import Editors
 from shiny_egg.ui.level_autoscroll import is_autoscroller
+from shiny_egg.ui.messages import disclosure
 from shiny_egg.ui.panel_rows import (
     NarrowCombo,
     WrappedLabel,
@@ -96,7 +97,6 @@ from shiny_egg.ui.panel_rows import (
     spin_box,
 )
 from shiny_egg.warps import Warp
-from shiny_egg.wording import HIDDEN, counted
 from yi_tools.features import ADVANCED_LEVEL_SETTINGS
 from yi_tools.level_data import built_levels
 
@@ -375,20 +375,12 @@ class PropertiesPanel(QScrollArea):
         self.sprite = QWidget()
         self.sprite_name = WrappedLabel()
         self.sprite_kind = WrappedLabel()
-        self.sprite_notes = QToolButton()
-        self.sprite_notes.setText(NOTES)
-        self.sprite_notes.setCheckable(True)
-        self.sprite_notes.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        )
-        self.sprite_notes.setAutoRaise(True)
-        self.sprite_notes.setArrowType(Qt.ArrowType.RightArrow)
-        self.sprite_notes.setToolTip(
-            "Show the disassembly's technical notes on this sprite."
-        )
-        self.sprite_notes.toggled.connect(self._notes_toggled)
         self.sprite_description = WrappedLabel()
-        self.sprite_description.hide()
+        self.sprite_notes = disclosure(
+            NOTES,
+            "Show the disassembly's technical notes on this sprite.",
+            self.sprite_description,
+        )
         self.sprite_id_box = spin_box(
             "Which sprite this is.",
             self._sprite_changed,
@@ -675,12 +667,6 @@ class PropertiesPanel(QScrollArea):
         ):
             form.addRow(text, field)
         self.landmark_page.setLayout(column(form, self.show_in_world_map))
-
-    def _notes_toggled(self, shown: bool) -> None:
-        self.sprite_notes.setArrowType(
-            Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow
-        )
-        self.sprite_description.setVisible(shown)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return QSize(

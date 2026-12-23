@@ -18,7 +18,7 @@
 !ARAM_SPC_TblInstruments = $3D00   ; N-SPC instrument table, 6 bytes a record (SRCN, ADSR1, ADSR2, GAIN,
                                    ; pitch multiplier hi, lo): the title's, then each music block's own
 !ARAM_SPC_TblInstrumentsEnd = $3E20 ; the rows a song may have end here
-!ARAM_SPC_SongPointers = $FF90     ; a word per music ID $01-$13
+!ARAM_SPC_SongPointers = $FF90     ; a word per song ID $01-$13
 
 !ARAM_SPC_GlobalSamples = $4000    ; the global pack
 !ARAM_SPC_TitleSamples = $4000     ; the title's samples, in the engine stream

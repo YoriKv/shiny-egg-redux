@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.7 - 2026-12-23
+
+- Project > Audio: adding music split into three steps: Imported Songs, Song Sets and Music IDs
+- Project > Audio: song set templates for every stock combination of samples (Level, World Map, etc)
+- Project > Audio: MSU-1 track as custom music
+- Level > Level Header: 44 more music IDs, $14-$3F, for song sets (needs Advanced level settings and Custom audio)
+- Project > Features: cleaned up descriptions
+- Audio bug fixes, wording, and layout cleanup
+
 ## v0.2.6 - 2026-12-18
 
 - Project > Sprites: added an Edit button next to graphics file dropdowns

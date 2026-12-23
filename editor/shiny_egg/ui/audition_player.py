@@ -24,6 +24,9 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from shiny_egg.emu import AuditionSupervisor
 from shiny_egg.ui.reader import Reader
 
+#: What a window says as what it played fails, over the reason.
+STOPPED = "The audition stopped."
+
 
 class PlaybackError(Exception):
     """A recording the media player could not play, its reason Qt's."""
@@ -108,15 +111,15 @@ class AuditionPlayer(QObject):
         self._set(owner, f"Playing {title}")
 
     def _media_error(self, _error, reason: str) -> None:
-        failed = self._media_failed
         self._stop_media()
         self._set(None, "")
-        if failed is not None:
-            failed(PlaybackError(reason))
+        self._media_failed(PlaybackError(reason))
 
     def _stop_media(self) -> None:
         if self._media is not None:
             self._media.stop()
+            # Stopped, it still holds the recording open.
+            self._media.setSource(QUrl())
 
     def stop(self, failed: Callable[[Exception], None]) -> None:
         """Stop what plays, whoever started it."""
@@ -136,7 +139,8 @@ class AuditionPlayer(QObject):
 
     def close(self) -> None:
         """Silence, and the child closed: the next Play starts another."""
-        self._player.close()
+        # Waited for: a Play in flight would start the child closed below.
+        self._player.wait_and_close()
         self._stop_media()
         if self._supervisor is not None:
             self._supervisor.close()

@@ -38,6 +38,7 @@ _DIRECTIVE = re.compile(r"\s*(db|dw|dl|dd)\s+(\S.*?)\s*", re.IGNORECASE | re.DOT
 _NUMBER = re.compile(r"\$([0-9A-Fa-f]+)|([0-9]+)")
 _DEFINE = re.compile(r"!(\w+)")
 _ASSIGNMENT = re.compile(r"\s*!(\w+)\s*=\s*(.*?)\s*", re.DOTALL)
+_MACRO_CALL = re.compile(r"\s*%(\w+)\([^)]*\)\s*")
 _INCBIN = re.compile(r'\s*incbin\s+"([^"]+)"\s*', re.IGNORECASE)
 _INCBIN_LINE = re.compile(r'^[ \t]*incbin[ \t]+"([^"]+)"', re.MULTILINE | re.IGNORECASE)
 
@@ -197,15 +198,28 @@ def incbins(text: str) -> Iterator[str]:
 def table(text: str, name: str, mnemonic: str) -> list[str] | None:
     """The operands of each ``mnemonic`` line after label ``name``'s first
     line, up to the first line that is neither one, blank nor a comment;
-    ``None`` where ``text`` has no label ``name``."""
+    ``None`` where ``text`` has no label ``name``. A label whose table is a
+    call of a macro of ``text``, on its line or the next code line
+    (``DATA_x: %Table()``), reads the macro's body instead."""
     found = label_lines(text, name)
     if not found:
         return None
-    newline = text.find("\n", found[0])
-    if newline < 0:
+    line_end = text.find("\n", found[0])
+    if line_end < 0:
         return []
+    first = code(text[found[0] : line_end]).split(":", 1)[1]
+    if not first.strip():
+        lines = (code(line) for line in text[line_end + 1 :].splitlines())
+        first = next((line for line in lines if line.strip()), "")
+    called = _MACRO_CALL.fullmatch(first)
+    if called is not None:
+        body = re.search(
+            rf"^[ \t]*macro[ \t]+{re.escape(called[1])}[ \t]*\(", text, re.MULTILINE
+        )
+        if body is not None:
+            line_end = text.find("\n", body.start())
     entries = []
-    for line in text[newline + 1 :].splitlines():
+    for line in text[line_end + 1 :].splitlines():
         stripped = code(line)
         if not stripped.strip():
             continue

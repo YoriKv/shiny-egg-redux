@@ -13,6 +13,7 @@ from shiny_egg import APP_NAME, __version__
 from shiny_egg.project import projects, projects_root
 from shiny_egg.ui.icon_font import app_pixmap
 from shiny_egg.ui.main_window import MainWindow
+from shiny_egg.ui.reader import wait_for_let_go
 from shiny_egg.ui.theme import apply_theme, saved_theme
 from shiny_egg.ui.tooltips import install as wrap_tooltips
 
@@ -59,6 +60,8 @@ def create_app(argv: Sequence[str]) -> QApplication:
     # Before any window is built. View > Theme switches it live afterwards.
     apply_theme(saved_theme())
     wrap_tooltips(app)
+    # A window closed while it read left its thread running.
+    app.aboutToQuit.connect(wait_for_let_go)
     app.setWindowIcon(QIcon(app_pixmap()))
     return app
 

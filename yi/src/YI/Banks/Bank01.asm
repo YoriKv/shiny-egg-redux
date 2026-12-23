@@ -45,6 +45,21 @@
 ;#   are added at the SAME address (asar allows multiple labels per address).
 ;#############################################################################################################
 
+; DATA_01B24B's contents, a macro so a custom-audio build copies the table (Bank00.asm's audio tables).
+macro AudioTable_EntrySongs()
+	; SMWC tweak: the entry of setting $0E -- change to [02] (and pair with
+	; DATA_spc_block_set_indexes' $0E entry -> [04]) to make music header E play
+	; "Welcome to Yoshi's Island".
+	db $01,$01,$01,$01,$01,$09,$01,$01
+	db $09,$0C,$01,$02,$00,$01
+if !Define_YI_Feature_MSU1Music == !TRUE
+	db !MSU1Music_EntrySong0E,!MSU1Music_EntrySong0F
+else
+	db $00,$00
+endif
+	db $00,$02,$01
+endmacro
+
 macro YIBank01Macros(StartBank, EndBank)
 %BANK_START(<StartBank>)
 
@@ -6249,7 +6264,13 @@ CODE_01B0CC:
 	LDA.b #$11
 	STA.w !RAM_YI_Level_LevelHeaderMusicSettingLo
 CODE_01B0DA:
+%HOOK_START(4)
+if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
+	JSL.l CODE_AdvancedLevelSettings_Music		; the level's music setting over the header's; then CODE_upload_music_data
+else
 	JSL.l CODE_upload_music_data
+endif
+%HOOK_END()
 	LDA.w !RAM_YI_Level_LevelHeaderLevelModeLo
 	CMP.b #$09
 	BNE.b CODE_01B0EA
@@ -6431,20 +6452,10 @@ endif
 
 ; DATA_01B24B -- each setting's entry song, which CODE_01B25E asks for on
 ; entering a level; $00 starts none. With MSU-1 music on, the entries of
-; settings $0E and $0F are MSU1Music/Settings.asm's (Features_YI.asm): a track
-; on one of them takes its set's entry song.
+; settings $0E and $0F are MSU1Music/Settings.asm's (Features_YI.asm): a
+; song set of a track alone on one of them gives its template's stock setting's.
 DATA_01B24B:
-	; SMWC tweak: the entry of setting $0E -- change to [02] (and pair with
-	; DATA_spc_block_set_indexes' $0E entry -> [04]) to make music header E play
-	; "Welcome to Yoshi's Island".
-	db $01,$01,$01,$01,$01,$09,$01,$01
-	db $09,$0C,$01,$02,$00,$01
-if !Define_YI_Feature_MSU1Music == !TRUE
-	db !MSU1Music_EntrySong0E,!MSU1Music_EntrySong0F
-else
-	db $00,$00
-endif
-	db $00,$02,$01
+	%AudioTable_EntrySongs()
 
 CODE_01B25E:
 	PHP

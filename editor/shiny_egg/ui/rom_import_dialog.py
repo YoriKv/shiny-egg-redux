@@ -354,7 +354,11 @@ class PlanDialog(QDialog):
         )
 
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
-        self._reader.close()
+        if result == QDialog.DialogCode.Accepted:
+            # The import writes next the files a planning reads.
+            self._reader.wait_and_close()
+        else:
+            self._reader.close()
         super().done(result)
 
     @classmethod

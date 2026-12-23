@@ -34,6 +34,7 @@ from shiny_egg.badges import Badge
 from shiny_egg.edit import Item, Level, PlacedSprite, grouped, nominal, origin
 from shiny_egg.exit_triggers import hosts, triggers
 from shiny_egg.exits import arrival_text, arrives, described, label_text
+from shiny_egg.header import MUSIC
 from shiny_egg.history import Clock, History, walked
 from shiny_egg.invisible import glyphs
 from shiny_egg.landmarks import (
@@ -78,7 +79,7 @@ from shiny_egg.marks import (
 from shiny_egg.nicknames import LevelNames
 from shiny_egg.objects import SCREENS, LevelObject, ScreenExit
 from shiny_egg.play_start import arrival_point
-from shiny_egg.ring_checkpoints import targets
+from shiny_egg.record_wording import HIDDEN, describe, named, noun
 from shiny_egg.sprite_art import SpriteArt
 from shiny_egg.sprite_neighbors import Need, Surroundings
 from shiny_egg.sprite_neighbors import needs as judged
@@ -126,8 +127,7 @@ from shiny_egg.ui.neighbor_marks import need_marks
 from shiny_egg.ui.walk_marks import WALK_COLOR
 from shiny_egg.variant_badges import badges
 from shiny_egg.warps import Warp, WarpKey, moved_landing
-from shiny_egg.wording import HIDDEN, describe, named, noun
-from yi_tools.advanced_level_settings import Checkpoint as RingCheckpoint
+from yi_tools.advanced_level_settings import LevelSettings
 
 Cell = tuple[int, int]
 
@@ -1218,6 +1218,13 @@ class LevelEditor(QObject):
         label = header_catalog.field(index).label
         self._commit(self.document.with_field(index, value), f"Change {label}")
 
+    def set_music(self, music: int) -> None:
+        """Make the level play music ID ``music``, the header's or an added
+        one (:meth:`~shiny_egg.edit.Level.with_music`), as the step
+        :meth:`set_header_field` of the Music field is."""
+        label = header_catalog.field(MUSIC).label
+        self._commit(self.document.with_music(music), f"Change {label}")
+
     def select(self, uids: Iterable[int]) -> None:
         """Select ``uids``: records, or one screen exit alone. A marker
         selected is let go."""
@@ -1640,20 +1647,13 @@ class LevelEditor(QObject):
         self._by_edit = False
         self._settle(was)
 
-    def carry_checkpoints(self, stored: tuple[RingCheckpoint, ...] | None) -> None:
+    def carry_settings(self, stored: LevelSettings | None) -> None:
         """Make every document of the history carry ``stored``, its level's
-        ring checkpoints, by its rings, or none for ``None``: Advanced level
-        settings was switched. No step of its own; settled as an undo is."""
-
-        def carried(document: Level) -> Level:
-            if stored is None:
-                return replace(document, ring_targets=None)
-            return replace(
-                document, ring_targets=targets(document.rings_placed(), stored)
-            )
-
+        settings, or none for ``None``
+        (:meth:`~shiny_egg.edit.Level.carrying`): Advanced level settings was
+        switched. No step of its own; settled as an undo is."""
         was = self.document
-        self._history.rewrite(carried)
+        self._history.rewrite(lambda document: document.carrying(stored))
         self._edited = frozenset()
         self._by_edit = False
         self._settle(was)

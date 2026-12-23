@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from yi_tools import audio
 from yi_tools.mml import report
-from yi_tools.mml.core import Channel, Compiler
+from yi_tools.mml.core import WHOLE_NOTE, Channel, Compiler
 from yi_tools.mml.scanner import DIGITS, MmlError, to_byte
 from yi_tools.sequence import LOCAL, NOISE, STOCK, Command, Instrument
 
@@ -33,7 +33,7 @@ FADES = {
 
 class AmyCompiler(Compiler):
     dialect = "amy"
-    default_length = 16
+    default_length = WHOLE_NOTE // 16
 
     def loop_sticky_reset(self, ch: Channel) -> None:
         # AddMusicY's '[' forgets the length only.
@@ -63,7 +63,7 @@ class AmyCompiler(Compiler):
     def parse_patterns(self) -> None:
         if self.saw_channel:
             raise self.fail("#patterns must come before any channel")
-        self.order_line = self.line
+        self.order_at = self.place()
         self.open_brace("#patterns")
         order: list[int] = []
         loop = None
@@ -177,8 +177,7 @@ class AmyCompiler(Compiler):
                 report.INSTRUMENT,
             )
         self.command(audio.SET_INSTRUMENT, to_byte(self, number, "instrument"))
-        ch = self.channel()
-        ch.row, ch.fixed_note = number, None
+        self.channel().row = number
 
     def no_instrument_number(self) -> MmlError:
         return self.fail(

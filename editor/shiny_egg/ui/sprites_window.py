@@ -119,9 +119,10 @@ from shiny_egg.text_search import holds_words
 from shiny_egg.ui.catalog_panel import thumbnail, thumbnail_box
 from shiny_egg.ui.editor_settings_dialog import preferences
 from shiny_egg.ui.messages import (
+    APPLY,
     Fold,
+    ask_pending,
     button_row,
-    choose,
     close_box,
     filter_line,
     heading,
@@ -175,9 +176,6 @@ EMPTY_TAG = "empty"
 #: enlarges a portrait.
 PICTURE_BOX = 96
 PICTURE_ZOOM = 4
-#: The answers to :meth:`SpritesWindow._ask_pending`, by their index.
-PENDING_ACTIONS = ("Apply", "Discard")
-APPLY, DISCARD = range(len(PENDING_ACTIONS))
 PENDING_QUESTION = "Apply the changes to {sprite}?"
 #: How long after the last change the draft picture is asked for.
 DRAFT_DELAY_MS = 250
@@ -1138,10 +1136,9 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         return True
 
     def _ask_pending(self, message: str) -> int | None:
-        """Ask ``message``: the index of the answer in
-        :data:`PENDING_ACTIONS`, ``None`` for Cancel. A method so a test can
+        """:func:`~shiny_egg.ui.messages.ask_pending`; a method so a test can
         answer."""
-        return choose(self, message, "", PENDING_ACTIONS)
+        return ask_pending(self, message)
 
     def reject(self) -> None:
         """Close, once what is pending is settled: Close, Esc, and the title

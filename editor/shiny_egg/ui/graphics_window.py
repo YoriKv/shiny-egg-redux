@@ -114,6 +114,7 @@ from shiny_egg.layer_area import Area, LayerArea
 from shiny_egg.level_colors import LevelCurrent, current_colors
 from shiny_egg.level_graphics import unused_groups
 from shiny_egg.level_snapshot import LevelSnapshot
+from shiny_egg.record_wording import describe
 from shiny_egg.sprites import LevelSprite
 from shiny_egg.ui.file_list import GRAPHICS_READING, GRAPHICS_UNREAD, ROW_SAMPLE, cells
 from shiny_egg.ui.files_window import (
@@ -149,7 +150,7 @@ from shiny_egg.ui.tile_sheet import (
     zero_region,
 )
 from shiny_egg.ui.usage_counter import UsageCounter, usage_job
-from shiny_egg.wording import describe, quantity
+from shiny_egg.wording import quantity
 from shiny_egg.workspace import WorkspaceView
 from yi_tools.added_graphics import AddedFile
 from yi_tools.features import EXPANDABLE_GRAPHICS

@@ -138,6 +138,18 @@ def stop_music(core: MesenCore, frames: int = 4) -> None:
     core.run_frames(frames)
 
 
+#: The game's queue of sounds for the NMI to send, its length first.
+SOUND_QUEUE = ram.wram("RAM_YI_Global_SoundQueueSizeLo")
+
+
+def hush(core: MesenCore) -> None:
+    """Drop the songs and sounds the game asked for this frame, at a frame
+    boundary, before the NMI sends them: a scene that asks for some every
+    frame (a boss fight) leaves the engine to what a test sends it."""
+    for address in (PLAY_MUSIC, PLAY_SOUND, SOUND_QUEUE):
+        core.write("wram", address, bytes(2))
+
+
 def start_song(core: MesenCore, song: int) -> None:
     """Song ``song`` started as the game starts one; nothing is run."""
     core.write("wram", PLAY_MUSIC, bytes((song,)))
@@ -193,9 +205,12 @@ def record(
     engine_labels: Mapping[str, int],
     sites: Sequence[int],
     before_first_frame=None,
+    before_each_frame=None,
 ) -> Recording:
     """The DSP writes of the next ``frames`` frames; ``before_first_frame``
-    runs once the trace is on, to start a song in it."""
+    runs once the trace is on, to start a song in it, and
+    ``before_each_frame`` at each frame boundary after, before the NMI sends
+    the game's requests (:func:`hush`)."""
     timer = (engine_labels[TIMER_WAIT] + TIMER_READ_OFFSET) & 0xFFFF
     condition = " || ".join(f"pc == {at}" for at in (timer, *sites))
     pcs = []
@@ -205,6 +220,8 @@ def record(
             if before_first_frame is not None:
                 before_first_frame()
             for _ in range(frames):
+                if before_each_frame is not None:
+                    before_each_frame()
                 core.run_frames(1)
                 pcs.append(core.instruction_address(CpuType.SPC))
         lines = path.read_text().splitlines()

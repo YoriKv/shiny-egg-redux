@@ -122,7 +122,7 @@ from shiny_egg.project_history import (
     apply_files,
 )
 from shiny_egg.project_levels import ProjectLevels
-from shiny_egg.ring_checkpoints import targets
+from shiny_egg.record_wording import counted, page_text
 from shiny_egg.sprite_art import SpriteArt
 from shiny_egg.sprite_catalog import SPECIAL
 from shiny_egg.sprite_pictures import FactsMeasure
@@ -167,9 +167,8 @@ from shiny_egg.ui.sprite_portraits import SpritePortraits
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.uses import UseIndex
 from shiny_egg.warps import Warp, WarpIndex, index_warps, relanded
-from shiny_egg.wording import counted, page_text
 from shiny_egg.workspace import Workspace
-from yi_tools.advanced_level_settings import Checkpoint
+from yi_tools.advanced_level_settings import LevelSettings
 
 #: Whether each of a level's groups shows, which grid does, and the canvas's
 #: and the grid's colors: the person's, whatever the project.
@@ -868,11 +867,11 @@ class LevelPane(QTabWidget):
         self._expandable = expandable(self._project)
         self._index_autoscroll()
         if self._arrivals_on != was:
-            # The documents carry the rings' checkpoints only while it is on,
+            # The documents carry their level's settings only while it is on,
             # given or dropped by the switch.
             for level, tab in self._tabs.items():
                 if tab.editor.document is not None:
-                    tab.editor.carry_checkpoints(self._stored_checkpoints(level))
+                    tab.editor.carry_settings(self._stored_settings(level))
         self.level_changed.emit()
 
     def reread(self, levels: Iterable[int]) -> None:
@@ -905,7 +904,7 @@ class LevelPane(QTabWidget):
         remembered = load_str_setting(view_key(self._project, level))
         look = tuple(map(float, remembered.split(","))) if remembered else None
         tab = LevelTab(level, self.canvas_color, look)
-        tab.stored_checkpoints = lambda: self._stored_checkpoints(level)
+        tab.stored_settings = lambda: self._stored_settings(level)
         tab.view.viewed.connect(lambda: self._viewed(tab))
         tab.noticed.connect(self.noticed)
         for group in Group:
@@ -1029,7 +1028,7 @@ class LevelPane(QTabWidget):
         the one on disk."""
         return any(
             self._workspace.unsaved_file(path) for path in level_files(level)
-        ) or level_settings.checkpoints_unsaved(self._workspace, level)
+        ) or level_settings.tab_part_unsaved(self._workspace, level)
 
     # -- asking for a picture --------------------------------------------------
 
@@ -1123,8 +1122,8 @@ class LevelPane(QTabWidget):
                 self._workspace.unstage(path)
             else:
                 self._workspace.stage(path, data)
-        if document.ring_targets is not None:
-            self._stage_checkpoints(document)
+        if document.carries_settings:
+            self._stage_settings(document)
         self._title(tab)
         changers = _changers(document)
         if (
@@ -1160,33 +1159,33 @@ class LevelPane(QTabWidget):
         else:
             self._redraw(document)
 
-    def _follow_checkpoints(self) -> None:
-        """Something other than their tabs wrote the rings' checkpoints (the
-        population after a build): each open tab whose document carries
-        others than the file now holds is read again from it, so it cannot
-        write them back."""
+    def _follow_settings(self) -> None:
+        """Something other than their tabs wrote the levels' settings (the
+        rings' population after a build, the records file reverted and
+        saved): each open tab whose document carries others than the file now
+        holds is read again from it, so it cannot write them back."""
         stale = [
             level
             for level, tab in self._tabs.items()
             if (document := tab.editor.document) is not None
-            and document.ring_targets is not None
-            and dict(document.ring_targets)
-            != dict(
-                targets(document.rings_placed(), self._stored_checkpoints(level) or ())
-            )
+            and document.carries_settings
+            and (stored := self._stored_settings(level)) is not None
+            and document.carrying(stored).stored_settings()
+            != document.stored_settings()
         ]
         self.reread(stale)
 
-    def _stage_checkpoints(self, document: Level) -> None:
-        """Hold ``document``'s ring checkpoints for Save in the records
-        file, that level's alone; a file changed outside since its tab
-        opened so that it cannot be read is said, and nothing is staged."""
+    def _stage_settings(self, document: Level) -> None:
+        """Hold ``document``'s part of its level's settings for Save in the
+        records file; a file changed outside since its tab opened so that it
+        cannot be read is said, and nothing is staged."""
         try:
-            level_settings.stage_checkpoints(
-                self._workspace, document.level, document.stored_checkpoints()
-            )
+            level_settings.stage_tab_part(self._workspace, document.stored_settings())
         except level_settings.LevelSettingsError as error:
-            self.warned.emit(f"The middle ring checkpoints were not updated: {error}")
+            self.warned.emit(
+                "The level's middle ring checkpoints and added music ID were "
+                f"not updated: {error}"
+            )
 
     def _ask(
         self,
@@ -1543,18 +1542,18 @@ class LevelPane(QTabWidget):
         for tab in self._tabs.values():
             tab.editor.set_landmarks(into(found, tab.level))
 
-    def _stored_checkpoints(self, level: int) -> tuple[Checkpoint, ...] | None:
-        """``level``'s stored ring checkpoints, as Save would leave them, for
-        its tab's document to carry while Advanced level settings is on;
+    def _stored_settings(self, level: int) -> LevelSettings | None:
+        """``level``'s settings, as Save would leave them, for its tab's
+        document to carry while Advanced level settings is on;
         ``None`` while it is off, or while the records file cannot be read,
         whose reason the level pane's gather says in the status bar."""
         if not level_settings.feature_on(self._workspace):
             return None
         try:
-            held = level_settings.read_settings(self._workspace).get(level)
+            settings = level_settings.read_settings(self._workspace)
         except level_settings.LevelSettingsError:
             return None
-        return () if held is None else held.checkpoints or ()
+        return level_settings.tab_part(settings, level)
 
     def _edit_landmark(self, after: Landmark) -> None:
         """A tab's landmark is to be ``after``: a step of the project's
@@ -1852,6 +1851,7 @@ class LevelPane(QTabWidget):
                 self._reread_stages(self._stages_saved, self._stages_saved_unread)
         for tab in self._tabs.values():
             self._title(tab)
+        self._follow_settings()
         self._withhold()
         self._previews.gather_assets()
         self.sprite_portraits.follow()
@@ -1957,12 +1957,12 @@ class LevelPane(QTabWidget):
         build left a ROM to read them by, written to disk as switching the
         feature on writes them (:func:`~shiny_egg.ring_population.populate`).
         On a first build no tab has a document yet; one that has is read
-        again (:meth:`_follow_checkpoints`)."""
+        again (:meth:`_follow_settings`)."""
         workspace = self._workspace
         if not ring_population.owed(workspace):
             return
         if ring_population.populate(workspace, read_stage_map(self._project, {})):
-            self._follow_checkpoints()
+            self._follow_settings()
             self.said.emit(ring_population.POPULATED)
 
     def _reread_stages(

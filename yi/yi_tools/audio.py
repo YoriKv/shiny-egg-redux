@@ -40,6 +40,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from yi_tools import custom_songs
 from yi_tools.msu import FILE_ROW
 from yi_tools.rom_map import rom_offset, table
 
@@ -62,6 +63,10 @@ CUSTOM_TABLE_LABELS = (
     "CustomAudio_BlockSetIndexes",
     "CustomAudio_EntrySongs",
 )
+#: The end of that last copy; a ROM on disk may have the copy without it,
+#: its entries ending before the added settings
+#: (:data:`yi_tools.custom_songs.ADDED_SETTINGS`).
+CUSTOM_ENTRY_SONGS_END = "CustomAudio_EntrySongs_End"
 
 
 def table_addresses(address_of: Callable[[str], int | None]) -> dict[str, int]:
@@ -81,12 +86,20 @@ def table_addresses(address_of: Callable[[str], int | None]) -> dict[str, int]:
 
 
 ARAM_SIZE = 0x10000
+#: The first byte of the page the IPL ROM shadows when it is mapped in.
+TOP = 0xFFC0
+#: An empty slot of a block-set row.
+EMPTY = 0xFF
 
-#: The settings ``CODE_upload_music_data`` takes: ``$00-$0F`` from a level
-#: header, the rest passed by the code that names them.
+#: The settings ``CODE_upload_music_data`` takes on the cartridge: ``$00-$0F``
+#: from a level header, the rest passed by the code that names them. A
+#: custom-audio build's tables go on past them
+#: (:data:`yi_tools.custom_songs.ADDED_SETTINGS`; :attr:`Tables.row_of`).
 SETTINGS = range(0x14)
-#: The setting a reset and game over upload, the engine stream alone.
-RESET = 0x10
+#: The setting a reset and game over upload: the engine stream, which holds
+#: the title's song and samples in the cartridge, and under custom-audio the
+#: title's own stream after it (:func:`title_block`).
+RESET = custom_songs.RESET
 #: The callers that pass a setting of their own, as ``LDX.b #setting`` before
 #: ``JSL CODE_set_level_music`` (or a store before ``CODE_upload_music_data``).
 EVENTS = {
@@ -101,11 +114,11 @@ EVENTS = {
 #: How a route names the settings above besides by number.
 EVENT_NAMES = {
     "bonus": 0x06,
-    "bowser": 0x0C,
-    "reset": 0x10,
-    "intro": 0x11,
-    "map": 0x12,
-    "credits": 0x13,
+    "bowser": custom_songs.BOWSER,
+    "reset": RESET,
+    "intro": custom_songs.INTRO,
+    "map": custom_songs.MAP,
+    "credits": custom_songs.ENDING,
 }
 
 # --- What the engine's code fixes -------------------------------------------
@@ -314,7 +327,7 @@ class EngineAddresses:
     regions: tuple[tuple[int, int, str], ...]
     #: The page a stock song's echo buffer ends at: the directory's, or
     #: custom-audio's own (``!ARAM_SPC_StockEchoEnd``).
-    stock_echo_end: int
+    echo_end_page: int
 
     def song_pointer_at(self, song: int) -> int:
         return self.song_pointers + 2 * (song - SONG_IDS.start)
@@ -326,11 +339,6 @@ class EngineAddresses:
 
     def chain_at(self, sfx: int) -> int:
         return self.sfx_chain + sfx - SFX_IDS.start
-
-    @property
-    def echo_end_page(self) -> int:
-        """The page a stock song's echo buffer ends at."""
-        return self.stock_echo_end
 
     def entry_at(self, entry: int) -> int:
         return self.directory + 4 * entry
@@ -409,7 +417,7 @@ def read_engine(labels: Mapping[str, int], engine: Stream) -> EngineAddresses:
         call_depth=CUSTOM_CALL_DEPTH if custom else STOCK_CALL_DEPTH,
         handler_at=handler_at,
         regions=tuple(sorted(named)),
-        stock_echo_end=echo_end,
+        echo_end_page=echo_end,
     )
 
 
@@ -491,7 +499,7 @@ class Tables:
     streams: Mapping[int, Stream]
     #: ``DATA_spc_data_blocks``' rows, four slots each, ``$FF`` empty.
     rows: tuple[tuple[int, ...], ...]
-    #: Each setting's row.
+    #: Each setting's row, for the settings the build's table has.
     row_of: Mapping[int, int]
     addresses: EngineAddresses
 
@@ -503,8 +511,13 @@ class Tables:
         """The stream the reset uploads."""
         return _engine_stream(self.streams, self.rows, self.row_of)
 
+    @property
+    def global_pack(self) -> int:
+        """The global sample pack's block: the world map's first."""
+        return self.row_blocks(self.row_of[EVENT_NAMES["map"]])[0]
+
     def row_blocks(self, row: int) -> list[int]:
-        return [block for block in self.rows[row] if block != 0xFF]
+        return [block for block in self.rows[row] if block != EMPTY]
 
     def kind(self, stream: Stream, chunk: Chunk) -> str:
         return self.addresses.kind(stream, chunk)
@@ -522,8 +535,17 @@ class Tables:
         return Aram(self.addresses)
 
 
+def title_block(tables: Tables) -> int | None:
+    """The block the reset's row sends after the engine's: under
+    custom-audio the title's song and samples, or a project's Title set's
+    stream in their place; ``None`` for the cartridge's row, whose engine
+    stream holds them."""
+    blocks = tables.row_blocks(tables.row_of[RESET])
+    return blocks[1] if len(blocks) > 1 else None
+
+
 def _engine_stream(streams, rows, row_of) -> Stream:
-    return streams[next(b for b in rows[row_of[RESET]] if b != 0xFF)]
+    return streams[next(b for b in rows[row_of[RESET]] if b != EMPTY)]
 
 
 def read_tables(
@@ -545,13 +567,13 @@ def read_tables(
     data = table(image, names, "DATA_spc_data_blocks", "DATA_item_denial_table")
     rows = tuple(tuple(data[at : at + 4]) for at in range(0, len(data), 4))
     for row in rows:
-        unknown = [block for block in row if block != 0xFF and block not in streams]
+        unknown = [block for block in row if block != EMPTY and block not in streams]
         if unknown:
             raise AudioError(f"block set {list(row)} names no stream ${unknown[0]:02X}")
     indexes = table(image, names, "DATA_spc_block_set_indexes", "CODE_set_level_music")
     row_of = {}
-    for setting in SETTINGS:
-        index = indexes[setting + 1]
+    # The first entry is the sentinel; the table is as long as the build's.
+    for setting, index in enumerate(indexes[1:]):
         if index % 4 or index // 4 >= len(rows):
             raise AudioError(f"setting ${setting:02X} indexes no row: ${index:02X}")
         row_of[setting] = index // 4
@@ -608,8 +630,20 @@ class Upload:
 
     setting: int
     row: int
-    #: The blocks it sent, in order; none when nothing differed.
+    #: The blocks it sent, in slot order (:func:`send_order` is the order
+    #: they arrive in); none when nothing differed.
     blocks: tuple[int, ...]
+
+
+def send_order(blocks: Sequence[int]) -> tuple[int, ...]:
+    """``blocks``, a row's changed blocks in slot order, in the order
+    ``CODE_SPC700Upload`` sends them: the first, then the rest from the last
+    back. ``CODE_upload_music_data`` lists the streams at ``$0000`` in slot
+    order and counts them in ``$0C``; the upload starts with the first and,
+    at each stream's end, takes the one at ``$0003`` plus three times the
+    count it decrements, so a later block overwrites what an earlier one
+    wrote."""
+    return (*blocks[:1], *reversed(blocks[1:]))
 
 
 def residency(tables: Tables, route: Sequence[int]) -> tuple[Aram, list[Upload]]:
@@ -620,7 +654,7 @@ def residency(tables: Tables, route: Sequence[int]) -> tuple[Aram, list[Upload]]
     last_index = 0
     loaded = [0, 0, 0, 0]
     for setting in route:
-        if setting not in SETTINGS:
+        if setting not in tables.row_of:
             raise AudioError(f"no music setting ${setting:02X}")
         row = tables.row_of[setting]
         if setting + 1 == last_index:
@@ -632,22 +666,28 @@ def residency(tables: Tables, route: Sequence[int]) -> tuple[Aram, list[Upload]]
             if block == loaded[slot]:
                 continue
             loaded[slot] = block
-            if block != 0xFF:
+            if block != EMPTY:
                 sent.append(block)
-        for block in sent:
+        for block in send_order(sent):
             aram.upload(tables.streams[block])
         uploads.append(Upload(setting, row, tuple(sent)))
     return aram, uploads
 
 
+def echo_size(delay: int) -> int:
+    """The bytes of the echo buffer the DSP writes at echo delay ``delay``:
+    2 KB a step, 4 bytes at 0."""
+    return 0x800 * delay or 4
+
+
 def echo_buffer(delay: int, end_page: int) -> tuple[int, int]:
     """``(start, end)`` of the echo buffer at echo delay ``delay``, ``end``
-    exclusive: ``CODE_music_dsp_echo_commit`` sets ESA to ``end_page`` less 8
-    per EDL step, and the DSP writes 2 KB per step, 4 bytes at EDL 0. A
-    stock song's end page is :attr:`EngineAddresses.echo_end_page`; under
-    custom-audio a song may name any (:data:`OPTION_ECHO_END`)."""
+    exclusive (:func:`echo_size`): ``CODE_music_dsp_echo_commit`` sets ESA to
+    ``end_page`` less 8 per EDL step. A stock song's end page is
+    :attr:`EngineAddresses.echo_end_page`; under custom-audio a song may name
+    any (:data:`OPTION_ECHO_END`)."""
     start = ((end_page - 8 * delay) & 0xFF) << 8
-    return start, start + (0x800 * delay or 4)
+    return start, start + echo_size(delay)
 
 
 def resident_echo(aram: Aram) -> dict[int, list[int]]:
@@ -1065,6 +1105,24 @@ def directory_entries(aram: Aram) -> dict[int, int]:
     }
 
 
+def entry_runs(aram: Aram, entries: Iterable[int]) -> list[tuple[int, int]]:
+    """The ``(start, end)`` runs of each of the directory entries ``entries``
+    and of its sample."""
+    found = []
+    for entry in entries:
+        at = aram.addresses.entry_at(entry)
+        start = aram.word(at)
+        found += [(at, at + 4), (start, start + sample_size(aram, start))]
+    return found
+
+
+def selected_entry(aram: Aram, table: int, row: int) -> int | None:
+    """The directory entry record ``row`` of the instrument table at
+    ``table`` plays, ``None`` for noise."""
+    source = aram.byte(table + INSTRUMENT_SIZE * row)
+    return None if source & NOISE else source
+
+
 @dataclass(frozen=True)
 class SampleUse:
     """Which resident directory entries what is resident selects."""
@@ -1083,9 +1141,9 @@ def sample_use(aram: Aram) -> SampleUse:
     stale = {}
 
     def select(instrument_table: int, instrument: int, by: str) -> None:
-        source = aram.byte(instrument_table + INSTRUMENT_SIZE * instrument)
-        if not source & NOISE:
-            selected.setdefault(source, []).append(by)
+        entry = selected_entry(aram, instrument_table, instrument)
+        if entry is not None:
+            selected.setdefault(entry, []).append(by)
 
     for song in SONG_IDS:
         walked, reason = resident_song(aram, song)
@@ -1110,11 +1168,15 @@ def sample_use(aram: Aram) -> SampleUse:
 
 def row_routes(tables: Tables) -> list[list[int]]:
     """A route to each block-set row: the reset, then the world map, then the
-    row's first setting, cut where the row is reached."""
+    row's first setting, cut where the row is reached; none for a row no
+    setting names, such as a project's song that no setting plays."""
     routes = []
     for row in range(len(tables.rows)):
-        route = []
-        for setting in (RESET, EVENT_NAMES["map"], tables.settings_of(row)[0]):
+        route: list[int] = []
+        if not tables.settings_of(row):
+            routes.append(route)
+            continue
+        for setting in (*custom_songs.TO_MAP, tables.settings_of(row)[0]):
             route.append(setting)
             if tables.row_of[setting] == row:
                 break
@@ -1164,7 +1226,11 @@ def runs_of(addresses: Iterable[int]) -> list[tuple[int, int]]:
 
 
 def songs_of(tables: Tables, block: int) -> list[Song]:
-    """The songs whose pointers ``block`` writes, read over the engine."""
+    """The songs ``block`` carries, read over the engine: those whose
+    pointers it writes to its own data. A project song's stream also points
+    at songs kept from the world map, which are the world map block's, and
+    points the IDs it keeps no song for at its own song, which is listed
+    under each (:func:`yi_tools.audio_songs.upload_stream`)."""
     aram = alone(tables, block)
     stream = tables.streams[block]
     pointers = [c for c in stream.chunks if tables.kind(stream, c) == "song pointers"]
@@ -1172,6 +1238,9 @@ def songs_of(tables: Tables, block: int) -> list[Song]:
     for song in SONG_IDS:
         at = aram.addresses.song_pointer_at(song)
         if any(c.dest <= at and at + 2 <= c.end for c in pointers):
+            address = song_pointer(aram, song)
+            if address is not None and aram.writer[address] != block:
+                continue
             walked = walk_song(aram, song)
             if walked is not None:
                 songs.append(walked)

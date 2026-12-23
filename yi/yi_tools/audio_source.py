@@ -1,5 +1,5 @@
 """The stock songs as source: each music block's stream, and the title song
-in the engine's, written as labelled assembly from the walk of its songs
+in the engine's, written as labeled assembly from the walk of its songs
 (:func:`yi_tools.audio.songs_of`), so a build may place it at any address.
 
 **What a block's file holds.** Its stream's chunks in order, each a
@@ -102,7 +102,7 @@ _PATTERN_SIZE = 16
 
 
 class SourceError(AudioError):
-    """A block whose songs cannot be written as labelled source."""
+    """A block whose songs cannot be written as labeled source."""
 
 
 def block_file(block: int) -> str:
@@ -117,7 +117,7 @@ def music_blocks(tables: Tables) -> list[int]:
 @dataclass(frozen=True)
 class _Item:
     """Bytes the walk reads as one thing, and how a line writes them: raw
-    bytes are joined with their neighbours, a macro is a line of its own."""
+    bytes are joined with their neighbors, a macro is a line of its own."""
 
     size: int
     raw: bytes | None

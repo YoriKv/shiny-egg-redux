@@ -1,9 +1,10 @@
 """A project's Advanced level settings: what its levels have beyond their
 headers, the graphics file each slot loads and the file each of Layer 2's
 and Layer 3's tilemaps decompresses (Level > Level Graphics), how the
-player arrives from the world map (an entrance's Arrival), and where a
+player arrives from the world map (an entrance's Arrival), where a
 restart after touching each middle ring enters
-(:mod:`shiny_egg.ring_checkpoints`).
+(:mod:`shiny_egg.ring_checkpoints`), and the added music ID a level loads
+in place of its header's (the header's Music row).
 
 The settings live in the overlay's copy of the records include,
 :data:`RECORDS`, at the path the source ships its empty one: the merge carries
@@ -21,13 +22,16 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
   :func:`set_map_arrival` are the same for its map arrival, and
   :func:`level_tilemaps`, :func:`with_tilemaps` and :func:`set_tilemaps`
   for its tilemaps. Each keeps the level's other settings.
-- A level's ring checkpoints are its tab's: :func:`stage_checkpoints` writes
-  what its document carries into the staged file, that level's checkpoints
-  alone, and :func:`checkpoints_unsaved`, :func:`discard_checkpoints` and
-  :func:`save_checkpoints` are the level's part of the file for its tab's
-  Save and Discard. :func:`rebased` keeps a project step of the file's other
-  settings undoable across them.
-  :func:`with_settings` and :func:`set_settings` make every level's
+- A level's ring checkpoints and music are its tab's (:data:`TAB_FIELDS`):
+  :func:`stage_tab_part` writes what its document carries into the staged
+  file, that level's part alone, and :func:`tab_part_unsaved`,
+  :func:`discard_tab_part` and :func:`save_tab_part` are that part's for its
+  tab's Save and Discard. :func:`rebased` keeps a project step of the file's
+  other settings undoable across them.
+- :func:`every_loaded_music` is the one rule for the added music ID a level
+  loads; :func:`with_duplicated` is what Level > Duplicate Level copies, and
+  :func:`without_music` what Level > Revert Level takes away.
+- :func:`with_settings` and :func:`set_settings` make every level's
   settings a given set, as File > Import ROM does.
 - A file :func:`~yi_tools.advanced_level_settings.parse` refuses is a
   :class:`LevelSettingsError`, naming the file and its line: the editor does
@@ -38,7 +42,7 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -50,14 +54,13 @@ from yi_tools import advanced_level_settings
 from yi_tools.advanced_level_settings import (
     GRAPHICS_SLOTS,
     TILEMAP_LAYERS,
-    Checkpoint,
     LevelSettings,
     SettingsError,
     fragment,
     parse,
 )
 from yi_tools.build import DEFAULTS
-from yi_tools.features import ADVANCED_LEVEL_SETTINGS
+from yi_tools.features import ADVANCED_LEVEL_SETTINGS, CUSTOM_AUDIO
 from yi_tools.paths import GAME_FOLDER
 
 #: The records file, overlay-relative: the source's own, which holds no
@@ -79,6 +82,9 @@ ARRIVAL_LABEL = "Change Map Arrival"
 TILEMAPS_LABEL = "Change Level Tilemaps"
 #: The undo step a ring's checkpoint edit in its level's tab is.
 CHECKPOINT_LABEL = "Change Ring Checkpoint"
+#: The settings of a level that its tab edits, its document carrying them:
+#: the rest are the project's to change.
+TAB_FIELDS = ("checkpoints", "music")
 #: The undo step a whole set of settings is written as: File > Import ROM's.
 IMPORT_LABEL = "Import Level Settings"
 #: How a level without a map arrival is entered from the map: the game's own.
@@ -190,19 +196,46 @@ def map_arrivals(reads: Reads, on: bool) -> dict[int, int] | None:
     }
 
 
-def _with(reads: Reads, level: int, **changed: object) -> bytes:
-    """The records file's bytes with ``level``'s settings ``changed``, its
+def music_on(project: Project) -> bool:
+    """Whether the next build of ``project`` loads a level's added music ID:
+    Advanced level settings names it, and Custom audio has it."""
+    return {ADVANCED_LEVEL_SETTINGS.id, CUSTOM_AUDIO.id} <= set(project.feature_state)
+
+
+def every_loaded_music(reads: Reads) -> dict[int, int]:
+    """The added music ID of each level that has one, by level, which a load
+    of it takes in place of its header's: none while :func:`music_on` is
+    false. Any other level loads its header's."""
+    if not music_on(reads.project):
+        return {}
+    return {
+        level: one.music
+        for level, one in read_settings(reads).items()
+        if one.music is not None
+    }
+
+
+def _changed(project: Project, data: bytes, level: int, **changed: object) -> bytes:
+    """The records file ``data`` with ``level``'s settings ``changed``, its
     others and every other level's kept, or without the level's entry when
     it is left with no setting."""
-    settings = read_settings(reads)
-    one = replace(settings.get(level, LevelSettings(level)), **changed)
-    if one == LevelSettings(level):
-        settings.pop(level, None)
-    else:
-        settings[one.level] = one
-    if not settings:
-        return reads.project.stock(RECORDS)
-    return fragment(settings.values()).encode("utf-8")
+    settings = _settings_of(data)
+    settings[level] = replace(settings.get(level, LevelSettings(level)), **changed)
+    return _file(project, settings)
+
+
+def _file(project: Project, settings: Mapping[int, LevelSettings]) -> bytes:
+    """The records file of ``settings``, a level left with none out of it:
+    the stock file for no level."""
+    kept = [one for one in settings.values() if one != LevelSettings(one.level)]
+    if not kept:
+        return project.stock(RECORDS)
+    return fragment(kept).encode("utf-8")
+
+
+def _with(reads: Reads, level: int, **changed: object) -> bytes:
+    """:func:`_changed` of the records file as ``reads`` has it."""
+    return _changed(reads.project, reads.read_file(RECORDS), level, **changed)
 
 
 def with_graphics(reads: Reads, level: int, graphics: Sequence[int | None]) -> bytes:
@@ -321,83 +354,86 @@ def set_tilemaps(
     record_files(workspace, {RECORDS: before}, TILEMAPS_LABEL)
 
 
-def _checkpoints(data: bytes, level: int) -> tuple[Checkpoint, ...] | None:
-    held = _settings_of(data).get(level)
-    return None if held is None else held.checkpoints
+def with_duplicated(reads: Reads, source: int, target: int) -> bytes:
+    """The records file's bytes with ``target`` given what goes with a copy of
+    ``source``'s files: its graphics setting and its music, or none where it
+    has none. ``target``'s other settings are kept."""
+    held = read_settings(reads).get(source, LevelSettings(source))
+    return _with(reads, target, graphics=held.graphics, music=held.music)
 
 
-def _with_checkpoints(
-    project: Project, data: bytes, level: int, checkpoints: tuple[Checkpoint, ...]
-) -> bytes:
-    """The records file ``data`` with ``level``'s checkpoints made
-    ``checkpoints``, its other settings and every other level's kept."""
-    settings = _settings_of(data)
-    one = replace(
-        settings.get(level, LevelSettings(level)), checkpoints=checkpoints or None
-    )
-    if one == LevelSettings(level):
-        settings.pop(level, None)
-    else:
-        settings[level] = one
-    if not settings:
-        return project.stock(RECORDS)
-    return fragment(sorted(settings.values(), key=_level)).encode("utf-8")
+def without_music(reads: Reads, level: int) -> bytes:
+    """The records file's bytes with ``level`` given no added music ID, its
+    other settings kept: it plays its header's."""
+    return _with(reads, level, music=None)
 
 
-def _level(one: LevelSettings) -> int:
-    return one.level
+def holds_music(reads: Reads, level: int) -> bool:
+    """Whether ``level``'s settings give it an added music ID, whatever the
+    features; none in a records file that cannot be read."""
+    try:
+        held = read_settings(reads).get(level)
+    except LevelSettingsError:
+        return False
+    return held is not None and held.music is not None
 
 
-def stage_checkpoints(
-    workspace: Workspace, level: int, checkpoints: tuple[Checkpoint, ...]
-) -> None:
-    """Make ``level``'s checkpoints ``checkpoints`` in the staged records
-    file, as its tab's edit stages its files: no step of the project's
-    history. Nothing changes when they are the file's already."""
+def tab_part(settings: Mapping[int, LevelSettings], level: int) -> LevelSettings:
+    """``level``'s settings of ``settings`` that its tab edits
+    (:data:`TAB_FIELDS`) and no other."""
+    held = settings.get(level, LevelSettings(level))
+    return LevelSettings(level, **{name: getattr(held, name) for name in TAB_FIELDS})
+
+
+def _with_tab_part(project: Project, data: bytes, part: LevelSettings) -> bytes:
+    """The records file ``data`` with its level's :func:`tab_part` made
+    ``part``."""
+    changed = {name: getattr(part, name) for name in TAB_FIELDS}
+    return _changed(project, data, part.level, **changed)
+
+
+def stage_tab_part(workspace: Workspace, part: LevelSettings) -> None:
+    """Make its level's :func:`tab_part` ``part`` in the staged records file,
+    as its tab's edit stages its files: no step of the project's history.
+    Nothing changes when it is the file's already."""
     data = workspace.read_file(RECORDS)
-    if _checkpoints(data, level) != (checkpoints or None):
-        workspace.put(
-            RECORDS, _with_checkpoints(workspace.project, data, level, checkpoints)
-        )
+    if tab_part(_settings_of(data), part.level) != part:
+        workspace.put(RECORDS, _with_tab_part(workspace.project, data, part))
 
 
-def checkpoints_unsaved(workspace: Workspace, level: int) -> bool:
-    """Whether ``level``'s checkpoints as Save would leave them differ from
-    those on disk. A file that cannot be read holds none a tab staged."""
+def tab_part_unsaved(workspace: Workspace, level: int) -> bool:
+    """Whether ``level``'s :func:`tab_part` as Save would leave it differs
+    from the one on disk. A file that cannot be read holds none a tab
+    staged."""
     if not workspace.unsaved_file(RECORDS):
         return False
     try:
-        return _checkpoints(workspace.read_file(RECORDS), level) != _checkpoints(
-            workspace.project.read(RECORDS), level
-        )
+        return tab_part(read_settings(workspace), level) != _on_disk(workspace, level)
     except LevelSettingsError:
         return False
 
 
-def discard_checkpoints(workspace: Workspace, level: int) -> None:
-    """Put ``level``'s checkpoints back as they are on disk in the staged
+def _on_disk(workspace: Workspace, level: int) -> LevelSettings:
+    return tab_part(_settings_of(workspace.project.read(RECORDS)), level)
+
+
+def discard_tab_part(workspace: Workspace, level: int) -> None:
+    """Put ``level``'s :func:`tab_part` back as it is on disk in the staged
     file, its other settings and every other level's as they are staged."""
-    if checkpoints_unsaved(workspace, level):
-        on_disk = _checkpoints(workspace.project.read(RECORDS), level) or ()
-        workspace.put(
-            RECORDS,
-            _with_checkpoints(
-                workspace.project, workspace.read_file(RECORDS), level, on_disk
-            ),
-        )
+    if tab_part_unsaved(workspace, level):
+        stage_tab_part(workspace, _on_disk(workspace, level))
 
 
-def save_checkpoints(workspace: Workspace, level: int) -> None:
-    """Write ``level``'s checkpoints as they are staged to the file on disk,
-    the rest of it as it is there; what else is staged stays staged. A
+def save_tab_part(workspace: Workspace, level: int) -> None:
+    """Write ``level``'s :func:`tab_part` as it is staged to the file on
+    disk, the rest of it as it is there; what else is staged stays staged. A
     :class:`~shiny_egg.project.ProjectError` or ``OSError`` writes nothing."""
-    if not checkpoints_unsaved(workspace, level):
+    if not tab_part_unsaved(workspace, level):
         return
     project = workspace.project
     staged = workspace.read_file(RECORDS)
-    written = _with_checkpoints(
-        project, project.read(RECORDS), level, _checkpoints(staged, level) or ()
-    )
+    part = tab_part(_settings_of(staged), level)
+    written = _with_tab_part(project, project.read(RECORDS), part)
     project.save({RECORDS: None if written == project.stock(RECORDS) else written})
     workspace.inputs_changed()
     workspace.put(RECORDS, staged)
@@ -405,11 +441,10 @@ def save_checkpoints(workspace: Workspace, level: int) -> None:
 
 def rebased(change: Change, reads: Reads) -> Change:
     """``change``, to undo or redo, with the records file's before and after
-    carrying the checkpoints ``reads`` has now: a step of another setting
-    stays undoable after a tab changed a ring's checkpoint. No step that
-    changes checkpoints is crossed: they are the tabs', the population is
-    no step, and File > Import ROM's goes as it opens the project again. Any
-    other change as it is."""
+    carrying each level's :func:`tab_part` as ``reads`` has it now: a step of
+    another setting stays undoable after a tab changed its level's. A level
+    whose part the step itself changes (a duplicate's music) keeps the
+    step's. Any other change as it is."""
     if not isinstance(change, FilesChange):
         return change
     files = []
@@ -424,38 +459,17 @@ def rebased(change: Change, reads: Reads) -> Change:
 
 
 def _rebased(item: FileContent, reads: Reads) -> FileContent:
-    held = _every_checkpoint(read_settings(reads))
-    stock = reads.project.stock(RECORDS)
-    return FileContent(
-        item.path,
-        _carrying(item.before, held, stock),
-        _carrying(item.after, held, stock),
-    )
-
-
-def _every_checkpoint(
-    settings: dict[int, LevelSettings],
-) -> dict[int, tuple[Checkpoint, ...]]:
-    return {
-        level: one.checkpoints for level, one in settings.items() if one.checkpoints
-    }
-
-
-def _carrying(
-    data: bytes, held: dict[int, tuple[Checkpoint, ...]], stock: bytes
-) -> bytes:
-    """The records file ``data`` with every level's checkpoints ``held``'s;
-    ``stock``, the stock file, for none."""
-    settings = {
-        level: replace(one, checkpoints=held.get(level))
-        for level, one in _settings_of(data).items()
-    }
-    for level, checkpoints in held.items():
-        settings.setdefault(level, LevelSettings(level, checkpoints=checkpoints))
-    kept = [one for one in settings.values() if one != LevelSettings(one.level)]
-    if not kept:
-        return stock
-    return fragment(sorted(kept, key=_level)).encode("utf-8")
+    before, after = _settings_of(item.before), _settings_of(item.after)
+    held = read_settings(reads)
+    for level in before.keys() | after.keys() | held.keys():
+        if tab_part(before, level) != tab_part(after, level):
+            continue
+        now = {name: getattr(tab_part(held, level), name) for name in TAB_FIELDS}
+        for settings in (before, after):
+            one = settings.get(level, LevelSettings(level))
+            settings[level] = replace(one, **now)
+    project = reads.project
+    return FileContent(item.path, _file(project, before), _file(project, after))
 
 
 def with_settings(reads: Reads, settings: Iterable[LevelSettings]) -> bytes:

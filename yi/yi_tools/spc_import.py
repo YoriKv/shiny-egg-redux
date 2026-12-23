@@ -1,4 +1,4 @@
-"""Songs read out of a ``.spc``: the driver that made it recognised, the songs
+"""Songs read out of a ``.spc``: the driver that made it recognized, the songs
 in it found, and one song extracted as a :class:`~yi_tools.sequence.Compiled`,
 the form the MML front ends hand the layout.
 
@@ -304,9 +304,7 @@ class YiReader:
         """The rows ``rows`` of the instrument table, with the directory
         entries and samples the carried ones name."""
         at = aram.addresses
-        table_rows = (
-            _region_end(at, "instrument table") - at.instruments
-        ) // audio.INSTRUMENT_SIZE
+        table_rows = (at.instruments_end - at.instruments) // audio.INSTRUMENT_SIZE
         instruments: list[Instrument] = []
         directory: list[int] = []
         entry_of: dict[int, int] = {}
@@ -407,7 +405,3 @@ def _key(data: bytes, loop: int) -> tuple[bytes, int | None]:
     """What tells one sample from another: its bytes, and its loop when it
     loops; the DSP never reads the loop of a sample that does not."""
     return data, loop if brr.Sample(data).loops else None
-
-
-def _region_end(addresses: audio.EngineAddresses, name: str) -> int:
-    return next(end for _, end, kind in addresses.regions if kind == name)

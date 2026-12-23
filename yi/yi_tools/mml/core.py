@@ -10,7 +10,8 @@ reads differently.
   a length. After a subroutine call the voice holds what the body left.
 - **Loops are subroutines.** ``[...]N`` becomes a body called ``N`` times
   with ``$EF``, labels ``(name)[...]`` name one to call again, and ``*N``
-  calls the last again. A loop inside a loop raises. A superloop ``[[...]]N``
+  calls the last ``[...]`` written again, whatever was called since. A loop
+  inside a loop raises. A superloop ``[[...]]N``
   with no call in it becomes a body too; one with a call is written out
   ``N`` times for the stock driver, which keeps one return address per
   voice, and is a body calling the loops in it for a target whose driver
@@ -27,11 +28,12 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 from yi_tools import audio, brr
 from yi_tools.mml import report
 from yi_tools.mml.report import Report
-from yi_tools.mml.scanner import DIGITS, MmlError, Scanner, to_byte
+from yi_tools.mml.scanner import DIGITS, Excerpt, MmlError, Scanner, to_byte
 from yi_tools.mml.target import Target
 from yi_tools.mml.text import round_half_up
 from yi_tools.sequence import (
@@ -70,6 +72,16 @@ AMK_GATES = (0x33, 0x66, 0x80, 0x99, 0xB3, 0xCC, 0xE6, 0xFF)
 PRELUDE = -1
 
 
+class BankSlot(NamedTuple):
+    """A slot of the AddmusicK sample bank named ``bank``."""
+
+    bank: str
+    slot: int
+
+    def __str__(self) -> str:
+        return f"{self.bank}:{self.slot:02X}"
+
+
 @dataclass(frozen=True)
 class Arpeggio:
     """Notes from here on are played as notes of ``step`` ticks, each
@@ -86,10 +98,11 @@ class Channel:
     """What a channel's commands have set so far."""
 
     track: int
+    #: ``l``, in ticks.
     default_length: int
     octave: int = 4
-    #: ``h``: semitones added to every note written.
-    transpose: int = 0
+    #: ``h``: semitones added to every note written, ``None`` for no ``h``.
+    transpose: int | None = None
     #: ``q``: the gate and velocity byte.
     q: int = FULL
     #: AddmusicK's ``$FA $03``, 0 for none, and the volume it scales: it
@@ -100,10 +113,13 @@ class Channel:
     #: The length and gate the driver holds at this point, -1 when unknown.
     prev_ticks: int = -1
     prev_q: int = -1
-    #: The instrument row selected, -1 for none yet.
+    #: The instrument row selected, -1 for none yet, and whether the driver
+    #: is sure to hold it here: a loop body is entered from its own end too.
     row: int = -1
-    #: SMW percussion plays this note whatever is written.
-    fixed_note: int | None = None
+    row_known: bool = False
+    #: AddmusicK's voice, and the instrument its notes are written for.
+    voice: int = 0
+    instrument: int = 0
     #: Events played before every note, an AddmusicK key-on remote code.
     key_on: tuple[Event, ...] | None = None
     arpeggio: Arpeggio | None = None
@@ -114,12 +130,18 @@ class Channel:
 
 
 class Compiler(Scanner):
-    """One compile of one file. Subclasses set :attr:`dialect`, and
-    :attr:`default_length` where theirs is not an eighth, and answer the
-    hooks below."""
+    """One compile of one file. Subclasses set :attr:`dialect`, and the
+    values under it where theirs differ, and answer the hooks below."""
 
     dialect = ""
-    default_length = 8
+    #: The length a note without one has, in ticks.
+    default_length = WHOLE_NOTE // 8
+    #: The octaves ``o`` sets, and those ``<`` and ``>`` reach.
+    octaves = shifted_octaves = range(1, 7)
+    #: The digits ``q`` takes.
+    q_digits = (2,)
+    #: The pan bits of ``y``'s first and second surround flags.
+    surround = (0x40, 0x80)
 
     def __init__(self, file: str, read: Reader, target: Target) -> None:
         super().__init__(file)
@@ -144,7 +166,7 @@ class Compiler(Scanner):
         self.patterns: list[list[int]] | None = None
         self.order: list[int] | None = None
         self.order_loop: int | None = None
-        self.order_line = 1
+        self.order_at = 0
         self.defined_tracks: set[int] = set()
         self.chain: list[tuple[int, int]] = []
         self.last_track = -1
@@ -164,8 +186,11 @@ class Compiler(Scanner):
         self.pending_label: str | None = None
         self.superloops: list[int] = []
         self.path = ""
-        self.listed_samples: list[str] = []
-        self.sample_group = False
+        #: What ``#samples`` lists: a file, a slot of a sample bank, or a SMW
+        #: sample by its number.
+        self.listed_samples: list[str | BankSlot | int] = []
+        #: The path and bytes of each sample bank read, by its listed name.
+        self.banks: dict[str, tuple[str, bytes]] = {}
         #: ``#halvetempo`` and ``dividetempo``: ticks divide by it, LFO
         #: rates multiply.
         self.tempo_ratio = 1
@@ -203,6 +228,10 @@ class Compiler(Scanner):
     def set_instrument(self, number: int) -> None:
         raise NotImplementedError
 
+    def instrument_command(self, number: int, doubled: bool) -> None:
+        """``@number``, or ``@@number`` when ``doubled``."""
+        self.set_instrument(number)
+
     def no_instrument_number(self) -> MmlError:
         return self.fail("expected a number after '@'")
 
@@ -216,6 +245,42 @@ class Compiler(Scanner):
 
     def loop_sticky_reset(self, ch: Channel) -> None:
         ch.prev_ticks = ch.prev_q = -1
+
+    def sample_group(self, name: str) -> None:
+        """A ``#name`` group inside ``#samples``."""
+
+    def sample_file(self, name: str) -> None:
+        """A quoted ``name`` inside ``#samples``."""
+        self.listed_samples.append(name)
+
+    def note_head(self, note: int) -> Note:
+        """The event that plays the written ``note``."""
+        return Note(note)
+
+    def default_transpose(self, ch: Channel) -> int:
+        """The semitones added to a note no ``h`` transposes."""
+        return 0
+
+    def modified(self, ticks: int, triplet: bool) -> int:
+        """``ticks`` with the triplet and the dots that follow applied."""
+        return self.dotted(ticks * 2 // 3 if triplet else ticks)
+
+    def counted(self, ticks: int) -> int:
+        """``=ticks``, with what follows it read: dots change nothing."""
+        self.dotted(0)
+        return ticks
+
+    def read_default_length(self) -> int:
+        """``l``'s operand, in ticks."""
+        length = self.read_int("default length")
+        if not 1 <= length <= WHOLE_NOTE:
+            raise self.fail(f"default length {length} out of range")
+        return WHOLE_NOTE // length
+
+    def read_fade(self, what: str) -> tuple[int | None, int]:
+        """The operand of ``v``, ``w`` or ``t``, after the ticks it fades
+        over, ``None`` for a change right away."""
+        return None, self.read_int(what)
 
     # --- Emission -------------------------------------------------------------
 
@@ -318,6 +383,16 @@ class Compiler(Scanner):
             return 0xFF
         return scaled
 
+    def set_volume(self, volume: int, ticks: int | None = None) -> None:
+        """The channel's volume set, or faded to over ``ticks``."""
+        ch = self.channel()
+        ch.volume, ch.volume_set = volume, True
+        folded = self.fold_volume(volume)
+        if ticks is None:
+            self.command(audio.VOLUME, folded)
+        else:
+            self.command(audio.VOLUME_FADE, ticks, folded)
+
     def emit_timed(self, head: Event, ticks: int, continued: bool = False) -> None:
         """A note, rest or tie of ``ticks``. ``continued`` when a tie the
         caller writes next carries the note on."""
@@ -375,33 +450,40 @@ class Compiler(Scanner):
 
     # --- Notes ----------------------------------------------------------------
 
-    def read_duration(self) -> int:
-        """``=ticks``, or a note value and dots (the default length when
-        none is written), in ticks."""
-        ch = self.channel()
-        self.skip_space()
-        if self.peek() == "=":
-            self.next()
-            ticks = self.read_int("tick count")
-            if ticks < 1:
-                raise self.fail("tick count must be 1 or more")
-            while self.peek() == ".":
-                self.next()
-            return self.div_t(ticks, "duration")
-        value = ch.default_length
-        if self.peek() in DIGITS:
-            value = self.read_int("note length")
-            if not 1 <= value <= WHOLE_NOTE:
-                raise self.fail(f"bad note length {value}")
-        ticks = WHOLE_NOTE // value
-        if ch.triplet:
-            ticks = ticks * 2 // 3
+    def set_octave(self, octave: int, allowed: range) -> None:
+        if octave not in allowed:
+            raise self.fail(
+                f"octave {octave} out of range {allowed[0]} to {allowed[-1]}"
+            )
+        self.channel().octave = octave
+
+    def dotted(self, ticks: int) -> int:
+        """``ticks`` with the dots that follow read and added."""
         half = ticks
         while self.peek() == ".":
             self.next()
             half //= 2
             ticks += half
-        return self.div_t(ticks, "duration")
+        return ticks
+
+    def read_duration(self) -> int:
+        """``=ticks``, or a note value and dots (the default length when
+        none is written), in ticks."""
+        ch = self.channel()
+        value = self.try_int()
+        if value is None and self.peek() == "=":
+            self.next()
+            ticks = self.read_int("tick count")
+            if ticks < 1:
+                raise self.fail("tick count must be 1 or more")
+            return self.div_t(self.counted(ticks), "duration")
+        if value is None:
+            ticks = ch.default_length
+        elif 1 <= value <= WHOLE_NOTE:
+            ticks = WHOLE_NOTE // value
+        else:
+            raise self.fail(f"bad note length {value}")
+        return self.div_t(self.modified(ticks, ch.triplet), "duration")
 
     def read_note_byte(self, letter: str) -> int:
         ch = self.channel()
@@ -412,31 +494,30 @@ class Compiler(Scanner):
         elif self.peek() == "-":
             self.next()
             semitone -= 1
-        note = audio.NOTES.start + (ch.octave - 1) * 12 + semitone + ch.transpose
+        semitone += self.default_transpose(ch) if ch.transpose is None else ch.transpose
+        note = audio.NOTES.start + (ch.octave - 1) * 12 + semitone
         if note not in audio.NOTES:
             raise self.fail(
                 f"note out of the driver's range (o1c-o6b): octave {ch.octave}, "
-                f"offset {semitone + ch.transpose}"
+                f"offset {semitone}"
             )
         return note
 
     def parse_note(self, letter: str) -> None:
-        ch = self.channel()
         if letter == "r":
             head: Event = Rest()
         elif letter == "^":
             head = Tie()
         else:
-            note = self.read_note_byte(letter)
-            head = Note(note if ch.fixed_note is None else ch.fixed_note)
+            head = self.note_head(self.read_note_byte(letter))
         ticks = self.read_duration()
         # c4^8 is one note of 72 ticks, so the gate applies to all of it.
         if not isinstance(head, Tie):
             while True:
-                mark = (self.pos, self.line, self.line_start)
+                mark = self.pos
                 self.skip_space()
                 if self.peek() != "^":
-                    self.pos, self.line, self.line_start = mark
+                    self.pos = mark
                     break
                 self.next()
                 ticks += self.read_duration()
@@ -446,10 +527,42 @@ class Compiler(Scanner):
     # --- Samples and instruments ----------------------------------------------
 
     def add_sample(self, name: str, needed_by: str = "") -> int:
-        """The sample in AddmusicK's ``.brr`` form named ``name``, read once;
-        looked for under ``#path``, as named, then under ``samples/``."""
+        """The sample in AddmusicK's ``.brr`` form named ``name``, read
+        once."""
         if name in self.sample_by_name:
             return self.sample_by_name[name]
+        path, raw = self.read_sample_file(name, needed_by)
+        header, block = brr.ADDMUSICK_HEADER, audio.BRR_BLOCK
+        if len(raw) < header + block or (len(raw) - header) % block:
+            raise self.fail(
+                f'sample "{path}" is not an AddmusicK .brr (a 2-byte loop offset, '
+                "then 9-byte blocks)"
+            )
+        loop = raw[0] | raw[1] << 8
+        return self.keep_sample(name, path, bytes(raw[header:]), loop)
+
+    def add_bank_sample(self, listed: BankSlot) -> int:
+        """The sample in the bank slot ``listed``, its bank read once."""
+        name = str(listed)
+        if name in self.sample_by_name:
+            return self.sample_by_name[name]
+        if listed.bank not in self.banks:
+            self.banks[listed.bank] = self.read_sample_file(listed.bank)
+        path, raw = self.banks[listed.bank]
+        try:
+            sample = brr.bank_sample(raw, listed.slot)
+        except brr.BrrError as e:
+            raise self.fail(
+                f'sample bank "{path}", slot ${listed.slot:02X}: {e}'
+            ) from None
+        if sample is None:
+            raise self.fail(f'sample bank "{path}": slot ${listed.slot:02X} is empty')
+        where = str(BankSlot(path, listed.slot))
+        return self.keep_sample(name, where, sample.data, sample.loop or 0)
+
+    def read_sample_file(self, name: str, needed_by: str = "") -> tuple[str, bytes]:
+        """The path and bytes of the package file ``name``, looked for under
+        ``#path``, as named, then under ``samples/``."""
         tried = [p for p in (f"{self.path}/{name}" if self.path else "", name) if p]
         tried.append(f"samples/{name}")
         found = next(((p, d) for p in tried if (d := self.read(p)) is not None), None)
@@ -458,18 +571,17 @@ class Compiler(Scanner):
             raise self.fail(
                 f'sample file not found: "{name}"{why}; tried {", ".join(tried)}'
             )
-        path, raw = found
-        header, block = brr.ADDMUSICK_HEADER, audio.BRR_BLOCK
-        if len(raw) < header + block or (len(raw) - header) % block:
-            raise self.fail(
-                f'sample "{path}" is not an AddmusicK .brr (a 2-byte loop offset, '
-                "then 9-byte blocks)"
-            )
-        loop = raw[0] | raw[1] << 8
-        data = bytes(raw[header:])
+        return found
+
+    def keep_sample(self, name: str, path: str, data: bytes, loop: int) -> int:
+        """Add the sample found at ``path`` under ``name``, once checked. One
+        that does not loop has loop 0, whatever its file says: the DSP never
+        reads it."""
         try:
             if brr.Sample(data[: brr.sample_end(data)]).loops:
                 brr.check_loop(loop, len(data))
+            else:
+                loop = 0
         except brr.LoopPastEnd:
             self.note(
                 report.SAMPLE,
@@ -513,10 +625,10 @@ class Compiler(Scanner):
             self.rows_by_key[key] = self.add_instrument(row)
         return self.rows_by_key[key]
 
-    def select_row(self, row: int, fixed_note: int | None = None) -> None:
+    def select_row(self, row: int) -> None:
         self.command(audio.SET_INSTRUMENT, row)
         ch = self.channel()
-        ch.row, ch.fixed_note, ch.envelope = row, fixed_note, None
+        ch.row, ch.row_known, ch.envelope = row, True, None
 
     def synthetic_row(
         self, change: Callable[[Instrument], Instrument], what: str
@@ -534,7 +646,7 @@ class Compiler(Scanner):
         row = replace(
             change(self.instruments[ch.row]), origin=f"{what} of row {ch.row}"
         )
-        self.select_row(self.shared_row(row), ch.fixed_note)
+        self.select_row(self.shared_row(row))
 
     def read_row_tail(self, source: str, value: int, origin: str) -> int:
         """The five bytes after a row's sample, as a row of the table."""
@@ -559,12 +671,12 @@ class Compiler(Scanner):
         self.loop_sub = sub
         # The body plays after whatever a call site leaves.
         self.loop_sticky_reset(ch)
+        ch.row_known = False
 
     def read_count(self, what: str, low: int) -> int:
-        count = 1
-        self.skip_space()
-        if self.peek() in DIGITS:
-            count = self.read_int(what)
+        count = self.try_int()
+        if count is None:
+            count = 1
         if count == 0 and low == 0:
             self.note(
                 report.OTHER,
@@ -596,22 +708,23 @@ class Compiler(Scanner):
             )
         if count > 0xFF:
             raise self.fail(f"loop count {count} out of range 0-255")
-        self.last_sub = sub
         self.push(Call(sub, count))
         self.adopt_sub_sticky(sub)
+        self.channel().row_known = False
 
     def begin_superloop(self) -> None:
         if self.superloops:
             raise self.fail("a superloop inside a superloop")
         self.superloops.append(len(self.events))
         # Every pass after the first starts where the body ends.
-        self.loop_sticky_reset(self.channel())
+        ch = self.channel()
+        self.loop_sticky_reset(ch)
+        ch.row_known = False
 
-    def end_superloop(self) -> None:
+    def end_superloop(self, count: int) -> None:
         if not self.superloops:
-            raise self.fail("']]' with no open superloop")
+            raise self.fail("a superloop's end with no open superloop")
         start = self.superloops.pop()
-        count = self.read_count("superloop count", 1)
         events = self.events
         body = events[start:]
         # Called from a loop body, and holding calls itself, the body nests
@@ -621,8 +734,9 @@ class Compiler(Scanner):
             sub = len(self.subs)
             self.subs.append(body)
             del events[start:]
-            self.last_sub = sub
-            self.push(Call(sub, count))
+            self.push(Call(sub, min(count, 0xFF)))
+            if count > 0xFF:
+                self.push(Call(sub, count - 0xFF))
             return
         events.extend(body * (count - 1))
         if count >= 2:
@@ -636,7 +750,7 @@ class Compiler(Scanner):
 
     def run(self) -> None:
         while True:
-            self.skip_space()
+            self.skip_to_command()
             if self.at_end():
                 return
             c = self.peek()
@@ -658,7 +772,7 @@ class Compiler(Scanner):
                 self.next()
                 if self.peek() == "]" and (self.superloops or self.loop_sub is None):
                     self.next()
-                    self.end_superloop()
+                    self.end_superloop(self.read_count("superloop count", 1))
                 else:
                     self.end_loop()
             elif c == "*":
@@ -666,20 +780,15 @@ class Compiler(Scanner):
                 self.channel()
                 if self.last_sub < 0:
                     raise self.fail("'*' with no loop before it")
-                count = 1
-                self.skip_space()
-                if self.peek() in DIGITS:
-                    count = self.read_int("loop count")
-                self.call_sub(self.last_sub, count)
+                count = self.try_int()
+                self.call_sub(self.last_sub, 1 if count is None else count)
             elif c in "{}":
                 self.next()
                 self.channel().triplet = c == "{"
             elif c in "<>":
                 self.next()
-                ch = self.channel()
-                ch.octave += 1 if c == ">" else -1
-                if not 1 <= ch.octave <= 6:
-                    raise self.fail(f"octave {ch.octave} out of range 1-6")
+                octave = self.channel().octave + (1 if c == ">" else -1)
+                self.set_octave(octave, self.shifted_octaves)
             elif c == "/":
                 self.next()
                 self.parse_intro_marker()
@@ -786,6 +895,7 @@ class Compiler(Scanner):
         self.tracks.append([])
         self.has_intro = True
         ch.prev_ticks = ch.prev_q = -1
+        ch.row_known = False
 
     # --- Blocks ---------------------------------------------------------------
 
@@ -821,12 +931,10 @@ class Compiler(Scanner):
         while not self.closed():
             c = self.peek()
             if c == "#":
-                # A sample group: SMW's own samples ahead of the list.
                 self.next()
-                self.word()
-                self.sample_group = True
+                self.sample_group(self.word())
             elif c == '"':
-                self.listed_samples.append(self.read_quoted("#samples entry"))
+                self.sample_file(self.read_quoted("#samples entry"))
             else:
                 raise self.fail(f"unexpected '{c}' inside #samples")
 
@@ -849,6 +957,7 @@ class Compiler(Scanner):
         self.skip_space()
         if self.paren():
             return
+        self.expand()
         label = ""
         while self.peek().isascii() and (self.peek().isalnum() or self.peek() == "_"):
             label += self.next()
@@ -858,6 +967,7 @@ class Compiler(Scanner):
         # A label already defined is a call, whatever follows it.
         if label in self.label_subs:
             count = 1
+            self.expand()
             self.skip_blanks()
             if self.peek() in DIGITS:
                 count = self.read_int("loop count")
@@ -878,14 +988,14 @@ class Compiler(Scanner):
         self.note(report.OTHER, f"print: {self.read_quoted('!print')}")
 
     def parse_instrument_command(self) -> None:
-        if self.peek() == "@":
+        doubled = self.peek() == "@"
+        if doubled:
             self.next()
-        self.skip_space()
-        if self.peek() not in DIGITS:
+        number = self.try_int()
+        if number is None:
             raise self.no_instrument_number()
-        number = self.read_int("instrument")
         self.channel()
-        self.set_instrument(number)
+        self.instrument_command(number, doubled)
 
     def parse_letter(self, letter: str) -> None:
         if letter in NOTE_SEMITONES or letter in "r^":
@@ -894,20 +1004,14 @@ class Compiler(Scanner):
             return
         ch = self.channel()
         if letter == "o":
-            octave = self.read_int("octave")
-            if not 1 <= octave <= 6:
-                raise self.fail(f"octave {octave} out of range 1-6")
-            ch.octave = octave
+            self.set_octave(self.read_int("octave"), self.octaves)
         elif letter == "l":
-            length = self.read_int("default length")
-            if not 1 <= length <= WHOLE_NOTE:
-                raise self.fail(f"default length {length} out of range")
-            ch.default_length = length
+            ch.default_length = self.read_default_length()
         elif letter == "h":
             ch.transpose = self.read_int("transpose", signed=True)
         elif letter == "q":
-            digits = self.hex_digits(2)
-            if len(digits) != 2:
+            digits = self.hex_digits()
+            if len(digits) not in self.q_digits:
                 raise self.fail("q needs two hex digits, gate then velocity")
             if int(digits, 16) > FULL:
                 raise self.fail(f"q{digits}: the gate digit must be 0-7")
@@ -915,19 +1019,22 @@ class Compiler(Scanner):
             # A q written is always written out, even unchanged.
             ch.prev_q = -1
         elif letter == "v":
-            volume = self.read_int("volume")
-            ch.volume, ch.volume_set = min(0xFF, volume), True
-            self.command(
-                audio.VOLUME, to_byte(self, self.fold_volume(volume), "volume")
-            )
+            ticks, volume = self.read_fade("volume")
+            self.set_volume(to_byte(self, volume, "volume"), ticks)
         elif letter == "w":
-            self.command(
-                audio.MASTER_VOLUME,
-                to_byte(self, self.read_int("global volume"), "global volume"),
-            )
+            ticks, volume = self.read_fade("global volume")
+            volume = to_byte(self, volume, "global volume")
+            if ticks is None:
+                self.command(audio.MASTER_VOLUME, volume)
+            else:
+                self.command(audio.MASTER_VOLUME_FADE, ticks, volume)
         elif letter == "t":
-            tempo = self.div_t(self.read_int("tempo"), "tempo")
-            self.command(audio.TEMPO, to_byte(self, tempo, "tempo"))
+            ticks, tempo = self.read_fade("tempo")
+            tempo = to_byte(self, self.div_t(tempo, "tempo"), "tempo")
+            if ticks is None:
+                self.command(audio.TEMPO, tempo)
+            else:
+                self.command(audio.TEMPO_FADE, ticks, tempo)
         elif letter == "y":
             self.parse_pan()
         elif letter == "p":
@@ -953,7 +1060,8 @@ class Compiler(Scanner):
             right = self.read_comma_int("surround right")
             if left > 1 or right > 1:
                 raise self.fail("y surround flags must be 0 or 1")
-            value |= (0x40 if left else 0) | (0x80 if right else 0)
+            first, second = self.surround
+            value |= (first if left else 0) | (second if right else 0)
         self.command(audio.PAN, value)
 
     def read_lfo(self, what: str) -> tuple[int, int, int]:
@@ -966,16 +1074,18 @@ class Compiler(Scanner):
         self.next()
         return first, second, self.read_int(f"{what} depth")
 
-    def compile_fragment(self, body: str, what: str) -> tuple[Event, ...]:
+    def compile_fragment(self, body: Excerpt, what: str) -> tuple[Event, ...]:
         """``body`` read in the current channel, its events returned rather
         than emitted; it may hold no note."""
-        saved = (self.src, self.pos, self.line, self.line_start)
+        saved = self.src, self.origins, self.names, self.pos
         self.fragment = []
-        self.src, self.pos = body, 0
+        # Expanding changes origins in place, and a body is read again.
+        self.src, self.origins, self.names = body.src, list(body.origins), body.names
+        self.pos = 0
         self.run()
         captured = self.fragment
         self.fragment = None
-        self.src, self.pos, self.line, self.line_start = saved
+        self.src, self.origins, self.names, self.pos = saved
         if any(isinstance(e, Length | Note | Tie | Rest | Drum) for e in captured):
             raise self.fail(f"{what}: a remote code cannot hold notes")
         return tuple(captured)
@@ -992,7 +1102,14 @@ class Compiler(Scanner):
             if self.prelude:
                 raise self.fail("music before any channel, and no channel #0-#7")
             raise self.fail("the song has no music data")
-        unused = [n for n in self.listed_samples if n not in self.sample_by_name]
+        files = dict.fromkeys(
+            n.bank if isinstance(n, BankSlot) else n
+            for n in self.listed_samples
+            if not isinstance(n, int)
+        )
+        unused = [
+            n for n in files if n not in self.sample_by_name and n not in self.banks
+        ]
         if unused:
             self.note(
                 report.SAMPLE,
@@ -1162,11 +1279,9 @@ class Compiler(Scanner):
         order = []
         for at, n in enumerate(listed, 1):
             if not 1 <= n <= len(patterns):
-                raise MmlError(
-                    self.file,
-                    self.order_line,
-                    1,
+                raise self.fail(
                     f"#patterns entry {n} (number {at}) is outside 1-{len(patterns)}",
+                    self.order_at,
                 )
             order.append(n - 1)
         loop = None if no_loop else (self.order_loop or 0)

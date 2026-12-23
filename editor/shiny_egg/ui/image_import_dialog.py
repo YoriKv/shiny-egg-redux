@@ -903,11 +903,11 @@ class ImportImageDialog(QDialog):
         warn(self, message, detail)
 
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
-        # The run in flight stopped first, so the reader's thread it holds
-        # ends and the reader can close.
+        # The run in flight stopped first, so the wait is short; waited for,
+        # as a job still running could start another child.
         self._timer.stop()
         self._converter.stop()
-        self._reader.close()
+        self._reader.wait_and_close()
         self._converter.close()
         super().done(result)
 

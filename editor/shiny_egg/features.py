@@ -60,7 +60,11 @@ from shiny_egg.graphics_catalog import (
 from shiny_egg.graphics_catalog import FOLDER as GRAPHICS_FOLDER
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.level_budget import read_scene_data
-from shiny_egg.level_settings import LevelSettingsError, read_settings
+from shiny_egg.level_settings import (
+    LevelSettingsError,
+    every_loaded_music,
+    read_settings,
+)
 from shiny_egg.levels import LEVEL_FOLDER as OVERLAY_LEVEL_FOLDER
 from shiny_egg.levels import file_level
 from shiny_egg.project import ASSETS_NAME, Project
@@ -71,6 +75,7 @@ from yi_tools import strings_layout
 from yi_tools.added_graphics import AddedFile, filed
 from yi_tools.asm_text import TextError
 from yi_tools.assets import SHIPPED, AssetError
+from yi_tools.custom_songs import ADDED_SETTINGS, only_track, spelled
 from yi_tools.custom_tiles import CustomTilesError
 from yi_tools.features import (
     ADDITIONAL_LEVEL_IDS,
@@ -633,7 +638,8 @@ class _ExpandableStrings(FeatureLifecycle):
 
 class _AdvancedLevelSettings(FeatureLifecycle):
     """Held on while the records file of level settings holds a graphics
-    setting, tilemaps or a map arrival, as Save would leave it
+    setting, tilemaps, a map arrival or an added music ID, as Save would
+    leave it
     (:mod:`shiny_egg.level_settings`): a build without the feature reads
     none of them. Nothing holds it on the way on. The rings' checkpoints do
     not hold it: the way on gives each ring the stock game's checkpoint, the
@@ -659,6 +665,7 @@ class _AdvancedLevelSettings(FeatureLifecycle):
             ("graphics", "Level > Level Graphics"),
             ("tilemaps", "the tilemaps of Level > Level Graphics"),
             ("map_arrival", "the Arrival of their map entrances"),
+            ("music", "the Music of Level > Level Header"),
         ):
             levels = [lv for lv, one in held.items() if getattr(one, what) is not None]
             if levels:
@@ -745,44 +752,71 @@ class _CustomSprites(FeatureLifecycle):
 
 
 class _CustomAudio(FeatureLifecycle):
-    """Held on while the project has a song that is not a track
-    (:mod:`shiny_egg.project_audio`): a build without the feature carries
-    none, and refuses the songs by name."""
+    """Held on while the project has a song set (:mod:`shiny_egg.project_audio`)
+    other than of an MSU-1 track alone, one of those on an added music ID, or
+    a level that plays one, as Save would leave it: a build without the
+    feature carries none, and refuses them by name."""
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
         limits = super().disable_limits(project, pending)
-        songs = [
-            row
-            for row in project_audio.listed(project)
-            if row.song is None or not row.song.track
-        ]
-        if not songs:
-            return limits
-        names = ", ".join(row.path.name for row in songs)
-        return (
-            *limits,
-            Limit(
-                f"The project's songs ({names}) are built only with "
-                f"{self.feature.name}: remove them in Project > Audio first."
-            ),
-        )
+        songs = project_audio.songs_by_id(project)
+        sets, tracks = [], []
+        for row in project_audio.listed_sets(project):
+            if row.group is None or not only_track(row.group, songs):
+                sets.append(row.path.name)
+            elif set(row.group.settings) & set(ADDED_SETTINGS):
+                tracks.append(row.path.name)
+        if sets:
+            names = ", ".join(sets)
+            limits += (
+                Limit(
+                    f"The project's song sets ({names}) are built only with "
+                    f"{self.feature.name}: remove them in Project > Audio first."
+                ),
+            )
+        if tracks:
+            limits += (
+                Limit(
+                    f"The project's song sets ({', '.join(tracks)}) play on music "
+                    f"IDs only a build with {self.feature.name} carries: give those "
+                    "music IDs No song in Project > Audio first."
+                ),
+            )
+        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        try:
+            held = every_loaded_music(reads)
+        except LevelSettingsError as error:
+            return (*limits, Limit(f"The level settings cannot be read: {error}"))
+        if held:
+            levels = ", ".join(f"${level:02X}" for level in sorted(held))
+            music = ", ".join(spelled(one) for one in sorted(set(held.values())))
+            limits += (
+                Limit(
+                    f"Levels {levels} play music IDs {music}, which only a build "
+                    f"with {self.feature.name} carries: choose another Music in "
+                    "Level > Level Header first."
+                ),
+            )
+        return limits
 
 
 class _Msu1Music(FeatureLifecycle):
-    """Held on while the project has a track (:mod:`shiny_egg.project_tracks`):
-    a build without the feature carries none, and refuses them by name."""
+    """Held on while the project has a song set that plays a track
+    (:mod:`shiny_egg.project_tracks`): a build without the feature carries
+    none, and refuses them by name."""
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
         limits = super().disable_limits(project, pending)
-        held = project_tracks.tracks_listed(project)
+        held = project_tracks.sets_with_track(project)
         if not held:
             return limits
-        names = ", ".join(song.filename for song in held)
+        names = ", ".join(group.filename for group in held)
         return (
             *limits,
             Limit(
-                f"The project's tracks ({names}) are built only with "
-                f"{self.feature.name}: remove them in Project > Audio first."
+                f"The project's song sets ({names}) play an MSU-1 track, which is "
+                f"built only with {self.feature.name}: choose another song for its "
+                "slot, or remove them, in Project > Audio first."
             ),
         )
 

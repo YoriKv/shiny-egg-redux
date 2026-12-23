@@ -2,8 +2,8 @@
 canvas's and the test run's, that plays ``.spc`` files through the core's
 own SPC playback and the sound device (:mod:`shiny_egg.emu.audition`).
 
-Started on the first play and kept until the Audio window closes, as a
-process and a sound device are a second to start. **A loss is not
+Started on the first play and kept until the project closes, as a process
+and a sound device are a second to start. **A loss is not
 retried**: the next play starts another child. Nothing here imports the
 core or ``ctypes``. ``docs/editor/audio.md`` is the design.
 """
@@ -31,16 +31,9 @@ class AuditionSupervisor(Supervisor):
 
     noun = "audition worker"
 
-    def __init__(
-        self,
-        *,
-        open_deadline: float = OPEN_DEADLINE,
-        play_deadline: float = PLAY_DEADLINE,
-        command: Sequence[str] | None = None,
-    ) -> None:
+    def __init__(self, *, command: Sequence[str] | None = None) -> None:
         # It opens no ROM: the path is the open's, and names nothing.
-        super().__init__(Path(), open_deadline, command)
-        self.play_deadline = play_deadline
+        super().__init__(Path(), OPEN_DEADLINE, command)
 
     def play(self, spc: Path) -> None:
         """Play the ``.spc`` at ``spc`` from its start, in place of what was
@@ -57,7 +50,7 @@ class AuditionSupervisor(Supervisor):
     def _ask(self, request: protocol.Request) -> None:
         try:
             self._running()
-            self._answer(request, self.play_deadline)
+            self._answer(request, PLAY_DEADLINE)
         except Lost as lost:
             raise WorkerLost(
                 f"the {self.noun} was lost {protocol.describe(request)}: {lost}"
@@ -71,7 +64,4 @@ class AuditionSupervisor(Supervisor):
             raise Lost(f"it died between requests: {child.stop()}{child.said()}")
         if self._child is None:
             self._child = Child(self._command)
-            opened, _ = self._answer(
-                protocol.Open("", protocol.MODE_AUDITION), self.open_deadline
-            )
-            self.boot = opened["boot"]
+            self._answer(protocol.Open("", protocol.MODE_AUDITION), self.open_deadline)

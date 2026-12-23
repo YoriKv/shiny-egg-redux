@@ -34,6 +34,13 @@ buffer a playable song sets may lie over one. A plan that fails is refused
 by name, as is a chunk past the top or over the engine's code, which the
 upload receiver runs from at game over and reset.
 
+**A layout without its assembly** (:class:`Planner`). A build with song sets
+sizes the tables for what they need, so what a changed or new set would be
+placed in is not on disk. The tables of a build with any other need are
+computed from those of one that is: its layout read back (:func:`layout_of`),
+the plan for the need made from it, and its chunks moved there with the
+addresses in them (:func:`moved`).
+
 **A built ROM's tables** are read by :func:`read_rom`, the one reader of a
 ROM on disk: its symbol files and the MSU-1 data file beside it.
 
@@ -44,13 +51,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from itertools import permutations
 from pathlib import Path
 
 from yi_tools import audio
 from yi_tools.audio import Tables
 from yi_tools.build import engine_symbol_file, symbol_files
+from yi_tools.custom_songs import INTRO, TO_MAP
 from yi_tools.msu import msu_path
 from yi_tools.symbols import SymbolTable, load_symbol_file
 
@@ -58,8 +67,6 @@ from yi_tools.symbols import SymbolTable, load_symbol_file
 #: where the stand-in sits under ``Features/Defaults``.
 FRAGMENT = Path("AudioLayout") / "Layout.asm"
 PREFIX = "!ARAM_SPC_"
-#: The first byte of the page the IPL ROM shadows when it is mapped in.
-TOP = 0xFFC0
 PAGE = 0x100
 
 #: The defines whose chunks sit anywhere in their span: an engine table, or
@@ -85,8 +92,6 @@ DATA = (
     "LevelSongData",
     "EndingSongData",
 )
-SONG_DATA = ("TitleSongData", "KeptSongsLow", "KeptSongs", "LevelSongData")
-SONG_DATA += ("EndingSongData",)
 #: The data defines only the title's stream, or the credits' blocks, start at.
 _ROLES = {
     "TitleSamples": "title",
@@ -161,10 +166,13 @@ def homes(tables: Tables, stand_in: Mapping[str, int]) -> dict[tuple[int, int], 
     ``tables``, whose layout is ``stand_in``."""
     spans = _spans(tables, stand_in)
     engine = tables.engine.block
+    # The reset's row: the engine stream, which holds the title's data in the
+    # cartridge, and under custom-audio the title's own stream after it.
+    title = set(tables.row_blocks(tables.row_of[audio.RESET]))
     credits = set(tables.row_blocks(tables.row_of[audio.EVENT_NAMES["credits"]]))
     found = {}
     for block, stream in tables.streams.items():
-        role = "title" if block == engine else "credits" if block in credits else None
+        role = "title" if block in title else "credits" if block in credits else None
         for index, chunk in enumerate(stream.chunks):
             tabled = [n for n, (s, e) in spans.items() if s <= chunk.dest < e]
             if tabled:
@@ -220,16 +228,28 @@ class Plan:
     first_entry: int
     first_row: int
 
-    @property
-    def room(self) -> int:
-        return self.custom[1] - self.custom[0]
+
+def largest(needs: Iterable[Need]) -> Need:
+    """What a build that places each of ``needs`` needs: sets share the rows
+    and entries, as no two are in audio RAM together."""
+    held = list(needs)
+    return Need(
+        max((one.rows for one in held), default=0),
+        max((one.entries for one in held), default=0),
+    )
 
 
-def plan(tables: Tables, stand_in: Mapping[str, int], need: Need | None = None) -> Plan:
+def plan(
+    tables: Tables,
+    stand_in: Mapping[str, int],
+    need: Need | None = None,
+    routes_checked: RouteCheck | None = None,
+) -> Plan:
     """The layout for the build of ``tables`` (its layout ``stand_in``),
     with the tables sized for ``need`` when given, else as large as the
     stand-in's; refused by name when a route would lose what plays
-    (:func:`check`)."""
+    (:func:`check`, or ``routes_checked``, the same build's, for a caller
+    that plans it again)."""
     found = homes(tables, stand_in)
     extent = _extents(tables, found)
     spans = _spans(tables, stand_in)
@@ -245,10 +265,7 @@ def plan(tables: Tables, stand_in: Mapping[str, int], need: Need | None = None) 
             spans["TblInstruments"][1] - spans["TblInstruments"][0]
         ) // audio.INSTRUMENT_SIZE
     else:
-        entries = max(extent["TblSampleDir"] // 4, first_entry + need.entries)
-        rows = max(
-            extent["TblInstruments"] // audio.INSTRUMENT_SIZE, first_row + need.rows
-        )
+        entries, rows = _table_sizes(extent, first_entry, first_row, need)
     tables_size = 4 * entries + audio.INSTRUMENT_SIZE * rows
     low = [(name, spans[name][1] - spans[name][0], None) for name in TABLES[:4]]
     low += [
@@ -265,15 +282,26 @@ def plan(tables: Tables, stand_in: Mapping[str, int], need: Need | None = None) 
     for name in ("TitleSongData", "EndingSongData"):
         at[name] = _phase(at["LevelSongData"], stand_in[name])
     for name in ("LevelSamples", "BowserSamples"):
-        at[name] = TOP - extent[name]
+        at[name] = audio.TOP - extent[name]
     at["StockEchoEnd"] = min(at["LevelSamples"], at["BowserSamples"]) >> 8
     defines = {name: at[name] for name in (*TABLES, *DATA, *DERIVED)}
-    problems = check(tables, stand_in, defines)
+    checked = routes_checked or RouteCheck(tables, stand_in)
+    problems = checked.problems(defines)
     if problems:
         shown = "\n  ".join(problems[:8])
         more = f"\n  ({len(problems) - 8} more)" if len(problems) > 8 else ""
         raise PlanError(f"the audio layout loses what plays:\n  {shown}{more}")
-    return Plan(defines, (at["LevelSongData"], TOP), first_entry, first_row)
+    return Plan(defines, (at["LevelSongData"], audio.TOP), first_entry, first_row)
+
+
+def _table_sizes(
+    extent: Mapping[str, int], first_entry: int, first_row: int, need: Need
+) -> tuple[int, int]:
+    """The directory entries and instrument rows a plan for ``need`` has."""
+    return (
+        max(extent["TblSampleDir"] // 4, first_entry + need.entries),
+        max(extent["TblInstruments"] // audio.INSTRUMENT_SIZE, first_row + need.rows),
+    )
 
 
 def _low(
@@ -322,7 +350,7 @@ def _firsts(
     """The directory entry and instrument row a custom song's own start at:
     past the global pack's entries (the world map's first block's), and past
     the rows a music block writes."""
-    (block, *_) = tables.row_blocks(tables.row_of[audio.EVENT_NAMES["map"]])
+    block = tables.global_pack
     entry = max(
         found[block, index].offset + len(chunk.data)
         for index, chunk in enumerate(tables.streams[block].chunks)
@@ -348,6 +376,246 @@ def write(plan_: Plan, root: Path) -> Path:
     return path
 
 
+# --- A layout without its assembly ----------------------------------------------
+
+#: The defines every plan puts at one address whatever its need: the pinned
+#: code's neighbors, and where the stock packs start.
+_SETTLED = ("SfxCode", "TblSfxChain", "StockEchoEnd")
+
+
+class Planner:
+    """The audio tables of a custom-audio build without song sets, as a build
+    of the same source planned for another :class:`Need` would read them,
+    with nothing assembled. ``tables`` may be in any layout :func:`plan`
+    makes."""
+
+    def __init__(self, tables: Tables) -> None:
+        self.tables = tables
+        self._layout = layout_of(tables)
+        found = homes(tables, self._layout)
+        self._checked = RouteCheck(tables, self._layout)
+        self._extent = _extents(tables, found)
+        #: As :class:`Plan` has them.
+        self.first_entry, self.first_row = _firsts(tables, found, self._extent)
+        at = tables.addresses
+        held = (
+            (at.instruments - at.directory) // 4,
+            (at.instruments_end - at.instruments) // audio.INSTRUMENT_SIZE,
+        )
+        self._planned = {held: tables}
+
+    def tables_for(self, need: Need) -> Tables:
+        """The tables planned for ``need``, kept by the tables' sizes: the
+        ones held where those are theirs. Refused as :func:`plan` refuses."""
+        sizes = _table_sizes(self._extent, self.first_entry, self.first_row, need)
+        if sizes not in self._planned:
+            planned = plan(self.tables, self._layout, need, self._checked)
+            self._planned[sizes] = moved(self.tables, self._layout, planned.defines)
+        return self._planned[sizes]
+
+
+def layout_of(tables: Tables) -> dict[str, int]:
+    """The defines of the layout a custom-audio build of ``tables`` was
+    assembled in, read back from where its stock blocks' chunks start."""
+    at = tables.addresses
+
+    def blocks(setting: int) -> list[int]:
+        return tables.row_blocks(tables.row_of[setting])
+
+    def starts(block: int, kind: str) -> list[int]:
+        stream = tables.streams[block]
+        return [c.dest for c in stream.chunks if tables.kind(stream, c) == kind]
+
+    title = audio.title_block(tables)
+    if title is None:
+        raise PlanError("the build's title has no stream of its own")
+    _, map_pack, map_music = blocks(audio.EVENT_NAMES["map"])
+    bowser_pack, _ = blocks(audio.EVENT_NAMES["bowser"])
+    ending_pack, ending_music = blocks(audio.EVENT_NAMES["credits"])
+    (level_music,) = set(blocks(0x00)) & set(tables.song_blocks())
+    low, kept = starts(map_music, audio.SONG_DATA)
+    found = {
+        "SfxCode": at.sfx_command,
+        "TblSfxChain": at.sfx_chain,
+        "TblNoteGateVelocity": at.note_table,
+        "SongPointers": at.song_pointers,
+        "TblSampleDir": at.directory,
+        "TblInstruments": at.instruments,
+        "KeptSongsLow": low,
+        "KeptSongs": kept,
+        "TblInstrumentsEnd": at.instruments_end,
+        "StockEchoEnd": at.echo_end_page,
+    }
+    for name, block, kind in (
+        ("GlobalSamples", tables.global_pack, audio.SAMPLES),
+        ("TitleSamples", title, audio.SAMPLES),
+        ("EndingSamples", ending_pack, audio.SAMPLES),
+        ("BowserSamples", bowser_pack, audio.SAMPLES),
+        ("LevelSamples", map_pack, audio.SAMPLES),
+        ("TitleSongData", title, audio.SONG_DATA),
+        ("LevelSongData", level_music, audio.SONG_DATA),
+        ("EndingSongData", ending_music, audio.SONG_DATA),
+    ):
+        (found[name],) = starts(block, kind)
+    return found
+
+
+def moved(
+    tables: Tables, layout: Mapping[str, int], target: Mapping[str, int]
+) -> Tables:
+    """``tables``, assembled in ``layout``, as the same source assembled in
+    ``target`` reads: each chunk at its define's new address, and each
+    address in its bytes following what it names: the directory's entries,
+    the song pointers, every pointer a song reaches, and the engine's
+    operands. A pointer in song data no song reaches keeps its bytes."""
+    for name in _SETTLED:
+        if layout[name] != target[name]:
+            raise PlanError(
+                f"the layout moves !ARAM_SPC_{name}, which the engine's code "
+                "names throughout"
+            )
+    found = homes(tables, layout)
+    streams = {}
+    for block, stream in tables.streams.items():
+        dests = [
+            chunk.dest
+            if (home := found[block, n]).define is None
+            else target[home.define] + home.offset
+            for n, chunk in enumerate(stream.chunks)
+        ]
+        data = [bytearray(chunk.data) for chunk in stream.chunks]
+        for at in _pointers(tables, block):
+            n, offset = _chunk_at(stream, at)
+            word = int.from_bytes(data[n][offset : offset + 2], "little")
+            to, past = _chunk_at(stream, word)
+            data[n][offset : offset + 2] = (dests[to] + past).to_bytes(2, "little")
+        if stream is tables.engine:
+            n, _ = _chunk_at(stream, tables.addresses.boot)
+            data[n] = bytearray(_engine_moved(bytes(data[n]), layout, target))
+        streams[block] = replace(
+            stream,
+            chunks=tuple(
+                audio.Chunk(dest, bytes(held))
+                for dest, held in zip(dests, data, strict=True)
+            ),
+        )
+    return replace(
+        tables, streams=streams, addresses=_addresses_moved(tables.addresses, target)
+    )
+
+
+def _chunk_at(stream: audio.Stream, address: int) -> tuple[int, int]:
+    """The chunk of ``stream`` that holds ``address``, by index, and the
+    offset in it."""
+    for n, chunk in enumerate(stream.chunks):
+        if chunk.dest <= address < chunk.end:
+            return n, address - chunk.dest
+    raise PlanError(
+        f"block ${stream.block:02X} names ${address:04X}, which none of its "
+        "chunks holds"
+    )
+
+
+def _pointers(tables: Tables, block: int) -> set[int]:
+    """Where ``block``'s stream holds the address of something of its own:
+    its directory's entries (a word of ``$FFFF`` names nothing), its song
+    pointers (a high byte of 0 is no song), and each pointer its songs
+    reach."""
+    stream = tables.streams[block]
+    found = set()
+    for chunk in stream.chunks:
+        kind = tables.kind(stream, chunk)
+        if kind not in ("sample directory", "song pointers"):
+            continue
+        for offset in range(0, len(chunk.data), 2):
+            word = int.from_bytes(chunk.data[offset : offset + 2], "little")
+            if word != 0xFFFF and word >> 8:
+                found.add(chunk.dest + offset)
+    if block not in tables.song_blocks():
+        return found
+    for song in audio.songs_of(tables, block):
+        for at, kind, _ in song.phrases:
+            if kind != "end":
+                found.add(at + 2 if kind == "loop" else at)
+        for at, tracks in song.patterns.items():
+            found |= {at + 2 * n for n, track in enumerate(tracks) if track >> 8}
+        for events in (*song.tracks.values(), *song.subroutines.values()):
+            found |= {
+                event.address + 1
+                for event in events
+                if event.kind == "command" and event.data[0] == audio.CALL_SUBROUTINE
+            }
+    return found
+
+
+def _engine_moved(
+    code: bytes, layout: Mapping[str, int], target: Mapping[str, int]
+) -> bytes:
+    """The engine's ``code`` with each operand that names a table it reads
+    in ``target``: the song pointers (``CODE_music_load_song``), the note
+    table's two halves (``CODE_music_voice_note_decode``), the instrument
+    table (``CODE_custom_set_instrument``'s stock tail) and the directory's
+    page, which the boot gives the DSP."""
+
+    def operands(at: Mapping[str, int]) -> tuple[bytes, ...]:
+        songs, notes = at["SongPointers"], at["TblNoteGateVelocity"]
+        rows, directory = at["TblInstruments"], at["TblSampleDir"]
+        return (
+            # MOV A,!abs+X
+            b"\xf5" + (songs - 1).to_bytes(2, "little"),
+            b"\xf5" + (songs - 2).to_bytes(2, "little"),
+            # MOV A,!abs+Y
+            b"\xf6" + notes.to_bytes(2, "little"),
+            b"\xf6" + (notes + 8).to_bytes(2, "little"),
+            # ADC $14,#low : ADC $15,#high
+            bytes((0x98, rows & 0xFF, 0x14, 0x98, rows >> 8, 0x15)),
+            # MOV A,#page : MOV Y,#DIR
+            bytes((0xE8, directory >> 8, 0x8D, 0x5D)),
+        )
+
+    sites = []
+    for held, now in zip(operands(layout), operands(target), strict=True):
+        if code.count(held) != 1:
+            raise PlanError(
+                f"the engine's code holds {held.hex(' ')} {code.count(held)} times, "
+                "where it names a table once"
+            )
+        sites.append((code.index(held), now))
+    out = bytearray(code)
+    for at, now in sites:
+        out[at : at + len(now)] = now
+    return bytes(out)
+
+
+def _addresses_moved(
+    at: audio.EngineAddresses, target: Mapping[str, int]
+) -> audio.EngineAddresses:
+    """The engine's addresses in ``target``: its tables', and the regions
+    they are."""
+    directory, rows = target["TblSampleDir"], target["TblInstruments"]
+    songs, notes = target["SongPointers"], target["TblNoteGateVelocity"]
+    starts = {
+        "sample directory": directory,
+        "instrument table": rows,
+        "note table": notes,
+        "song pointers": songs,
+    }
+    ends = {"sample directory": rows, "instrument table": target["TblInstrumentsEnd"]}
+    regions = []
+    for start, end, name in at.regions:
+        moved_to = starts.get(name, start)
+        regions.append((moved_to, ends.get(name, moved_to + end - start), name))
+    return replace(
+        at,
+        directory=directory,
+        instruments=rows,
+        instruments_end=target["TblInstrumentsEnd"],
+        song_pointers=songs,
+        note_table=notes,
+        regions=tuple(sorted(regions)),
+    )
+
+
 # --- The check ------------------------------------------------------------------
 
 
@@ -356,12 +624,8 @@ def routes(tables: Tables) -> list[tuple[int, ...]]:
     then every row's, from the world map or not, and the intro then the world
     map then each row."""
     first = [tables.settings_of(row)[0] for row in range(len(tables.rows))]
-    reset, map_, intro = (
-        audio.RESET,
-        audio.EVENT_NAMES["map"],
-        audio.EVENT_NAMES["intro"],
-    )
-    found = [(reset, intro, map_, a) for a in first]
+    reset, map_ = TO_MAP
+    found = [(reset, INTRO, map_, a) for a in first]
     for a in first:
         for b in first:
             found += [(reset, a, b), (reset, map_, a, b)]
@@ -375,7 +639,7 @@ class _Layout:
     tables: Tables
     dest: dict[tuple[int, int], int]
     echo_end: int
-    ids: dict[tuple[int, int], int] = field(default_factory=dict)
+    ids: dict[tuple[int, int], int] = field(init=False)
 
     def __post_init__(self) -> None:
         self.ids = {key: n + 1 for n, key in enumerate(self.dest)}
@@ -398,47 +662,75 @@ def check(
     """What the layout ``defines`` would lose, as a line each; none when it
     keeps everything the build of ``tables`` (its layout ``stand_in``) plays
     on every route of :func:`routes`."""
-    found = homes(tables, stand_in)
-    problems = _bounds(tables, found, defines)
-    if problems:
-        return problems
-    stock = _Layout(
-        tables,
-        {key: tables.streams[key[0]].chunks[key[1]].dest for key in found},
-        tables.addresses.echo_end_page,
-    )
-    planned = _Layout(
-        tables,
-        {
-            key: (
-                tables.streams[key[0]].chunks[key[1]].dest
-                if home.define is None
-                else defines[home.define] + home.offset
+    return RouteCheck(tables, stand_in).problems(defines)
+
+
+@dataclass(frozen=True)
+class _State:
+    """What a plan must keep of audio RAM after one route of uploads."""
+
+    name: str
+    #: The blocks the route sends, in order.
+    sent: tuple[int, ...]
+    #: Each run to keep: its chunk's id, its offset and end there, and what
+    #: it is.
+    keep: tuple[tuple[int, int, int, str], ...]
+    #: Each echo delay a playable song sets, with those songs.
+    echo: tuple[tuple[int, frozenset[int]], ...]
+    #: What the stand-in itself loses, as a line each.
+    lost: tuple[str, ...]
+
+
+class RouteCheck:
+    """:func:`check` of the build of ``tables`` (its layout ``stand_in``),
+    what each route must keep read once for every layout asked about."""
+
+    def __init__(self, tables: Tables, stand_in: Mapping[str, int]) -> None:
+        self._tables = tables
+        self._found = homes(tables, stand_in)
+        self._stock = _Layout(
+            tables,
+            {key: tables.streams[key[0]].chunks[key[1]].dest for key in self._found},
+            tables.addresses.echo_end_page,
+        )
+
+    @cached_property
+    def _states(self) -> tuple[_State, ...]:
+        tables, stock = self._tables, self._stock
+        songs = _songs(tables)
+        sounds = _sound_entries(tables)
+        pinned = _pinned(tables)
+        kept = _kept(tables, stock, songs)
+        prefixes = dict.fromkeys(
+            route[:cut] for route in routes(tables) for cut in range(2, len(route) + 1)
+        )
+        return tuple(
+            _state(tables, stock, songs, kept, sounds, pinned, prefix)
+            for prefix in prefixes
+        )
+
+    def problems(self, defines: Mapping[str, int]) -> list[str]:
+        """What the layout ``defines`` would lose, as :func:`check` says it."""
+        problems = _bounds(self._tables, self._found, defines)
+        if problems:
+            return problems
+        planned = _Layout(
+            self._tables,
+            {
+                key: (
+                    self._stock.dest[key]
+                    if home.define is None
+                    else defines[home.define] + home.offset
+                )
+                for key, home in self._found.items()
+            },
+            defines["StockEchoEnd"],
+        )
+        return list(
+            dict.fromkeys(
+                line for state in self._states for line in _losses(state, planned)
             )
-            for key, home in found.items()
-        },
-        defines["StockEchoEnd"],
-    )
-    songs = _songs(tables)
-    sounds = _sound_entries(tables)
-    pinned = _pinned(tables)
-    kept = _kept(tables, stock, songs)
-    seen: set[tuple[int, ...]] = set()
-    reported: set[str] = set()
-    for route in routes(tables):
-        for cut in range(2, len(route) + 1):
-            prefix = route[:cut]
-            if prefix in seen:
-                continue
-            seen.add(prefix)
-            state = _check_state(
-                tables, stock, planned, songs, kept, sounds, pinned, prefix
-            )
-            for line in state:
-                if line not in reported:
-                    reported.add(line)
-                    problems.append(line)
-    return problems
+        )
 
 
 def _bounds(
@@ -459,10 +751,10 @@ def _bounds(
         size = len(tables.streams[block].chunks[index].data)
         start = defines[home.define] + home.offset
         what = f"block ${block:02X}'s chunk at !ARAM_SPC_{home.define}"
-        if start + size > TOP:
+        if start + size > audio.TOP:
             problems.append(
-                f"{what} would end at ${start + size:04X}, past ${TOP:04X} by "
-                f"{start + size - TOP:,} bytes"
+                f"{what} would end at ${start + size:04X}, past ${audio.TOP:04X} by "
+                f"{start + size - audio.TOP:,} bytes"
             )
         elif start < low or any(s < start + size and start < e for s, e in code):
             problems.append(
@@ -500,12 +792,12 @@ def _kept(
     song ID)``: those whose pointer and bytes the stand-in leaves whole after
     each level setting. A song only some levels leave whole (a world map song
     a short level's songs miss) is no level's to play."""
-    reset, map_ = audio.RESET, audio.EVENT_NAMES["map"]
+    reset = audio.RESET
     found: set[tuple[int, int]] | None = None
     for setting in audio.SETTINGS:
         if setting >= reset or tables.row_of[setting] == tables.row_of[reset]:
             continue
-        _, uploads = audio.residency(tables, (reset, map_, setting))
+        _, uploads = audio.residency(tables, (*TO_MAP, setting))
         owner = stock.owners(b for upload in uploads for b in upload.blocks)
         blocks = set(tables.row_blocks(tables.row_of[setting]))
         here = set()
@@ -521,7 +813,8 @@ def _kept(
             ):
                 here.add((block, song))
         found = here if found is None else found & here
-    return found or set()
+    assert found is not None
+    return found
 
 
 def _whole(layout: _Layout, owner: Sequence[int], block: int, song: _Song) -> bool:
@@ -538,24 +831,23 @@ def _sound_entries(tables: Tables) -> set[int]:
         rows |= {
             (at.sfx_instruments, n) for n in (script.instruments if script else ())
         }
-    sources = {aram.byte(table + audio.INSTRUMENT_SIZE * n) for table, n in rows}
-    return {source for source in sources if not source & audio.NOISE}
+    entries = {audio.selected_entry(aram, table, n) for table, n in rows}
+    return {entry for entry in entries if entry is not None}
 
 
-def _check_state(
+def _state(
     tables: Tables,
     stock: _Layout,
-    planned: _Layout,
     songs: Mapping[tuple[int, int], _Song],
     kept: set[tuple[int, int]],
     sounds: set[int],
     pinned: set[tuple[int, int]],
     route: tuple[int, ...],
-) -> Iterator[str]:
+) -> _State:
+    """What a plan must keep after ``route``, the stand-in's ``stock``."""
     aram, uploads = audio.residency(tables, route)
-    sent = [block for upload in uploads for block in upload.blocks]
+    sent = tuple(block for upload in uploads for block in upload.blocks)
     before = stock.owners(sent)
-    after = planned.owners(sent)
     row = tables.row_of[route[-1]]
     blocks = set(tables.row_blocks(row))
     at = tables.addresses
@@ -589,9 +881,9 @@ def _check_state(
         rows |= walked.instruments
     entries = set(sounds)
     for instrument in rows:
-        source = aram.byte(at.instruments + audio.INSTRUMENT_SIZE * instrument)
-        if not source & audio.NOISE:
-            entries.add(source)
+        entry = audio.selected_entry(aram, at.instruments, instrument)
+        if entry is not None:
+            entries.add(entry)
     for entry in sorted(entries):
         address = at.entry_at(entry)
         owner = before[address]
@@ -612,14 +904,31 @@ def _check_state(
     name = f"setting ${route[-1]:02X} after " + " ".join(
         f"${s:02X}" for s in route[:-1]
     )
-    kept_at: list[tuple[int, int, str]] = []
+    whole, lost = [], []
     for n, lo, hi, what in keep:
-        key = stock.keys[n]
-        base_stock, base_plan = stock.dest[key], planned.dest[key]
-        held = before[base_stock + lo : base_stock + hi]
-        if held.count(n) != len(held):
-            yield f"{name}: the stand-in itself loses {what}"
-            continue
+        base = stock.dest[stock.keys[n]]
+        held = before[base + lo : base + hi]
+        if held.count(n) == len(held):
+            whole.append((n, lo, hi, what))
+        else:
+            lost.append(f"{name}: the stand-in itself loses {what}")
+    return _State(
+        name,
+        sent,
+        tuple(whole),
+        tuple((delay, frozenset(by)) for delay, by in sorted(echo.items())),
+        tuple(lost),
+    )
+
+
+def _losses(state: _State, planned: _Layout) -> Iterator[str]:
+    """What ``planned`` loses of ``state``, as a line each."""
+    name = state.name
+    yield from state.lost
+    after = planned.owners(state.sent)
+    kept_at: list[tuple[int, int, str]] = []
+    for n, lo, hi, what in state.keep:
+        base_plan = planned.dest[planned.keys[n]]
         start = base_plan + lo
         span = after[start : base_plan + hi]
         if span.count(n) != len(span):
@@ -630,7 +939,7 @@ def _check_state(
                 f"overwritten by {by}"
             )
         kept_at.append((start, base_plan + hi, what))
-    for delay, by in sorted(echo.items()):
+    for delay, by in state.echo:
         low, high = audio.echo_buffer(delay, planned.echo_end)
         for start, end, what in kept_at:
             if start < high and low < end:

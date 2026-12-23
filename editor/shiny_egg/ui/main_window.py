@@ -514,6 +514,13 @@ class MainWindow(QMainWindow):
         those that could not."""
         for line in upgraded.said(project.name):
             self._say(line)
+        if upgraded.music_refused is not None:
+            self._alert(
+                f"The songs of {project.name} could not be brought up to this "
+                "version of Shiny Egg.",
+                f"{upgraded.music_refused}\n\nThe project's music folder is left as "
+                "it was. Correct the file, then open the project again.",
+            )
         updated = upgraded.updated
         if updated.files:
             self._say(
@@ -808,7 +815,7 @@ class MainWindow(QMainWindow):
         if answer is Choice.DISCARD:
             for path in level_files(level):
                 self._workspace.unstage(path)
-            level_settings.discard_checkpoints(self._workspace, level)
+            level_settings.discard_tab_part(self._workspace, level)
             return True
         paths = [
             path for path in level_files(level) if self._workspace.unsaved_file(path)
@@ -816,10 +823,10 @@ class MainWindow(QMainWindow):
         if not self._write(paths):
             return False
         try:
-            level_settings.save_checkpoints(self._workspace, level)
+            level_settings.save_tab_part(self._workspace, level)
         except (ProjectError, OSError) as error:
             self._alert(
-                f"The middle ring checkpoints of level {label(level)} could not "
+                f"The checkpoints and music of level {label(level)} could not "
                 "be saved.",
                 str(error),
             )
@@ -1214,18 +1221,22 @@ class MainWindow(QMainWindow):
         return window
 
     def _audio_features_changed(self) -> None:
-        """Importing a song switched custom audio on, as Project > Features
-        would."""
+        """Adding a song switched a feature on, as Project > Features
+        would: the project is built as it is there, when it now asks for
+        other features than its cartridge was built with."""
+        project = self.project
         self._workspace.inputs_changed()
         self.level_pane.levels_changed()
         self._say(
-            f"{self.project.name}'s features changed: the next build includes them",
+            f"{project.name}'s features changed: the next build includes them",
             DONE_MS,
         )
+        if project.feature_state != built_features(project):
+            self.build_project()
 
-    def import_music(self) -> None:
-        """File > Import Music...: the Audio window's import."""
-        self.view_audio().import_music()
+    def add_song(self) -> None:
+        """File > Add Song...: the Audio window's, on its first tab."""
+        self.view_audio().add_song()
 
     def view_files(self) -> None:
         """Open the project's source files and its overlay, or bring them
@@ -1589,8 +1600,8 @@ class MainWindow(QMainWindow):
         name = f"{label(level)} {short_name(pane.stage_map, pane.nicknames, level)}"
         if not self._confirm(
             f"Revert level {name}?",
-            "Its edits, saved and unsaved, are lost: its objects and sprites "
-            "go back to the original game's. You can undo this.",
+            "Its edits, saved and unsaved, are lost: its header, music, objects "
+            "and sprites go back to the original game's. You can undo this.",
             "Revert",
         ):
             return
@@ -1698,8 +1709,9 @@ class MainWindow(QMainWindow):
         return True if answer is Choice.DISCARD else self.save()
 
     def _settle_editors(self) -> bool:
-        """Ask about the editor window's unsaved documents and Project >
-        Sprites' pending changes before the project is replaced or closed.
+        """Ask about the editor window's unsaved documents, Project >
+        Sprites' pending changes and Project > Audio's drafts before the
+        project is replaced or closed.
         ``True`` to go on; ``False`` on a Cancel, a save that failed or an
         Apply refused. A build or a test run does not ask: a document not
         saved, or a change not applied, is left out of it, as it is of the
@@ -1708,7 +1720,10 @@ class MainWindow(QMainWindow):
         if editor is not None and not editor.settle():
             return False
         sprites = self.project_windows.get(SpritesWindow)
-        return sprites is None or sprites.settle()
+        if sprites is not None and not sprites.settle():
+            return False
+        audio = self.project_windows.get(AudioWindow)
+        return audio is None or audio.settle()
 
     def _undoable(self, window: W) -> W:
         """``window``, its edits undo steps: Undo, Redo and Save work while

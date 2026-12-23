@@ -1,16 +1,16 @@
-"""The header's Music row: each setting named by the song it starts in the
+"""The header's Music row: each music ID named by the song it starts in the
 last build, and a Play beside the combo that hears the level's music.
 
 The build's audio is read off the UI thread
 (:func:`shiny_egg.project_audio.build_music`) when the rows are first filled
 and again whenever the ROM on disk changed: until it lands a setting reads
-``(reading the build)``, and with no build ``(not built)``. A project's song
-on a setting names it whatever the build holds.
+``(reading the cartridge)``, and with no build ``(not built)``. A project's
+song set on a setting names it whatever the build holds.
 
 **Play** hears the setting the level holds through the editor's one
-audition (:class:`~shiny_egg.ui.audition_player.AuditionPlayer`): the
-project's song as its last build wrote it, a project's track as its
-recording, else the setting's entry song from a cold boot
+audition (:class:`~shiny_egg.ui.audition_player.AuditionPlayer`): the song
+a project's song set starts there as the last build has it, an MSU-1 track as
+its recording, else the setting's entry song from a cold boot
 (:func:`shiny_egg.project_audio.music_play`). While its music plays the
 button reads Stop; another window's Play takes the audition over and the
 button reads Play again. Disabled, its tooltip says why. The
@@ -29,7 +29,7 @@ from shiny_egg import project_audio
 from shiny_egg.emu import EmulatorError
 from shiny_egg.project import Project
 from shiny_egg.project_audio import LevelMusic, MusicChoice, Playable
-from shiny_egg.ui.audition_player import AuditionPlayer, PlaybackError
+from shiny_egg.ui.audition_player import STOPPED, AuditionPlayer, PlaybackError
 from shiny_egg.ui.messages import failure_text, warn
 from shiny_egg.ui.reader import Reader
 from yi_tools.audio import AudioError
@@ -128,22 +128,22 @@ class HeaderMusic(QObject):
             if self._stamp is None:
                 return NOT_BUILT
             return READING_BUILD if self.unread is None else UNREAD_BUILD
-        entry = None if self.music is None else self.music.entries[setting]
+        entry = None if self.music is None else self.music.entries.get(setting)
         return project_audio.music_name(entry, choice)
 
     def detail(self, setting: int, choice: MusicChoice | None) -> str:
         """The note under the combo for ``setting`` held."""
         if choice is None and self.music is None:
             return ""
-        entry = None if self.music is None else self.music.entries[setting]
+        entry = None if self.music is None else self.music.entries.get(setting)
         return project_audio.music_detail(entry, choice)
 
     # -- the button ------------------------------------------------------------
 
     def show(self, setting: int, choice: MusicChoice | None) -> None:
         """The button for the level holding ``setting``."""
-        song = choice is not None and choice.song is not None
-        if self.music is None and not song and self._stamp is not None:
+        track = choice is not None and choice.track is not None
+        if self.music is None and not track and self._stamp is not None:
             if self.unread is not None:
                 self._playable = UNREAD_TIP.format(
                     reason=failure_text(self.unread, (AudioError, OSError))
@@ -179,8 +179,6 @@ class HeaderMusic(QObject):
             self._audition.stop(self._audition_failed)
             return
         playable = self._playable
-        if not isinstance(playable, Playable):
-            return
         if playable.recording is not None:
             self._audition.play_recording(
                 self, playable.title, playable.recording, self._audition_failed
@@ -206,6 +204,6 @@ class HeaderMusic(QObject):
     def _audition_failed(self, error: Exception) -> None:
         warn(
             self.button,
-            "The audition stopped.",
+            STOPPED,
             failure_text(error, (EmulatorError, PlaybackError)),
         )

@@ -1,6 +1,4 @@
 
-; The title song's N-SPC instrument table: 6-byte records (SRCN, ADSR1, ADSR2, GAIN, pitch multiplier
-; hi, lo), indexed by the $E0 opcode's instrument. Every music block uploads its own table here.
 ; The cartridge assembles its page-0 operands written $00xx absolute; custom-audio assembles them direct page,
 ; a byte and a cycle shorter each (MOV!Page0).
 if !Define_YI_Feature_CustomAudio == !TRUE
@@ -9,6 +7,14 @@ else
 	!Page0 = ""
 endif
 
+; The cartridge's stream is the engine and the title's data in one: a reset and game over send both. Under
+; custom-audio the title's chunks (its instrument table here, and its song, pointers, directory and samples
+; at the end) are a second stream after the engine's end, the title's own block in row 0, which a project's
+; Title set takes the place of (Banks/Bank50.asm, docs/yi/audio-songs.md "The Title template").
+
+; The title song's N-SPC instrument table: 6-byte records (SRCN, ADSR1, ADSR2, GAIN, pitch multiplier
+; hi, lo), indexed by the $E0 opcode's instrument. Every music block uploads its own table here.
+macro TitleInstrumentTable()
 %SPCDataBlockStart(!ARAM_SPC_TblInstruments)
 DATA_title_screen_instrument_table:
 	db $00,$FF,$E0,$B8,$06,$1C,$01,$FF,$E0,$B8,$02,$1E,$02,$FF,$E0,$B8
@@ -17,6 +23,11 @@ DATA_title_screen_instrument_table:
 	db $08,$FF,$E0,$B8,$07,$A8,$09,$FF,$EF,$B8,$03,$C0,$0A,$FF,$E0,$B8
 	db $01,$AB
 %SPCDataBlockEnd()
+endmacro
+
+if !Define_YI_Feature_CustomAudio == !FALSE
+	%TitleInstrumentTable()
+endif
 
 ; Where the rows a song may index end: a block's table and a custom song's rows stop short of it.
 base !ARAM_SPC_TblInstrumentsEnd
@@ -3434,6 +3445,10 @@ CODE_music_return:
 	RET
 %SPCDataBlockEnd()
 
+if !Define_YI_Feature_CustomAudio == !TRUE
+	%EndSPCUploadAndJumpToEngine(CODE_spc_engine_boot)	; the engine's stream ends: the title's follows
+	%TitleInstrumentTable()
+endif
 
 %SPCDataBlockStart(!ARAM_SPC_TitleSongData)
 	incsrc "Music/TitleSong.asm"

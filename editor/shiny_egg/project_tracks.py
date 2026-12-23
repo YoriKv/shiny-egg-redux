@@ -1,12 +1,12 @@
 """A project's tracks: the songs of its music folder whose source is a
-recording, which the MSU-1 plays in place of its set's entry song with
-MSU-1 music on (:mod:`yi_tools.msu_music`): a stock setting's, or on a
-setting of its own, ``$0E`` or ``$0F``, the entry song of the set it names.
+recording, which the MSU-1 plays with MSU-1 music on
+(:mod:`yi_tools.msu_music`) where a song set's slot names it, for each of the
+set's music IDs. One no set plays is not built.
 
 **The recording is kept as it arrived**, in ``music/<id>/`` beside its
 ``<id>.json``, whatever its format: :func:`recording` makes it a
-:class:`~shiny_egg.project_audio.Package` of one file, which the import adds
-as it adds an AddmusicK package.
+:class:`~shiny_egg.project_audio.Package` of one file, which Add MSU-1
+Track... adds as Add Song... adds an AddmusicK package.
 
 **The ``.pcm`` beside the ROM is the only decoded copy.** Before a build,
 the window's decoder (a :data:`Decode`, Qt's, which only ``shiny_egg.ui``
@@ -17,9 +17,8 @@ The build then keeps every file and writes only
 the loop points; a build without the decoder writes a recording that is a
 44.1 kHz 16-bit stereo WAV and refuses any other by name.
 
-**The loop point is a sample of the 44.1 kHz decoded audio.** A recording
-at another rate is given its loop point in its own samples, stored rescaled
-(:func:`stored_loop`).
+**The loop point is a sample of the 44.1 kHz decoded audio**, whatever the
+recording's own rate.
 
 ``docs/editor/audio.md`` is the design. Qt-free.
 """
@@ -31,33 +30,30 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from shiny_egg.project import Project
-from shiny_egg.project_audio import Package, listed
-from shiny_egg.wording import plural
+from shiny_egg.project_audio import Package, listed_sets, songs_by_id
 from yi_tools.custom_songs import (
-    OWN_SETTINGS,
-    STOCK_SETTINGS,
     CustomSong,
     CustomSongError,
+    SongSet,
     checked,
     read_folder,
-    set_for,
+    read_sets,
+    track_slot,
 )
 from yi_tools.features import MSU1_MUSIC
 from yi_tools.msu_music import (
-    ENTRY_SONGS_FILE,
     FRAME_BYTES,
     HEADER_BYTES,
     RATE,
     Track,
     current,
-    entry_songs,
     pcm_path,
     renumber,
     tracks,
     write_pcm,
 )
 
-#: The recordings File > Import Music offers, by suffix: what Qt's decoder
+#: The recordings Add MSU-1 Track... offers, by suffix: what Qt's decoder
 #: reads. Another file is refused by the decoder, by name.
 RECORDING_SUFFIXES = (".ogg", ".oga", ".opus", ".mp3", ".flac", ".wav", ".m4a")
 #: A recording's format as the window names it, by suffix.
@@ -81,11 +77,6 @@ class DecodeError(Exception):
     """A recording the decoder cannot read, its reason the decoder's."""
 
 
-def is_recording(path: Path) -> bool:
-    """Whether ``path`` is offered as a recording rather than a package."""
-    return path.suffix.lower() in RECORDING_SUFFIXES
-
-
 def format_name(source: str) -> str:
     """A recording's format, as the window names it: by its suffix."""
     suffix = Path(source).suffix.lower()
@@ -96,16 +87,15 @@ def music_on(project: Project) -> bool:
     return MSU1_MUSIC.id in project.feature_state
 
 
-# --- Importing ------------------------------------------------------------------
+# --- Adding ---------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Recording:
-    """What the decoder says of a recording: its own rate and channels, and
-    its length in its own samples."""
+    """What the decoder says of a recording: its own rate, and its length in
+    its own samples."""
 
     rate: int
-    channels: int
     frames: int
 
     @property
@@ -116,65 +106,22 @@ class Recording:
 def recording(path: Path) -> Package:
     """The recording at ``path`` as a package of one file, kept as it
     arrived, titled by its name."""
-    return Package(path.name, {path.name: path.read_bytes()}, None, {}, path.stem)
-
-
-def track_for(
-    package: Package,
-    id: str,
-    name: str,
-    setting: int,
-    loop: int | None,
-    volume: int,
-    base: int,
-) -> CustomSong:
-    """The track ``package``, :func:`recording`'s, arrives as: in the set of
-    ``base`` for a setting of its own."""
-    return CustomSong(
-        id,
-        name,
-        package.source,
-        setting,
-        set_for(setting, base),
-        loop=loop,
-        volume=volume,
-    )
-
-
-def stored_loop(loop: int, rate: int) -> int:
-    """A loop point given in the samples of a recording at ``rate``, as the
-    sample of the 44.1 kHz decoded audio it is, rounded."""
-    return (loop * RATE + rate // 2) // rate
-
-
-def track_sets(project: Project) -> tuple[int, ...]:
-    """The stock settings that start a song (``DATA_01B24B``, as the overlay
-    or the source holds it): those a track may replace, and the sets a
-    track on a setting of its own may play in."""
-    held = project.overlay if (project.overlay / ENTRY_SONGS_FILE).is_file() else None
-    starts = entry_songs(held or project.source)
-    return tuple(s for s in STOCK_SETTINGS if starts[s])
-
-
-def track_settings(project: Project) -> tuple[int, ...]:
-    """The settings a track may take: one of its own, or a stock one that
-    starts a song (:func:`track_sets`)."""
-    return (*OWN_SETTINGS, *track_sets(project))
+    return Package(path.name, {path.name: path.read_bytes()}, path.stem)
 
 
 # --- In a build -----------------------------------------------------------------
 
 
 def project_tracks(project: Project, rom: Path, src_dir: Path) -> tuple[Track, ...]:
-    """``project``'s tracks for the ROM at ``rom`` built from ``src_dir``, as
-    the build numbers them; none without MSU-1 music, whose build refuses
-    them by name. Refused by name as the build refuses them."""
+    """The tracks ``project``'s song sets play, for the ROM at ``rom`` built
+    from ``src_dir``, as the build numbers them; none without MSU-1 music,
+    whose build refuses such a set by name. Refused by name as the build
+    refuses them."""
     if not music_on(project):
         return ()
-    songs = checked(read_folder(project.music_dir))
-    return tracks(
-        project.music_dir, [song for song in songs if song.track], rom, src_dir
-    )
+    sets = read_sets(project.music_dir)
+    songs = checked(read_folder(project.music_dir), sets)
+    return tracks(project.music_dir, songs, sets, rom, src_dir)
 
 
 def stale(found: Sequence[Track]) -> tuple[Track, ...]:
@@ -213,13 +160,12 @@ def decode_stale(
 
 def built_record(found: Sequence[Track]) -> list[dict]:
     """What the build state records of a build's tracks
-    (:attr:`yi_tools.build.BuildResult.tracks`): each one's song, number,
-    setting and file size."""
+    (:attr:`yi_tools.build.BuildResult.tracks`): each one's song, number and
+    file size."""
     return [
         {
             "id": track.song.id,
             "number": track.number,
-            "setting": track.setting,
             "bytes": track.path.stat().st_size,
         }
         for track in found
@@ -228,7 +174,7 @@ def built_record(found: Sequence[Track]) -> list[dict]:
 
 def files_missing(project: Project) -> bool:
     """Whether a track file the build on disk recorded is missing beside the
-    ROM: a level of its setting would play the chip's song."""
+    ROM: a level that plays it would play the chip's song, or none."""
     return any(
         not pcm_path(project.rom, one["number"]).is_file()
         for one in project.build_state.get("tracks", ())
@@ -246,28 +192,30 @@ def length(built: dict) -> float:
     return (built["bytes"] - HEADER_BYTES) / FRAME_BYTES / RATE
 
 
-def track_text(song: CustomSong, built: dict | None) -> str:
-    """A track's line in the window's Build column: what it is, then the
-    build's file."""
+def track_text(song: CustomSong, played: bool, built: dict | None) -> str:
+    """A track's Status in the window: its format, loop and volume, then its
+    length once built. One no song set plays (``played``) is only ready, as
+    an AddmusicK song is: a build leaves it out."""
     loop = "plays once" if song.loop is None else f"loops from {song.loop:,}"
-    said = f"{format_name(song.source)} recording, {loop}, volume {song.volume}"
+    said = f"{format_name(song.source)}, {loop}, volume {song.volume}"
+    if not played:
+        return f"Ready: {said}."
     if built is None:
-        return f"{said} (not built yet)"
-    return f"{said}; {clock(length(built))} long"
+        return f"{said}. Not built yet."
+    return f"{said}, {clock(length(built))} long."
 
 
-def track_line(rom: Path, built: dict) -> str:
-    """A track's line on the Audio Memory tab, from what its build recorded."""
-    size = built["bytes"]
-    return (
-        f"{built['id']}: a track, using no audio memory; "
-        f"{size:,} {plural(size, 'byte')} in "
-        f"{pcm_path(rom, built['number']).name} beside the ROM"
-    )
+def track_line(name: str) -> str:
+    """A built track's line on the Audio Memory tab."""
+    return f"{name}: an MSU-1 track, which uses no audio memory."
 
 
-def tracks_listed(project: Project) -> tuple[CustomSong, ...]:
-    """The project's readable songs that are tracks."""
+def sets_with_track(project: Project) -> tuple[SongSet, ...]:
+    """The project's readable song sets that play a track, which only a build
+    with MSU-1 music carries."""
+    songs = songs_by_id(project)
     return tuple(
-        row.song for row in listed(project) if row.song is not None and row.song.track
+        row.group
+        for row in listed_sets(project)
+        if row.group is not None and track_slot(row.group, songs) is not None
     )

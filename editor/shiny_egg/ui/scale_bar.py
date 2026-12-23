@@ -7,7 +7,9 @@ found off the *offset* the point stands for, not off the painted rectangles,
 which round. A subclass says which runs it has and how one is painted.
 
 The ground and the outline are derived from the palette at paint time, so a
-theme switch needs nothing but the repaint Qt already sends.
+theme switch needs nothing but the repaint Qt already sends. A bar may go on
+past the end of its memory (:meth:`ScaleBar._memory`), over the window's own
+background.
 """
 
 from __future__ import annotations
@@ -78,6 +80,11 @@ class ScaleBar(QWidget):
         """How many bytes the whole bar stands for."""
         raise NotImplementedError
 
+    def _memory(self) -> int:
+        """How many of those bytes are memory, from the left: the rest has no
+        ground and no outline."""
+        return self._extent()
+
     def _spans(self) -> Iterable[tuple[Any, int, int]]:
         """Every run as ``(run, start, end)``, offsets from the bar's left
         edge, in order."""
@@ -107,12 +114,14 @@ class ScaleBar(QWidget):
         painter = QPainter(self)
         palette = self.palette()
         area = self.rect()
-        painter.fillRect(area, ground(palette))
+        memory = QRect(area)
+        memory.setWidth(round(self._memory() * area.width() / self._extent()))
+        painter.fillRect(memory, ground(palette))
         for run, box in self._boxes(area):
             self._paint_run(painter, run, box, palette)
         self._paint_over(painter, palette)
         painter.setPen(ground(palette).darker(140))
-        painter.drawRect(area.adjusted(0, 0, -1, -1))
+        painter.drawRect(memory.adjusted(0, 0, -1, -1))
 
     def _boxes(self, area: QRect) -> list[tuple[Any, QRect]]:
         """Every run and the rectangle it gets, in order. Both edges are

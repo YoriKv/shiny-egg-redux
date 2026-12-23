@@ -32,7 +32,11 @@ from shiny_egg.findings import (
     ordered,
 )
 from shiny_egg.level_budget import Budget, budget, read_level_data
-from shiny_egg.level_settings import LevelSettingsError, every_loaded_graphics
+from shiny_egg.level_settings import (
+    LevelSettingsError,
+    every_loaded_graphics,
+    every_loaded_music,
+)
 from shiny_egg.level_stats import (
     FLOWERS_NEEDED,
     RED_COINS_NEEDED,
@@ -422,9 +426,10 @@ def read(
     }
     try:
         settings = every_loaded_graphics(view)
+        music = every_loaded_music(view)
     except LevelSettingsError:
         # Laid over no level: the level pane's gather says why.
-        settings = {}
+        settings, music = {}, {}
     unpriced = False
     try:
         found = budget(read_level_data(project), view.changes, level)
@@ -444,6 +449,7 @@ def read(
                 file_bytes(view, each),
                 blank,
                 graphics=settings.get(each),
+                music=music.get(each),
             )
             for each in sorted(counted)
         },

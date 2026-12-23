@@ -737,7 +737,8 @@ class TilemapImportDialog(QDialog):
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
         self._timer.stop()
         self._converter.stop()
-        self._reader.close()
+        # As Import Image's: a job still running could start another child.
+        self._reader.wait_and_close()
         self._others.close()
         self._converter.close()
         super().done(result)

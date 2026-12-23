@@ -1,7 +1,7 @@
 """Qt's audio decoder, for a project's tracks: a recording of any format it
 reads, as the 44.1 kHz 16-bit stereo samples the MSU-1 plays
 (:func:`decode`, the build's :data:`~shiny_egg.project_tracks.Decode`), and
-what the import dialog shows of one (:func:`probe`).
+what adding one says of it (:func:`probe`).
 
 :class:`QAudioDecoder` resamples and converts the channels itself when given
 the format. It runs on the calling thread in an event loop of its own, so the
@@ -97,13 +97,13 @@ def decode(path: Path) -> Iterator[bytes]:
 
 
 def probe(path: Path) -> Recording:
-    """The recording at ``path``: its own rate and channels, and its length
-    in its own samples, read by decoding it whole."""
+    """The recording at ``path``: its own rate, and its length in its own
+    samples, read by decoding it whole."""
     found = None
     total = 0
-    for rate, channels, frames, _ in _buffers(path, None):
-        found = rate, channels
+    for rate, _, frames, _ in _buffers(path, None):
+        found = rate
         total += frames
     if found is None:
         raise DecodeError("it has no audio")
-    return Recording(*found, total)
+    return Recording(found, total)

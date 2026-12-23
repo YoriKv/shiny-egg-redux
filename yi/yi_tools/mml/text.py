@@ -1,7 +1,8 @@
 """The passes over MML text before it is read as music: comments, AddmusicK's
-``#define``/``#if`` lines, replacements (AddmusicK's ``"name=value"``,
-AddMusicY's ``:?name = value:`` and ``?name``) and AddMusicY's value macros.
-Each keeps the text's lines where they were, so an error still names the line
+``#define``/``#if`` lines, and AddMusicY's replacements and value macros
+(AddmusicK's replacements expand as the text is read,
+:meth:`~yi_tools.mml.scanner.Scanner.expand`). Each keeps the text's lines
+where they were, and AddmusicK's the columns too, so an error names the place
 the person wrote."""
 
 from __future__ import annotations
@@ -9,10 +10,7 @@ from __future__ import annotations
 import math
 import re
 
-from yi_tools.mml.scanner import MmlError
-
-#: Replacements expanded in one file before a cycle is assumed.
-EXPANSION_BUDGET = 10_000
+from yi_tools.mml.scanner import EXPANSION_BUDGET, MmlError
 
 
 def round_half_up(value: float) -> int:
@@ -104,12 +102,12 @@ _AMY_ASSIGN = re.compile(r":\s*\?(\w+)\s*=\s*([^:]*):")
 _AMY_USE = re.compile(r"\?(\w+)")
 
 
-def replace_names(text: str, dialect: str, file: str) -> str:
-    """Replacements expanded. AddmusicK's ``"name=value"`` (outside braces)
-    and AddMusicY's ``:?name = value:`` define one for all the text after
-    it; a name is replaced wherever it starts, longest name first, and what
-    it expands to is read again. Other quoted text passes through as it is.
-    An AddMusicY ``?name`` that nothing defined raises."""
+def replace_names(text: str, file: str) -> str:
+    """AddMusicY's replacements expanded. ``"name=value"`` and
+    ``:?name = value:`` define one for all the text after it; a name is
+    replaced wherever it starts, longest name first, and what it expands to
+    is read again. Other quoted text passes through as it is. A ``?name``
+    that nothing defined raises."""
     names: dict[str, str] = {}
     by_first: dict[str, list[str]] = {}
     out = []
@@ -144,19 +142,19 @@ def replace_names(text: str, dialect: str, file: str) -> str:
             body = text[at + 1 : end]
             equals = body.find("=")
             name = body[:equals].strip()
-            if equals > 0 and name and (dialect == "amy" or depth == 0):
+            if equals > 0 and name:
                 define(name, body[equals + 1 :].strip())
             else:
                 out.append(text[at : end + 1])
             at = end + 1
             continue
-        if dialect == "amy" and c == ":" and depth == 0:
+        if c == ":" and depth == 0:
             assign = _AMY_ASSIGN.match(text, at)
             if assign:
                 define("?" + assign.group(1), assign.group(2).replace('"', "").strip())
                 at = assign.end()
                 continue
-        if dialect == "amy" and c == "?":
+        if c == "?":
             use = _AMY_USE.match(text, at)
             if use:
                 name = "?" + use.group(1)

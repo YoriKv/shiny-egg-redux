@@ -4,14 +4,25 @@ driver's, SMW's stock instruments ``@0``-``@29`` played from the SMW sample
 files the package supplies, remote codes, ``#option`` and the rest of its
 directives. What the driver has no command for goes through
 :meth:`~yi_tools.mml.core.Compiler.gap`.
+
+Octave, default length and triplet are the file's: ``#N`` carries them into
+the channel it enters, ends ``h``, and leaves the rest of a channel's state
+as that channel had it. ``"name=value"`` holds for the text after it.
 """
 
 from __future__ import annotations
 
-from yi_tools import audio
+from yi_tools import audio, brr
 from yi_tools.mml import report, smw
-from yi_tools.mml.core import NOTE_SEMITONES, Arpeggio, Channel, Compiler, Reader
-from yi_tools.mml.scanner import DIGITS, to_byte
+from yi_tools.mml.core import (
+    NOTE_SEMITONES,
+    Arpeggio,
+    BankSlot,
+    Channel,
+    Compiler,
+    Reader,
+)
+from yi_tools.mml.scanner import Excerpt
 from yi_tools.mml.target import Target
 from yi_tools.mml.text import round_half_up
 from yi_tools.sequence import LOCAL, NOISE, Event, Instrument, Note, Tie
@@ -20,30 +31,55 @@ from yi_tools.sequence import LOCAL, NOISE, Event, Instrument, Note, Tie
 FIRST_CUSTOM = 30
 #: The newest ``#amk`` version whose syntax this reads.
 NEWEST = 4
+#: The voices AddmusicK writes every percussion note as a drum hit for; on
+#: the others only the first after its ``@`` is.
+DRUM_VOICES = (6, 7)
+#: The instrument of a channel whose drum hit is written.
+HIT = 0xFF
 
 
 def _hex(value: int) -> str:
     return f"${value:02X}"
 
 
+def _is_drum(instrument: int) -> bool:
+    return smw.FIRST_PERCUSSION <= instrument <= smw.LAST
+
+
 class AmkCompiler(Compiler):
     dialect = "amk"
+    octaves = range(0, 7)
+    shifted_octaves = range(-1, 8)
+    q_digits = (1, 2)
+    surround = (0x80, 0x40)
 
     def __init__(self, file: str, read: Reader, target: Target) -> None:
         super().__init__(file, read, target)
         self.version = 2
-        self.remote_bodies: dict[str, str] = {}
-        #: AddmusicK keeps a channel's octave, length and q across its #N.
-        self.saved: dict[int, Channel] = {}
+        self.remote_bodies: dict[str, Excerpt] = {}
+        self.voices: dict[int, Channel] = {}
+        #: The semitones taken off a note by its instrument, which
+        #: ``tuning[N]=`` sets.
+        self.transposes = dict(enumerate(smw.TRANSPOSE))
+        #: The channel's instrument at the open ``[``.
+        self.loop_instrument = 0
+        #: A ``#samples`` group whose samples are not known here.
+        self.unknown_group: str | None = None
 
     def channel_state_for(self, track: int) -> Channel:
-        saved = self.saved.get(track)
-        if saved is not None:
-            saved.transpose = 0
-            saved.prev_ticks = saved.prev_q = -1
-            return saved
-        self.saved[track] = Channel(track, self.default_length)
-        return self.saved[track]
+        voice = next(v for v, t in enumerate(self.voice_tracks) if track in t)
+        current = self.channel()
+        if not self.voices:
+            # What came before the first channel went to its track, or to
+            # voice 0's intro.
+            self.voices[0 if self.prelude_split else voice] = current
+        ch = self.voices.setdefault(voice, Channel(track, self.default_length))
+        ch.track, ch.voice = track, voice
+        ch.octave, ch.default_length = current.octave, current.default_length
+        ch.triplet = current.triplet
+        ch.transpose = None
+        ch.prev_ticks = ch.prev_q = -1
+        return ch
 
     # --- Directives -----------------------------------------------------------
 
@@ -82,6 +118,8 @@ class AmkCompiler(Compiler):
         elif lower == "halvetempo":
             self.before_channels("#halvetempo")
             self.tempo_ratio = min(256, self.tempo_ratio * 2)
+        elif lower == "tempoimmunity":
+            self.tempo_immunity()
         elif lower == "pad":
             self.skip_space()
             self.word()
@@ -90,15 +128,10 @@ class AmkCompiler(Compiler):
             self.note(
                 report.VOLUME, "#louder ignored: this driver's velocities are louder"
             )
-        elif lower.startswith("tuning"):
-            while not self.at_end() and self.peek() != "\n":
-                self.next()
-            self.warn_once(
-                "tuning",
-                "tuning[N]= overrides are not supported: the stock instruments "
-                "play at their own transpose",
-                report.INSTRUMENT,
-            )
+        elif lower.startswith("tuning["):
+            # AddmusicK knows no #tuning, and reads what follows the # as music.
+            self.back(len(word))
+            self.parse_tuning()
         else:
             return False
         return True
@@ -122,9 +155,9 @@ class AmkCompiler(Compiler):
                 "plays louder",
             )
         elif lower == "tempoimmunity":
-            self.note(
-                report.TIMING, "#option tempoimmunity ignored: no tempo hike here"
-            )
+            self.tempo_immunity()
+        elif lower == "amk109hotpatch" and self.version >= 4:
+            self.hot_patch()
         elif lower == "dividetempo":
             self.before_channels("#option dividetempo")
             ratio = self.read_int("dividetempo ratio")
@@ -133,6 +166,16 @@ class AmkCompiler(Compiler):
             self.tempo_ratio = ratio
         else:
             raise self.fail(f"unknown #option {option}")
+
+    def tempo_immunity(self) -> None:
+        self.note(report.TIMING, "#option tempoimmunity ignored: no tempo hike here")
+
+    def hot_patch(self) -> None:
+        self.warn_once(
+            "hot-patch",
+            "hot patches ($FA $7F, $FA $FE, #option amk109hotpatch) ignored: they "
+            "change AddmusicK's own driver",
+        )
 
     # --- Instruments ----------------------------------------------------------
 
@@ -151,10 +194,8 @@ class AmkCompiler(Compiler):
             return True
         if c.lower() == "n":
             self.next()
-            digits = self.hex_digits()
-            if not digits or int(digits, 16) > 0x1F:
-                raise self.fail(f"noise clock n{digits} is not a hex number 0-1F")
-            self.read_row_tail(NOISE, int(digits, 16), f"noise n{digits}")
+            clock = self.read_noise_clock()
+            self.read_row_tail(NOISE, clock, f"noise n{clock:02X}")
             return True
         if c == "$":
             raise self.fail(
@@ -173,9 +214,38 @@ class AmkCompiler(Compiler):
         )
         return self.local_entry(index)
 
-    def set_instrument(self, number: int) -> None:
+    def read_noise_clock(self) -> int:
+        digits = self.hex_digits()
+        if not digits or int(digits, 16) > 0x1F:
+            raise self.fail(f"noise clock n{digits} is not a hex number 0-1F")
+        return int(digits, 16)
+
+    def instrument_command(self, number: int, doubled: bool) -> None:
+        # @19-@29 write no command: a percussion instrument is selected by
+        # its drum hit, and @19 and @20 select nothing. @@ always writes one.
+        if doubled or not smw.LAST_MELODIC < number < FIRST_CUSTOM:
+            self.select_instrument(number)
+        elif not _is_drum(number):
+            self.warn_once(
+                f"stock-{number}",
+                f"@{number} selects no instrument in AddmusicK: ignored",
+                report.INSTRUMENT,
+            )
+        self.channel().instrument = number
+
+    def select_instrument(self, number: int) -> None:
+        """Select ``number``'s row, as ``$DA`` does: the notes stay written
+        for the last ``@``'s instrument."""
+        if smw.LAST_ROW < number < FIRST_CUSTOM:
+            self.warn_once(
+                f"row-{number}",
+                f"$DA {_hex(number)} (@@{number}) is past the driver's instrument "
+                "table in AddmusicK: ignored",
+                report.INSTRUMENT,
+            )
+            return
         if number < FIRST_CUSTOM:
-            self.set_stock_instrument(number)
+            self.select_row(self.stock_row(number))
             return
         custom = number - FIRST_CUSTOM
         if custom >= len(self.custom_rows):
@@ -185,40 +255,67 @@ class AmkCompiler(Compiler):
             )
         self.select_row(self.custom_rows[custom])
 
-    def set_stock_instrument(self, number: int) -> None:
-        if number in smw.NO_SAMPLE:
-            self.warn_once(
-                f"stock-{number}",
-                f"@{number} names no sample in AddmusicK: ignored",
-                report.INSTRUMENT,
+    def stock_row(self, number: int) -> int:
+        """The song's row for stock ``@number``."""
+        sample, adsr1, adsr2, gain, whole, part = smw.row(number)
+        entry = self.smw_entry(sample, f"@{number}")
+        return self.shared_row(
+            Instrument(
+                LOCAL, entry, adsr1, adsr2, gain, whole << 8 | part, f"SMW @{number}"
             )
-            return
-        if number > smw.LAST:
-            raise self.fail(f"@{number} is no stock instrument")
-        row = smw.row(number)
-        what = f"@{number}"
-        entry = self.smw_entry(row[0], what)
-        if number >= smw.FIRST_PERCUSSION:
-            tuning = row[4] << 8 | row[5]
-            fixed = smw.PERCUSSION[number - smw.FIRST_PERCUSSION][6]
-        else:
-            semitones = -smw.TRANSPOSE[number]
-            tuning = self.multiplier(
-                (row[4] + row[5] / 256) * 2 ** (semitones / 12), what
-            )
-            fixed = None
-        stock = Instrument(LOCAL, entry, row[1], row[2], row[3], tuning, f"SMW {what}")
-        self.select_row(self.shared_row(stock), fixed)
+        )
 
-    def multiplier(self, value: float, what: str) -> int:
-        """A pitch multiplier as the row's two bytes, whole then 1/256ths."""
-        if value >= 256:
-            self.note(
-                report.INSTRUMENT,
-                f"{what}: tuning {value:.2f} clamped to the multiplier's ceiling",
+    def default_transpose(self, ch: Channel) -> int:
+        return -self.transposes.get(ch.instrument, 0)
+
+    def note_head(self, note: int) -> Note:
+        """A percussion instrument's first note is a drum hit: the drum's row
+        selected and its own note played. The notes after it are plain notes
+        on that row, except on :data:`DRUM_VOICES`."""
+        ch = self.channel()
+        drum = ch.instrument
+        if not _is_drum(drum):
+            return Note(note)
+        row = self.stock_row(drum)
+        if ch.row != row or not ch.row_known or ch.envelope is not None:
+            self.select_row(row)
+        if ch.voice not in DRUM_VOICES:
+            ch.instrument = HIT
+        return Note(smw.PERCUSSION[drum - smw.FIRST_PERCUSSION][6])
+
+    # A loop body starts with the instrument of the channel it is in, and
+    # leaves the channel's as it was, though the driver holds the body's.
+    def begin_loop(self) -> None:
+        super().begin_loop()
+        self.loop_instrument = self.channel().instrument
+
+    def end_loop(self) -> None:
+        super().end_loop()
+        self.channel().instrument = self.loop_instrument
+
+    def adopt_sub_sticky(self, sub: int) -> None:
+        # A call leaves the channel's own q: the next note writes it again.
+        ch = self.channel()
+        q = ch.q
+        super().adopt_sub_sticky(sub)
+        ch.q = q
+
+    # --- Samples --------------------------------------------------------------
+
+    def sample_group(self, name: str) -> None:
+        if name in smw.GROUPS:
+            self.listed_samples.extend(smw.SAMPLE_FILES)
+        else:
+            self.unknown_group = name
+
+    def sample_file(self, name: str) -> None:
+        if name.endswith(brr.BANK_SUFFIX):
+            # Every slot takes a number, an empty one too.
+            self.listed_samples.extend(
+                BankSlot(name, slot) for slot in range(brr.BANK_SLOTS)
             )
-            return 0xFFFF
-        return min(0xFFFF, max(1, round_half_up(value * 256)))
+        else:
+            super().sample_file(name)
 
     # --- ( forms --------------------------------------------------------------
 
@@ -233,7 +330,8 @@ class AmkCompiler(Compiler):
         elif c == '"':
             name = self.read_quoted("sample load")
             multiplier = self.read_sample_load_tail()
-            self.load_sample_row(name, multiplier, f'sample load "{name}"')
+            entry = self.local_entry(self.add_sample(name))
+            self.load_sample_row(entry, multiplier, f'sample load "{name}"')
             self.sample_load_note()
         else:
             return False
@@ -259,30 +357,17 @@ class AmkCompiler(Compiler):
         if number in smw.NO_SAMPLE or not 0 <= number <= smw.LAST:
             raise self.fail(f"(@{number}, ...): not a stock instrument")
         multiplier = self.read_sample_load_tail()
-        ch = self.channel()
-        if ch.row < 0:
-            self.warn_once(
-                "sample-load-first",
-                "a sample load before any instrument: dropped",
-                report.INSTRUMENT,
-            )
-            return
-        row = smw.row(number)
-        entry = self.smw_entry(row[0], f"@{number}")
-        base = self.instruments[ch.row]
-        load = Instrument(
-            LOCAL,
-            entry,
-            base.adsr1,
-            base.adsr2,
-            base.gain,
-            multiplier << 8,
-            f"(@{number}, {_hex(multiplier)})",
-        )
-        self.select_row(self.shared_row(load))
+        entry = self.smw_entry(smw.row(number)[0], f"@{number}")
+        self.load_sample_row(entry, multiplier, f"(@{number}, {_hex(multiplier)})")
         self.sample_load_note()
 
     def parse_remote(self) -> None:
+        self.skip_space()
+        if self.peek() == "!" and self.version >= 3:
+            self.next()
+            self.parse_remote_off()
+            return
+        self.expand()
         name = ""
         while self.peek().isascii() and (self.peek().isalnum() or self.peek() == "_"):
             name += self.next()
@@ -293,13 +378,13 @@ class AmkCompiler(Compiler):
             if self.peek() != "[":
                 raise self.fail(f"remote code (!{name}) needs a body or arguments")
             self.next()
-            body = ""
+            start = self.pos
             while not self.at_end() and self.peek() != "]":
-                body += self.next()
+                self.next()
             if self.at_end():
                 raise self.fail(f"remote code (!{name}) is never closed with ']'")
+            self.remote_bodies[name] = self.excerpt(start, self.pos)
             self.next()
-            self.remote_bodies[name] = body
             return
         if self.peek() != ",":
             raise self.fail(f"expected ',' or ')' in the remote call (!{name}")
@@ -334,24 +419,103 @@ class AmkCompiler(Compiler):
         else:
             self.gap("remote_timed", kind)
 
+    def parse_remote_off(self) -> None:
+        """``(!!n)``: ``0`` turns every remote code off, ``-1`` the key-on
+        one, anything else the others."""
+        kind = self.read_int("remote kind to turn off", signed=True)
+        self.expect(")", "to close (!!")
+        self.channel()
+        if kind in (0, -1):
+            self.gap("remote_key_on", None)
+        if kind != -1:
+            self.gap("remote_timed", None)
+
     # --- Letters and notes ----------------------------------------------------
 
     def char(self, c: str) -> bool:
-        if c != "?":
+        if c == "?":
+            self.next()
+            # ?1 and ?2 set flags AddmusicK never reads.
+            if self.try_int() in (None, 0):
+                self.no_loop = True
+        elif c == '"':
+            self.next()
+            self.parse_replacement()
+        elif c in "tT" and self.src.startswith("uning[", self.pos + 1):
+            self.parse_tuning()
+        else:
             return False
-        self.next()
-        self.skip_space()
-        if self.peek() in DIGITS:
-            self.read_int("noloop argument")
-        self.no_loop = True
         return True
+
+    def parse_tuning(self) -> None:
+        """``tuning[N]=a,b,...``: the semitones taken off the notes of
+        instrument ``N``, then of those after it."""
+        self.pos += len("tuning[")
+        number = self.read_int("tuning instrument")
+        self.expect("]", "after the tuning instrument")
+        self.expect("=", "after tuning[N]")
+        while True:
+            if number > 0xFF:
+                raise self.fail(f"tuning[{number}]: instruments end at 255")
+            self.transposes[number] = self.read_int("tuning semitones", signed=True)
+            number += 1
+            self.skip_space()
+            if self.peek() != ",":
+                return
+            self.next()
+
+    def parse_replacement(self) -> None:
+        """``"name=value"``, its first quote consumed; ``\\"`` is a quote."""
+        text = ""
+        while self.peek() != '"':
+            if self.at_end():
+                raise self.fail('a "name=value" is never closed with a quote')
+            if self.src.startswith('\\"', self.pos):
+                self.next()
+            text += self.next()
+        name, equals, value = text.partition("=")
+        name = name.rstrip()
+        if not equals or not name:
+            raise self.fail(f'"{text}" is no "name=value" replacement')
+        self.next()
+        self.names = self.names.define(name, value.lstrip())
+
+    def modified(self, ticks: int, triplet: bool) -> int:
+        ticks = self.dotted(ticks)
+        return round_half_up(ticks * 2 / 3) if triplet else ticks
+
+    def counted(self, ticks: int) -> int:
+        if self.version < 4:
+            return super().counted(ticks)
+        return self.modified(ticks, self.channel().triplet)
+
+    def read_default_length(self) -> int:
+        if self.version < 4:
+            return super().read_default_length()
+        self.expand()
+        self.skip_space()
+        if self.peek() == "=":
+            self.next()
+            ticks = self.read_int("default length ticks")
+        else:
+            ticks = super().read_default_length()
+        return self.dotted(ticks)
+
+    def read_fade(self, what: str) -> tuple[int | None, int]:
+        value = self.read_int(what)
+        if self.version < 3:
+            return None, value
+        self.skip_space()
+        if self.peek() != ",":
+            return None, value
+        self.next()
+        if value > 0xFF:
+            raise self.fail(f"{what} fade over {value} ticks, past 255")
+        return self.div_t(value, "fade"), self.read_int(what)
 
     def letter(self, letter: str, ch: Channel) -> None:
         if letter == "n":
-            digits = self.hex_digits()
-            if not digits or int(digits, 16) > 0x1F:
-                raise self.fail(f"noise clock n{digits} is not a hex number 0-1F")
-            self.gap("noise", int(digits, 16))
+            self.gap("noise", self.read_noise_clock())
         elif letter in "ijkmsuxz":
             raise self.fail(f"'{letter}' is not an AddmusicK command")
         else:
@@ -360,11 +524,11 @@ class AmkCompiler(Compiler):
     def after_note(self, head: Event, ticks: int) -> bool:
         """``c4&d4``: the first note, then a slide to the second over its
         length, as ``$F9`` and a tie."""
-        self.skip_space()
+        self.skip_to_command()
         if self.peek() != "&" or not isinstance(head, Note):
             return False
         self.next()
-        self.skip_space()
+        self.skip_to_command()
         letter = self.next().lower()
         if letter not in NOTE_SEMITONES:
             raise self.fail("expected a note after '&'")
@@ -384,23 +548,23 @@ class AmkCompiler(Compiler):
     def read_note_or_hex(self, what: str) -> int:
         """``$DD``'s target: a hex byte, or a note, which may follow ``o``,
         ``<`` and ``>`` that change the channel's octave."""
+        self.skip_to_command()
         value = self.try_hex_byte()
         if value is not None:
             return value
         ch = self.channel()
         while True:
-            self.skip_space()
+            self.skip_to_command()
             c = self.peek()
             if c == "o":
                 self.next()
-                ch.octave = self.read_int("octave")
+                self.set_octave(self.read_int("octave"), self.octaves)
             elif c in ("<", ">"):
                 self.next()
-                ch.octave += 1 if c == ">" else -1
+                octave = ch.octave + (1 if c == ">" else -1)
+                self.set_octave(octave, self.shifted_octaves)
             else:
                 break
-            if not 1 <= ch.octave <= 6:
-                raise self.fail(f"octave {ch.octave} out of range 1-6")
         letter = self.next().lower()
         if letter not in NOTE_SEMITONES:
             raise self.fail(f"expected a note or a hex byte for {what}")
@@ -408,9 +572,13 @@ class AmkCompiler(Compiler):
 
     # --- Hex commands ---------------------------------------------------------
 
+    def operand(self, what: str) -> int:
+        """A hex command's next byte, which a name may stand for."""
+        self.skip_to_command()
+        return self.read_hex_byte(what)
+
     def hex(self, op: int) -> None:
-        def arg(what: str) -> int:
-            return self.read_hex_byte(what)
+        arg = self.operand
 
         def fade(what: str) -> int:
             return self.div_t(arg(what), "fade")
@@ -419,7 +587,7 @@ class AmkCompiler(Compiler):
             return self.div_t(arg("delay"), "delay")
 
         if op == 0xDA:
-            self.set_instrument(arg("instrument"))
+            self.select_instrument(arg("instrument"))
         elif op == 0xDB:
             self.command(audio.PAN, arg("pan"))
         elif op == 0xDC:
@@ -447,18 +615,16 @@ class AmkCompiler(Compiler):
         elif op == 0xE5:
             self.command(audio.TREMOLO, delay(), self.mult_t(arg("rate")), arg("depth"))
         elif op == 0xE6:
-            arg("subloop operand")
-            self.warn_once("raw-e6", "raw $E6 subloops dropped: write [[ ]] instead")
+            # $00 starts a superloop, anything else ends it, one pass fewer
+            # than it plays.
+            repeats = arg("subloop operand")
+            if repeats == 0:
+                self.begin_superloop()
+            else:
+                self.end_superloop(repeats + 1)
         elif op in (0xE7, 0xE8):
             ticks = fade("fade ticks") if op == 0xE8 else None
-            volume = arg("volume")
-            ch = self.channel()
-            ch.volume, ch.volume_set = volume, True
-            folded = to_byte(self, self.fold_volume(volume), "volume")
-            if ticks is None:
-                self.command(audio.VOLUME, folded)
-            else:
-                self.command(audio.VOLUME_FADE, ticks, folded)
+            self.set_volume(arg("volume"), ticks)
         elif op == 0xE9:
             raise self.fail("raw $E9 loops are the compiler's: write [ ] instead")
         elif op == 0xEA:
@@ -533,20 +699,31 @@ class AmkCompiler(Compiler):
         return index
 
     def listed_sample_load(self, number: int, multiplier: int) -> None:
-        if self.sample_group:
+        """``$F3``: the sample ``number`` of the ``#samples`` list, which
+        without a ``#samples`` is the ``#default`` group."""
+        if self.unknown_group is not None:
             raise self.fail(
-                "$F3 with a #samples group: its numbers count SMW's group samples, "
-                'which are not known here; write ("file.brr", $XX) instead'
+                f"$F3 with the #samples group #{self.unknown_group}: its samples are "
+                'not known here, and $F3 counts them; write ("file.brr", $XX) instead'
             )
-        if number >= len(self.listed_samples):
+        listed = self.listed_samples or list(smw.SAMPLE_FILES)
+        if number >= len(listed):
             raise self.fail(f"$F3 sample {_hex(number)} is past the #samples list")
-        name = self.listed_samples[number]
-        self.load_sample_row(name, multiplier, f'$F3 load "{name}"')
+        sample = listed[number]
+        if isinstance(sample, int):
+            entry = self.smw_entry(sample, f"$F3 {_hex(number)}")
+            what = f"$F3 load {_hex(number)}"
+        elif isinstance(sample, BankSlot):
+            entry = self.local_entry(self.add_bank_sample(sample))
+            what = f'$F3 load "{sample}"'
+        else:
+            entry = self.local_entry(self.add_sample(sample))
+            what = f'$F3 load "{sample}"'
+        self.load_sample_row(entry, multiplier, what)
 
-    def load_sample_row(self, name: str, multiplier: int, what: str) -> None:
-        """Select a copy of the channel's row playing sample file ``name`` at
-        pitch multiplier ``multiplier``."""
-        entry = self.local_entry(self.add_sample(name))
+    def load_sample_row(self, entry: int, multiplier: int, what: str) -> None:
+        """Select a copy of the channel's row playing the song's directory
+        ``entry`` at pitch multiplier ``multiplier``."""
         self.synthetic_row(
             lambda row: Instrument(
                 LOCAL, entry, row.adsr1, row.adsr2, row.gain, multiplier << 8
@@ -582,9 +759,7 @@ class AmkCompiler(Compiler):
             raise self.fail(f"$F4 {_hex(sub)} is no AddmusicK subcommand")
 
     def hex_fa(self, sub: int) -> None:
-        def arg(what: str) -> int:
-            return self.read_hex_byte(what)
-
+        arg = self.operand
         if sub == 0x00:
             self.gap("pitch_modulation", arg("pitch modulation voices"))
         elif sub in (0x01, 0x05):
@@ -602,6 +777,14 @@ class AmkCompiler(Compiler):
                 "$FA $06 velocity table switch ignored: this driver plays its own",
                 report.VOLUME,
             )
+        elif sub == 0x7F:
+            arg("hot patch")
+            self.hot_patch()
+        elif sub == 0xFE:
+            # A byte with its high bit set has another after it.
+            while arg("hot patch bits") >= 0x80:
+                pass
+            self.hot_patch()
         else:
             raise self.fail(f"$FA {_hex(sub)} is no AddmusicK subcommand")
 
@@ -609,29 +792,29 @@ class AmkCompiler(Compiler):
         if count == 0x00:
             self.gap("arpeggio", None)
             return
-        step = self.div_t(self.read_hex_byte("$FB note length"), "duration")
+        step = self.div_t(self.operand("$FB note length"), "duration")
         if count == 0x80:
-            spec = Arpeggio(step, (0, self.read_hex_byte("trill offset")), once=False)
+            spec = Arpeggio(step, (0, self.operand("trill offset")), once=False)
         elif count == 0x81:
-            spec = Arpeggio(step, (self.read_hex_byte("glissando step"),), once=True)
+            spec = Arpeggio(step, (self.operand("glissando step"),), once=True)
         else:
             offsets = tuple(
-                self.read_hex_byte(f"arpeggio note {n}") for n in range(1, count + 1)
+                self.operand(f"arpeggio note {n}") for n in range(1, count + 1)
             )
             spec = Arpeggio(step, offsets, once=False)
         self.gap("arpeggio", spec)
 
     def hex_fc(self) -> None:
         if self.version < 2:
-            self.read_hex_byte("gain delay")
-            self.read_hex_byte("gain value")
+            self.operand("gain delay")
+            self.operand("gain value")
             self.warn_once(
                 "anticipation-gain",
                 "$FC anticipation gain (before #amk 2) has no hook here: dropped",
             )
             return
         for what in ("address low", "address high", "event type", "delay"):
-            self.read_hex_byte(what)
+            self.operand(what)
         self.warn_once(
             "raw-fc", "raw $FC remote commands dropped: write (!n)[...] instead"
         )

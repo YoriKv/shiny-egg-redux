@@ -5,14 +5,16 @@ what nothing reaches;
 ``source``, the music blocks written as source (:mod:`yi_tools.audio_source`);
 ``compile``, an MML song compiled (:mod:`yi_tools.mml`) and, for the
 custom-audio driver, laid out (:mod:`yi_tools.audio_layout`); ``render``,
-one played in 1-1 to a WAV (:mod:`yi_tools.emu.sound`); and ``spc``, the songs
-a ``.spc`` holds (:mod:`yi_tools.spc_import`).
+one played in 1-1 to a WAV (:mod:`yi_tools.emu.sound`); ``spc``, the songs
+a ``.spc`` holds (:mod:`yi_tools.spc_import`); and ``migrate``, a music folder
+of an earlier form rewritten (:func:`yi_tools.custom_songs.migrate`).
 
-Each reads the built ROM and its symbols in the output directory, the sound
-engine's among them, built first when one is missing or stale
+Each but ``migrate``, and ``compile`` for the stock driver, reads the built ROM
+and its symbols in the output directory, the sound engine's among them, built
+first when one is missing or stale
 (:func:`~yi_tools.symbol_build.ensure_symbols`), and the MSU-1 data file
-beside the ROM where it has one, which holds the streams of songs a build
-with custom-audio and MSU-1 data imports; the reading is
+beside the ROM where it has one, which holds the streams of the song sets a
+build with custom-audio and MSU-1 data carries; the reading is
 :mod:`yi_tools.audio`. Progress goes to stderr.
 """
 
@@ -20,14 +22,24 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
-from yi_tools import audio, audio_layout, audio_source, mml, spc, spc_import
+from yi_tools import (
+    audio,
+    audio_give_up,
+    audio_layout,
+    audio_source,
+    mml,
+    spc,
+    spc_import,
+)
 from yi_tools.audio import Aram, AudioError, Tables
 from yi_tools.audio_plan import read_rom
 from yi_tools.build import engine_symbols_path, output_path
+from yi_tools.custom_songs import ADDED_SETTINGS, TO_MAP, migrate
 from yi_tools.msu import FILE_ROW, msu_path
-from yi_tools.paths import GAME_FOLDER, add_tree_arguments, hex_id
+from yi_tools.paths import GAME_FOLDER, add_tree_arguments, hex_id, relative_or_absolute
 from yi_tools.rom_versions import DEFAULT_VERSION
 from yi_tools.sequence import STOCK, encode_track
 from yi_tools.song_names import song_name
@@ -72,16 +84,36 @@ def _setting(text: str) -> int:
         value = int(name.removeprefix("$").removeprefix("0x"), 16)
     except ValueError:
         raise argparse.ArgumentTypeError(
-            f"{text!r} is no setting: give $00-$13 or one of "
+            f"{text!r} is no setting: give $00-$13, an added music ID, "
+            f"{_spans(ADDED_SETTINGS)}, or one of "
             f"{', '.join(audio.EVENT_NAMES)}"
         ) from None
-    if value not in audio.SETTINGS:
+    if value not in audio.SETTINGS and value not in ADDED_SETTINGS:
         raise argparse.ArgumentTypeError(f"no music setting {text}")
     return value
 
 
 def _event(setting: int) -> str:
+    if setting in ADDED_SETTINGS:
+        return "level setting"
     return audio.EVENTS.get(setting, "level header")
+
+
+def _spans(settings: Iterable[int]) -> str:
+    """``settings``, ascending, each run of four or more as its ends:
+    ``$0E $0F $14-$3F``."""
+    runs: list[list[int]] = []
+    for setting in settings:
+        if runs and setting == runs[-1][-1] + 1:
+            runs[-1].append(setting)
+        else:
+            runs.append([setting])
+    return " ".join(
+        f"${run[0]:02X}-${run[-1]:02X}"
+        if len(run) > 3
+        else " ".join(f"${setting:02X}" for setting in run)
+        for run in runs
+    )
 
 
 def _song_name(block: int, song: int) -> str:
@@ -126,7 +158,7 @@ def run_sets(args: argparse.Namespace) -> int:
     tables, _, labels = _tables(args)
     for row in range(len(tables.rows)):
         settings = tables.settings_of(row)
-        named = " ".join(f"${s:02X}" for s in settings) or "no setting"
+        named = _spans(settings) or "no setting"
         print(f"row {row:2}  settings {named}")
         for block in tables.row_blocks(row):
             print(f"        ${block:02X}  {labels[block]}")
@@ -138,6 +170,11 @@ def run_sets(args: argparse.Namespace) -> int:
             if setting in audio.EVENTS:
                 print(f"        ${setting:02X}: {audio.EVENTS[setting]}")
     print("settings $00-$0F not named above come from a level header")
+    if any(setting in ADDED_SETTINGS for setting in tables.row_of):
+        print(
+            f"settings {_spans(ADDED_SETTINGS)} come from a level's music in "
+            "Advanced level settings"
+        )
     return 0
 
 
@@ -360,6 +397,25 @@ def run_layout(args: argparse.Namespace) -> int:
             f"echo delay up to {echo} with nothing else; entries from "
             f"${entry:02X}, rows from {first}"
         )
+        if tables.global_pack not in tables.rows[row]:
+            print("       no project song plays here: the set keeps no global pack")
+            continue
+        pool = audio_give_up.candidates(tables, setting)
+        for one in pool:
+            sounds = ", ".join(audio_give_up.sound_list(one.sounds, one.voice7))
+            print(
+                f"       stock sample {audio.hex_ids(one.entries)} "
+                f"{audio.hex_span(*one.sample)}, {one.size:,} bytes: {sounds}"
+            )
+        given = audio_give_up.given_up(
+            tables, setting, [e for one in pool for e in one.entries]
+        )
+        more = audio_layout.free_runs(tables, setting, given.samples)
+        largest = max(end - start for start, end in more)
+        print(
+            f"       giving them all up: {_runs(more)}; {given.gained:,} gained, "
+            f"largest {largest:,}"
+        )
     return 0
 
 
@@ -433,10 +489,15 @@ def run_unreached(args: argparse.Namespace) -> int:
 def run_compile(args: argparse.Namespace) -> int:
     target = mml.TARGETS[args.target]
     song = mml.compile_file(args.file, target, library=args.samples)
-    streams = (*song.tracks, *song.subroutines)
-    events = sum(len(encode_track(s, lambda _: 0, target.commands)) for s in streams)
-    phrases = 2 * len(song.order) + (4 if song.loop is not None else 0) + 2
-    sequence = events - len(song.continuations) + 16 * len(song.patterns) + phrases
+    if target is mml.CUSTOM:
+        sequence, _ = audio_layout.song_bytes(song)
+    else:
+        streams = (*song.tracks, *song.subroutines)
+        events = sum(
+            len(encode_track(s, lambda _: 0, target.commands)) for s in streams
+        )
+        phrases = 2 * len(song.order) + (4 if song.loop is not None else 0) + 2
+        sequence = events - len(song.continuations) + 16 * len(song.patterns) + phrases
     loop = "once" if song.loop is None else f"loops to entry {song.loop}"
     print(
         f"{args.file.name}: {song.origin}, {len(song.patterns)} patterns played "
@@ -578,6 +639,20 @@ def run_spc(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- migrate ------------------------------------------------------------------
+
+
+def run_migrate(args: argparse.Namespace) -> int:
+    if not args.folder.is_dir():
+        raise FileNotFoundError(f"no music folder at {args.folder}")
+    written = migrate(args.folder)
+    for path in written:
+        print(relative_or_absolute(path))
+    if not written:
+        print("nothing to convert: every file is in the current form")
+    return 0
+
+
 def _runs(runs) -> str:
     total = sum(end - start for start, end in runs)
     return f"{total:,} bytes in " + ", ".join(audio.hex_span(s, e) for s, e in runs)
@@ -617,7 +692,7 @@ def add_audio_commands(commands) -> None:
         "--after",
         nargs="+",
         type=_setting,
-        default=[audio.RESET, audio.EVENT_NAMES["map"]],
+        default=list(TO_MAP),
         metavar="SETTING",
         help="read it in ARAM after this route (default: reset map)",
     )
@@ -636,7 +711,7 @@ def add_audio_commands(commands) -> None:
     add("unreached", "audio data nothing reaches", run_unreached)
     add(
         "source",
-        "write the music blocks and the title song as labelled source, from the "
+        "write the music blocks and the title song as labeled source, from the "
         "stock build of --output-dir, into --src's YI/SPC700/Music",
         run_source,
     )
@@ -690,3 +765,10 @@ def add_audio_commands(commands) -> None:
         run_spc,
     )
     spc_.add_argument("file", type=Path, help="the .spc")
+    migrate_ = sub.add_parser(
+        "migrate",
+        help="rewrite a music folder whose songs hold their own settings, the "
+        "earlier form, as songs and song sets, and list the files written",
+    )
+    migrate_.add_argument("folder", type=Path, help="the music folder")
+    migrate_.set_defaults(run=run_migrate)

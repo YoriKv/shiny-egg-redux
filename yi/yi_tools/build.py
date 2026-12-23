@@ -60,7 +60,7 @@ own, which holds none (:func:`yi_tools.advanced_level_settings.write_records`).
 With MSU-1 data on, the data file is laid out first, with Expandable
 graphics' added files as its parts (:func:`yi_tools.added_graphics.parts`), and
 its stamp and the files' offsets written on the include path; with custom-audio
-and songs, it is laid out again once the songs are placed, their streams after
+and song sets, it is laid out again once the sets are placed, their streams after
 the graphics (:func:`_msu_file`), and its stamp written again before the final
 assembly. The file is written beside the ROM once the passes succeed
 (:mod:`yi_tools.msu`). With it off, a file an earlier build left there is
@@ -120,7 +120,14 @@ from yi_tools.advanced_level_settings import read as read_settings
 from yi_tools.asar import AsarError, asar_binary, run_asar
 from yi_tools.assets import upgrade as upgrade_assets
 from yi_tools.build_lock import build_lock
-from yi_tools.custom_songs import CustomSongError
+from yi_tools.custom_songs import (
+    ADDED_SETTINGS,
+    CustomSongError,
+    only_track,
+    read_sets,
+    spelled,
+    track_slot,
+)
 from yi_tools.custom_songs import checked as checked_songs
 from yi_tools.custom_songs import read_folder as read_songs
 from yi_tools.custom_sprites import (
@@ -177,7 +184,7 @@ from yi_tools.paths import SRC_DIR as SRC_DIR
 
 if TYPE_CHECKING:
     from yi_tools.audio_plan import Plan as AudioPlan
-    from yi_tools.audio_songs import Placed, Prepared, Stock
+    from yi_tools.audio_songs import Placed, PreparedSet, Stock
 from yi_tools.rom_versions import version as rom_version
 from yi_tools.sprite_bases import checked as checked_sprites
 from yi_tools.staging import copy_tree, scratch, staging_would_help
@@ -256,9 +263,10 @@ class BuildResult:
     rows: tuple[CustomSprite, ...] = ()
     #: Where audio RAM's pieces went, for a build with custom-audio on.
     audio_plan: AudioPlan | None = None
-    #: The songs it was built with, placed, and the bytes of bank ``$50``'s
-    #: tail they took of those left free (:mod:`yi_tools.audio_songs`).
-    songs: tuple[Placed, ...] = ()
+    #: The song sets it was built with, placed, and the bytes of bank
+    #: ``$50``'s tail they took of those left free
+    #: (:mod:`yi_tools.audio_songs`).
+    sets: tuple[Placed, ...] = ()
     song_room: tuple[int, int] | None = None
     #: The MSU-1 data file beside the ROM, and the file laid out, its parts'
     #: offsets by name, for a build with MSU-1 data on.
@@ -694,14 +702,16 @@ def build_rom(
     is built as if one that is its own base held it, with the feature or
     without; one for a stub none holds is refused by name.
 
-    ``music`` is a music folder of songs (:mod:`yi_tools.custom_songs`).
-    An imported song only a build with custom-audio on carries: each is
-    compiled before anything is assembled, placed and written as its upload
-    stream (:mod:`yi_tools.audio_songs`), refused by name when it cannot be.
-    A track only a build with MSU-1 music on carries: the table is written
-    before anything is assembled, the track files beside the ROM once the
-    passes succeed (:mod:`yi_tools.msu_music`); a build without it removes
-    those an earlier build left.
+    ``music`` is a music folder of songs and song sets
+    (:mod:`yi_tools.custom_songs`). A set only a build with custom-audio on
+    carries: its songs are compiled before anything is assembled, placed
+    together and written as its upload stream (:mod:`yi_tools.audio_songs`),
+    refused by name when they cannot be. A set with a track only a build with
+    MSU-1 music on carries, custom-audio or not when the track is all it has:
+    the table is written before anything is assembled, the track files beside
+    the ROM once the passes succeed (:mod:`yi_tools.msu_music`); a build
+    without it removes those an earlier build left. A song or a track no set
+    plays builds nothing.
     """
     rom_version(version_id)
     # Before anything reads the root: one of an older layout is brought
@@ -737,7 +747,7 @@ def build_rom(
         # The assembly checks only the room; the rest is refused here by name.
         read_custom_tiles(src_dir)
     rom = output_path(version_id, output_dir.resolve())
-    songs, tracks = _songs(music, held, src_dir, rom)
+    sets, tracks = _music(music, held, src_dir, rom)
     if not assets_dir.is_dir():
         raise AsarError(f"no assets at {assets_dir} -- extract them from the cart")
     if ADVANCED_TITLE_SCREEN_SETTINGS.on(held):
@@ -781,7 +791,7 @@ def build_rom(
                 settings,
                 workers,
                 rowed,
-                songs,
+                sets,
                 graphics,
                 tracks,
             )
@@ -800,7 +810,7 @@ def build_rom(
                 settings,
                 workers,
                 rowed,
-                songs,
+                sets,
                 graphics,
                 tracks,
             )
@@ -817,29 +827,43 @@ def build_rom(
     return result
 
 
-def _songs(
+def _music(
     music: Path | None, features: tuple[str, ...], src_dir: Path, rom: Path
-) -> tuple[tuple[Prepared, ...], tuple[Track, ...]]:
-    """The songs of the music folder ``music``: the imported ones compiled,
+) -> tuple[tuple[PreparedSet, ...], tuple[Track, ...]]:
+    """The sets of the music folder ``music`` with AddmusicK songs, compiled,
     refused by name without custom-audio; and the tracks of the ROM at
-    ``rom``, refused by name without MSU-1 music."""
+    ``rom`` that its sets play, refused by name without MSU-1 music, and a
+    set of a track alone on an added music ID without custom-audio."""
     if music is None:
         return (), ()
     from yi_tools.audio_songs import prepare
 
-    songs = checked_songs(read_songs(music))
-    imported = tuple(song for song in songs if not song.track)
-    recorded = tuple(song for song in songs if song.track)
+    sets = read_sets(music)
+    songs = checked_songs(read_songs(music), sets)
+    by_id = {song.id: song for song in songs}
+    recorded = tuple(one for one in sets if track_slot(one, by_id) is not None)
+    on_chip = tuple(one for one in sets if not only_track(one, by_id))
     for held, feature, what in (
-        (imported, CUSTOM_AUDIO, "a song"),
-        (recorded, MSU1_MUSIC, "a track"),
+        (on_chip, CUSTOM_AUDIO, "a song set"),
+        (recorded, MSU1_MUSIC, "a song set with a track"),
     ):
         if held and not feature.on(features):
             raise CustomSongError(
-                f"{', '.join(song.filename for song in held)}: {what} is carried "
+                f"{', '.join(one.filename for one in held)}: {what} is carried "
                 f"only by a build with {feature.name} on"
             )
-    return prepare(music, imported), music_tracks(music, recorded, rom, src_dir)
+    if not CUSTOM_AUDIO.on(features):
+        # A set with AddmusicK songs needs it already.
+        for one in recorded:
+            if added := [s for s in one.settings if s in ADDED_SETTINGS]:
+                raise CustomSongError(
+                    f"{one.filename}: {spelled(added[0])} is an added music ID, "
+                    f"which only a build with {CUSTOM_AUDIO.name} on carries"
+                )
+    return (
+        prepare(music, songs, on_chip),
+        music_tracks(music, songs, sets, rom, src_dir),
+    )
 
 
 def _defines(
@@ -863,7 +887,7 @@ def _lay_out_and_assemble(
     settings: tuple[LevelSettings, ...],
     workers: int,
     sprites: tuple[CustomSprite, ...],
-    songs: tuple[Prepared, ...] = (),
+    sets: tuple[PreparedSet, ...] = (),
     graphics: tuple[Part, ...] | None = None,
     tracks: tuple[Track, ...] = (),
 ) -> tuple[BuildResult, tuple[Plan, Path] | None, Placement]:
@@ -916,7 +940,7 @@ def _lay_out_and_assemble(
             defines,
             patch_dir,
             workers,
-            songs,
+            sets,
             layout[0] if layout else None,
             laid is not None,
         )
@@ -926,14 +950,14 @@ def _lay_out_and_assemble(
 
             offsets = None
             if graphics is not None:
-                # The songs' streams are final and do not depend on where
+                # The sets' streams are final and do not depend on where
                 # they go in the file: lay it out again, and write the stamp
                 # the final assembly reads.
-                laid = _msu_file(graphics, placed.songs)
+                laid = _msu_file(graphics, placed.sets)
                 write_stamp(output_dir, laid)
                 offsets = laid.offsets
             songs_root = audio_songs.write(
-                output_dir, placed.stock, placed.songs, offsets
+                output_dir, placed.stock, placed.sets, offsets
             )
             assert songs_root is not None
             roots.insert(0, songs_root)
@@ -953,35 +977,35 @@ def _lay_out_and_assemble(
     if placed is not None:
         if laid is None:
             _check_songs_placed(result.output_path.read_bytes(), placed)
-        result.songs = placed.songs
+        result.sets = placed.sets
         result.song_room = placed.used, placed.free
     return result, layout, text
 
 
-def _msu_file(graphics: Sequence[Part], songs: Sequence[Placed]) -> MsuFile:
+def _msu_file(graphics: Sequence[Part], sets: Sequence[Placed]) -> MsuFile:
     """The MSU-1 data file: the added graphics files' parts first, as
-    :func:`yi_tools.added_graphics.offsets` counts them, then the songs'
+    :func:`yi_tools.added_graphics.offsets` counts them, then the sets'
     streams in their order (:func:`yi_tools.audio_songs.parts`)."""
     from yi_tools import audio_songs
 
-    return lay_out_msu((*graphics, *audio_songs.parts(songs)))
+    return lay_out_msu((*graphics, *audio_songs.parts(sets)))
 
 
 #: Where a build with custom-audio assembles itself in the stand-in audio
 #: layout, and writes the layout planned from it, inside its output directory;
-#: and where a build with songs assembles itself in that layout without them.
+#: and where a build with sets assembles itself in that layout without them.
 AUDIO_STAND_IN_DIR = ".audio-stand-in"
 AUDIO_LAYOUT_DIR = ".audio-layout"
 AUDIO_PLANNED_DIR = ".audio-planned"
 
 
 @dataclass(frozen=True)
-class _SongsPlaced:
-    """The songs placed, the tables they were placed in, where their streams
+class _SetsPlaced:
+    """The sets placed, the tables they were placed in, where their streams
     start in the ROM, and the bytes of bank ``$50``'s tail they take of those
     free after the sound engine."""
 
-    songs: tuple[Placed, ...]
+    sets: tuple[Placed, ...]
     stock: Stock
     #: The image offset the first stream starts at, or the tables' copies
     #: with the streams in the MSU-1 data file.
@@ -999,22 +1023,22 @@ def _plan_audio(
     defines: Sequence[tuple[str, str]],
     patch_dir: Path | None,
     workers: int,
-    songs: Sequence[Prepared],
+    sets: Sequence[PreparedSet],
     levels: Plan | None,
     in_file: bool = False,
-) -> tuple[AudioPlan, list[Path], _SongsPlaced | None]:
+) -> tuple[AudioPlan, list[Path], _SetsPlaced | None]:
     """Custom-audio's layout (:mod:`yi_tools.audio_plan`): the build assembled
     once in the stand-in layout of ``Features/Defaults``, whose streams the
-    plan reads, sized for ``songs``' rows and entries, and the plan written as
-    an include root of its own, which goes ahead of ``roots``. With songs,
-    the build assembled again in that layout and the songs placed in it
+    plan reads, sized for ``sets``' rows and entries, and the plan written as
+    an include root of its own, which goes ahead of ``roots``. With sets,
+    the build assembled again in that layout and the sets placed in it
     (:mod:`yi_tools.audio_songs`), for the caller to write; refused by name
     when their streams and tables, the tables alone with the streams
     ``in_file``, are past the free bytes of bank ``$50``'s tail that the
     sound engine and the level data ``levels`` placed there leave."""
     # Here rather than at the top: yi_tools.audio reaches this module through
     # yi_tools.rom_map.
-    from yi_tools import audio_plan, audio_songs
+    from yi_tools import audio, audio_plan, audio_songs
     from yi_tools.rom_map import rom_offset
     from yi_tools.symbols import load_symbol_file
 
@@ -1034,19 +1058,19 @@ def _plan_audio(
         _game(src_dir) / DEFAULTS / audio_plan.FRAGMENT
     )
     planned = audio_plan.plan(tables, stand_in_layout)
-    if songs:
-        audio_songs.check_sets(tables, songs)
+    if sets:
+        audio_songs.check_sets(tables, sets)
         planned = audio_plan.plan(
-            tables, stand_in_layout, audio_songs.need(tables, planned, songs)
+            tables, stand_in_layout, audio_songs.need(tables, planned, sets)
         )
     root = output_dir / AUDIO_LAYOUT_DIR
     audio_plan.write(planned, root)
-    # A root an earlier build with songs left is never read by this one.
+    # A root an earlier build with sets left is never read by this one.
     audio_songs.write(output_dir, None, ())
-    if not songs:
+    if not sets:
         return planned, [root], None
     if on_progress:
-        on_progress("custom audio: assembling in the planned layout for the songs")
+        on_progress("custom audio: assembling in the planned layout for the song sets")
     second = _assemble_in(
         version_id, src_dir, [root, *roots], output_dir / AUDIO_PLANNED_DIR,
         on_progress, defines, patch_dir, workers,
@@ -1060,10 +1084,16 @@ def _plan_audio(
     )
     labels = dict(load_symbol_file(second.symbols_path).labels)
     stock = audio_songs.read_stock(image, tables, labels)
-    placed = audio_songs.place_songs(tables, stock.entry_songs, songs, in_file)
+    placed = audio_songs.place_songs(tables, stock.entry_songs, sets, in_file)
     bank = TAILS[-1]
     tail_start, tail_end = tail_spans(src_dir)[tail_name(bank)]
+    # The sets' streams follow the engine's, and the stock title's unless a
+    # Title set takes its place, which frees its bytes for them.
     start = rom_offset(labels[ENGINE_LABEL]) + tables.engine.size
+    if not any(audio_songs.is_title(item.group) for item in sets):
+        title = audio.title_block(tables)
+        assert title is not None
+        start += tables.streams[title].size
     levels_used = 0
     if levels is not None:
         levels_used = next(
@@ -1071,10 +1101,10 @@ def _plan_audio(
         )
     free = rom_offset(tail_start) + (tail_end - tail_start) - start - levels_used
     used = audio_songs.check_room(stock, placed, free, levels_used, in_file)
-    return planned, [root], _SongsPlaced(placed, stock, start, used, free)
+    return planned, [root], _SetsPlaced(placed, stock, start, used, free)
 
 
-#: The label of the sound engine's stream, which the songs' follow.
+#: The label of the sound engine's stream, which the sets' follow.
 ENGINE_LABEL = "YI_SPCEngine"
 
 
@@ -1107,17 +1137,19 @@ def _assemble_in(
     return built
 
 
-def _check_songs_placed(image: bytes, placed: _SongsPlaced) -> None:
-    """Raise when the assembled ``image`` does not hold the songs' streams
+def _check_songs_placed(image: bytes, placed: _SetsPlaced) -> None:
+    """Raise when the assembled ``image`` does not hold the sets' streams
     where they were measured to go: the sound engine's stream moved since."""
+    from yi_tools import audio_songs
+
     at = placed.start
-    for one in placed.songs:
-        if image[at : at + len(one.stream)] != one.stream:
+    for name, stream in audio_songs.streams_of(placed.sets):
+        if image[at : at + len(stream)] != stream:
             raise AsarError(
-                f"{one.song.filename}'s stream is not at image offset ${at:06X}, "
-                "where the build placed it"
+                f"{name}'s stream is not at image offset ${at:06X}, where the "
+                "build placed it"
             )
-        at += len(one.stream)
+        at += len(stream)
 
 
 def _staged_build(
@@ -1134,7 +1166,7 @@ def _staged_build(
     settings: tuple[LevelSettings, ...],
     workers: int,
     sprites: tuple[CustomSprite, ...],
-    songs: tuple[Prepared, ...] = (),
+    sets: tuple[PreparedSet, ...] = (),
     graphics: tuple[Part, ...] | None = None,
     tracks: tuple[Track, ...] = (),
 ) -> tuple[BuildResult, Compiled, tuple[Plan, Path] | None, Placement]:
@@ -1195,7 +1227,7 @@ def _staged_build(
             settings,
             workers,
             sprites,
-            songs,
+            sets,
             graphics,
             tracks,
         )
@@ -1216,6 +1248,10 @@ def _staged_build(
             part = final.with_name(f".{final.name}.part")
             shutil.copyfile(staged, part)
             _publish(part, final, stamp)
+    # The build before its sets, which the editor places a set over.
+    planned = out / AUDIO_PLANNED_DIR
+    if planned.is_dir():
+        shutil.copytree(planned, output_dir / AUDIO_PLANNED_DIR, dirs_exist_ok=True)
     compiled.root = cache
     return result, compiled, layout, text
 

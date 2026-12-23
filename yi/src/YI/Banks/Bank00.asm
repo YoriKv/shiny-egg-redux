@@ -60,6 +60,65 @@
 ;#     can brick the boot. Comment-only edits are safe (asar emits no bytes for ; lines).
 ;#############################################################################################################
 
+; The contents of the five tables CODE_upload_music_data and CODE_01B25E read a setting's upload and song by:
+; bank $00's (DATA_SPC_ptr, DATA_spc_data_blocks, DATA_item_denial_table, DATA_spc_block_set_indexes) and
+; bank $01's (DATA_01B24B, Bank01.asm), each a macro, so a custom-audio build copies them
+; (Features/Defaults/CustomAudio/Songs.asm) with the title's own stream added. Comments are at the labels.
+macro AudioTable_StreamPointers()
+	dl DATA_4E0000                            ; $01 Athletic sample pack
+	dl DATA_4E169C                            ; $04 music block, settings $0A/$0B (athletic)
+	dl DATA_4E23BF                            ; $07 music block, setting $06
+	dl DATA_4E2C39                            ; $0A music block, settings $03/$05/$0D (castle; songs $01, $09, $0A)
+	dl DATA_4E38D2                            ; $0D music block, setting $04
+	dl DATA_4ED0FE                            ; $10 music block, setting $01
+	dl DATA_4ED5D0                            ; $13 music block, setting $00
+	dl DATA_4EE279                            ; $16 CaveFortBoss sample pack
+	dl DATA_4EEC85                            ; $19 BonusCastleBossGrassland sample pack
+	dl DATA_4F4122                            ; $1C overworld music + song $07 (bonus/defeat, also in $2E) + goal-ring fanfare; only block set row 2, music-setting $12, uploads it
+	dl DATA_4F5C48                            ; $1F music block, settings $07-$09 (castle; songs $01, $05, $09-$0C)
+	dl DATA_4F6E5A                            ; $22 IntroMapCastleFort sample pack (settings $02/$11/$12)
+	dl DATA_4F82E6                            ; $25 global sample pack (block-set rows 1-10)
+	dl DATA_4FFCB2                            ; $28 music block, setting $02
+	dl YI_SPCEngine                           ; $2B the engine stream: SPC700 driver, SFX data, title song and samples (custom-audio: those are $3D's) -- block-set row 0, uploaded by a reset and game over (X=$10) and settings $0E/$0F
+	dl DATA_4F33F0                            ; $2E intro music block, setting $11
+	dl DATA_4EFEC1                            ; $31 Bowser sample pack (over the global pack from ARAM $A480)
+	dl DATA_4F205D                            ; $34 Bowser music block, setting $0C
+	dl DATA_4E3E90                            ; $37 Ending sample pack (replaces the global pack)
+	dl DATA_4EBBEC                            ; $3A ending music block, setting $13
+endmacro
+
+; <title>: row 0's second slot, the title's block after the engine's; $FF in the cartridge, where the engine
+; stream carries the title's data itself.
+macro AudioTable_BlockSets(title)
+	db $2B,<title>,$FF,$FF,$25,$22,$2E,$FF,$25,$22,$1C,$FF,$25,$19,$13,$FF
+	db $25,$16,$10,$FF,$25,$16,$0D,$FF,$25,$22,$28,$FF,$25,$16,$0A,$FF
+	db $25,$19,$07,$FF,$25,$19,$1F,$FF,$25,$01,$04,$FF,$31,$34,$FF,$FF
+	db $37,$3A,$FF,$FF
+endmacro
+
+macro AudioTable_ItemDenial()
+	db $00,$00,$00,$01,$00,$01,$00,$01,$01,$01,$00,$00,$01,$00
+if !Define_YI_Feature_MSU1Music == !TRUE
+	db !MSU1Music_ItemDenial0E,!MSU1Music_ItemDenial0F
+else
+	db $00,$00
+endif
+	db $FF,$00
+endmacro
+
+macro AudioTable_BlockSetIndexes()
+	; SMWC tweak: the entry of setting $0E -- change to [04] (and pair with
+	; DATA_01B24B's $0E entry -> [02]) to make header E play "Welcome to Yoshi's
+	; Island" music.
+	db $FF,$0C,$10,$18,$1C,$14,$1C,$20,$24,$24,$24,$28,$28,$2C,$1C
+if !Define_YI_Feature_MSU1Music == !TRUE
+	db !MSU1Music_BlockSetIndex0E,!MSU1Music_BlockSetIndex0F
+else
+	db $00,$00
+endif
+	db $00,$04,$08,$30
+endmacro
+
 macro YIBank00Macros(StartBank, EndBank)
 %BANK_START(<StartBank>)
 
@@ -1100,26 +1159,7 @@ CODE_008497:
 ;-------------------------------------------------------------------------
 DATA_0084AC:
 DATA_SPC_ptr:                                      ; Raidenthequick: DATA_SPC_ptr
-	dl DATA_4E0000                            ; $01 Athletic sample pack
-	dl DATA_4E169C                            ; $04 music block, settings $0A/$0B (athletic)
-	dl DATA_4E23BF                            ; $07 music block, setting $06
-	dl DATA_4E2C39                            ; $0A music block, settings $03/$05/$0D (castle; songs $01, $09, $0A)
-	dl DATA_4E38D2                            ; $0D music block, setting $04
-	dl DATA_4ED0FE                            ; $10 music block, setting $01
-	dl DATA_4ED5D0                            ; $13 music block, setting $00
-	dl DATA_4EE279                            ; $16 CaveFortBoss sample pack
-	dl DATA_4EEC85                            ; $19 BonusCastleBossGrassland sample pack
-	dl DATA_4F4122                            ; $1C overworld music + song $07 (bonus/defeat, also in $2E) + goal-ring fanfare; only block set row 2, music-setting $12, uploads it
-	dl DATA_4F5C48                            ; $1F music block, settings $07-$09 (castle; songs $01, $05, $09-$0C)
-	dl DATA_4F6E5A                            ; $22 IntroMapCastleFort sample pack (settings $02/$11/$12)
-	dl DATA_4F82E6                            ; $25 global sample pack (block-set rows 1-10)
-	dl DATA_4FFCB2                            ; $28 music block, setting $02
-	dl YI_SPCEngine                           ; $2B the engine stream: SPC700 driver, SFX data, title song and samples -- block-set row 0, uploaded by a reset and game over (X=$10) and settings $0E/$0F
-	dl DATA_4F33F0                            ; $2E intro music block, setting $11
-	dl DATA_4EFEC1                            ; $31 Bowser sample pack (over the global pack from ARAM $A480)
-	dl DATA_4F205D                            ; $34 Bowser music block, setting $0C
-	dl DATA_4E3E90                            ; $37 Ending sample pack (replaces the global pack)
-	dl DATA_4EBBEC                            ; $3A ending music block, setting $13
+	%AudioTable_StreamPointers()
 
 ;-------------------------------------------------------------------------
 ; DATA_spc_data_blocks -- 4-byte rows; each row = a "block set", four slots of
@@ -1129,10 +1169,7 @@ DATA_SPC_ptr:                                      ; Raidenthequick: DATA_SPC_pt
 ;-------------------------------------------------------------------------
 DATA_0084E8:
 DATA_spc_data_blocks:                              ; Raidenthequick: DATA_spc_data_blocks
-	db $2B,$FF,$FF,$FF,$25,$22,$2E,$FF,$25,$22,$1C,$FF,$25,$19,$13,$FF
-	db $25,$16,$10,$FF,$25,$16,$0D,$FF,$25,$22,$28,$FF,$25,$16,$0A,$FF
-	db $25,$19,$07,$FF,$25,$19,$1F,$FF,$25,$01,$04,$FF,$31,$34,$FF,$FF
-	db $37,$3A,$FF,$FF
+	%AudioTable_BlockSets($FF)
 
 ;-------------------------------------------------------------------------
 ; DATA_item_denial_table -- per-music-track pause-menu item disable flag.
@@ -1140,19 +1177,13 @@ DATA_spc_data_blocks:                              ; Raidenthequick: DATA_spc_da
 ; Indexed by setting $00-$13, but it has entries for $00-$11 only: settings
 ; $12 and $13 read DATA_spc_block_set_indexes' first two bytes, $FF (no
 ; change) and $0C (stored as the flag). With MSU-1 music on, the entries of
-; settings $0E and $0F are MSU1Music/Settings.asm's (Features_YI.asm): a track
-; on one of them takes its set's.
+; settings $0E and $0F are MSU1Music/Settings.asm's (Features_YI.asm): a
+; song set of a track alone on one of them gives its own.
 ; Raidenthequick: DATA_item_denial_table.
 ;-------------------------------------------------------------------------
 DATA_00851C:
 DATA_item_denial_table:                            ; Raidenthequick: DATA_item_denial_table
-	db $00,$00,$00,$01,$00,$01,$00,$01,$01,$01,$00,$00,$01,$00
-if !Define_YI_Feature_MSU1Music == !TRUE
-	db !MSU1Music_ItemDenial0E,!MSU1Music_ItemDenial0F
-else
-	db $00,$00
-endif
-	db $FF,$00
+	%AudioTable_ItemDenial()
 
 ;-------------------------------------------------------------------------
 ; DATA_spc_block_set_indexes -- per-level-music-ID -> DATA_spc_data_blocks row index.
@@ -1164,16 +1195,7 @@ endif
 ;-------------------------------------------------------------------------
 DATA_00852E:
 DATA_spc_block_set_indexes:                        ; Raidenthequick: DATA_spc_block_set_indexes
-	; SMWC tweak: the entry of setting $0E -- change to [04] (and pair with
-	; DATA_01B24B's $0E entry -> [02]) to make header E play "Welcome to Yoshi's
-	; Island" music.
-	db $FF,$0C,$10,$18,$1C,$14,$1C,$20,$24,$24,$24,$28,$28,$2C,$1C
-if !Define_YI_Feature_MSU1Music == !TRUE
-	db !MSU1Music_BlockSetIndex0E,!MSU1Music_BlockSetIndex0F
-else
-	db $00,$00
-endif
-	db $00,$04,$08,$30
+	%AudioTable_BlockSetIndexes()
 
 ;-------------------------------------------------------------------------
 ; CODE_set_level_music / CODE_upload_music_data -- pick a music track via the level

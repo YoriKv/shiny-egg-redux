@@ -219,7 +219,7 @@ class PreviewSet(QObject):
         return self._gather.tables_shown(tables, patches)
 
     def close(self) -> None:
-        """End the asset gather's thread, waiting for a gather in flight."""
+        """End the asset gather's thread; a gather in flight is dropped."""
         self._asset_reader.close()
 
     def _tables_gather(self) -> Gather:

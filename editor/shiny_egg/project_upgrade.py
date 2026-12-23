@@ -24,6 +24,7 @@ from shiny_egg.project import (
     upgrade_format,
     write_atomic,
 )
+from yi_tools.custom_songs import CustomSongError, migrate
 
 #: The message box pictures' old and new names, without a suffix.
 _MESSAGE_BOX_PICTURES = ("GFX_1BPPMesaageBoxPictures", "GFX_1BPPMsgBoxPictures")
@@ -98,6 +99,9 @@ class Upgraded:
 
     changes: tuple[str, ...]
     updated: overlay_base.Updated
+    #: Why the music folder is still in its earlier form, by the file that
+    #: could not be read; ``None`` when it is not.
+    music_refused: str | None = None
 
     def said(self, name: str) -> tuple[str, ...]:
         """The status lines saying what the steps changed in the files of
@@ -110,14 +114,27 @@ class Upgraded:
         )
 
 
+#: What :func:`yi_tools.custom_songs.migrate` changes in a project.
+SONG_SETS = "each AddmusicK song's music IDs and settings are now a song set's"
+
+
 def upgrade(project: Project) -> Upgraded:
     """Apply the numbered format steps ``project`` is owed and the detected
-    steps, check its ``project.json`` against the current format, then
-    merge the checkout's source changes into its copies. A
-    :class:`~shiny_egg.project.ProjectError` or an :class:`OSError` stops it;
-    a step that finished stays recorded."""
+    steps, check its ``project.json`` against the current format, bring its
+    music folder to the current form,
+    then merge the checkout's source changes into its copies. A music folder
+    that cannot be brought is left as it is and does not stop the project
+    opening (:attr:`Upgraded.music_refused`): its rows in Project > Audio say
+    what is wrong. A :class:`~shiny_egg.project.ProjectError` or an
+    :class:`OSError` stops it; a step that finished stays recorded."""
     steps = upgrade_format(project.root)
     detected = apply_detected(project.root)
     project.metadata  # noqa: B018 - checked now that it is in this format
-    changes = tuple(step.description for step in (*steps, *detected))
-    return Upgraded(changes, overlay_base.update(project))
+    changes = [step.description for step in (*steps, *detected)]
+    refused = None
+    try:
+        if migrate(project.music_dir):
+            changes.append(SONG_SETS)
+    except CustomSongError as error:
+        refused = str(error)
+    return Upgraded(tuple(changes), overlay_base.update(project), refused)

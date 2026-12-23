@@ -24,7 +24,7 @@ from yi_tools.bases_command import add_bases_command
 from yi_tools.build import build_rom
 from yi_tools.check import check
 from yi_tools.codegraph_commands import add_analysis_commands
-from yi_tools.custom_songs import CustomSongError
+from yi_tools.custom_songs import CustomSongError, spelled_list
 from yi_tools.custom_sprites import CustomSpriteError, read_folder
 from yi_tools.custom_tiles import CustomTilesError
 from yi_tools.emu.commands import add_emu_commands
@@ -78,7 +78,7 @@ def run_build(args: argparse.Namespace) -> int:
     for track in built.tracks:
         print(
             f"  {relative_or_absolute(track.path)}: {track.song.filename} "
-            f"for setting ${track.setting:02X}"
+            f"for {spelled_list(track.settings)}"
         )
     if built.features:
         print(f"  with {', '.join(built.features)}")
@@ -86,14 +86,14 @@ def run_build(args: argparse.Namespace) -> int:
         print(f"  patched with {', '.join(built.patches)}")
     if built.sprites:
         print(f"  with custom sprites {', '.join(s.filename for s in built.sprites)}")
-    for song in built.songs:
-        for line in song.report:
+    for placed in built.sets:
+        for line in placed.report:
             print(f"  {line}")
     if built.song_room:
         used, free = built.song_room
-        line = f"  songs: {used:,} of the {free:,} free bytes of bank $50's tail"
+        line = f"  song sets: {used:,} of the {free:,} free bytes of bank $50's tail"
         if built.msu is not None:
-            streams = sum(len(song.stream) for song in built.songs)
+            streams = sum(len(placed.stream) for placed in built.sets)
             line += f"; their streams, {streams:,} bytes, in the MSU-1 data file"
         print(line)
     return 0
@@ -102,8 +102,11 @@ def run_build(args: argparse.Namespace) -> int:
 def run_features(args: argparse.Namespace) -> int:
     for found in FEATURES.values():
         print(f"{found.id}  {found.name}")
-        for line in found.described:
-            print(f"  {line}")
+        for paragraph in found.described:
+            for line in paragraph.splitlines():
+                print(f"  {line}")
+        if found.technical:
+            print(f"  Technical: {found.technical}")
     return 0
 
 
@@ -201,8 +204,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--music",
         type=Path,
         metavar="FOLDER",
-        help="build in the songs of a music folder of <id>.json files and "
-        "their packages (with --feature custom-audio), and report each",
+        help="build in the <id>.set.json song sets of a music folder with the "
+        "<id>.json songs they play (with --feature custom-audio) and its "
+        "tracks (with --feature msu1-music), and report each",
     )
     build.add_argument(
         "--symbols",

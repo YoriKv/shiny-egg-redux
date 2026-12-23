@@ -9,6 +9,12 @@ thread comes, or dropped when it lands if it was already running. A raised
 exception is handed back too, to the failure callback the asker must give: a
 thread has no caller to raise to.
 
+A reader closed lets its thread go: :data:`_let_go` holds it until the job in
+flight returns to nobody, and :func:`wait_for_let_go` waits for every such
+thread before the application, or a test, ends. An owner that needs the job
+over first, as it writes or holds a child process, calls
+:meth:`Reader.wait_and_close`.
+
 The callable runs on the thread, so it touches no widget and no state the
 UI thread changes: a workspace goes as its frozen view
 (:meth:`shiny_egg.workspace.Workspace.view`). ``docs/editor/architecture.md``
@@ -49,19 +55,63 @@ class _Worker(QObject):
             self.answered.emit(serial, result)
 
 
+class _Thread(QThread):
+    """A reader's thread, and its worker. No parent, so no owner destroys it
+    while it runs: the reader holds it, then :data:`_let_go`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        # Held here: a worker nothing in Python holds is collected. It goes
+        # with the thread, on the UI thread, once the thread is over. Never
+        # ``finished`` to its ``deleteLater``: deleting it on its own thread
+        # can deadlock with a UI thread connecting a signal.
+        self.worker = _Worker()
+        self.worker.moveToThread(self)
+
+    def let_go(self) -> None:
+        """End once the job in flight returns, and be deleted then."""
+        key = id(self)
+        _let_go[key] = self
+        self.finished.connect(self._ended)
+        # Held until Qt has deleted it: dropped in its own slot, Python would
+        # delete it there.
+        self.destroyed.connect(lambda: _let_go.pop(key, None))
+        self.quit()
+
+    @Slot()
+    def _ended(self) -> None:
+        # ``finished`` is said just before the thread is over.
+        self.wait()
+        self.deleteLater()
+
+
+#: Every thread let go and not deleted yet, by its ``id``.
+_let_go: dict[int, _Thread] = {}
+
+
+def wait_for_let_go() -> None:
+    """Wait for every thread a closed reader let go, and delete it: the
+    process, or a test, is about to end under them."""
+    while _let_go:
+        # Out of the registry only once it ended.
+        key, thread = next(iter(_let_go.items()))
+        thread.wait()
+        _let_go.pop(key, None)
+
+
 class Reader(QObject):
     """One thread, one job at a time, the newest asking answered.
 
-    The thread starts at the first :meth:`ask` and ends at :meth:`close`,
-    which its owner calls as it closes; a reader closed is asked again as
-    new."""
+    The thread starts at the first :meth:`ask` and is ended by :meth:`close`
+    or :meth:`wait_and_close`, one of which its owner calls as it closes; a
+    reader closed is asked again as new, on another thread, beside a job
+    :meth:`close` left running."""
 
     _ask = Signal(int, object)
 
     def __init__(self, parent: QObject) -> None:
         super().__init__(parent)
-        self._thread: QThread | None = None
-        self._worker: _Worker | None = None
+        self._thread: _Thread | None = None
         self._serial = 0
         #: The newest asking and where its answer goes, until it lands.
         self._waiting: (
@@ -85,19 +135,17 @@ class Reader(QObject):
         it raised to ``failed``, on the UI thread, unless asked again or told
         to :meth:`forget` first."""
         if self._thread is None:
-            # Held here: a worker nothing in Python holds is collected.
-            self._worker = _Worker()
-            self._thread = QThread(self)
-            self._worker.moveToThread(self._thread)
-            self._ask.connect(self._worker.run)
-            self._worker.answered.connect(self._answered)
-            self._worker.failed.connect(self._failed)
+            self._thread = _Thread()
+            worker = self._thread.worker
+            self._ask.connect(worker.run)
+            worker.answered.connect(self._answered)
+            worker.failed.connect(self._failed)
             self._thread.start()
         if self._loop is not None:
             self._loop.quit()
         self._serial += 1
         self._waiting = (self._serial, done, failed)
-        self._worker.wanted = self._serial
+        self._thread.worker.wanted = self._serial
         self._ask.emit(self._serial, job)
 
     def wait_for[T](self, job: Callable[[], T]) -> T:
@@ -135,20 +183,37 @@ class Reader(QObject):
     def forget(self) -> None:
         """Answer nothing asked so far, and run none of it not yet begun."""
         self._waiting = None
-        if self._worker is not None:
-            self._worker.wanted = 0
+        if self._thread is not None:
+            self._thread.worker.wanted = 0
         if self._loop is not None:
             self._loop.quit()
 
     def close(self) -> None:
-        """End the thread, waiting for a job in flight, so it never outlives
-        its owner. Nothing asked before is answered."""
+        """Let the thread go, waiting for nothing: a job in flight runs to
+        its end after this returns, and may outlive the reader and its owner.
+        Nothing asked before is answered."""
+        if (thread := self._part()) is not None:
+            thread.let_go()
+
+    def wait_and_close(self) -> None:
+        """End the thread, waiting on the UI thread for a job in flight: for
+        an owner whose next step needs it over. Nothing asked before is
+        answered."""
+        if (thread := self._part()) is not None:
+            thread.quit()
+            thread.wait()
+
+    def _part(self) -> _Thread | None:
+        """Forget what was asked, and hand over the thread, which the reader
+        no longer speaks to or hears; ``None`` with none started."""
         self.forget()
-        if self._thread is not None:
-            self._thread.quit()
-            self._thread.wait()
-            self._thread = None
-            self._worker = None
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            worker = thread.worker
+            self._ask.disconnect(worker.run)
+            worker.answered.disconnect(self._answered)
+            worker.failed.disconnect(self._failed)
+        return thread
 
     def _landed(
         self, serial: int
