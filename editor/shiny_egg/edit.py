@@ -15,7 +15,7 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
 
 from shiny_egg import catalog, sprite_catalog
-from shiny_egg.header import MUSIC, fields, packed, unsigned_widths
+from shiny_egg.header import MUSIC, fields, packed, pictured, unsigned_widths
 from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE, drawn_row
 from shiny_egg.levels import label
 from shiny_egg.marks import Box
@@ -191,21 +191,17 @@ class Level:
 
     def draws_as(self, stream: bytes) -> bool:
         """Whether the loader draws ``stream``, an object file, as this
-        document: the same header and records, whatever its exits. An edit
-        of the exits alone needs no picture."""
+        document: the same records and a header alike in what a picture
+        depends on (:func:`~shiny_egg.header.pictured`), whatever its exits.
+        An edit of the exits or the music alone needs no picture."""
+        bits = self.header_bits
+        if pictured(stream[:HEADER_LENGTH], bits) != pictured(self.header, bits):
+            return False
         # The records end themselves: a stream that starts with them, their
         # terminator included, has them and no others.
+        records = [placed.object.record(self.unsigned_widths) for placed in self.placed]
         return stream.startswith(
-            b"".join(
-                (
-                    self.header,
-                    *(
-                        placed.object.record(self.unsigned_widths)
-                        for placed in self.placed
-                    ),
-                    bytes((TERMINATOR,)),
-                )
-            )
+            b"".join((*records, bytes((TERMINATOR,)))), HEADER_LENGTH
         )
 
     @property
@@ -416,9 +412,9 @@ class Level:
 
     # -- resizing --------------------------------------------------------------
 
-    def pulled(self, uid: int, dx: int, dy: int) -> tuple[LevelObject, tuple[int, int]]:
+    def pulled(self, uid: int, dx: int, dy: int) -> LevelObject:
         """Record ``uid`` with the far end of its width moved ``dx`` cells and
-        that of its height ``dy``, and how far each went.
+        that of its height ``dy``.
 
         The far end is the last cell a size reaches from the record's own:
         pulled back through that cell, the size turns leftward or upward. It
@@ -426,13 +422,14 @@ class Level:
         tileset 2 the record's own cell stop it; a size the record does not
         carry does not move."""
         item = self.object(uid)
-        return self._pulled(item, dx, dy, (item.x, item.y))
+        return self._pulled(item, dx, dy, (item.x, item.y))[0]
 
     def pulled_in_hand(
         self, item: LevelObject, dx: int, dy: int
     ) -> tuple[LevelObject, tuple[int, int]]:
         """:meth:`pulled` for an object not in the level yet: it has no cell,
-        so only its record's bytes stop it."""
+        so only its record's bytes stop it. Answers with how far each far end
+        went, too."""
         return self._pulled(item, dx, dy, (None, None))
 
     def stretched(self, item: LevelObject, x: int, y: int) -> LevelObject:

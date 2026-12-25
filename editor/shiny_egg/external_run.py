@@ -13,11 +13,12 @@ the ROM through :mod:`shiny_egg.run_layout`.
 harness beside it (``resources/harness``), which dials back to a localhost
 port and runs one program of WRITE and WAIT lines: :func:`program`, the play
 worker's entry spelled for a script -- for a level, from power-on to the base
-level, then the run's world and world-map slot, seed, inventory, tutorials
-and egg throwing, an exit record to the tested level at its start, the iris
-ended unless the run is clean, and the seeded code put back once the level
-is loaded; for the world map, from power-on to the map with its worlds
-unlocked and its egg throwing. Then the editor lets go and the person plays.
+level, then the run's world and world-map slot, seed, inventory, pause items,
+tutorials and egg throwing, an exit record to the tested level at its start,
+the iris ended unless the run is clean, and the seeded code put back once the
+level is loaded; for the world map, from power-on to the map with its worlds
+unlocked, its egg throwing and its pause items. Then the editor lets go and
+the person plays.
 
 Every failure the person can meet is an :class:`ExternalError` (or a
 :class:`~shiny_egg.run_layout.Refused` run), worded to be shown. **The
@@ -145,7 +146,15 @@ def lay_out(rom: Path, run: Run | MapRun) -> LaidOut:
     seeded = differing_runs(image, mapped.dump("rom"))
     free, room = game.free_rom(mapped)
     if world_map:
-        refuse_map(run.world, run.worlds, run.levels, pointers, properties, room)
+        refuse_map(
+            run.world,
+            run.worlds,
+            run.levels,
+            pointers,
+            properties,
+            room,
+            run.items,
+        )
     else:
         refuse_run(
             run.world,
@@ -154,8 +163,9 @@ def lay_out(rom: Path, run: Run | MapRun) -> LaidOut:
             pointers,
             properties,
             room,
-            run.eggs,
-            run.keys,
+            run.loadout.eggs,
+            run.loadout.keys,
+            run.loadout.items,
         )
     for offset, data in in_rom(run.patches).items():
         mapped.write("rom", offset, data)
@@ -217,21 +227,23 @@ def program(laid: LaidOut, run: Run | MapRun) -> str:
     and the run's inventory in place of its save of Yoshi's trail. A world
     map's run: ``game.map_route`` from the intro."""
     if isinstance(run, MapRun):
-        return "\n".join(
-            _route((*game.BOOTING, *game.map_route(run.world, run.worlds, run.hasty)))
-        )
+        route = game.map_route(run.world, run.worlds, run.hasty, run.items)
+        return "\n".join(_route((*game.BOOTING, *route)))
     x, y, state = laid.entry
+    loadout = run.loadout
     lines = [
         *_route(game.level_route(game.BASE_SLOT)),
         write(game.CURRENT_WORLD, _word((run.world - 1) * 2)),
         write(game.LEVEL_FROM_MAP, _word(run.slot)),
         write(game.RANDOM_SEED, _word(run.seed & 0xFFFF)),
-        write(game.INVENTORY, game.inventory(run.eggs, run.keys)),
-        write(game.EGG_THROW, game.egg_throw(run.hasty), "gsuram"),
-        *(
-            [write(game.TUTORIAL_FLAGS, game.TUTORIALS_SHOWN)]
-            if run.no_tutorials
-            else []
+        *_route(
+            game.run_writes(
+                loadout.eggs,
+                loadout.keys,
+                loadout.no_tutorials,
+                loadout.hasty,
+                loadout.items,
+            )
         ),
         write(game.SCREEN_EXIT_TABLE, bytes((run.level, x, y, state))),
         write(game.SCREEN_EXIT, _word(0)),

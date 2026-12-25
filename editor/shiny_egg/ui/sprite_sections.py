@@ -51,7 +51,7 @@ from shiny_egg.ui.sprite_preview_widgets import HitboxView, Swatches
 from shiny_egg.ui.tile_sheet import (
     DEFAULT_ZOOM,
     SheetView,
-    hatch_box,
+    ZeroBox,
     zero_region,
     zoom_box,
 )
@@ -340,15 +340,15 @@ class PropertySections:
         self.graphics_line.setToolTip(PALETTE_TIP)
         section.column.addWidget(self.graphics_line)
         zooms = zoom_box(DEFAULT_ZOOM)
-        hatch = hatch_box()
+        zero = ZeroBox()
         self._tools = QWidget()
         tools = QHBoxLayout(self._tools)
         tools.setContentsMargins(0, 0, 0, 0)
         tools.addWidget(zooms)
-        tools.addWidget(hatch)
+        tools.addWidget(zero)
         tools.addStretch(1)
         section.column.addWidget(self._tools)
-        self.sheet = SheetView(zooms, hatch)
+        self.sheet = SheetView(zooms, zero)
         self.sheet.setMinimumHeight(220)
         self.sheet.setToolTip(PALETTE_TIP)
         section.column.addWidget(self.sheet)

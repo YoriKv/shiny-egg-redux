@@ -1,8 +1,10 @@
 """The keys a row answers to, as tooltips and Help > Shortcuts say them; the
 canvas's bare keys the View menu names, the keys the menus and the windows
-both register, and the arrows' steps; and :func:`window_keys`, a window's
-own shortcuts: what the menus, the toolbars and the windows beside them
-share without importing the menu bar."""
+both register, and the arrows' steps; :func:`canvas_modifiers` and
+:func:`canvas_keys`, Shift and Ctrl for selecting and moving on the level
+canvas as Editor Settings has them; and :func:`window_keys`, a window's own
+shortcuts: what the menus, the toolbars and the windows beside them share
+without importing the menu bar."""
 
 from __future__ import annotations
 
@@ -12,6 +14,8 @@ from collections.abc import Callable, Iterable, Sequence
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QWidget
+
+from shiny_egg.ui import editor_settings_dialog
 
 #: A window key: a platform's standard key, one key, or several.
 type Keys = QKeySequence.StandardKey | str | Sequence[QKeySequence.StandardKey | str]
@@ -50,6 +54,31 @@ def arrow_step(event: QKeyEvent) -> tuple[int, int] | None:
         else ARROW_STEP
     )
     return step[0] * scale, step[1] * scale
+
+
+def canvas_modifiers(held: Qt.KeyboardModifier) -> Qt.KeyboardModifier:
+    """``held`` as adding to the level canvas's selection and moving it read
+    it: Shift and Ctrl exchanged where Editor Settings swaps them."""
+    if not editor_settings_dialog.preferences().swap_shift_ctrl:
+        return held
+    shift = Qt.KeyboardModifier.ShiftModifier
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    read = held & ~(shift | ctrl)
+    if held & shift:
+        read |= ctrl
+    if held & ctrl:
+        read |= shift
+    return read
+
+
+def canvas_keys(text: str) -> str:
+    """``text``, which names the shipped keys of a gesture read through
+    :func:`canvas_modifiers`, with the words Shift and Ctrl exchanged where
+    Editor Settings swaps them."""
+    if not editor_settings_dialog.preferences().swap_shift_ctrl:
+        return text
+    other = {"Shift": "Ctrl", "Ctrl": "Shift"}
+    return re.sub(r"\b(?:Shift|Ctrl)\b", lambda found: other[found[0]], text)
 
 
 def window_keys(

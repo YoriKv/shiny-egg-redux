@@ -9,9 +9,9 @@ of the Yoshi colors and the map tables, which ``Bank02.asm`` and
 place with ``asm_data.rewritten``; the entrance records' last byte is written
 as a ``!Define_YI_LevelID_*``, whose values are read from
 :data:`LEVEL_IDS`. An edit is a function of the files as they read that
-answers the texts it changes (``{path: text}``); :func:`edit` stages them
-and records one step on the workspace's history, and what a project has
-edited is its files' difference from the stock ones (:func:`differences`).
+answers the texts it changes (``{path: text}``), staged as one step by
+:func:`~shiny_egg.project_history.edit_files`, and what a project has edited
+is its files' difference from the stock ones (:func:`differences`).
 Every table is a preview table (``shiny_egg.preview``), shown on the canvas
 and in a run before a build.
 
@@ -25,7 +25,7 @@ its band as one picture.
 from __future__ import annotations
 
 import enum
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import astuple, dataclass, fields, replace
 from pathlib import Path
 
@@ -50,7 +50,6 @@ from shiny_egg.preview import (
     YOSHI_COLORS,
     SourceTable,
 )
-from shiny_egg.project_history import record_files
 from shiny_egg.raster import Raster, colors
 from shiny_egg.stages import (
     ENTRANCE_LENGTH,
@@ -710,15 +709,6 @@ def reverted(read_file: Read, stock: Read, slots: Iterable[int]) -> Texts:
                 for (table, at, _), stock_span in zip(where, theirs[part], strict=True)
             ]
     return written(read_file, writes)
-
-
-def edit(workspace: Workspace, changes: Mapping[Path, str], label: str) -> None:
-    """Stage ``changes`` in ``workspace`` as one undo step called ``label``;
-    none when no file reads otherwise."""
-    before = {path: workspace.read_file(path) for path in changes}
-    for path, text in changes.items():
-        workspace.put(path, text.encode("utf-8"))
-    record_files(workspace, before, label)
 
 
 # -- the picture ---------------------------------------------------------------

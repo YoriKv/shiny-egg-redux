@@ -146,8 +146,11 @@ class PixelDocument(Protocol):
         """The cells that take no paint."""
         ...
 
-    def describe(self, surface: PixelSurface, x: int, y: int) -> str:
-        """The line under the picture for the pixel ``(x, y)``."""
+    def describe(
+        self, surface: PixelSurface, x: int, y: int, rows: Sequence[PaletteRow]
+    ) -> str:
+        """The line under the picture for the pixel ``(x, y)``, its color as
+        drawn under ``rows``."""
         ...
 
 
@@ -155,6 +158,12 @@ def cut(colors: Sequence[Color], count: int) -> tuple[Color, ...]:
     """``colors`` cut or padded with black to ``count``."""
     entries = [tuple(color) for color in colors][:count]
     return tuple(entries + [(0, 0, 0)] * (count - len(entries)))
+
+
+def drawn_hex(row: PaletteRow, count: int, index: int) -> str:
+    """Color ``index`` of ``row`` as ``#rrggbb``, the row :func:`cut` to
+    ``count`` as a picture is drawn under it."""
+    return palettes.hex_channels(*cut(row.colors, count)[index])
 
 
 @dataclass(frozen=True)
@@ -228,14 +237,18 @@ class FileDocument:
     def locked(self, surface: Surface) -> tuple[Rect, ...]:
         return ()
 
-    def describe(self, surface: Surface, x: int, y: int) -> str:
+    def describe(
+        self, surface: Surface, x: int, y: int, rows: Sequence[PaletteRow]
+    ) -> str:
+        (row,) = rows
         file = self.file
         cell_width, cell_height = file.layout.cell
         columns = -(-file.shape[0] // cell_width)
         index = y // cell_height * columns + x // cell_width
+        color = surface.get(x, y)
         return (
             f"{file.name}: {cell_text(file, index, False)}, pixel ({x}, {y}): "
-            f"color {surface.get(x, y)}"
+            f"color {color} {drawn_hex(row, self.colors, color)}"
         )
 
 
@@ -432,7 +445,9 @@ class AreaDocument(_TiledDocument):
             offsets = area.offsets
         return layer_rows(words, offsets, area.colors, area.first, self.heading)
 
-    def describe(self, surface: TiledSurface, x: int, y: int) -> str:
+    def describe(
+        self, surface: TiledSurface, x: int, y: int, rows: Sequence[PaletteRow]
+    ) -> str:
         area = self.picked.area
         cell = surface.cell_at(x, y)
         if area is None:
@@ -442,7 +457,9 @@ class AreaDocument(_TiledDocument):
                 f"cell (${area.x + x // CELL_SIDE:02X}, ${area.y + y // CELL_SIDE:02X})"
             )
         kind = "row" if self.picked.colors == ROW_COLORS else "palette"
-        where = f"{at}, {kind} {cell.row}, color {surface.get(x, y)}"
+        color = surface.get(x, y)
+        shown = drawn_hex(rows[cell.row], self.colors, color)
+        where = f"{at}, {kind} {cell.row}, color {color} {shown}"
         if cell.tile is None:
             return f"{where}: in no graphics file, so it cannot be painted"
         file, index = cell.tile
@@ -509,13 +526,16 @@ class IconsDocument(_TiledDocument):
         words = blob_words(icons.cgram, icons.offsets, blob)
         return layer_rows(words, icons.offsets, ROW_COLORS, 0, icons.heading)
 
-    def describe(self, surface: TiledSurface, x: int, y: int) -> str:
+    def describe(
+        self, surface: TiledSurface, x: int, y: int, rows: Sequence[PaletteRow]
+    ) -> str:
         picture = self.icons.picture_at(x, y)
         px, py = x % level_icons.SIDE, y % level_icons.SIDE
         cell = surface.cell_at(x, y)
+        color = surface.get(x, y)
         where = (
             f"{picture.name}, pixel ({px}, {py}), row {cell.row}, "
-            f"color {surface.get(x, y)}"
+            f"color {color} {drawn_hex(rows[cell.row], self.colors, color)}"
         )
         if picture.file is None:
             return f"{where}: {picture.unresolved}, so it cannot be painted"

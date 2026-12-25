@@ -6,24 +6,25 @@ canvas, editor and picture. The pane keeps what they share: the project's
 stages (:attr:`LevelPane.stage_map`), the one loader that keeps the emulator off
 the UI thread (:mod:`shiny_egg.ui.level_loader`), the status bar's readout, each
 level's remembered view, seed and test start, which parts of a level and
-which grid show, which kinds of record are edited, the window's bare keys on
-a canvas, the staging of edits and the ROM's state. It asks for every
-picture and routes each answer to its level's tab; an answer for a level whose
-tab is gone is dropped. The lists' pictures are asked of the same loader
-(:attr:`LevelPane.catalog_previews`), over the current tab's level.
+which grid show, which kinds of record are edited, which autoscrollers' tracks
+show, the window's bare keys on a canvas, the staging of edits and the ROM's
+state. It asks for every picture and routes each answer to its level's tab; an
+answer for a level whose tab is gone is dropped. The lists' pictures are asked
+of the same loader (:attr:`LevelPane.catalog_previews`), over the current tab's
+level.
 ``docs/editor/canvas.md`` is the design.
 
 The picture is always of the document: every load is handed the streams to
 draw, the level's files when it opens the level and the document's when it
-redraws one, and the patch set of what is edited since the build, which a
-:class:`~shiny_egg.ui.preview_set.PreviewSet` gathers; a set that changes
-outdates every picture. Once a picture lands the loader is
-asked what the game draws for each sprite record, and an edit of the sprites
-alone asks only that. An edited
-level is staged in the :class:`~shiny_egg.workspace.Workspace` as its object
-file and its sprite file, each taken back out when an undo makes it the saved
-file again (``docs/editor/editing.md``). A tab with unsaved edits closes only
-once ``settle`` has saved or discarded them. Undo and Redo are the pane's:
+redraws one, and the part a picture depends on of the project's patch set: what
+is edited since the build, which a
+:class:`~shiny_egg.ui.preview_set.PreviewSet` gathers. A change to that part
+outdates every picture. Once a picture lands the loader is asked what the game
+draws for each sprite record, and an edit of the sprites alone asks only that.
+An edited level is staged in the :class:`~shiny_egg.workspace.Workspace` as its
+object file and its sprite file, each taken back out when an undo makes it the
+saved file again (``docs/editor/editing.md``). A tab with unsaved edits closes
+only once ``settle`` has saved or discarded them. Undo and Redo are the pane's:
 each crosses the newer of the current tab's step and the project's
 (``Workspace.history``), which the pane applies.
 
@@ -44,9 +45,9 @@ ends or the person stops it, and turns it off again
 
 The stages are read off the UI thread (:class:`~shiny_egg.ui.reader.Reader`).
 Opening a project waits for them (:meth:`LevelPane.read_stages`), so no name
-is ever shown from a map not read. They are read under the patch set every
-load shows, and again when that set moves the entrance or midway tables,
-after a rebuild, after a features switch and when the disk's inputs change,
+is ever shown from a map not read. They are read under the project's patch
+set, and again when that set moves the entrance or midway tables, after a
+rebuild, after a features switch and when the disk's inputs change,
 a save among them, which may move a level's exits: the map in use stays
 until the new one lands, then is swapped and :attr:`LevelPane.level_changed`
 and :attr:`LevelPane.stages_changed` say so. Only the newest reading lands.
@@ -120,6 +121,7 @@ from shiny_egg.project_history import (
     LandingChange,
     TypingMarker,
     apply_files,
+    edit_files,
 )
 from shiny_egg.project_levels import ProjectLevels
 from shiny_egg.record_wording import counted, page_text
@@ -133,7 +135,11 @@ from shiny_egg.ui.autoscroll_play import STOPPED
 from shiny_egg.ui.budget_watch import BudgetWatch
 from shiny_egg.ui.canvas import Canvas, CanvasView
 from shiny_egg.ui.catalog_previews import CatalogPreviews, rom_digest
-from shiny_egg.ui.editing_kinds import Editing, RecordKind
+from shiny_egg.ui.editing_kinds import (
+    Editing,
+    RecordKind,
+    Tracks,
+)
 from shiny_egg.ui.keys import CAMERA_PREVIEW_KEY, RENDER_ONLY_KEY
 from shiny_egg.ui.level_autoscroll import PlayFrom
 from shiny_egg.ui.level_editing import LevelEditor
@@ -179,6 +185,8 @@ GRID_COLOR_KEY = "canvas/grid-color"
 CAMERA_ZOOM_KEY = "canvas/camera-zoom"
 CAMERA_SNAP_KEY = "canvas/camera-snap"
 CAMERA_MASK_KEY = "canvas/camera-mask"
+#: Which autoscrollers' tracks show, a :class:`Tracks`.
+AUTOSCROLLERS_KEY = "canvas/autoscrollers"
 
 #: Behind the whole level, whatever of it is hidden, until the person picks
 #: another.
@@ -272,6 +280,9 @@ class LevelPane(QTabWidget):
     noticed = Signal(str, object)
     #: How a :class:`RecordKind` is edited changed, to the :class:`Editing` given.
     editing_changed = Signal(object, object)
+    #: Which autoscrollers' tracks show was set, on every tab or the current
+    #: one.
+    autoscrollers_set = Signal()
     #: The canvas's color or the grid's changed.
     colors_changed = Signal()
     #: Back or Forward may have somewhere else to go.
@@ -382,7 +393,8 @@ class LevelPane(QTabWidget):
         #: staging, which may stage one file of an edit before another.
         self.autoscroll: Autoscroll | None = None
         #: Whether the project has Expandable levels on, which reads the
-        #: tail: read when a project opens and when its features change.
+        #: tail: read when a project opens and when its features change,
+        #: since asking the project reads its file.
         self._expandable = False
         self._autoscroll_read: tuple[object, ...] | str | None = None
         self._autoscroll_later = QTimer(self)
@@ -399,10 +411,11 @@ class LevelPane(QTabWidget):
         #: The level of the tab last made current: the one left when another
         #: is selected.
         self._shown: int | None = None
-        #: The patch set every load shows, and each open level's picture
-        #: was loaded with: a set that changes shows every picture again.
+        #: The project's patch set, the part of it a picture depends on,
+        #: which a load carries, and the set each open level's picture was
+        #: loaded with: a change to that part shows them all again.
         self._previews = PreviewSet(self)
-        self._previews.changed.connect(self._follow_set)
+        self._previews.patches_changed.connect(self._follow_set)
         self._previews.changed.connect(self._show_again)
         self._previews.warned.connect(self.warned)
         #: How many builds have replaced the project's ROM.
@@ -531,6 +544,12 @@ class LevelPane(QTabWidget):
 
     def editing(self, kind: RecordKind) -> Editing:
         return load_enum_setting(editing_key(kind), Editing.ON)
+
+    @property
+    def autoscrollers(self) -> Tracks:
+        """Which autoscrollers' tracks show on a tab that has none always
+        shown (:attr:`LevelEditor.always_shown`)."""
+        return load_enum_setting(AUTOSCROLLERS_KEY, Tracks.OFF)
 
     @property
     def camera_zoom(self) -> int:
@@ -912,6 +931,7 @@ class LevelPane(QTabWidget):
         tab.editor.set_sprites_shown(self.shown(Group.SPRITES))
         for kind in RecordKind:
             tab.editor.set_editing(kind, self.editing(kind))
+        tab.editor.set_autoscrollers(self.autoscrollers)
         tab.editor.window_keys = self._keys
         tab.editor.clock = self._workspace.clock
         tab.canvas.set_grid(self.grid.lattices(self.grid_color))
@@ -1108,8 +1128,9 @@ class LevelPane(QTabWidget):
     def _edited(self, tab: LevelTab) -> None:
         """A tab's document changed: hold its files for Save, each not when
         it is the saved file again, and redraw it by the loader alone; an
-        edit that left the header and the objects as they were, of the
-        sprites or the exits, asks for the sprites' art alone."""
+        edit that left what a picture depends on of the header and the
+        objects as it was, of the sprites, the exits or the music, asks for
+        the sprites' art alone."""
         document = tab.editor.document
         stream = document.stream()
         for path, data, read in (
@@ -1133,8 +1154,9 @@ class LevelPane(QTabWidget):
             and tab.drawn_changers == changers
             and tab.level not in self.loading
         ):
-            # The header, the records and the changers are as drawn,
-            # whatever the exits and the other sprites: the picture stands.
+            # The header but its music, the records and the changers are as
+            # drawn, whatever the exits and the other sprites: the picture
+            # stands.
             tab.previewed = None
             self._pump(tab)
             return
@@ -1152,7 +1174,7 @@ class LevelPane(QTabWidget):
             tab.drawn_stream = stream
             tab.drawn_changers = changers
             # A preview of another set was dropped when the set changed.
-            self._previews.drew(tab.level, self.patches)
+            self._previews.drew(tab.level, self.picture_patches)
             self._pump(tab)
             if tab is self.tab:
                 self.level_changed.emit()
@@ -1249,7 +1271,7 @@ class LevelPane(QTabWidget):
             sprites=sprites,
             art=art,
             wanted=wanted,
-            patches=self.patches,
+            patches=self.picture_patches,
             collision=self.shown(Group.COLLISION),
             changers=changers,
         )
@@ -1316,9 +1338,9 @@ class LevelPane(QTabWidget):
     @property
     def catalog_basis(self) -> CatalogBasis | None:
         """What the lists' pictures are of: the current tab's level as its
-        document stands, over the ROM and the patch set it is drawn from;
-        ``None`` with no picture: the lists draw nothing of a level the
-        canvas does not draw."""
+        document stands, over the ROM and the part of the patch set a
+        picture depends on; ``None`` with no picture: the lists draw nothing
+        of a level the canvas does not draw."""
         editor = self.editor
         if editor is None or not editor.has_picture:
             return None
@@ -1334,7 +1356,7 @@ class LevelPane(QTabWidget):
             self.stage_map.world_of(level),
             document.header,
             self.seed(level),
-            self.patches,
+            self.picture_patches,
             document,
             self._previews.code_patches,
             self._previews.asset_patches,
@@ -1368,7 +1390,7 @@ class LevelPane(QTabWidget):
         # The custom sprites: a sprite's file is its custom sprite's.
         stamp = (
             workspace.revision,
-            tuple(sorted(self.patches.items())),
+            tuple(sorted(self.picture_patches.items())),
             tuple(sorted(sprite_catalog.customs().items())),
         )
         return PortraitPlace(self._project, self._builds, stamp, self._portrait_reading)
@@ -1567,7 +1589,7 @@ class LevelPane(QTabWidget):
             )
             self.said.emit(level_settings.ARRIVAL_LABEL)
         else:
-            world_map.edit(
+            edit_files(
                 self._workspace, edited(self._workspace.read_file, after), after.step
             )
             self.said.emit(after.step)
@@ -1970,8 +1992,8 @@ class LevelPane(QTabWidget):
         landed: Callable[[StageMap], None] | None = None,
         unread: Callable[[Exception], None] | None = None,
     ) -> None:
-        """Read the stages again off the UI thread, under the set every load
-        shows; the map in use stays until the new one lands, and
+        """Read the stages again off the UI thread, under the project's patch
+        set; the map in use stays until the new one lands, and
         ``landed``, :meth:`_stages_read` by default, takes it, or ``unread``,
         :meth:`_stages_unread`, why not. Only the newest reading lands."""
         project, patches = self._project, self._previews.patches
@@ -2001,7 +2023,7 @@ class LevelPane(QTabWidget):
         )
 
     def _set_moved(self) -> bool:
-        """Whether the set every load shows gives the tables the stages are
+        """Whether the project's patch set gives the tables the stages are
         read by other bytes than the set they were read under."""
         shown = self._previews.tables_shown
         return shown(STAGE_TABLES, self._stages_set) != shown(
@@ -2009,7 +2031,7 @@ class LevelPane(QTabWidget):
         )
 
     def _follow_set(self) -> None:
-        """The set every load shows changed: the stages are read again when
+        """The project's patch set changed: the stages are read again when
         it moved the tables they are read by (:meth:`_set_moved`), and
         not for a change anywhere else."""
         if self._set_moved():
@@ -2050,10 +2072,10 @@ class LevelPane(QTabWidget):
         self.sprite_portraits.follow()
 
     def _show_again(self) -> None:
-        """The set every load shows changed: every picture is of the set
-        before, and the current tab is loaded again. That load may build
-        only in place of one on its way that might, as a project's opening
-        load is when its asset set lands."""
+        """The part of the patch set a picture depends on changed: every
+        picture is of the set before, and the current tab is loaded again.
+        That load may build only in place of one on its way that
+        might, as a project's opening load is when its asset set lands."""
         tab = self.tab
         may_build = tab is not None and tab.level in self.loading and tab.may_build
         self._outdate()
@@ -2070,12 +2092,20 @@ class LevelPane(QTabWidget):
 
     @property
     def patches(self) -> dict[int, bytes]:
-        """The patch set every load shows: the ASM data the project's
-        files, as Save would leave them, hold and its built ROM does not,
-        over the list of level settings the next build writes, over what
-        it writes of its graphics and tilemap files
-        (``docs/editor/preview.md``)."""
+        """The project's patch set, which a test run carries and the stages
+        are read under: a load carries :attr:`picture_patches`, the part a
+        picture depends on. It is the ASM data the project's files, as Save
+        would leave them, hold and its built ROM does not, over the list of
+        level settings the next build writes, over what it writes of its
+        graphics and tilemap files (``docs/editor/preview.md``)."""
         return self._previews.patches
+
+    @property
+    def picture_patches(self) -> dict[int, bytes]:
+        """The part of :attr:`patches` a picture depends on
+        (:attr:`PreviewSet.drawn_set`), which every load carries: a tab's, a
+        count's, and those the lists' pictures and the portraits are of."""
+        return self._previews.drawn_set
 
     @property
     def loader(self) -> LevelLoader:
@@ -2100,7 +2130,7 @@ class LevelPane(QTabWidget):
                 self.stage_map.world_of(level),
                 self.seed(level),
                 stream,
-                self.patches,
+                self.picture_patches,
                 measure,
                 key,
             )
@@ -2123,8 +2153,8 @@ class LevelPane(QTabWidget):
 
     @property
     def preview_set(self) -> PreviewSet:
-        """The sets every load shows, whose asset refusal the editor windows
-        show while it stands."""
+        """The project's patch set and its parts, whose asset refusal the
+        editor windows show while it stands."""
         return self._previews
 
     def _stale(self, request: Request) -> None:
@@ -2306,7 +2336,8 @@ class LevelPane(QTabWidget):
 
     def set_camera_zoom(self, zoom: int) -> None:
         """Pin every tab's view to ``zoom`` in Camera Preview, and remember
-        it."""
+        it. Play Autoscroll stops first, since the zoom scrolls the view."""
+        self._stop_playing(STOPPED)
         save_int_setting(CAMERA_ZOOM_KEY, zoom)
         self._set_all_modes()
 
@@ -2372,6 +2403,20 @@ class LevelPane(QTabWidget):
         for tab in self._tabs.values():
             tab.editor.set_editing(kind, editing)
         self.editing_changed.emit(kind, editing)
+
+    def set_autoscrollers(self, shown: Tracks) -> None:
+        """Show the autoscrollers' tracks ``shown`` says on every tab, none
+        always shown any more, and remember it."""
+        save_enum_setting(AUTOSCROLLERS_KEY, shown)
+        for tab in self._tabs.values():
+            tab.editor.set_autoscrollers(shown)
+        self.autoscrollers_set.emit()
+
+    def show_autoscroller(self, uid: int) -> None:
+        """Always show the track of the current tab's autoscroller record
+        ``uid``, alone, on that tab; not remembered."""
+        self.editor.set_always_shown(uid)
+        self.autoscrollers_set.emit()
 
     def _viewed(self, tab: LevelTab) -> None:
         """Remember where ``tab``'s view is, while it is a tab of the

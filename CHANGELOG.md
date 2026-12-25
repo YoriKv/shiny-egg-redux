@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.8 - 2026-12-24
+
+- Level: hold Ctrl while dragging a selection to move it along one axis
+- Level: added an Autoscrollers button and View submenu (5)
+- Level: hold Ctrl while moving an autoscroller to move its whole track
+- Pixel & Tilemap View/Editor: Added more color 0 options (original, custom color, transparent)
+- Test Options: added pause screen items (POW Block, Magnifying Glass, etc)
+- Added editor setting to swap shift & ctrl for object selection and movement
+- Autoscroll bug fixes
+
 ## v0.2.7 - 2026-12-23
 
 - Project > Audio: adding music split into three steps: Imported Songs, Song Sets and Music IDs

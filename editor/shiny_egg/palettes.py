@@ -743,9 +743,14 @@ class Swatch:
     edited: bool = False
 
 
+def hex_channels(red: int, green: int, blue: int) -> str:
+    """8-bit red, green and blue as ``#rrggbb``."""
+    return f"#{red:02x}{green:02x}{blue:02x}"
+
+
 def hex_rgb(word: int) -> str:
-    """A color as ``#rrggbb``."""
-    return "#{:02x}{:02x}{:02x}".format(*rgb(word))
+    """A BGR555 color as ``#rrggbb``."""
+    return hex_channels(*rgb(word))
 
 
 def tip(swatch: Swatch) -> str:

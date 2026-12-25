@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from shiny_egg import audio, project_audio, project_sets
-from shiny_egg.project_audio import ProjectSet, Reading, Trial
+from shiny_egg.project_audio import ProjectSet, Reading, Trial, report_lines
 from shiny_egg.project_sets import (
     kept_text,
     names_song,
@@ -53,7 +53,6 @@ from shiny_egg.ui.audio_parts import (
     RoomStrip,
     echo_text,
     fit_columns,
-    report_lines,
     selected,
     split_page,
     trial_text,

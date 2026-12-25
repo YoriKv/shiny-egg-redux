@@ -35,12 +35,14 @@ class Icon(Enum):
 
     # The per-kind editing switches: a block for the level's objects; a
     # whole figure for the sprites, not the toggle's face; each framed for
-    # its outlines; a door for the screen exits.
+    # its outlines; a door for the screen exits; boxes joined by a line, as
+    # the canvas draws a track, for the autoscrollers.
     OBJECTS = "\uf720"  # deployed_code
     OBJECT_OUTLINES = "\ue9fe"  # view_in_ar
     SPRITE_EDITING = "\ue7fd"  # person
     SPRITE_OUTLINES = "\uf8a6"  # frame_person
     EXITS = "\ue77c"  # door_open
+    AUTOSCROLLERS = "\uebbb"  # polyline
 
     # The collision overlay: ground in profile, what the player stands on.
     COLLISION = "\ue564"  # terrain

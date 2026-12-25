@@ -19,13 +19,13 @@ nothing is prepared, and closing the window ends the session.
 **A run carries what the editor holds** (:meth:`Testing.run_of`): the tested
 level, every other open level with unsaved edits and every level saved since
 the build, the level's world, world-map slot and seed, its test start, the
-canvas's patch set, and the eggs, keys, tutorials and egg throwing of Test >
-Test Options.
+canvas's patch set, and the eggs, keys, pause items, tutorials and egg
+throwing of Test > Test Options.
 It plays the project's built ROM, built first when the canvas's own load
 would build it, or when the levels saved since the build do not fit the free
 room beside the others. Test World Map (:meth:`Testing.map_run`) carries the
-same levels, the patch set and the egg throwing to the world map, the
-options' worlds unlocked; the Title Screen window's Test Title Screen
+same levels, the patch set, the egg throwing and the pause items to the world
+map, the options' worlds unlocked; the Title Screen window's Test Title Screen
 (:meth:`Testing.title_run`) the same levels and patch set to a world's title.
 Test ROM is the same window and session on the built ROM from power-on, the
 same levels held and the patch set shown. With
@@ -267,11 +267,10 @@ class Testing(QObject):
         """A run of ``level`` as the editor holds it: the level first, then
         every other level it carries (:meth:`_carried`), so an exit to one
         loads it as held; its world and world-map slot, its seed, its test
-        start, the run's patch set (:meth:`patches`), and the eggs, keys,
-        tutorials and egg throwing of the test options."""
+        start, the run's patch set (:meth:`patches`), and the test options'
+        loadout."""
         pane = self._pane
         start = pane.test_start(level)
-        chosen = options()
         return Run(
             pane.stage_map.world_of(level),
             pane.stage_map.slot_of(level),
@@ -279,10 +278,7 @@ class Testing(QObject):
             (pane.held(level), *self._carried(level)),
             None if start is None else start.cell,
             self.patches(),
-            eggs=chosen.eggs,
-            keys=chosen.keys,
-            no_tutorials=chosen.no_tutorials,
-            hasty=chosen.hasty,
+            loadout=options().loadout,
         )
 
     def map_run(self) -> MapRun:
@@ -290,7 +286,8 @@ class Testing(QObject):
         worlds unlocked, opened on the current tab's level's world when that
         is one of them, else on the highest; every level a run carries
         (:meth:`_carried`), so one chosen on the map loads as held; the run's
-        patch set (:meth:`patches`) and the options' egg throwing."""
+        patch set (:meth:`patches`) and the options' egg throwing and pause
+        items."""
         pane = self._pane
         chosen = options()
         level = pane.level
@@ -301,11 +298,13 @@ class Testing(QObject):
             self._carried(),
             self.patches(),
             chosen.hasty,
+            chosen.items,
         )
 
     def patches(self) -> dict[int, bytes]:
-        """The patch set every kind of run plays: the canvas's, with the
-        debug free movement's over it when the options ask for it."""
+        """The patch set every kind of run plays: the project's whole one
+        (``LevelPane.patches``), with the debug free movement's over it when
+        the options ask for it."""
         shown = self._pane.patches
         if not options().free_movement:
             return shown

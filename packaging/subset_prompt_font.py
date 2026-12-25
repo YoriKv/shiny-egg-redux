@@ -5,7 +5,7 @@ The codepoints come out of :class:`shiny_egg.ui.icons.PadIcon`, so the font and
 the enum cannot disagree; a new member draws nothing until this is re-run.
 
     # Shinmera/promptfont -> promptfont.sfd
-    uv run --with fonttools packaging/subset_prompt_font.py <promptfont.sfd>
+    uv run packaging/subset_prompt_font.py <promptfont.sfd>
 
 **It compiles outlines rather than subsetting a built face.** PromptFont ships
 as a FontForge ``.sfd``, built with FontForge and SBCL. The ``.sfd`` is text,

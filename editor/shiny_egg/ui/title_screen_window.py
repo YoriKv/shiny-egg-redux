@@ -53,7 +53,6 @@ from shiny_egg import (
     title_tiles,
     title_view,
     title_walk,
-    world_map,
 )
 from shiny_egg import title_island as island
 from shiny_egg import title_scene as scene_model
@@ -61,6 +60,7 @@ from shiny_egg import title_screen as model
 from shiny_egg.asset_preview import held_graphics
 from shiny_egg.play_request import TitleRun
 from shiny_egg.preview import PALETTE_BLOB
+from shiny_egg.project_history import edit_files
 from shiny_egg.raster import Raster
 from shiny_egg.tilemap_layers import EditRequest
 from shiny_egg.tilemap_rows import AUTOMATIC
@@ -666,7 +666,7 @@ class TitleScreenWindow(ProjectWindow):
             self.walk.show_walk(self.world, self.found, self.walks)
             self._say(str(error))
             return
-        world_map.edit(self._workspace, texts, label)
+        edit_files(self._workspace, texts, label)
         self.refresh()
 
     def revert_island(self) -> None:

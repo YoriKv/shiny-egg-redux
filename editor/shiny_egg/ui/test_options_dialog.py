@@ -1,13 +1,15 @@
 """Test > Test Options: the eggs and keys Test Level starts with, how eggs
-are thrown, whether its tutorial messages are shown, the worlds Test World Map
-unlocks, Debugging, the SuperFX trace, the debug free movement, and what the
-test window does with its run when it loses focus. Grouped by what they
+are thrown, the pause screen's items it and Test World Map start with,
+whether its tutorial messages are shown, the worlds Test World Map unlocks,
+Debugging, the SuperFX trace, the debug free movement, and what the test
+window does with its run when it loses focus. Grouped by what they
 touch; each is explained by its tooltip alone.
 
 The options are the person's, so they live in the preference store;
 :func:`options` is how the Test menu reads them. Yoshi carries at most
 :data:`~yi_tools.emu.game.INVENTORY_SLOTS` items, eggs and keys together, so
-each spin box's maximum is what the other leaves. The dialog edits its own
+each spin box's maximum is what the other leaves; the pause screen's items
+share :data:`~yi_tools.emu.game.PAUSE_ITEM_SLOTS` the same way. The dialog edits its own
 copy and stores it on OK. ``docs/editor/test-level.md`` is the design.
 """
 
@@ -19,23 +21,32 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QGridLayout,
+    QLabel,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from shiny_egg import APP_NAME
-from shiny_egg.test_options import TestOptions, Unfocused
+from shiny_egg.test_options import (
+    TestOptions,
+    Unfocused,
+    items_from_text,
+    items_to_text,
+)
 from shiny_egg.ui.messages import SettingsDialog, section, settings_box
 from shiny_egg.ui.settings import (
     load_bool_setting,
     load_enum_setting,
     load_int_setting,
+    load_str_setting,
     save_bool_setting,
     save_enum_setting,
     save_int_setting,
+    save_str_setting,
 )
-from yi_tools.emu.game import INVENTORY_SLOTS
+from yi_tools.emu.game import INVENTORY_SLOTS, PAUSE_ITEM_SLOTS
 from yi_tools.level_data import WORLDS
 
 TITLE = "Test Options"
@@ -49,6 +60,7 @@ SUPERFX_TRACE_KEY = "test/superfx-trace"
 UNFOCUSED_KEY = "test/unfocused"
 FREE_MOVEMENT_KEY = "test/free-movement"
 HASTY_KEY = "test/hasty-eggs"
+ITEMS_KEY = "test/items"
 #: A stored number that does not read; :meth:`TestOptions.read` makes it the
 #: shipped value.
 _UNREAD = -1
@@ -60,6 +72,10 @@ EGGS_TIP = (
 KEYS_TIP = (
     f"Keys Yoshi starts a level with. Eggs and keys together: "
     f"{INVENTORY_SLOTS} at most."
+)
+ITEMS_TIP = (
+    f"Items on the pause screen when a level or the world map starts, "
+    f"{PAUSE_ITEM_SLOTS} at most in all."
 )
 NO_TUTORIALS_TIP = (
     "Skip the messages the game shows the first time Baby Mario is lost, a "
@@ -90,6 +106,22 @@ _TWO_DIGITS = 99
 #: The egg throwing modes, as the combo box names them, by
 #: :attr:`TestOptions.hasty`.
 EGG_THROWS = (("Patient", False), ("Hasty", True))
+#: The pause screen's items as the dialog names them, in ID order
+#: (:attr:`TestOptions.items`).
+ITEMS = (
+    "+10 Stars",
+    "+20 Stars",
+    "POW Block",
+    "Full Eggs",
+    "Magnifying Glass",
+    "Winged Cloud",
+    "Green Watermelon",
+    "Blue Watermelon",
+    "Red Watermelon",
+)
+#: Items on a row of the dialog, and the pixels between one and the next.
+ITEMS_A_ROW = 3
+ITEM_GAP = 12
 #: The choices for the window losing focus, as the combo box names them.
 UNFOCUSED = (
     ("None", Unfocused.NONE),
@@ -114,6 +146,7 @@ def options() -> TestOptions:
         unfocused=load_enum_setting(UNFOCUSED_KEY, shipped.unfocused),
         free_movement=load_bool_setting(FREE_MOVEMENT_KEY, shipped.free_movement),
         hasty=load_bool_setting(HASTY_KEY, shipped.hasty),
+        items=items_from_text(load_str_setting(ITEMS_KEY)),
     )
 
 
@@ -127,6 +160,7 @@ def save(chosen: TestOptions) -> None:
     save_enum_setting(UNFOCUSED_KEY, chosen.unfocused)
     save_bool_setting(FREE_MOVEMENT_KEY, chosen.free_movement)
     save_bool_setting(HASTY_KEY, chosen.hasty)
+    save_str_setting(ITEMS_KEY, items_to_text(chosen.items))
 
 
 def worlds_label(worlds: int) -> str:
@@ -161,8 +195,30 @@ def _count_box() -> QSpinBox:
     return box
 
 
+def _item_grid(form: QFormLayout) -> tuple[QSpinBox, ...]:
+    """A count box for each of :data:`ITEMS` in ``form``,
+    :data:`ITEMS_A_ROW` to a row, its label before it."""
+    grid = QGridLayout()
+    boxes = []
+    for at, name in enumerate(ITEMS):
+        row, place = divmod(at, ITEMS_A_ROW)
+        box = _count_box()
+        label = QLabel(f"{name}:")
+        label.setBuddy(box)
+        # A label, its box, and the gap to the next label.
+        column = place * 3
+        for field, to in ((label, column), (box, column + 1)):
+            field.setToolTip(ITEMS_TIP)
+            grid.addWidget(field, row, to)
+        grid.setColumnMinimumWidth(column + 2, ITEM_GAP)
+        boxes.append(box)
+    grid.setColumnStretch(grid.columnCount(), 1)
+    form.addRow(grid)
+    return tuple(boxes)
+
+
 class TestOptionsDialog(SettingsDialog):
-    """The options in groups, Yoshi, Game, Debug and Test window, each
+    """The options in groups, Yoshi, Pause items, Game, Debug and Test window, each
     explained by its tooltip, stored on OK."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -178,6 +234,8 @@ class TestOptionsDialog(SettingsDialog):
         for name, hasty in EGG_THROWS:
             self.egg_throw.addItem(name, hasty)
         _row(yoshi, self.egg_throw, EGG_THROW_TIP, "Egg t&hrowing:")
+
+        self.items = _item_grid(_group(layout, "Pause items"))
 
         game = _group(layout, "Game")
         self.no_tutorials = QCheckBox("&Disable tutorial messages")
@@ -205,17 +263,21 @@ class TestOptionsDialog(SettingsDialog):
 
         self.eggs.valueChanged.connect(self._limit)
         self.keys.valueChanged.connect(self._limit)
+        for box in self.items:
+            box.valueChanged.connect(self._limit)
         self._show(options())
 
     def _show(self, chosen: TestOptions) -> None:
         """Put ``chosen`` on screen."""
-        # Both counts drop to none first, so neither is clipped by the
-        # maximum the other's old count left.
-        self.eggs.setValue(0)
-        self.keys.setValue(0)
+        # Every count drops to none first, so none is clipped by the maximum
+        # the others' old counts left.
+        for box in (self.eggs, self.keys, *self.items):
+            box.setValue(0)
         self._limit()
         self.eggs.setValue(chosen.eggs)
         self.keys.setValue(chosen.keys)
+        for box, count in zip(self.items, chosen.items, strict=True):
+            box.setValue(count)
         self.no_tutorials.setChecked(chosen.no_tutorials)
         self.worlds.setCurrentIndex(self.worlds.findData(chosen.worlds))
         self.debugging.setChecked(chosen.debugging)
@@ -241,12 +303,17 @@ class TestOptionsDialog(SettingsDialog):
             unfocused=Unfocused(self.unfocused.currentData()),
             free_movement=self.free_movement.isChecked(),
             hasty=self.egg_throw.currentData(),
+            items=tuple(box.value() for box in self.items),
         )
 
     def _limit(self) -> None:
-        """Each count's maximum is what the other leaves of the trail."""
+        """Each count's maximum is what the others leave: the eggs and keys
+        of the trail, the items of the pause screen."""
         self.eggs.setMaximum(INVENTORY_SLOTS - self.keys.value())
         self.keys.setMaximum(INVENTORY_SLOTS - self.eggs.value())
+        free = PAUSE_ITEM_SLOTS - sum(box.value() for box in self.items)
+        for box in self.items:
+            box.setMaximum(box.value() + free)
 
     def accept(self) -> None:
         """Store the options on screen, then close."""

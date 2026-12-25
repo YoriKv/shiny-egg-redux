@@ -18,9 +18,9 @@ from PySide6.QtCore import QObject
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence
 from PySide6.QtWidgets import QColorDialog, QMenu, QWidget
 
-from shiny_egg import APP_NAME
+from shiny_egg import APP_NAME, autoscroll
 from shiny_egg.parallax import Snap
-from shiny_egg.ui.editing_kinds import Editing, RecordKind
+from shiny_egg.ui.editing_kinds import Editing, RecordKind, Tracks
 from shiny_egg.ui.keys import (
     ACTUAL_SIZE_KEY,
     CAMERA_PREVIEW_KEY,
@@ -33,6 +33,7 @@ from shiny_egg.ui.keys import (
 from shiny_egg.ui.level_tab import CAMERA_ZOOMS
 from shiny_egg.ui.render import Grid, Group
 from shiny_egg.ui.theme import Theme, saved_theme
+from shiny_egg.ui.toolbars import RadioGroup
 
 if TYPE_CHECKING:
     from shiny_egg.ui.level_pane import LevelPane
@@ -87,21 +88,27 @@ class Actions:
     sprites: QAction
     #: View > Grid's rows, one per :class:`Grid` as its ``data``, and its
     #: Cycle row, which triggers the next of them.
-    grid: QActionGroup
+    grid: RadioGroup
     cycle_grid: QAction
     #: View > Canvas Color and Grid Color, each asking for a color.
     canvas_color: QAction
     grid_color: QAction
     #: View > Sprite Editing and Object Editing, each as View > Grid is,
     #: their rows' ``data`` an :class:`Editing`.
-    sprite_editing: QActionGroup
+    sprite_editing: RadioGroup
     cycle_sprite_editing: QAction
-    object_editing: QActionGroup
+    object_editing: RadioGroup
     cycle_object_editing: QAction
     #: View > Exits, checked while the screen exits show and can be picked.
     exits: QAction
     #: View > Collision, checked while the collision overlay shows.
     collision: QAction
+    #: View > Autoscrollers, its rows, each row's ``data`` a :class:`Tracks`
+    #: or the uid of an autoscroller the current tab's level places, and its
+    #: Cycle row.
+    autoscrollers_menu: QMenu
+    autoscrollers: RadioGroup
+    cycle_autoscrollers: QAction
     #: View > Render Only and Camera Preview, each checked while it is on;
     #: Camera Zoom's rows, one per zoom as its ``data``; Camera Snap's, one
     #: per :class:`Snap`; and Mask Outside Camera, checked while it masks.
@@ -175,47 +182,102 @@ def _shows(
     return row
 
 
+def _radio_row(menu: QMenu, group: RadioGroup, data: object, text: str) -> QAction:
+    """A row of ``group``, unchecked, for the caller to put in ``menu``."""
+    row = QAction(text, menu)
+    row.setCheckable(True)
+    row.setData(data)
+    return group.addAction(row)
+
+
 def _radio[T](
     menu: QMenu,
     owner: QObject,
     rows: Sequence[tuple[T, str]],
     current: T,
     apply: Callable[[T], object],
-) -> QActionGroup:
+) -> RadioGroup:
     """An exclusive radio row in ``menu`` per value of ``rows``, its
     ``data`` the value, ``current`` checked and ``apply`` called with the
     one chosen; the group is ``owner``'s."""
-    group = QActionGroup(owner)
+    group = RadioGroup(owner)
     for member, text in rows:
-        row = menu.addAction(text)
-        row.setCheckable(True)
-        row.setChecked(member == current)
-        row.setData(member)
-        group.addAction(row)
+        menu.addAction(_radio_row(menu, group, member, text))
+    check(group, current)
     group.triggered.connect(lambda chosen: apply(chosen.data()))
     return group
 
 
 def _setting(
-    menu: QMenu,
-    title: str,
+    submenu: QMenu,
     rows: Sequence[tuple[Enum, str]],
     current: Enum,
     apply: Callable[[Enum], object],
     key: str,
     pane: LevelPane,
-) -> tuple[QActionGroup, QAction]:
-    """A submenu of ``menu`` called ``title``: the radio rows of ``rows``
-    (:func:`_radio`); then Cycle, which steps to the
-    next row, wrapping, on a bare ``key`` on the canvas. Named and not bound,
-    as = and - are, so it never fires while a text field has the keyboard;
-    the guide calls it Cycle and the title."""
-    submenu = menu.addMenu(title)
-    group = _radio(submenu, menu, rows, current, apply)
+) -> tuple[RadioGroup, QAction]:
+    """Fill ``submenu`` with the radio rows of ``rows`` (:func:`_radio`);
+    then Cycle, which steps to the next row, wrapping, on a bare ``key`` on
+    the canvas. Named and not bound, as = and - are, so it never fires while
+    a text field has the keyboard; the guide calls it Cycle and the
+    submenu's title."""
+    group = _radio(submenu, submenu, rows, current, apply)
     submenu.addSeparator()
     cycle = _action(submenu, f"C&ycle\t{key}", None, lambda: step(group))
     cycle.setProperty("guideLabel", f"Cycle {label_text(submenu.menuAction())}")
     pane.bind_key(key, cycle.trigger)
+    return group, cycle
+
+
+def _autoscrollers(
+    submenu: QMenu, key: str, pane: LevelPane
+) -> tuple[RadioGroup, QAction]:
+    """Fill ``submenu`` as :func:`_setting` does, with a row after Off and On
+    for each autoscroller the current tab's level places: its number, 0 for
+    ``$1CA``, and its cell. The rows and the one checked follow the current
+    tab."""
+
+    def choose(shown: Tracks | int) -> None:
+        if isinstance(shown, Tracks):
+            pane.set_autoscrollers(shown)
+        else:
+            pane.show_autoscroller(shown)
+
+    group, cycle = _setting(
+        submenu,
+        ((Tracks.OFF, "&Off"), (Tracks.ON, "O&n")),
+        pane.autoscrollers,
+        choose,
+        key,
+        pane,
+    )
+    # With no row between them, Qt draws the two separators as one.
+    end = submenu.insertSeparator(cycle)
+    rows: list[QAction] = []
+    numbers = autoscroll.sprites()
+
+    def follow() -> None:
+        editor = pane.editor
+        placed = () if editor is None else editor.placed_autoscrollers
+        listed = [
+            (
+                one.uid,
+                f"{numbers.index(one.sprite.id)}: {one.sprite.x}, {one.sprite.y}",
+            )
+            for one in placed
+        ]
+        if listed != [(row.data(), row.text()) for row in rows]:
+            for row in rows:
+                group.removeAction(row)
+                submenu.removeAction(row)
+                row.deleteLater()
+            rows[:] = [_radio_row(submenu, group, *one) for one in listed]
+            submenu.insertActions(end, rows)
+        shown = None if editor is None else editor.always_shown
+        check(group, pane.autoscrollers if shown is None else shown)
+
+    pane.changed.connect(follow)
+    pane.autoscrollers_set.connect(follow)
     return group, cycle
 
 
@@ -486,8 +548,7 @@ def build(window: MainWindow) -> Actions:
         (RecordKind.OBJECTS, "O&bject Editing", "2"),
     ):
         editing[kind] = _setting(
-            view_menu,
-            title,
+            view_menu.addMenu(title),
             EDITING_ROWS,
             pane.editing(kind),
             lambda chosen, kind=kind: pane.set_editing(kind, chosen),
@@ -511,6 +572,8 @@ def build(window: MainWindow) -> Actions:
     collision.setChecked(pane.shown(Group.COLLISION))
     collision.toggled.connect(lambda shown: pane.set_shown(Group.COLLISION, shown))
     pane.bind_key("4", collision.trigger)
+    autoscrollers_menu = view_menu.addMenu("A&utoscrollers")
+    autoscrollers, cycle_autoscrollers = _autoscrollers(autoscrollers_menu, "5", pane)
 
     def follow(kind: RecordKind, chosen: Editing) -> None:
         """A kind taken in hand turns its editing on from the canvas."""
@@ -530,8 +593,7 @@ def build(window: MainWindow) -> Actions:
     )
     sprites = _shows(view_menu, "&Sprites", "Ctrl+5", pane, Group.SPRITES)
     grid, cycle_grid = _setting(
-        view_menu,
-        "&Grid",
+        view_menu.addMenu("&Grid"),
         ((Grid.OFF, "&Off"), (Grid.SCREENS, "&Screens"), (Grid.CELLS, "&Cells")),
         pane.grid,
         pane.set_grid,
@@ -634,6 +696,9 @@ def build(window: MainWindow) -> Actions:
         cycle_object_editing=editing[RecordKind.OBJECTS][1],
         exits=exits,
         collision=collision,
+        autoscrollers_menu=autoscrollers_menu,
+        autoscrollers=autoscrollers,
+        cycle_autoscrollers=cycle_autoscrollers,
         render_only=render_only,
         camera_preview=camera_preview,
         camera_zoom=camera_zoom,

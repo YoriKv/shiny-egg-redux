@@ -1,4 +1,5 @@
-"""Test > Test Options: what Yoshi carries into Test Level, whether its
+"""Test > Test Options: what Yoshi carries into Test Level, what the pause
+screen holds in it and in Test World Map, whether its
 tutorial messages are shown, how he throws eggs, how much of the world map
 Test World Map opens, whether a run is debugged, keeps a SuperFX trace or
 opens the debug free movement, and what the test window does with its run
@@ -14,7 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from yi_tools.emu.game import INVENTORY_SLOTS
+from shiny_egg.play_request import Loadout
+from yi_tools.emu.game import INVENTORY_SLOTS, NO_PAUSE_ITEMS, pause_items
 from yi_tools.level_data import WORLDS
 
 
@@ -59,6 +61,9 @@ class TestOptions:
     #: Eggs are thrown Hasty rather than Patient in a level's and the world
     #: map's run (:data:`yi_tools.emu.game.EGG_THROW`).
     hasty: bool = False
+    #: How many of each item the pause screen holds in a level's and the
+    #: world map's run, in ID order (:data:`yi_tools.emu.game.PAUSE_ITEM_IDS`).
+    items: tuple[int, ...] = NO_PAUSE_ITEMS
 
     @classmethod
     def read(cls, eggs: int, keys: int, worlds: int) -> TestOptions:
@@ -71,7 +76,28 @@ class TestOptions:
             worlds = shipped.worlds
         return cls(eggs, keys, worlds)
 
+    @property
+    def loadout(self) -> Loadout:
+        """What a level's run starts with."""
+        return Loadout(self.eggs, self.keys, self.no_tutorials, self.hasty, self.items)
+
     def world_for(self, world: int) -> int:
         """The world a map's run opens on when ``world`` is asked: itself if
         it is unlocked, else the highest unlocked."""
         return min(world, self.worlds)
+
+
+def items_from_text(stored: str) -> tuple[int, ...]:
+    """:attr:`TestOptions.items` from ``stored`` (:func:`items_to_text`):
+    none where it does not read as counts the pause screen holds."""
+    try:
+        counts = tuple(map(int, stored.split(",")))
+        pause_items(counts)
+    except ValueError:
+        return NO_PAUSE_ITEMS
+    return counts
+
+
+def items_to_text(items: tuple[int, ...]) -> str:
+    """``items`` as the store keeps them: the counts, a comma between."""
+    return ",".join(map(str, items))

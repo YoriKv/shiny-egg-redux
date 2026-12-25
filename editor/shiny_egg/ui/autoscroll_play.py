@@ -18,7 +18,6 @@ from math import floor
 from time import monotonic
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QKeyEvent
 
 from shiny_egg import parallax
 from shiny_egg.autoscroll import End
@@ -50,7 +49,7 @@ class Playback(QObject):
         self,
         view: CanvasView,
         run: CameraRun,
-        parent: QObject | None = None,
+        parent: QObject,
     ) -> None:
         super().__init__(parent)
         self._view = view
@@ -69,7 +68,9 @@ class Playback(QObject):
         self.timer.timeout.connect(self.tick)
 
     def start(self) -> None:
-        """Put the view on the run's camera and play from now."""
+        """Put the view on the run's camera and play from now, the view
+        with the keyboard so Escape reaches it."""
+        self._view.setFocus(Qt.FocusReason.OtherFocusReason)
         self._middle_y = self.run.camera[1] + parallax.SCREEN_TALL / 2
         self._put()
         for bar in (self._view.horizontalScrollBar(), self._view.verticalScrollBar()):
@@ -110,7 +111,7 @@ class Playback(QObject):
             self._driving = False
 
     def interrupt(self) -> None:
-        """Stop at once, as the person stopping it does."""
+        """Stop immediately, as the person stopping it does."""
         self.ended.emit(STOPPED)
 
     def _scrolled(self) -> None:
@@ -122,11 +123,7 @@ class Playback(QObject):
         if kind == QEvent.Type.Wheel:
             self.interrupt()
             return True
-        if (
-            kind == QEvent.Type.KeyPress
-            and isinstance(event, QKeyEvent)
-            and event.key() == Qt.Key.Key_Escape
-        ):
+        if kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
             self.interrupt()
             return True
         return super().eventFilter(watched, event)

@@ -191,23 +191,6 @@ class Grip(Flag):
     BOTTOM = auto()
 
 
-def reaching(box: Box, grip: Grip, reach: tuple[int, int]) -> Box:
-    """``box`` with the edges ``grip`` holds moved ``reach``, across and
-    down. An edge pulled through the other comes out the far side."""
-    left, top, width, height = box
-    right, bottom = left + width - 1, top + height - 1
-    across, down = reach
-    if grip & Grip.RIGHT:
-        right += across
-    elif grip & Grip.LEFT:
-        left += across
-    if grip & Grip.BOTTOM:
-        bottom += down
-    elif grip & Grip.TOP:
-        top += down
-    return spanned((left, top), (right, bottom))
-
-
 #: How near an edge the pointer has to be, in pixels of the screen.
 GRIP_REACH = 6
 

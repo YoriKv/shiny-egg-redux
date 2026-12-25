@@ -2,7 +2,7 @@
 and wears the editor's marks.
 
 :class:`PixelSheet` is a :class:`~shiny_egg.ui.sheet_marks.MarkedSheet`, so
-it draws at the zoom box's zoom, whole in physical pixels, hatches color 0
+it draws at the zoom box's zoom, whole in physical pixels, fills color 0
 where asked, and leaves the buttons to the pan while its hand is up. It
 turns the mouse into pixels: a left press, each pixel a left drag reaches,
 clamped to the picture so a stroke run off the edge keeps painting along it,

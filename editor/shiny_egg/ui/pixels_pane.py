@@ -6,7 +6,7 @@ The pane holds what is the mode's own: a
 :class:`~shiny_egg.ui.pixel_canvas.PixelSheet` scrolled by a
 :class:`~shiny_egg.ui.sheet_marks.MarkedArea` at the window's zoom, a page
 for a message in its place, the :class:`~shiny_egg.ui.tool_rail.ToolRail`,
-the grid and hatch controls, the :class:`PenGrid`, the clipboard
+the grid and Color 0 controls, the :class:`PenGrid`, the clipboard
 (:mod:`~shiny_egg.ui.pixel_clipboard`), and the document with its surface,
 its base and the :class:`~shiny_egg.pixel_tools.Tools` and history over it.
 
@@ -64,7 +64,7 @@ from shiny_egg.layer_area import (
 from shiny_egg.level_colors import current_colors
 from shiny_egg.level_icons import BLOCKS
 from shiny_egg.palettes import Swatch
-from shiny_egg.pixel_documents import AreaDocument, PixelDocument, cut
+from shiny_egg.pixel_documents import AreaDocument, PixelDocument, cut, drawn_hex
 from shiny_egg.pixel_edit import TILE_SIDE, PixelSurface
 from shiny_egg.pixel_tools import (
     PAINTING,
@@ -84,7 +84,7 @@ from shiny_egg.ui.render import indexed_to_image
 from shiny_egg.ui.settings import load_enum_setting, save_enum_setting
 from shiny_egg.ui.sheet_marks import MarkedArea
 from shiny_egg.ui.swatch_grid import SwatchGrid
-from shiny_egg.ui.tile_sheet import fill_palette_picker, hatch_box, zero_region
+from shiny_egg.ui.tile_sheet import ZeroBox, fill_palette_picker, zero_region
 from shiny_egg.ui.tool_rail import ToolRail, pixel_face
 
 if TYPE_CHECKING:
@@ -106,13 +106,13 @@ HINT = (
 )
 #: Said for paint on a tile drawn in another palette than the pen's.
 OTHER_ROW = (
-    "Painted with color {index} of {tile}, this tile's palette, not of "
+    "Painted with color {index} {hex} of {tile}, this tile's palette, not of "
     "{picked}, where the pen came from."
 )
 #: Said for a pen double-clicked whose color the blob does not hold.
 NO_SOURCE = (
-    "Color {index} of {row} cannot be changed here: where the game loads it "
-    "from is not known."
+    "Color {index} {hex} of {row} cannot be changed here: where the game loads "
+    "it from is not known."
 )
 TOOL_KEY = "pixel-editor/tool"
 GRID_KEY = "pixel-editor/grid"
@@ -241,9 +241,9 @@ class PixelsPane(QWidget):
         )
         self.grid.currentIndexChanged.connect(self._grid_picked)
         grid_row.addWidget(self.grid)
-        self.hatch = hatch_box()
-        self.hatch.toggled.connect(self._hatched)
-        grid_row.addWidget(self.hatch)
+        self.zero = ZeroBox()
+        self.zero.changed.connect(self._zero_changed)
+        grid_row.addWidget(self.zero)
         grid_row.addStretch(1)
         side.addLayout(grid_row)
         self.pens = PenGrid()
@@ -253,6 +253,7 @@ class PixelsPane(QWidget):
         side.addStretch(1)
         layout.addLayout(side)
         self.sheet.set_grid(self.grid_mode)
+        self.sheet.set_zero_brush(self.zero.brush)
         #: A pen's color changed through the color dialog: the window's
         #: follower hears the staging and redraws.
         self._color_change = ColorChange(window, lambda: None)
@@ -449,7 +450,9 @@ class PixelsPane(QWidget):
         shown = tools.shown()
         width, height = shown.width, shown.height
         zero = (
-            zero_region(shown.pixels, width, height) if self.hatch.isChecked() else None
+            None
+            if self.zero.brush is None
+            else zero_region(shown.pixels, width, height)
         )
         pixels, table = self.document.image(shown, self.drawn)
         self.sheet.set_sheet(
@@ -484,8 +487,8 @@ class PixelsPane(QWidget):
             0, int((first + span / 2) / ratio), 0, int(span / ratio / 2) + 8
         )
 
-    def _hatched(self) -> None:
-        self.sheet.set_hatched(self.hatch.isChecked())
+    def _zero_changed(self) -> None:
+        self.sheet.set_zero_brush(self.zero.brush)
         if self.tools is not None:
             self.draw()
 
@@ -529,16 +532,26 @@ class PixelsPane(QWidget):
         swatch = self.pens.swatches[index]
         if swatch.offset is None:
             row, pen = divmod(index, self.document.colors)
-            self._window.say(NO_SOURCE.format(index=pen, row=self.drawn[row].name))
+            self._window.say(
+                NO_SOURCE.format(
+                    index=pen, hex=self._hex(row, pen), row=self.drawn[row].name
+                )
+            )
             return
         self._color_change.start(self._window.workspace, swatch.offset, swatch.word)
 
     def _eyedrop(self, x: int, y: int) -> None:
-        """Take the index under ``(x, y)``, in the row it is drawn in."""
+        """Take the index under ``(x, y)``, in the row it is drawn in, and
+        say its color."""
         shown = self.tools.shown()
-        if shown.contains(x, y):
-            self._pen_row = self.document.row_at(shown, x, y)
+        self._pen_row = self.document.row_at(shown, x, y)
         self.tools.eyedrop(x, y)
+        pen = self.tools.pen
+        self._window.say(f"Picked color {pen} {self._hex(self._pen_row, pen)}.")
+
+    def _hex(self, row: int, index: int) -> str:
+        """Color ``index`` of the drawn row ``row`` as ``#rrggbb``."""
+        return drawn_hex(self.drawn[row], self.document.colors, index)
 
     # -- the mouse -------------------------------------------------------------
 
@@ -565,7 +578,10 @@ class PixelsPane(QWidget):
             return
         self._window.say(
             OTHER_ROW.format(
-                index=self.tools.pen, tile=self.drawn[row].name, picked=self.row.name
+                index=self.tools.pen,
+                hex=self._hex(row, self.tools.pen),
+                tile=self.drawn[row].name,
+                picked=self.row.name,
             )
         )
 
@@ -602,7 +618,7 @@ class PixelsPane(QWidget):
         if x < 0 or self._inert:
             line.setText("")
         else:
-            line.setText(self.document.describe(self.tools.shown(), x, y))
+            line.setText(self.document.describe(self.tools.shown(), x, y, self.drawn))
         if self.tools is not None and not self._inert:
             self.sheet.set_preview(self._preview(self.tools.shown()))
 

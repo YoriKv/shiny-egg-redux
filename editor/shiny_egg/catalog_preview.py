@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shiny_egg.edit import Level
+from shiny_egg.header import pictured
 from shiny_egg.invisible import invisible
 from shiny_egg.level import CELL_SIDE, Layer1
 from shiny_egg.level_snapshot import (
@@ -126,15 +127,19 @@ COMPANIONS: Mapping[int, tuple[Companion, ...]] = {
 
 @dataclass(frozen=True)
 class CatalogBasis:
-    """The current tab's level as its pictures see it."""
+    """The current tab's level as its pictures see it: two that are equal
+    give the same pictures."""
 
     project: Project
     #: How many builds have replaced the project's ROM this session.
     builds: int
     level: int
     world: int
-    header: bytes
+    #: What the asks load. Compared by :attr:`pictured_header`.
+    header: bytes = field(compare=False)
     seed: int
+    #: The part of the patch set a picture depends on
+    #: (:attr:`shiny_egg.ui.preview_set.PreviewSet.drawn_set`).
     patches: Mapping[int, bytes]
     #: The document the header is read from, for its records' sizes; not
     #: part of the basis.
@@ -148,6 +153,13 @@ class CatalogBasis:
     asset_patches: Mapping[int, bytes] = field(
         default_factory=dict, compare=False, repr=False
     )
+    #: :attr:`header` less what no picture depends on
+    #: (:func:`shiny_egg.header.pictured`).
+    pictured_header: bytes = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        less = pictured(self.header, self.document.header_bits)
+        object.__setattr__(self, "pictured_header", less)
 
 
 def sprite_level(basis: CatalogBasis, id: int) -> bytes:

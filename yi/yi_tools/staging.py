@@ -6,7 +6,8 @@ source tree on every pass and looks each ``incbin`` up along the include path,
 and those round trips, not the assembling, are most of its time. So a staged
 build copies what it reads -- the source root, the assets root and the
 compile cache -- to local scratch, builds there, and copies back what it
-leaves: the ROM, its symbols, a failure log and the new cache entries.
+leaves: the ROM, its symbols, a failure log, the new cache entries and the
+kept audio assemblies.
 
 The copy runs many files at once, because it is bound by each file's round
 trip rather than by bandwidth. Staging is skipped where it would not pay

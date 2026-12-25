@@ -2,17 +2,16 @@
 Validation dock: one reading the two share, taken while either shows.
 
 The main window keeps one :class:`ReportSource` and hands it each project's
-workspace. While a view watches it, it follows the current tab, the
-workspace's pending changes once they settle, the stage map and the
-nicknames. The records are read off the UI thread
-(:func:`shiny_egg.stage_stats.read`, through a
-:class:`~shiny_egg.ui.reader.Reader`); the coin counts need each level
-loaded, which the pane's loader does with no tab
-(:meth:`~shiny_egg.ui.level_pane.LevelPane.ask_count`), and the report says
-so until their level's count lands. A count is kept for the stream, patch
-set, seed and build it was taken of, so a reading that changes one level
-counts that level again and no other, and a rebuild counts every level
-again. ``docs/editor/statistics.md`` is the design.
+workspace. While a view watches it, it follows the current tab, the workspace's
+pending changes once they settle, the stage map and the nicknames. The records
+are read off the UI thread (:func:`shiny_egg.stage_stats.read`, through a
+:class:`~shiny_egg.ui.reader.Reader`); the coin counts need each level loaded,
+which the pane's loader does with no tab
+(:meth:`~shiny_egg.ui.level_pane.LevelPane.ask_count`), and the report says so
+until their level's count lands. A count is kept for the stream, the part of
+the patch set a picture depends on, the seed and the build it was taken of, so
+a reading that changes one level counts that level again and no other, and a
+rebuild counts every level again. ``docs/editor/statistics.md`` is the design.
 """
 
 from __future__ import annotations
@@ -38,8 +37,8 @@ NO_LEVEL = "No level is open."
 UNREAD = "Could not read the level: {reason}"
 
 #: What a count is of: a level, its object stream, its sprite records and
-#: spriteset, the patch set, seed, header mode and graphics, and how many
-#: builds had replaced the ROM (``LevelPane.builds``).
+#: spriteset, ``LevelPane.picture_patches``, seed, header mode and graphics,
+#: and how many builds had replaced the ROM (``LevelPane.builds``).
 type CountKey = tuple[int, bytes, tuple, int, tuple, int, int, object, int]
 
 
@@ -174,7 +173,7 @@ class ReportSource(QObject):
     def _landed(self, reading: Reading) -> None:
         self.reading = reading
         pane = self._pane
-        patches = patch_items(pane.patches)
+        patches = patch_items(pane.picture_patches)
         self._wanted = {
             level: (
                 level,

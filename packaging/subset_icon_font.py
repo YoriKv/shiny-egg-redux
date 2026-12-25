@@ -6,7 +6,7 @@ the enum cannot disagree; a new member draws nothing until this is re-run.
 Every variable axis is kept: only the glyph set is cut.
 
     # google/material-design-icons -> variablefont/MaterialSymbolsOutlined.ttf
-    uv run --with fonttools packaging/subset_icon_font.py <the upstream .ttf>
+    uv run packaging/subset_icon_font.py <the upstream .ttf>
 """
 
 from __future__ import annotations

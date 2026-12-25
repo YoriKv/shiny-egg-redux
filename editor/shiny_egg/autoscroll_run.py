@@ -1,7 +1,8 @@
 """The camera of an autoscroll run, a frame a step: a port of the game's own
-maths, ``CODE_main_autoscroller`` and what it calls in bank ``$03``
-(``CODE_03D942``, ``CODE_03D997``) and the SuperFX routine that answers the
-two velocities (``FXCODE_09907C``), in the game's fixed point.
+math, ``CODE_main_autoscroller`` and what it calls in bank ``$03``
+(``CODE_03D897``, ``CODE_03D942``, ``CODE_03D997``) and the SuperFX routine
+that answers the two velocities (``FXCODE_09907C``), in the game's fixed
+point.
 
 The camera is a 32-bit number of 256ths of a pixel, as the game keeps it
 from ``!RAM_YI_Level_AutoscrollCameraXLo``: the pixel is its middle word.

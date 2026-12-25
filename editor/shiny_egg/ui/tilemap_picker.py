@@ -222,8 +222,13 @@ class PaletteRows(QWidget):
         text = ""
         if palette >= 0:
             count = self._count()
-            index = self._first + palette * count + point.x() // SWATCH % count
-            text = f"Palette {palette}: color {index} (${index:02X})\nClick to use it"
+            column = point.x() // SWATCH % count
+            index = self._first + palette * count + column
+            shown = self._rows[palette][column].name()
+            text = (
+                f"Palette {palette}: color {index} (${index:02X}) {shown}\n"
+                "Click to use it"
+            )
         QToolTip.showText(event.globalPosition().toPoint(), text, self)
         super().mouseMoveEvent(event)
 

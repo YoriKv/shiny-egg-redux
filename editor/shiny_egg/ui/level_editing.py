@@ -5,7 +5,10 @@ and a key mean, the selection, and the undo stack.
 :class:`~shiny_egg.history.History`, listens to the canvas's gestures and
 hands it the marks to draw. It does not load or save: it says
 :attr:`LevelEditor.document_changed`, and the pane redraws the picture and
-stages the file. ``docs/editor/editing.md`` is the design.
+stages the file. Shift adding to the selection and Ctrl on a move are read
+through :func:`~shiny_egg.ui.keys.canvas_modifiers`, which Editor Settings may
+swap; every other modifier is the key held.
+``docs/editor/editing.md`` is the design.
 """
 
 from __future__ import annotations
@@ -69,7 +72,6 @@ from shiny_egg.marks import (
     moved,
     next_in_stack,
     overlapping,
-    reaching,
     rows,
     shown_and_buried,
     spanned,
@@ -103,28 +105,25 @@ from shiny_egg.ui.canvas import (
     ants,
     linked,
 )
-from shiny_egg.ui.editing_kinds import Editing, RecordKind
-from shiny_egg.ui.keys import ARROWS
+from shiny_egg.ui.editing_kinds import Editing, RecordKind, Tracks
+from shiny_egg.ui.keys import ARROWS, canvas_modifiers
 from shiny_egg.ui.level_autoscroll import (
-    PICTURE_CELL,
     CheckpointKey,
     PlayFrom,
     add_step,
     checkpoints_under,
     copy_step,
-    dragged_to,
     end_step,
     is_autoscroller,
     move_step,
-    moved_track,
-    nudged,
     remove_step,
     speed_step,
     track_marks,
     track_numbers,
+    track_step,
 )
 from shiny_egg.ui.neighbor_marks import need_marks
-from shiny_egg.ui.walk_marks import WALK_COLOR
+from shiny_egg.ui.walk_marks import box_mark
 from shiny_egg.variant_badges import badges
 from shiny_egg.warps import Warp, WarpKey, moved_landing
 from yi_tools.advanced_level_settings import LevelSettings
@@ -179,29 +178,41 @@ def _cell(pixel: QPoint) -> Cell:
     return cell_at(pixel.x(), pixel.y())
 
 
-def _pixels(box: Box) -> Box:
-    return tuple(part * CELL_SIDE for part in box)
+def _adds(modifiers: Qt.KeyboardModifier) -> bool:
+    """Whether a click or a drag adds to the selection: Shift, or Ctrl where
+    Editor Settings swaps them."""
+    return bool(canvas_modifiers(modifiers) & Qt.KeyboardModifier.ShiftModifier)
+
+
+def _pixels[Cells: Box | Cell](cells: Cells) -> Cells:
+    """A box or a cell, or how far one goes, in picture pixels."""
+    return tuple(part * CELL_SIDE for part in cells)
 
 
 @dataclass(frozen=True)
 class _Moving:
     """A drag of the selection: the cell it was taken by, how far it has
-    gone."""
+    gone, and what Ctrl held at the press asks: that the autoscroller
+    selected takes its track with it, else that the drag keeps to one axis,
+    which is ``axis`` (0 across, 1 down) once the pointer has left the cell
+    it began in."""
 
     start: Cell
     step: Cell = (0, 0)
+    track: bool = False
+    locked: bool = False
+    axis: int | None = None
 
 
 @dataclass(frozen=True)
 class _Pulling:
-    """A drag of one object's edges: the cell it began on, the object as it
-    would become and how far each far end has gone."""
+    """A drag of one object's edges: the cell it began on and the object as
+    it would become."""
 
     uid: int
     grip: Grip
     start: Cell
     item: LevelObject
-    reach: Cell = (0, 0)
 
 
 @dataclass(frozen=True)
@@ -238,12 +249,12 @@ class _MovingMarker:
 @dataclass(frozen=True)
 class _MovingCheckpoint:
     """A drag of an autoscroll checkpoint, as grabbed: its key, how far its
-    box's middle is from the pointer, and the checkpoint where it is held
-    (``None`` until the pointer has moved it)."""
+    box's middle is from the pointer, and the cell it is held at (``None``
+    until the pointer has moved it)."""
 
     key: CheckpointKey
     offset: tuple[int, int]
-    to: Checkpoint | None = None
+    to: Cell | None = None
 
 
 @dataclass(frozen=True)
@@ -341,7 +352,8 @@ class LevelEditor(QObject):
     #: What is in hand would land elsewhere (:attr:`landing`): taken, put
     #: down, or carried by the pointer.
     hand_moved = Signal()
-    #: A right-click took a copy of the record given in hand.
+    #: A right-click took a copy of the record given in hand, with the rest
+    #: of the selection when it was selected.
     picked_up = Signal(object)
 
     def __init__(self, view: CanvasView, parent: QObject | None = None) -> None:
@@ -412,9 +424,14 @@ class LevelEditor(QObject):
         #: The document the rings' landmarks were last made from, and them.
         self._rings_marked: tuple[Level | None, tuple[Landmark, ...]] = (None, ())
         #: The autoscroll tracks, as the project's files hold them; ``None``
-        #: while they cannot be read. A checkpoint selected is the marker,
-        #: and the sprite record its track was reached from is remembered.
+        #: while they cannot be read; which of them show, and the uid of the
+        #: sprite record whose track always does, kept while an undo may
+        #: bring the record back (:attr:`always_shown`). A checkpoint
+        #: selected is the marker, and the sprite record a track was last
+        #: reached from is remembered.
         self._autoscroll: Autoscroll | None = None
+        self._tracks_shown = Tracks.OFF
+        self._always_shown: int | None = None
         self._track_from: int | None = None
         self._marker: WarpKey | LandmarkKey | CheckpointKey | None = None
         #: The labels last handed the canvas, by key: a link ends on one.
@@ -571,7 +588,7 @@ class LevelEditor(QObject):
                 gesture.step,
             )
         if isinstance(gesture, _Pulling):
-            if gesture.reach == (0, 0):
+            if gesture.item == document.object(gesture.uid):
                 return None
             return _Reached(
                 document.replaced(gesture.uid, gesture.item),
@@ -615,6 +632,7 @@ class LevelEditor(QObject):
     def _reset(self) -> None:
         self._selection = frozenset()
         self._marker = None
+        self._always_shown = None
         self._footprints = {}
         self._invisible = frozenset()
         self._resting = None
@@ -715,13 +733,13 @@ class LevelEditor(QObject):
 
     def _prune(self) -> None:
         """Let go of the selected records that cannot be picked, of the
-        marker while the exits are hidden, and of a checkpoint while Sprite
-        Editing is off."""
+        marker while the exits are hidden, and of a checkpoint whose track
+        no longer shows."""
         if self.document is None:
             return
         marker = self._marker
         if isinstance(marker, CheckpointKey):
-            if self._editing[RecordKind.SPRITES] is Editing.OFF:
+            if marker.sprite not in self.shown_tracks:
                 self.select(())
         elif marker is not None and not self.pickable(RecordKind.EXITS):
             self.select(())
@@ -892,10 +910,10 @@ class LevelEditor(QObject):
 
     def described_at(self, pixel: tuple[int, int]) -> str:
         """The screen exit whose label is under the pointer, else the
-        marker whose label or badge is, else the topmost record at picture
-        pixel ``pixel``, in words; or ``""``. With sprites in hand or
-        dragged, the variant the first of them with one would be there,
-        before it."""
+        marker whose label is, else the autoscroll checkpoint, the marker
+        or the topmost record at picture pixel ``pixel``, in words; or
+        ``""``. With sprites in hand or dragged, the variant the first of
+        them with one would be there, before it."""
         hand = self._variant_in_hand(cell_at(*pixel))
         under = self._described_under(pixel)
         return f"{hand}   {under}" if hand and under else hand or under
@@ -908,9 +926,7 @@ class LevelEditor(QObject):
         if self._armed:
             held = self.document.landing(self._armed, *cell)
         elif isinstance(gesture, _Moving):
-            step = self.document.step(
-                self._selection, cell[0] - gesture.start[0], cell[1] - gesture.start[1]
-            )
+            step = self._drag_step(gesture, cell)
             sprites = (
                 self.document.sprite(uid)
                 for uid in self.document.sprite_uids
@@ -932,12 +948,12 @@ class LevelEditor(QObject):
         exit_uid = self._exit_under_pointer()
         if exit_uid is not None:
             return described(self.document.exit(exit_uid), self._names)
-        found = self._checkpoints_under(pixel)
-        if found:
-            here = self.checkpoint(found[0])
-            return f"{found[0].name}, cell {here.x}, {here.y}, speed {here.speed}"
         key = self._marker_label_under_pointer()
         if key is None:
+            found = self._checkpoints_picked(pixel)
+            if found:
+                here = self.checkpoint(found[0])
+                return f"{found[0].name}, cell {here.x}, {here.y}, speed {here.speed}"
             keys = self._markers_under(cell_at(*pixel))
             key = keys[0] if keys else None
         if isinstance(key, LandmarkKey):
@@ -1076,6 +1092,12 @@ class LevelEditor(QObject):
         }:
             # A ring's checkpoint goes with its ring.
             self._marker = None
+        if (
+            isinstance(self._marker, CheckpointKey)
+            and self._marker.sprite not in self.shown_tracks
+        ):
+            # The record always shown went or came back.
+            self._marker = None
         self._redraw()
         if document.sprites != before.sprites:
             self.sprites_changed.emit()
@@ -1156,11 +1178,17 @@ class LevelEditor(QObject):
         elif self.selected_exit is not None:
             self._move_exit(dx, dy)
         elif self._selection:
-            if self._commit(
-                self.document.moved(self._selection, dx, dy),
-                f"Move {named(self.held())}",
-            ):
-                self._say_needs()
+            self._move_records(dx, dy)
+
+    def _move_records(self, dx: int, dy: int) -> bool:
+        """Move the records selected ``dx``, ``dy`` cells; whether they
+        went anywhere."""
+        made = self._commit(
+            self.document.moved(self._selection, dx, dy), f"Move {named(self.held())}"
+        )
+        if made:
+            self._say_needs()
+        return made
 
     def replace_sprite(self, item: LevelSprite) -> None:
         """Make the one selected sprite ``item``: another ID or another cell."""
@@ -1200,7 +1228,7 @@ class LevelEditor(QObject):
         undo step."""
         if len(self._selection) == 1 and self._selection <= set(self.document.uids):
             (uid,) = self._selection
-            item, _ = self.document.pulled(uid, dx, dy)
+            item = self.document.pulled(uid, dx, dy)
             self._commit(self.document.replaced(uid, item), "Resize Object")
 
     def reindex(self, index: int) -> None:
@@ -1801,17 +1829,76 @@ class LevelEditor(QObject):
         """The autoscroll tracks; ``None`` while they cannot be read."""
         return self._autoscroll
 
+    def set_autoscrollers(self, shown: Tracks) -> None:
+        """Show the tracks ``shown`` says, and none always. A checkpoint of
+        a track that no longer shows is let go."""
+        self._show_tracks(shown, None)
+
+    def set_always_shown(self, uid: int) -> None:
+        """Always show the track of the autoscroller record ``uid``, alone,
+        until :meth:`set_autoscrollers`. A checkpoint of another track is
+        let go."""
+        self._show_tracks(self._tracks_shown, uid)
+
+    def _show_tracks(self, shown: Tracks, always: int | None) -> None:
+        if (shown, always) == (self._tracks_shown, self._always_shown):
+            return
+        self._tracks_shown, self._always_shown = shown, always
+        self._prune()
+        self._redraw()
+
     @property
-    def shown_track(self) -> int | None:
-        """The autoscroller whose track is drawn: while Sprite Editing is on
-        and the tracks are read, that of the one sprite selected, or of the
-        checkpoint selected."""
-        if self._autoscroll is None or self._editing[RecordKind.SPRITES] is Editing.OFF:
+    def placed_autoscrollers(self) -> tuple[PlacedSprite, ...]:
+        """The level's autoscroller records, in stream order."""
+        if self.document is None:
+            return ()
+        return tuple(
+            placed
+            for placed in self.document.sprites
+            if is_autoscroller(placed.sprite.id)
+        )
+
+    @property
+    def always_shown(self) -> int | None:
+        """The uid of the autoscroller record whose track always shows,
+        alone; ``None`` for none, or while the level does not place it."""
+        uids = {placed.uid for placed in self.placed_autoscrollers}
+        return self._always_shown if self._always_shown in uids else None
+
+    @property
+    def edited_track(self) -> int | None:
+        """The autoscroller the Properties panel and the edits act on: the
+        checkpoint selected's, or the one sprite selected, whether or not
+        its track shows; ``None`` for neither, or while the tracks cannot be
+        read."""
+        if self._autoscroll is None:
             return None
         if isinstance(self._marker, CheckpointKey):
             return self._marker.sprite
         uid = self._autoscroll_uid()
         return None if uid is None else self.document.sprite(uid).id
+
+    @property
+    def shown_tracks(self) -> tuple[int, ...]:
+        """The autoscrollers whose tracks are drawn and can be picked, in
+        order: :attr:`always_shown`'s; or with :attr:`Tracks.ON`, every one the
+        level places, and the checkpoint selected's; or with
+        :attr:`Tracks.OFF`, :attr:`edited_track` while Sprite Editing is
+        on."""
+        if self._autoscroll is None:
+            return ()
+        always = self.always_shown
+        if always is not None:
+            return (self.document.sprite(always).id,)
+        if self._tracks_shown is Tracks.ON:
+            found = {placed.sprite.id for placed in self.placed_autoscrollers}
+            if isinstance(self._marker, CheckpointKey):
+                found.add(self._marker.sprite)
+            return tuple(sorted(found))
+        track = self.edited_track
+        if track is None or self._editing[RecordKind.SPRITES] is Editing.OFF:
+            return ()
+        return (track,)
 
     def _autoscroll_uid(self) -> int | None:
         """The one sprite selected, while it is an autoscroller."""
@@ -1823,19 +1910,23 @@ class LevelEditor(QObject):
         return uid if is_autoscroller(self.document.sprite(uid).id) else None
 
     @property
-    def track_sprite(self) -> int | None:
-        """The uid of the sprite record the track shown was reached from:
-        the one selected, or remembered while one of its checkpoints is;
-        ``None`` once the record is gone or is another sprite."""
-        sprite = self.shown_track
-        uid = self._track_from
-        if (
-            sprite is None
-            or uid not in self.document.sprite_uids
-            or self.document.sprite(uid).id != sprite
-        ):
-            return None
-        return uid
+    def track_uid(self) -> int | None:
+        """The uid of the sprite record :attr:`edited_track` is drawn from
+        (:meth:`_record_of`)."""
+        track = self.edited_track
+        return None if track is None else self._record_of(track)
+
+    def _record_of(self, sprite: int) -> int | None:
+        """The uid of the record autoscroller ``sprite``'s track is drawn
+        from: the one always shown, else the one last selected, else the
+        level's first; ``None`` where the level does not place it."""
+        uids = [
+            placed.uid for placed in self.document.sprites if placed.sprite.id == sprite
+        ]
+        for uid in (self._always_shown, self._track_from):
+            if uid in uids:
+                return uid
+        return next(iter(uids), None)
 
     @property
     def selected_checkpoint(self) -> CheckpointKey | None:
@@ -1848,22 +1939,32 @@ class LevelEditor(QObject):
         return self._autoscroll.track(key.sprite)[key.number]
 
     def select_checkpoint(self, key: CheckpointKey) -> None:
-        """Select the checkpoint ``key`` names, and nothing else: its track
-        stays shown."""
+        """Select the checkpoint ``key`` names, of a track that shows, and
+        nothing else: the track stays shown."""
         self._select_marker(key)
 
     def _checkpoints_under(self, pixel: tuple[int, int]) -> list[CheckpointKey]:
-        """The checkpoints of the track shown under ``pixel``, the last
-        drawn first."""
-        sprite = self.shown_track
-        if sprite is None:
-            return []
-        track = self._autoscroll.track(sprite)
+        """The checkpoints of the tracks shown under ``pixel``, the last
+        track's and the last number first."""
         scale = self._canvas.magnification.logical
         return [
             CheckpointKey(sprite, number)
-            for number in checkpoints_under(track, pixel, scale)
+            for sprite in reversed(self.shown_tracks)
+            for number in checkpoints_under(
+                self._autoscroll.track(sprite), pixel, scale
+            )
         ]
+
+    def _checkpoints_picked(self, pixel: tuple[int, int]) -> list[CheckpointKey]:
+        """The checkpoints under ``pixel`` as a press or a click goes down
+        them: :meth:`_checkpoints_under`'s, with :attr:`edited_track`'s
+        first while the selected marker is not one of them, since its track
+        is the one drawn on top."""
+        found = self._checkpoints_under(pixel)
+        if self._marker in found:
+            return found
+        edited = self.edited_track
+        return sorted(found, key=lambda key: key.sprite != edited)
 
     def _edit_autoscroll(
         self, edit: Callable[[Autoscroll], Autoscroll], label: str
@@ -1888,8 +1989,43 @@ class LevelEditor(QObject):
 
     def _move_checkpoint(self, dx: int, dy: int) -> None:
         self.move_checkpoint_to(
-            *nudged(self.checkpoint(self.selected_checkpoint), dx, dy)
+            *autoscroll.nudged(self.checkpoint(self.selected_checkpoint), dx, dy)
         )
+
+    @property
+    def _carried_track(self) -> int | None:
+        """The autoscroller whose track Ctrl carries along: the one
+        selected, while its track is shown; ``None`` while one of its
+        checkpoints is selected instead."""
+        if self._autoscroll_uid() is None or self.edited_track not in self.shown_tracks:
+            return None
+        return self.edited_track
+
+    def _step_with_track(self, dx: int, dy: int) -> Cell:
+        """How far the autoscroller selected and its track both go, of
+        ``dx``, ``dy`` cells."""
+        dx, dy = self.document.step(self._selection, dx, dy)
+        sprite = self._carried_track
+        if sprite is None:
+            return dx, dy
+        return autoscroll.track_held(self._autoscroll.track(sprite), dx, dy)
+
+    def move_with_track(self, dx: int, dy: int) -> None:
+        """Move the autoscroller selected and every checkpoint of its track
+        by the same ``dx``, ``dy`` cells, as far as both go: the level's
+        step, then the project's. A selection with no track shown, as a
+        delete or an undo during the drag leaves, moves as :meth:`move`
+        does."""
+        sprite = self._carried_track
+        if sprite is None:
+            self.move(dx, dy)
+            return
+        dx, dy = self._step_with_track(dx, dy)
+        if self._move_records(dx, dy):
+            self._edit_autoscroll(
+                lambda model: autoscroll.move_track(model, sprite, dx, dy),
+                track_step(sprite),
+            )
 
     def set_checkpoint_speed(self, speed: int) -> None:
         key = self.selected_checkpoint
@@ -1900,21 +2036,19 @@ class LevelEditor(QObject):
 
     def add_checkpoint(self) -> None:
         """A checkpoint after the one selected, or after the last of the
-        track of the autoscroller selected; the one added is selected."""
+        track of the autoscroller selected; the one added is selected, where
+        the track shows."""
         key = self.selected_checkpoint
         if key is None:
-            sprite = self.shown_track
+            sprite = self.edited_track
             key = CheckpointKey(sprite, len(self._autoscroll.track(sprite)) - 1)
         added = CheckpointKey(key.sprite, key.number + 1)
         before = self._autoscroll
         self._edit_autoscroll(
-            lambda model: autoscroll.insert(
-                model, key.sprite, key.number, PICTURE_CELL
-            ),
+            lambda model: autoscroll.insert(model, key.sprite, key.number),
             add_step(added),
         )
-        if self._autoscroll is not before:
-            self._remember_track()
+        if self._autoscroll is not before and added.sprite in self.shown_tracks:
             self.select_checkpoint(added)
 
     def remove_checkpoint(self) -> None:
@@ -1927,15 +2061,16 @@ class LevelEditor(QObject):
         )
 
     def set_track_end(self, end: End) -> None:
-        """End the shown track's path with ``end``."""
-        sprite = self.shown_track
+        """End :attr:`edited_track`'s path with ``end``."""
+        sprite = self.edited_track
         self._edit_autoscroll(
             lambda model: autoscroll.set_end(model, sprite, end), end_step(sprite)
         )
 
     def own_copy(self) -> None:
-        """Give the shown track its own copy of the records it visits."""
-        sprite = self.shown_track
+        """Give :attr:`edited_track` its own copy of the records it
+        visits."""
+        sprite = self.edited_track
         self._edit_autoscroll(
             lambda model: autoscroll.own_copy(model, sprite), copy_step(sprite)
         )
@@ -1951,8 +2086,9 @@ class LevelEditor(QObject):
         self.play_asked.emit(PlayFrom(sprite.id, cell=(sprite.x, sprite.y)))
 
     def select_track_sprite(self) -> None:
-        """Select the sprite record the shown track was reached from."""
-        self.select({self.track_sprite})
+        """Select the sprite record the checkpoint selected's track is drawn
+        from, turning Sprite Editing on where it is off."""
+        self.reveal({self.track_uid})
 
     def _remember_track(self) -> None:
         """Remember the autoscroller selected as the record its track's
@@ -1962,28 +2098,44 @@ class LevelEditor(QObject):
             self._track_from = uid
 
     def _track_drawing(self) -> tuple[list[Mark], list[Label]]:
-        """The shown track, numbered, a drag's checkpoint where it is held,
-        the dashed line from the sprite record carried with a drag of it,
-        and that record outlined while a checkpoint is selected."""
-        sprite = self.shown_track
-        if sprite is None:
-            return [], []
-        model, gesture = self._autoscroll, self._gesture
-        key = self.selected_checkpoint
-        track = model.track(sprite)
-        if isinstance(gesture, _MovingCheckpoint) and gesture.to is not None:
-            track = moved_track(model, sprite, gesture.key.number, gesture.to)
-        uid = self.track_sprite
-        start = None
+        """Each shown track, numbered, as the gesture under way would leave
+        it, :attr:`edited_track` over the others; the dashed line from its
+        sprite record, carried with a drag of it; and the record of the
+        checkpoint selected's outlined."""
+        gesture, key = self._gesture, self.selected_checkpoint
+        edited = self.edited_track
         marks: list[Mark] = []
-        if uid is not None:
-            step = gesture.step if isinstance(gesture, _Moving) else (0, 0)
-            box = moved(self.cover(uid), (step[0] * CELL_SIDE, step[1] * CELL_SIDE))
-            start = (int(middle(box)[0]), int(middle(box)[1]))
-            if key is not None:
-                marks.append(Mark(boxed(box), WALK_COLOR, cased=True))
-        marks += track_marks(track, start, None if key is None else key.number)
-        return marks, track_numbers(track)
+        numbers: list[Label] = []
+        model = self._tracks_reached()
+        for sprite in sorted(self.shown_tracks, key=lambda one: one == edited):
+            track = model.track(sprite)
+            selected = key.number if key is not None and key.sprite == sprite else None
+            uid = self._record_of(sprite)
+            start = None
+            if uid is not None:
+                carried = isinstance(gesture, _Moving) and uid in self._selection
+                step = gesture.step if carried else (0, 0)
+                box = moved(self.cover(uid), _pixels(step))
+                start = (int(middle(box)[0]), int(middle(box)[1]))
+                if selected is not None:
+                    marks.append(box_mark(box))
+            marks += track_marks(track, start, selected)
+            numbers += track_numbers(sprite, track)
+        return marks, numbers
+
+    def _tracks_reached(self) -> Autoscroll | None:
+        """The tracks as the gesture under way would leave them: a drag's
+        checkpoint where it is held, or the track a Ctrl-drag takes along,
+        and with either the tracks that share its records."""
+        model, gesture = self._autoscroll, self._gesture
+        if isinstance(gesture, _MovingCheckpoint) and gesture.to is not None:
+            key = gesture.key
+            return autoscroll.move(model, key.sprite, key.number, *gesture.to)
+        if isinstance(gesture, _Moving) and gesture.track:
+            sprite = self._carried_track
+            if sprite is not None:
+                return autoscroll.move_track(model, sprite, *gesture.step)
+        return model
 
     # -- the links ---------------------------------------------------------------
 
@@ -2046,24 +2198,22 @@ class LevelEditor(QObject):
 
     # -- the pointer -----------------------------------------------------------
 
-    def _pressed(
-        self, pixel: QPoint, modifiers: Qt.KeyboardModifier
-    ) -> tuple[Cell, bool] | None:
+    def _pressed(self, pixel: QPoint, modifiers: Qt.KeyboardModifier) -> Cell | None:
         """A click or a drag begins at ``pixel``: the canvas takes the keys,
-        and what is in hand is put down there, Shift keeping it in hand.
-        ``None`` once it is; else the cell and whether Shift is held."""
+        and what is in hand is put down there, the Shift key keeping it in
+        hand. ``None`` once it is; else the cell."""
         self._view.setFocus(Qt.FocusReason.MouseFocusReason)
         cell = _cell(pixel)
-        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        keep = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         if self._armed:
             # A drag of anything but one sized object (_drag_begun) is still
             # one placement, where it was aimed.
-            self._place(cell, keep=shift)
+            self._place(cell, keep=keep)
             return None
         if self._placing_exit:
-            self._place_exit(cell, keep=shift)
+            self._place_exit(cell, keep=keep)
             return None
-        return cell, shift
+        return cell
 
     def lock(self, reason: str | None) -> None:
         """Refuse every gesture that selects, places, moves or resizes, the
@@ -2091,28 +2241,28 @@ class LevelEditor(QObject):
         if self._picking_area:
             self._pick_area(_cell(pixel), _cell(pixel))
             return
-        pressed = self._pressed(pixel, modifiers)
-        if pressed is None:
+        cell = self._pressed(pixel, modifiers)
+        if cell is None:
             return
-        cell, shift = pressed
+        adding = _adds(modifiers)
         exit_uid = self._exit_under_pointer()
         if exit_uid is not None:
             # A label is over everything, and is selected alone.
             self.select({exit_uid})
             return
         key = self._marker_label_under_pointer()
-        if key is not None and not shift:
+        if key is not None and not adding:
             self._select_marker(key)
             return
         stack = self.stack_at(_point(pixel))
-        if shift:
+        if adding:
             if stack:
                 self.select(self._records_selected() ^ {stack[0]})
             return
-        # The checkpoints of the track shown and the markers are over the
+        # The checkpoints of the tracks shown and the markers are over the
         # records, as the markers' labels are.
         picks: list[int | WarpKey | LandmarkKey | CheckpointKey] = [
-            *self._checkpoints_under(_point(pixel)),
+            *self._checkpoints_picked(_point(pixel)),
             *self._markers_under(cell),
             *stack,
         ]
@@ -2127,21 +2277,22 @@ class LevelEditor(QObject):
 
     def _padding_clicked(self, modifiers: Qt.KeyboardModifier) -> None:
         """A click outside the level is one on a cell that holds nothing: it
-        lets go of what is selected, unless Shift is held. What is in hand
-        stays there."""
+        lets go of what is selected, unless the click adds (:func:`_adds`).
+        What is in hand stays there."""
         if self._refused():
             return
         if self._armed or self._placing_exit or self._picking_area:
             return
         self._view.setFocus(Qt.FocusReason.MouseFocusReason)
-        if not modifiers & Qt.KeyboardModifier.ShiftModifier:
+        if not _adds(modifiers):
             self.select(())
 
     def _double_clicked(self, pixel: QPoint) -> None:
         """A double-click on a warp's label follows it; on an arrival
         marker, goes to the exit it is the landing of; on a landmark, opens
         Project > World Map on its slot, or selects a ring's checkpoint's
-        ring."""
+        ring. An autoscroll checkpoint, which is over the markers, takes the
+        double-click and does nothing with it."""
         if self._refused():
             return
         if self._placing_exit or self._armed or self._picking_area:
@@ -2152,6 +2303,8 @@ class LevelEditor(QObject):
             return
         key = self._marker_label_under_pointer()
         if key is None:
+            if self.selected_checkpoint in self._checkpoints_under(_point(pixel)):
+                return
             keys = self._markers_under(_cell(pixel))
             # The first press selected one of them: that one.
             key = self._marker if self._marker in keys else next(iter(keys), None)
@@ -2162,8 +2315,9 @@ class LevelEditor(QObject):
 
     def _right_clicked(self, pixel: QPoint, modifiers: Qt.KeyboardModifier) -> None:
         """Take a copy of the record under the pointer in hand, the selected
-        one when clicks have gone down the stack to it; over nothing, or with
-        a screen exit or an area pick in hand, put down what is in hand."""
+        one when clicks have gone down the stack to it, and the rest of the
+        selection with it; over nothing, or with a screen exit or an area
+        pick in hand, put down what is in hand."""
         if self._refused():
             return
         if self._placing_exit or self._picking_area:
@@ -2173,7 +2327,7 @@ class LevelEditor(QObject):
         if stack:
             uid = next((uid for uid in stack if uid in self._selection), stack[0])
             item = self.document.item(uid)
-            self.arm([item])
+            self.arm(self.held() if uid in self._selection else [item])
             self._pointer = _cell(pixel)
             self._redraw()
             self.picked_up.emit(item)
@@ -2235,25 +2389,25 @@ class LevelEditor(QObject):
             self._view.setFocus(Qt.FocusReason.MouseFocusReason)
             cell = _cell(pixel)
             (item,) = self.document.landing(armed, *cell)
-            shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
-            self._gesture = _Placing(cell, item, keep=shift)
+            keep = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+            self._gesture = _Placing(cell, item, keep=keep)
             self._redraw()
             return
-        pressed = self._pressed(pixel, modifiers)
-        if pressed is None:
+        cell = self._pressed(pixel, modifiers)
+        if cell is None:
             return
-        cell, shift = pressed
+        adding = _adds(modifiers)
         exit_uid = self._exit_under_pointer()
         if exit_uid is not None:
             self.select({exit_uid})
             self._gesture = _MovingExit(exit_uid, self.document.exit(exit_uid).screen)
             self._redraw()
             return
-        key = None if shift else self._marker_label_under_pointer()
+        key = None if adding else self._marker_label_under_pointer()
         if key is not None:
             self._take_marker(key, cell)
             return
-        found = [] if shift else self._checkpoints_under(_point(pixel))
+        found = [] if adding else self._checkpoints_picked(_point(pixel))
         if found:
             self._take_checkpoint(
                 self._marker if self._marker in found else found[0], pixel
@@ -2266,30 +2420,50 @@ class LevelEditor(QObject):
             self._redraw()
             return
         stack = self.stack_at(_point(pixel))
-        keys = [] if shift else self._markers_under(cell)
+        keys = [] if adding else self._markers_under(cell)
         if self._marker in keys:
             self._take_marker(self._marker, cell)
             return
         if keys and not self._selection.intersection(stack):
             self._take_marker(keys[0], cell)
             return
-        if stack and not shift:
+        if stack and not adding:
             if not self._selection.intersection(stack):
                 self.select({stack[0]})
-            self._gesture = _Moving(cell)
+            ctrl = bool(
+                canvas_modifiers(modifiers) & Qt.KeyboardModifier.ControlModifier
+            )
+            track = ctrl and self._carried_track is not None
+            self._gesture = _Moving(cell, track=track, locked=ctrl and not track)
         else:
             self._gesture = _Marquee(
-                pixel, pixel, self._records_selected() if shift else frozenset()
+                pixel, pixel, self._records_selected() if adding else frozenset()
             )
         self._redraw()
+
+    def _drag_step(self, gesture: _Moving, cell: Cell) -> Cell:
+        """How far the selection's drag has gone with the pointer in
+        ``cell``."""
+        dx, dy = cell[0] - gesture.start[0], cell[1] - gesture.start[1]
+        if gesture.axis == 0:
+            dy = 0
+        elif gesture.axis == 1:
+            dx = 0
+        if gesture.track:
+            return self._step_with_track(dx, dy)
+        return self.document.step(self._selection, dx, dy)
 
     def _drag_moved(self, pixel: QPoint) -> None:
         gesture = self._gesture
         cell = _cell(pixel)
         if isinstance(gesture, _Moving):
-            step = self.document.step(
-                self._selection, cell[0] - gesture.start[0], cell[1] - gesture.start[1]
-            )
+            if gesture.locked and gesture.axis is None and cell != gesture.start:
+                # The first cell the pointer reaches picks the axis, across
+                # where it went no further down than across.
+                dx, dy = cell[0] - gesture.start[0], cell[1] - gesture.start[1]
+                gesture = replace(gesture, axis=int(abs(dy) > abs(dx)))
+                self._gesture = gesture
+            step = self._drag_step(gesture, cell)
             if step != gesture.step:
                 self._gesture = replace(gesture, step=step)
                 self._redraw()
@@ -2304,9 +2478,9 @@ class LevelEditor(QObject):
                 if gesture.grip & (Grip.TOP | Grip.BOTTOM)
                 else 0
             )
-            item, reach = self.document.pulled(gesture.uid, dx, dy)
-            if reach != gesture.reach:
-                self._gesture = replace(gesture, item=item, reach=reach)
+            item = self.document.pulled(gesture.uid, dx, dy)
+            if item != gesture.item:
+                self._gesture = replace(gesture, item=item)
                 self._redraw()
         elif isinstance(gesture, _Placing):
             if not gesture.followed and cell == gesture.start:
@@ -2323,9 +2497,9 @@ class LevelEditor(QObject):
                 self._gesture = replace(gesture, screen=screen)
                 self._redraw()
         elif isinstance(gesture, _MovingCheckpoint):
-            to = dragged_to(
-                self.checkpoint(gesture.key),
-                (pixel.x() + gesture.offset[0], pixel.y() + gesture.offset[1]),
+            to = autoscroll.pointed(
+                pixel.x() + gesture.offset[0],
+                pixel.y() + gesture.offset[1],
             )
             if to != gesture.to:
                 self._gesture = replace(gesture, to=to)
@@ -2361,7 +2535,10 @@ class LevelEditor(QObject):
     def _drag_ended(self, pixel: QPoint) -> None:
         gesture, self._gesture = self._gesture, None
         if isinstance(gesture, _Moving):
-            self.move(*gesture.step)
+            if gesture.track:
+                self.move_with_track(*gesture.step)
+            else:
+                self.move(*gesture.step)
         elif isinstance(gesture, _Pulling):
             self._commit(
                 self.document.replaced(gesture.uid, gesture.item), "Resize Object"
@@ -2379,7 +2556,7 @@ class LevelEditor(QObject):
                 warp = self._warp(gesture.key)
                 self._edit_warp(warp, _landed(warp, gesture.step).exit, "Move Landing")
         elif isinstance(gesture, _MovingCheckpoint) and gesture.to is not None:
-            self.move_checkpoint_to(gesture.to.x, gesture.to.y)
+            self.move_checkpoint_to(*gesture.to)
         elif isinstance(gesture, _Sweep):
             self._pick_area(gesture.start, _cell(pixel))
             return
@@ -2504,6 +2681,14 @@ class LevelEditor(QObject):
             self.window_keys[key]()
             return True
         shift = modifiers == Qt.KeyboardModifier.ShiftModifier
+        if (
+            canvas_modifiers(modifiers) == Qt.KeyboardModifier.ControlModifier
+            and key in ARROWS
+            and self._locked is None
+            and self._carried_track is not None
+        ):
+            self.move_with_track(*ARROWS[key])
+            return True
         if self.document is None or (modifiers and not shift):
             return False
         if self._locked is not None:
@@ -2525,6 +2710,8 @@ class LevelEditor(QObject):
             elif self._armed or self._placing_exit or self._picking_area:
                 self.disarm()
             else:
+                if isinstance(self._gesture, _Moving):
+                    self._gesture = None
                 self.select(())
         elif key in FORWARD_KEYS:
             self.reorder(forward=True)
@@ -2701,7 +2888,7 @@ class LevelEditor(QObject):
     ) -> list[Mark]:
         """One grey mark round ``records``, each box and wedge ``step``
         cells along."""
-        by = (step[0] * CELL_SIDE, step[1] * CELL_SIDE)
+        by = _pixels(step)
         edges: list[Edge] = []
         wedges: list[Wedge] = []
         for uid, item in records:
@@ -2747,19 +2934,10 @@ class LevelEditor(QObject):
                 marks += ants(traced(cells, CELL_SIDE))
         for uid in document.sprite_uids:
             if uid in self._selection:
-                by = (step[0] * CELL_SIDE, step[1] * CELL_SIDE)
+                by = _pixels(step)
                 marks += ants(boxed(moved(self.cover(uid), by)))
         if isinstance(gesture, _Pulling):
-            marks += ants(
-                boxed(
-                    _pixels(
-                        reaching(
-                            self._held_box(gesture.uid), gesture.grip, gesture.reach
-                        )
-                    )
-                ),
-                REACHING,
-            )
+            marks += ants(boxed(_pixels(nominal(gesture.item))), REACHING)
         elif isinstance(gesture, _Marquee):
             box = spanned(
                 (gesture.start.x(), gesture.start.y()),

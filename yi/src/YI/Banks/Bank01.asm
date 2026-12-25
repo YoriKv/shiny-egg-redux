@@ -11965,9 +11965,9 @@ DATA_01DBD2:
 ; CODE_pause_handle_item_menu. Polls L/R for cursor scroll, A
 ; for item-use. On A-press, looks up !RAM_YI_Level_PauseMenuItemInventory
 ; at cursor position, writes to !RAM_YI_Level_ItemBeingUsed, dispatches
-; via DATA_item_use_check_ptrs (9 entries: 10-star / 20-star / POW / full-egg /
-; magnify / cloud / fire / ice / green melon) -- each handler decides
-; whether the item is permitted (e.g. POW requires no enemies safe).
+; via DATA_item_use_check_ptrs (9 entries, by !Define_YI_ItemID_*) -- each
+; handler decides whether the item is permitted now; the POW and the cloud
+; always are. DATA_01C0ED is the item's effect.
 ; CALLERS: CODE_pause_main.
 ;-------------------------------------------------------------------------
 CODE_01DBD5:
@@ -12104,7 +12104,7 @@ CODE_01DCB1:
 	RTS
 
 CODE_01DCB2:
-CODE_item_check_watermelon:                    ; watermelon-set permission (green/fire/ice): deny if Yoshi is in non-normal form OR already has a melon active ($6162/$6168), else JSL CODE_04F74A to fire SFX
+CODE_item_check_watermelon:                    ; watermelon-set permission (green/ice/fire): deny if Yoshi is in non-normal form OR already has a melon active ($6162/$6168), else JSL CODE_04F74A to fire SFX
 	LDA.w !EXRAM_YI_Player_CurrentFormLo|!EXRAMBankMirror
 	ORA.w $6162
 	ORA.w $6168

@@ -15,8 +15,8 @@ tables are the palette blob, the world map's Yoshi colors, map positions,
 walk points, level icon palettes, and entrance and midway tables, the
 sprites' property tables, the mini-battles' result banners, and the
 autoscroll tracks, the tail's only in a ROM built with Expandable levels
-(:func:`tables`). A change only to tables no level's picture depends on
-(:data:`UNDRAWN`) loads no level again.
+(:func:`tables`). A change only to tables no picture depends on
+(:data:`UNDRAWN`) loads no picture again.
 ``docs/editor/preview.md`` is the design.
 
 Qt-free.
@@ -248,14 +248,17 @@ MINI_BATTLE_BANNERS = _table_file(
     "DATA_mini_battle_result_banners",
     "CODE_11942C",
 )
-#: The tables a level's picture does not depend on: a set that moves only
-#: their bytes is carried by a test run and loads no level again.
+#: The tables no level's, object's or sprite's picture depends on: a set that
+#: moves only their bytes is carried by a test run and loads no picture again.
 UNDRAWN: frozenset[SourceTable] = frozenset(
     (
         AUTOSCROLL_STARTS,
         AUTOSCROLL_CHECKPOINTS,
         AUTOSCROLL_TAIL,
         MINI_BATTLE_BANNERS,
+        # Read as a level restarts from a middle ring; a load enters it anew.
+        MIDWAY_INDEXES,
+        MIDWAYS,
         # Read by the world map's code alone.
         PATH_YOSHI_COLORS,
         DOTS_X,
@@ -502,9 +505,13 @@ class Gather:
         #: The built ROM's bytes, its tables' label addresses, and the bytes
         #: its build's patches hold (:func:`read_held`).
         self._built: tuple[bytes, dict[str, int], frozenset[int]] | None = None
-        #: Each table file's inputs as the last gather read them, and its
-        #: tables' patches; ``None`` for tables that could not be previewed.
-        self._files: dict[Path, tuple[tuple[bytes, ...], dict[int, bytes] | None]] = {}
+        #: Each table file's inputs as the last gather read them, and each of
+        #: its tables' patches; ``None`` for tables that could not be
+        #: previewed.
+        self._files: dict[
+            Path,
+            tuple[tuple[bytes, ...], dict[SourceTable, dict[int, bytes]] | None],
+        ] = {}
         self.patches: dict[int, bytes] = {}
 
     def gather(self, read: Callable[[Path], bytes], rom: Path | None) -> None:
@@ -534,19 +541,21 @@ class Gather:
             tables = [table for table in self._tables if table.path == path]
             given = dict(zip(inputs, source, strict=True))
             try:
-                found = without(
-                    source_patches(given.__getitem__, built, names, tables), holds
-                )
+                found = {
+                    table: without(
+                        source_patches(given.__getitem__, built, names, (table,)),
+                        holds,
+                    )
+                    for table in tables
+                }
             except asm_data.AsmDataError as error:
                 found, refused = None, PreviewError(str(error))
                 refused.__cause__ = error
             except PreviewError as error:
                 found, refused = None, error
             self._files[path] = source, found
-        sets = [found for _, found in self._files.values()]
-        self.patches = (
-            {} if None in sets else {at: run for one in sets for at, run in one.items()}
-        )
+        refusing = any(found is None for _, found in self._files.values())
+        self.patches = {} if refusing else self._laid(lambda table: True)
         if refused is not None:
             raise refused
 
@@ -556,12 +565,17 @@ class Gather:
         level's picture depends on."""
         if not self.patches:
             return {}
-        undrawn = {table.path for table in UNDRAWN}
+        return self._laid(lambda table: table not in UNDRAWN)
+
+    def _laid(self, chosen: Callable[[SourceTable], bool]) -> dict[int, bytes]:
+        """The patches of the ``chosen`` tables, none of whose files is
+        refused."""
         return {
             at: run
-            for path, (_, found) in self._files.items()
-            if path not in undrawn
-            for at, run in found.items()
+            for _, found in self._files.values()
+            for table, patches in found.items()
+            if chosen(table)
+            for at, run in patches.items()
         }
 
     def shown(self, table: SourceTable, patches: Mapping[int, bytes]) -> bytes | None:

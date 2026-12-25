@@ -103,7 +103,7 @@ outlines, variable axes and the font's own metadata come through unchanged.
 To regenerate it from the upstream face:
 
 ```bash
-uv run --with fonttools packaging/subset_icon_font.py <the upstream .ttf>
+uv run packaging/subset_icon_font.py <the upstream .ttf>
 ```
 
 The licence ships beside the font, and Help > About names the set.
@@ -129,7 +129,7 @@ the outlines come through unchanged. To regenerate it from the upstream
 repository's `promptfont.sfd`:
 
 ```bash
-uv run --with fonttools packaging/subset_prompt_font.py <promptfont.sfd>
+uv run packaging/subset_prompt_font.py <promptfont.sfd>
 ```
 
 The OFL lets the font be bundled with a program under another licence, as a

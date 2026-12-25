@@ -30,14 +30,14 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from shiny_egg.level import CELL_SIDE
+from shiny_egg.level import CELL_SIDE, HEIGHT, WIDTH
 from shiny_egg.parallax import SCREEN_TALL, SCREEN_WIDE
 from shiny_egg.preview import AUTOSCROLL_CHECKPOINTS as CHECKPOINTS
 from shiny_egg.preview import AUTOSCROLL_STARTS as STARTS
 from shiny_egg.preview import AUTOSCROLL_TAIL as TAIL
 from shiny_egg.preview import SourceTable
+from shiny_egg.project_history import edit_files
 from shiny_egg.uses import Target, UseIndex
-from shiny_egg.world_map import edit as edit_files
 from yi_tools.asm_data import AsmDataError
 
 if TYPE_CHECKING:
@@ -49,9 +49,6 @@ type Cell = tuple[int, int]
 #: The first autoscroller; the live ones run to :data:`LAST`.
 FIRST = 0x1CA
 LAST = 0x1D4
-#: The sprites whose Init is not ``CODE_init_autoscroller`` but which have a
-#: word in the starts table: ``$1D5``'s, written ``$0000``.
-DEAD = (0x1D5,)
 #: The autoscrollers that leave vertical scrolling to the player.
 FREE_VERTICAL = frozenset({0x1CA, 0x1D4})
 #: Where ``DATA_autoscroller_tail`` lies, counted from
@@ -65,13 +62,17 @@ END = 1
 #: The highest x: ``$FE`` and ``$FF`` after a record are end commands.
 MAX_X = 0xFD
 MAX_Y = 0xFF
-#: The last cell, across and down, a record holds.
-RECORD_CELL = (MAX_X, MAX_Y)
 #: A record's speed, a signed byte.
 MIN_SPEED = -0x80
 MAX_SPEED = 0x7F
 #: Where a checkpoint's camera top is below its y's cell, in pixels.
 TOP = 0x1C
+#: The last checkpoint cell, across and down, whose camera's middle is inside
+#: the level's picture: where an added, dragged or nudged checkpoint is held.
+PICTURE_CELL: Cell = (
+    (WIDTH - 1 - SCREEN_WIDE // 2) // CELL_SIDE,
+    (HEIGHT - 1 - SCREEN_TALL // 2 - TOP) // CELL_SIDE,
+)
 #: How far "a screen further on" is, in cells, across and down.
 SCREEN_CELLS = (SCREEN_WIDE // CELL_SIDE, SCREEN_TALL // CELL_SIDE)
 #: The ``$FF`` unused bytes are written with, and how many a line.
@@ -126,6 +127,10 @@ class Checkpoint:
     @property
     def record(self) -> bytes:
         return bytes((self.x, self.y, self.speed & 0xFF))
+
+    def moved(self, dx: int, dy: int) -> Checkpoint:
+        """This one ``dx``, ``dy`` cells on."""
+        return replace(self, x=self.x + dx, y=self.y + dy)
 
 
 @dataclass(frozen=True)
@@ -236,7 +241,9 @@ def read(read_file: Read, expandable: bool) -> Autoscroll:
     walked: list[tuple[int, int]] = []
     #: Each path's first start, by its end's offset.
     firsts: dict[int, int] = {}
-    stream = {}
+    stream = {
+        base + at: byte for base, data, _ in areas for at, byte in enumerate(data)
+    }
     for sprite, offset in zip(sprites(), _offsets(read_file), strict=True):
         found = [area for area in areas if area[0] <= offset < area[0] + len(area[1])]
         if not found:
@@ -256,7 +263,6 @@ def read(read_file: Read, expandable: bool) -> Autoscroll:
             )
         walked.append((offset, base + end))
         firsts[base + end] = min(firsts.get(base + end, offset), offset)
-        stream.update((base + at, byte) for at, byte in enumerate(data))
     # A path is the records from its first start to its end command; the
     # paths in the order their first starts are.
     ends = sorted(firsts, key=firsts.__getitem__)
@@ -334,8 +340,14 @@ def written(model: Autoscroll) -> dict[pathlib.Path, str]:
     for sprite, start in zip(sprites(), model.starts, strict=True):
         starting.setdefault((start.path, start.checkpoint), []).append(sprite)
     home, tail = [], []
+    home_left, tail_left = model.home, model.tail
     for index, (path, at) in enumerate(zip(model.paths, placed, strict=True)):
-        lines = home if at < TAIL_OFFSET else tail
+        if at < TAIL_OFFSET:
+            lines = home
+            home_left -= path.size
+        else:
+            lines = tail
+            tail_left -= path.size
         for number, checkpoint in enumerate(path.checkpoints):
             for sprite in starting.get((index, number), ()):
                 lines.append(f"; ${sprite:03X}")
@@ -343,23 +355,11 @@ def written(model: Autoscroll) -> dict[pathlib.Path, str]:
         lines.append(f"\tdb ${path.end.value:02X}\t\t{END_COMMENTS[path.end]}")
     texts = {
         STARTS.path: _starts_text(offsets),
-        CHECKPOINTS.path: _records_text(
-            CHECKPOINTS_HEADER, home, model.home - _bytes(model, placed, False)
-        ),
+        CHECKPOINTS.path: _records_text(CHECKPOINTS_HEADER, home, home_left),
     }
     if model.tail:
-        texts[TAIL.path] = _records_text(
-            TAIL_HEADER, tail, model.tail - _bytes(model, placed, True)
-        )
+        texts[TAIL.path] = _records_text(TAIL_HEADER, tail, tail_left)
     return texts
-
-
-def _bytes(model: Autoscroll, placed: Iterable[int], in_tail: bool) -> int:
-    return sum(
-        path.size
-        for path, at in zip(model.paths, placed, strict=True)
-        if (at >= TAIL_OFFSET) == in_tail
-    )
 
 
 END_COMMENTS = {
@@ -400,17 +400,19 @@ TAIL_HEADER = """\
 DATA_autoscroller_tail:
 """
 
-#: The comment on each start word, by sprite.
-_START_NOTES = {0x1D5: "; $1D5, unread: its Init is CODE_init_horizontal_scroll_stop"}
+#: The starts table's last line: a word for ``$1D5``, which is no
+#: autoscroller.
+_UNREAD_START = (
+    "\tdw $0000\t; $1D5, unread: its Init is CODE_init_horizontal_scroll_stop"
+)
 
 
 def _starts_text(offsets: Iterable[int]) -> str:
-    words = [*offsets, *(0 for _ in DEAD)]
     lines = [
-        f"\tdw ${word:04X}\t{_START_NOTES.get(sprite, f'; ${sprite:03X}')}"
-        for sprite, word in enumerate(words, FIRST)
+        f"\tdw ${offset:04X}\t; ${sprite:03X}"
+        for sprite, offset in zip(sprites(), offsets, strict=True)
     ]
-    return STARTS_HEADER + "\n".join(lines) + "\n"
+    return STARTS_HEADER + "\n".join((*lines, _UNREAD_START)) + "\n"
 
 
 def _records_text(header: str, lines: list[str], unused: int) -> str:
@@ -461,6 +463,19 @@ def move(model: Autoscroll, sprite: int, number: int, x: int, y: int) -> Autoscr
     return _replaced(model, sprite, number, x=x, y=y)
 
 
+def move_track(model: Autoscroll, sprite: int, dx: int, dy: int) -> Autoscroll:
+    """Every checkpoint of ``sprite``'s track ``dx``, ``dy`` cells on; a
+    record of its path before its start stays."""
+    track = tuple(checkpoint.moved(dx, dy) for checkpoint in model.track(sprite))
+    for checkpoint in track:
+        _limited("X", checkpoint.x, 0, MAX_X)
+        _limited("Y", checkpoint.y, 0, MAX_Y)
+    start = model.start(sprite)
+    path = model.paths[start.path]
+    before = path.checkpoints[: start.checkpoint]
+    return _with_path(model, start.path, replace(path, checkpoints=(*before, *track)))
+
+
 def set_speed(model: Autoscroll, sprite: int, number: int, speed: int) -> Autoscroll:
     """The speed ``sprite``'s track heads for checkpoint ``number`` at."""
     _limited("Speed", speed, MIN_SPEED, MAX_SPEED)
@@ -480,11 +495,10 @@ def _fits(model: Autoscroll, more: int) -> None:
         )
 
 
-def insert(model: Autoscroll, sprite: int, number: int, last: Cell) -> Autoscroll:
+def insert(model: Autoscroll, sprite: int, number: int) -> Autoscroll:
     """A checkpoint after ``sprite``'s checkpoint ``number``: midway to the
     next, or a screen further on past the last, at the speed the track
-    already heads there at; held to cells from 0 to ``last``
-    (:func:`last_cell`)."""
+    already heads there at; held to cells from 0 to :data:`PICTURE_CELL`."""
     _fits(model, RECORD)
     index, record = _at(model, sprite, number)
     path = model.paths[index]
@@ -495,7 +509,7 @@ def insert(model: Autoscroll, sprite: int, number: int, last: Cell) -> Autoscrol
         speed = after.speed
     else:
         (x, y), speed = _further(path, record), here.speed
-    added = Checkpoint(*_held(x, y, last), speed)
+    added = Checkpoint(*_held(x, y), speed)
     checkpoints = (
         *path.checkpoints[: record + 1],
         added,
@@ -607,25 +621,38 @@ def edit(workspace: Workspace, model: Autoscroll, label: str) -> None:
 # -- the canvas ----------------------------------------------------------------
 
 
-def last_cell(width: int, height: int) -> Cell:
-    """The last checkpoint cell, across and down, whose camera's middle is
-    inside a level picture ``width`` by ``height`` pixels, held to
-    :data:`RECORD_CELL`: every cell from 0 to it has its middle inside."""
-    x = (width - 1 - SCREEN_WIDE // 2) // CELL_SIDE
-    y = (height - 1 - SCREEN_TALL // 2 - TOP) // CELL_SIDE
-    return min(x, MAX_X), min(y, MAX_Y)
+def _held(x: int, y: int) -> Cell:
+    return min(max(x, 0), PICTURE_CELL[0]), min(max(y, 0), PICTURE_CELL[1])
 
 
-def _held(x: int, y: int, last: Cell) -> Cell:
-    return min(max(x, 0), last[0]), min(max(y, 0), last[1])
-
-
-def pointed(x: int, y: int, last: Cell) -> Cell:
+def pointed(x: int, y: int) -> Cell:
     """The checkpoint cell whose camera's middle is nearest level pixel
-    ``x``, ``y``, held to cells from 0 to ``last``."""
+    ``x``, ``y``, held to cells from 0 to :data:`PICTURE_CELL`."""
     cell_x = round((x - SCREEN_WIDE // 2) / CELL_SIDE)
     cell_y = round((y - SCREEN_TALL // 2 - TOP) / CELL_SIDE)
-    return _held(cell_x, cell_y, last)
+    return _held(cell_x, cell_y)
+
+
+def track_held(track: tuple[Checkpoint, ...], dx: int, dy: int) -> Cell:
+    """How far a move of the whole of ``track`` by ``dx``, ``dy`` cells
+    goes, keeping its shape: each axis stopped where a checkpoint would
+    leave the level's picture (:data:`PICTURE_CELL`). An axis already past
+    the picture is held where it is, so an arrow brings it back and takes it
+    no further."""
+    steps = []
+    for wanted, cells, last in (
+        (dx, [checkpoint.x for checkpoint in track], PICTURE_CELL[0]),
+        (dy, [checkpoint.y for checkpoint in track], PICTURE_CELL[1]),
+    ):
+        steps.append(min(max(wanted, -min(cells)), max(0, last - max(cells))))
+    return steps[0], steps[1]
+
+
+def nudged(checkpoint: Checkpoint, dx: int, dy: int) -> Cell:
+    """``checkpoint``'s cell ``dx``, ``dy`` cells on, as an arrow moves it:
+    as far as :func:`track_held` lets it alone go."""
+    dx, dy = track_held((checkpoint,), dx, dy)
+    return checkpoint.x + dx, checkpoint.y + dy
 
 
 def placing(index: UseIndex, sprite: int) -> tuple[int, ...]:

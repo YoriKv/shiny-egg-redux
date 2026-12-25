@@ -158,12 +158,11 @@ class LevelTab(QWidget):
         self._centre: tuple[float, float] | None = None
         #: Whether that picture opens at actual size on it.
         self._actual = False
-        #: Camera Preview: its settings while it is on, the camera at the
-        #: middle of the view, what the frame handed to the canvas was made
-        #: of, and the gradient's lines of :attr:`snapshot`, once read
-        #: (``None`` for a flat backdrop).
+        #: Camera Preview: its settings while it is on, what the frame handed
+        #: to the canvas was made of, the camera first, and the gradient's
+        #: lines of :attr:`snapshot`, once read (``None`` for a flat
+        #: backdrop).
         self._settings: CameraSettings | None = None
-        self._camera: tuple[int, int] = (0, 0)
         self._framed: (
             tuple[tuple[int, int], CameraSettings, LevelSnapshot, Level] | None
         ) = None
@@ -383,11 +382,6 @@ class LevelTab(QWidget):
     def camera_preview(self) -> bool:
         return self._settings is not None
 
-    @property
-    def camera(self) -> tuple[int, int]:
-        """The camera Camera Preview's frame shows."""
-        return self._camera
-
     def _preview(self) -> None:
         """Hand the canvas Camera Preview's frame at the camera the middle
         of the view makes, or none: a new one only when the camera, the
@@ -400,20 +394,20 @@ class LevelTab(QWidget):
                 self.canvas.set_preview(None)
             return
         snap = parallax.Snap.NONE if self.playback is not None else settings.snap
-        self._camera = parallax.camera_at(*self.view.centre, snap)
+        camera = parallax.camera_at(*self.view.centre, snap)
         framed = self._framed
         # The snapshot and the document by identity: each is a new one
         # wherever the frame would change with it.
         if (
             framed is not None
-            and framed[:2] == (self._camera, settings)
+            and framed[:2] == (camera, settings)
             and framed[2] is self.snapshot
             and framed[3] is document
         ):
             return
-        self._framed = (self._camera, settings, self.snapshot, document)
+        self._framed = (camera, settings, self.snapshot, document)
         snapshot = self.snapshot
-        x, y = self._camera
+        x, y = camera
         bg3_tileset = document.field(BG3_TILESET)
         rates = parallax.rates(
             snapshot.scroll_rates,

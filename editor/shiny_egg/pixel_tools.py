@@ -386,21 +386,15 @@ class Tools:
 
     def eyedrop(self, x: int, y: int) -> None:
         """Take the index under ``(x, y)`` as the pen, from the picture as
-        shown, floating pixels included."""
-        shown = self.shown()
-        if not shown.contains(x, y):
-            return
-        self.set_pen(shown.get(x, y))
-        self._say(f"Picked color {self.pen}.")
+        shown, floating pixels included. The pane says it, knowing the rows."""
+        self.set_pen(self.shown().get(x, y))
 
     # -- the mouse -------------------------------------------------------------
 
     def press(self, x: int, y: int) -> None:
-        """The left button went down on pixel ``(x, y)``."""
+        """The left button went down on pixel ``(x, y)`` with any tool but
+        the Eyedropper, whose press is :meth:`eyedrop`."""
         spec = SPEC_BY_TOOL[self.tool]
-        if spec.gesture is Gesture.SAMPLE:
-            self.eyedrop(x, y)
-            return
         if spec.gesture is Gesture.MARQUEE:
             self._marquee_press(x, y)
             return

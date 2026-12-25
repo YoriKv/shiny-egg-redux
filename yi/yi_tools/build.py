@@ -82,6 +82,12 @@ writes its symbol file, beside the blobs unless
 written beside the list before the main pass runs
 (:mod:`yi_tools.superfx_exports`).
 
+**With custom-audio on**, the build first assembles itself in the cartridge's
+audio layout, and with song sets once more in the planned one, to read its
+audio tables (:func:`_plan_audio`). Both assemblies stay in the output
+directory and are reused while the inputs that decide those tables are
+unchanged (:mod:`yi_tools.kept_assembly`).
+
 **A staged build** (``stage``) runs the same steps over local copies and
 copies back what it leaves (:mod:`yi_tools.staging`).
 
@@ -107,7 +113,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from yi_tools import added_graphics, advanced_title_screen_settings
+from yi_tools import added_graphics, advanced_title_screen_settings, kept_assembly
 from yi_tools.advanced_level_settings import (
     LevelSettings,
     SettingsError,
@@ -783,6 +789,7 @@ def build_rom(
                 src_dir,
                 assets_dir,
                 output_dir,
+                output_dir,
                 compiled,
                 on_progress,
                 symbols,
@@ -879,6 +886,7 @@ def _lay_out_and_assemble(
     src_dir: Path,
     assets_dir: Path,
     output_dir: Path,
+    home_dir: Path,
     compiled: Compiled,
     on_progress: Callable[[str], None] | None,
     symbols: bool,
@@ -897,7 +905,8 @@ def _lay_out_and_assemble(
     compile cache and the assets root. ``graphics`` are the added graphics
     files' parts of the MSU-1 data file, ``None`` with MSU-1 data off; the
     result's :attr:`~BuildResult.msu` is the file laid out. ``tracks`` are
-    MSU-1 music's, whose table is written."""
+    MSU-1 music's, whose table is written. ``home_dir`` is the build's own
+    output directory, which ``output_dir`` stands in for in a staged build."""
     laid = None if graphics is None else _msu_file(graphics, ())
     text, text_root = lay_out_strings(src_dir, output_dir, features)
     layout = lay_out(
@@ -931,11 +940,25 @@ def _lay_out_and_assemble(
     defines = _defines(features, patches)
     planned, placed = None, None
     if CUSTOM_AUDIO.on(features):
+        # The roots that decide the audio tables. The moved text, the level
+        # layout, the compiled streams and the other assets only fill room
+        # the tables and the sound streams are not in.
+        layout_root = layout[1] if layout else None
+        audible = [
+            *(
+                r
+                for r in written
+                if r is not None and r not in (text_root, layout_root)
+            ),
+            assets_dir / "SPC700",
+        ]
         planned, audio_roots, placed = _plan_audio(
             version_id,
             src_dir,
             roots,
+            audible,
             output_dir,
+            home_dir,
             on_progress,
             defines,
             patch_dir,
@@ -994,6 +1017,9 @@ def _msu_file(graphics: Sequence[Part], sets: Sequence[Placed]) -> MsuFile:
 #: Where a build with custom-audio assembles itself in the stand-in audio
 #: layout, and writes the layout planned from it, inside its output directory;
 #: and where a build with sets assembles itself in that layout without them.
+#: The two assemblies are kept there for the next build
+#: (:mod:`yi_tools.kept_assembly`), so outside the audio tables they hold what
+#: the build that made them did.
 AUDIO_STAND_IN_DIR = ".audio-stand-in"
 AUDIO_LAYOUT_DIR = ".audio-layout"
 AUDIO_PLANNED_DIR = ".audio-planned"
@@ -1018,7 +1044,9 @@ def _plan_audio(
     version_id: str,
     src_dir: Path,
     roots: Sequence[Path],
+    audible: Sequence[Path],
     output_dir: Path,
+    home_dir: Path,
     on_progress: Callable[[str], None] | None,
     defines: Sequence[tuple[str, str]],
     patch_dir: Path | None,
@@ -1035,25 +1063,29 @@ def _plan_audio(
     (:mod:`yi_tools.audio_songs`), for the caller to write; refused by name
     when their streams and tables, the tables alone with the streams
     ``in_file``, are past the free bytes of bank ``$50``'s tail that the
-    sound engine and the level data ``levels`` placed there leave."""
+    sound engine and the level data ``levels`` placed there leave.
+
+    Each assembly is the one kept in ``home_dir`` when the version, the
+    defines, the source and the ``audible`` roots, and for the second the
+    plan, are those it was made from."""
     # Here rather than at the top: yi_tools.audio reaches this module through
     # yi_tools.rom_map.
     from yi_tools import audio, audio_plan, audio_songs
     from yi_tools.rom_map import rom_offset
     from yi_tools.symbols import load_symbol_file
 
-    if on_progress:
-        on_progress("custom audio: assembling in the cartridge's audio layout")
-    stand_in = _assemble_in(
-        version_id, src_dir, roots, output_dir / AUDIO_STAND_IN_DIR, on_progress,
-        defines, patch_dir, workers,
-    )  # fmt: skip
-    tables = audio_plan.read_build(
-        stand_in.output_path.read_bytes(),
-        stand_in.symbols_path,
-        stand_in.superfx_symbols_path,
-        stand_in.engine_symbols_path,
+    # Before either assembly: each writes the SuperFX exports into the patch
+    # directory, one of the audible roots.
+    inputs = kept_assembly.digest(
+        [version_id, *(f"{name}={value}" for name, value in defines)],
+        [src_dir / GAME_FOLDER, src_dir / GLOBAL_FOLDER, *audible],
     )
+    rom, *symbols = _kept_or_assembled(
+        version_id, src_dir, roots, output_dir, home_dir, AUDIO_STAND_IN_DIR,
+        inputs, "in the cartridge's audio layout", on_progress, defines,
+        patch_dir, workers,
+    )  # fmt: skip
+    tables = audio_plan.read_build(rom.read_bytes(), *symbols)
     stand_in_layout = audio_plan.read_stand_in(
         _game(src_dir) / DEFAULTS / audio_plan.FRAGMENT
     )
@@ -1069,20 +1101,15 @@ def _plan_audio(
     audio_songs.write(output_dir, None, ())
     if not sets:
         return planned, [root], None
-    if on_progress:
-        on_progress("custom audio: assembling in the planned layout for the song sets")
-    second = _assemble_in(
-        version_id, src_dir, [root, *roots], output_dir / AUDIO_PLANNED_DIR,
-        on_progress, defines, patch_dir, workers,
+    rom, *symbols = _kept_or_assembled(
+        version_id, src_dir, [root, *roots], output_dir, home_dir,
+        AUDIO_PLANNED_DIR, kept_assembly.digest([inputs], [root]),
+        "in the planned layout for the song sets", on_progress, defines,
+        patch_dir, workers,
     )  # fmt: skip
-    image = second.output_path.read_bytes()
-    tables = audio_plan.read_build(
-        image,
-        second.symbols_path,
-        second.superfx_symbols_path,
-        second.engine_symbols_path,
-    )
-    labels = dict(load_symbol_file(second.symbols_path).labels)
+    image = rom.read_bytes()
+    tables = audio_plan.read_build(image, *symbols)
+    labels = dict(load_symbol_file(symbols[0]).labels)
     stock = audio_songs.read_stock(image, tables, labels)
     placed = audio_songs.place_songs(tables, stock.entry_songs, sets, in_file)
     bank = TAILS[-1]
@@ -1108,33 +1135,43 @@ def _plan_audio(
 ENGINE_LABEL = "YI_SPCEngine"
 
 
-def _assemble_in(
+def _kept_or_assembled(
     version_id: str,
     src_dir: Path,
     roots: Sequence[Path],
-    scratch: Path,
+    output_dir: Path,
+    home_dir: Path,
+    name: str,
+    key: str,
+    where: str,
     on_progress: Callable[[str], None] | None,
     defines: Sequence[tuple[str, str]],
     patch_dir: Path | None,
     workers: int,
-) -> BuildResult:
-    """The build assembled with symbols into ``scratch``, for its audio
-    tables."""
-    scratch.mkdir(parents=True, exist_ok=True)
-    built = assemble(
-        version_id,
-        src_dir,
-        roots,
-        scratch,
-        on_progress,
-        True,
-        defines,
-        patch_dir,
-        workers,
-    )
-    assert built.symbols_path and built.superfx_symbols_path
-    assert built.engine_symbols_path
-    return built
+) -> tuple[Path, Path, Path, Path]:
+    """The build assembled with symbols for its audio tables, as its ROM and
+    three symbol files: the one kept as ``key`` in ``home_dir``'s folder
+    ``name``, else assembled into ``output_dir``'s and kept. ``where`` says
+    the layout, for progress."""
+    home, folder = home_dir / name, output_dir / name
+
+    def files(at: Path) -> tuple[Path, Path, Path, Path]:
+        rom = output_path(version_id, at)
+        return rom, *symbol_files(rom), engine_symbol_file(rom)
+
+    if kept_assembly.is_kept(files(home), home, key):
+        if on_progress:
+            on_progress(f"custom audio: reusing the kept assembly {where}")
+        return files(home)
+    if on_progress:
+        on_progress(f"custom audio: assembling {where}")
+    kept_assembly.forget(home)
+    assemble(
+        version_id, src_dir, roots, folder, on_progress, True, defines,
+        patch_dir, workers,
+    )  # fmt: skip
+    kept_assembly.keep(files(folder), home, key)
+    return files(folder)
 
 
 def _check_songs_placed(image: bytes, placed: _SetsPlaced) -> None:
@@ -1173,7 +1210,8 @@ def _staged_build(
     """:func:`build_rom` over copies in ``root``, with its products copied
     back to ``output_dir``, the symbol files dated ``stamp``. The text's and
     the level layout and the patches are written beside the staged build and
-    read there."""
+    read there; the assemblies kept for the audio tables are read from
+    ``output_dir`` and brought back as each is made."""
     src, assets, out = root / "src", root / "assets", root / "build"
     kept = compiled_dir(features)
     cache = output_dir / kept
@@ -1219,6 +1257,7 @@ def _staged_build(
             src,
             assets,
             out,
+            output_dir,
             compiled,
             on_progress,
             symbols,
@@ -1248,10 +1287,6 @@ def _staged_build(
             part = final.with_name(f".{final.name}.part")
             shutil.copyfile(staged, part)
             _publish(part, final, stamp)
-    # The build before its sets, which the editor places a set over.
-    planned = out / AUDIO_PLANNED_DIR
-    if planned.is_dir():
-        shutil.copytree(planned, output_dir / AUDIO_PLANNED_DIR, dirs_exist_ok=True)
     compiled.root = cache
     return result, compiled, layout, text
 

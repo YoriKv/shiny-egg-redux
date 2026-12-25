@@ -62,8 +62,13 @@ def hop_mark(start: Point, end: Point) -> Mark:
     )
 
 
+def box_mark(box: Box) -> Mark:
+    """The outline of ``box`` in the walk's color."""
+    return Mark(boxed(box), WALK_COLOR, cased=True)
+
+
 def point_marks(pixel: Point, side: int, selected: bool) -> list[Mark]:
     """A point's box, ``side`` pixels each side of ``pixel``: in the ants
     while ``selected``."""
-    edges = boxed(point_box(pixel, side))
-    return cased(ants(edges)) if selected else [Mark(edges, WALK_COLOR, cased=True)]
+    box = point_box(pixel, side)
+    return cased(ants(boxed(box))) if selected else [box_mark(box)]

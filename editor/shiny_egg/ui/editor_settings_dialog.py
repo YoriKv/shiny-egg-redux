@@ -43,6 +43,7 @@ WHEEL_ZOOMS_KEY = "mouse/wheel-zooms"
 THUMBNAIL_SIZE_KEY = "lists/thumbnail-size"
 WHEEL_STEPS_POPUP_KEY = "mouse/wheel-steps-dropdowns"
 WHEEL_TURNS_DROPDOWNS_KEY = "mouse/wheel-turns-dropdowns"
+SWAP_SHIFT_CTRL_KEY = "level-canvas/swap-shift-ctrl"
 
 PREPARE_AHEAD_TIP = (
     "On, the editor keeps a second emulator running and gets the test ready "
@@ -71,6 +72,12 @@ WHEEL_TURNS_DROPDOWNS_TIP = (
     "level. Off, the wheel scrolls the area around the dropdown. Dropdowns of "
     "actions, such as the Strings tab's tokens, never change this way."
 )
+SWAP_SHIFT_CTRL_TIP = (
+    "On, on the level canvas, Ctrl + click and Ctrl + drag add to the "
+    "selection, and Shift + drag keeps a move to one axis or, like Shift + "
+    "arrow keys, takes an autoscroller's whole track along. Off, the reverse. "
+    "Every other use of Shift and Ctrl keeps its key."
+)
 THUMBNAIL_SIZE_TIP = (
     "The picture beside each name in the object and sprite lists. Large is "
     "twice Normal's size. None shows names only and saves the processor time "
@@ -88,6 +95,7 @@ def preferences() -> Preferences:
         load_enum_setting(THUMBNAIL_SIZE_KEY, shipped.thumbnail_size),
         load_bool_setting(WHEEL_STEPS_POPUP_KEY, shipped.wheel_steps_popup),
         load_bool_setting(WHEEL_TURNS_DROPDOWNS_KEY, shipped.wheel_turns_dropdowns),
+        load_bool_setting(SWAP_SHIFT_CTRL_KEY, shipped.swap_shift_ctrl),
     )
 
 
@@ -98,6 +106,7 @@ def save(chosen: Preferences) -> None:
     save_enum_setting(THUMBNAIL_SIZE_KEY, chosen.thumbnail_size)
     save_bool_setting(WHEEL_STEPS_POPUP_KEY, chosen.wheel_steps_popup)
     save_bool_setting(WHEEL_TURNS_DROPDOWNS_KEY, chosen.wheel_turns_dropdowns)
+    save_bool_setting(SWAP_SHIFT_CTRL_KEY, chosen.swap_shift_ctrl)
 
 
 class EditorSettingsDialog(SettingsDialog):
@@ -123,6 +132,13 @@ class EditorSettingsDialog(SettingsDialog):
         )
         self.wheel_turns_dropdowns.setToolTip(WHEEL_TURNS_DROPDOWNS_TIP)
         mouse.addRow(self.wheel_turns_dropdowns)
+
+        level_canvas = self._section("Level Canvas")
+        self.swap_shift_ctrl = QCheckBox(
+            "Swap &Shift and Ctrl for selecting and moving"
+        )
+        self.swap_shift_ctrl.setToolTip(SWAP_SHIFT_CTRL_TIP)
+        level_canvas.addRow(self.swap_shift_ctrl)
 
         lists = self._section("Object and Sprite Lists")
         self.thumbnail_size = QComboBox()
@@ -154,6 +170,7 @@ class EditorSettingsDialog(SettingsDialog):
         self.wheel_zooms.setChecked(chosen.wheel_zooms)
         self.wheel_steps_popup.setChecked(chosen.wheel_steps_popup)
         self.wheel_turns_dropdowns.setChecked(chosen.wheel_turns_dropdowns)
+        self.swap_shift_ctrl.setChecked(chosen.swap_shift_ctrl)
         self.thumbnail_size.setCurrentIndex(
             list(ThumbnailSize).index(chosen.thumbnail_size)
         )
@@ -171,6 +188,7 @@ class EditorSettingsDialog(SettingsDialog):
             list(ThumbnailSize)[self.thumbnail_size.currentIndex()],
             self.wheel_steps_popup.isChecked(),
             self.wheel_turns_dropdowns.isChecked(),
+            self.swap_shift_ctrl.isChecked(),
         )
 
     def accept(self) -> None:

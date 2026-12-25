@@ -25,8 +25,8 @@ standing Yoshi Worlds 1-5 share once by its stage, asks
 for Additional level IDs, with Expandable levels it is built on, when an
 entrance or a midway entrance plays a level that feature adds
 (:data:`yi_tools.level_data.ADDED_LEVELS`), and writes
-through the model (:func:`world_map.written` and
-:func:`world_map.edit`).
+through the model (:func:`world_map.written`), staged by
+:func:`~shiny_egg.project_history.edit_files`.
 
 Qt-free.
 """
@@ -37,6 +37,7 @@ from collections.abc import Mapping
 
 from shiny_egg import world_map
 from shiny_egg.levels import added_features
+from shiny_egg.project_history import edit_files
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.stages import ENTRANCE_LENGTH, entrance_offset, slot_label
 from shiny_egg.wording import plural
@@ -354,7 +355,7 @@ class WorldMapKind:
     def apply(self, plan: KindPlan, workspace: Workspace) -> None:
         writes: Writes = plan.payload  # type: ignore[assignment]
         if writes:
-            world_map.edit(
+            edit_files(
                 workspace,
                 world_map.written(workspace.read_file, writes),
                 "Import World Map",

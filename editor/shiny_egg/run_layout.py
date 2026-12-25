@@ -24,7 +24,7 @@ from shiny_egg.preview import ENTRANCE_INDEXES, ENTRANCES
 from shiny_egg.stages import slot_entrances
 from yi_tools import rom_map
 from yi_tools.emu import game, objects, sprite_capture
-from yi_tools.emu.game import INVENTORY_SLOTS
+from yi_tools.emu.game import NO_PAUSE_ITEMS
 from yi_tools.level_data import (
     LEVEL_POINTERS,
     MAX_SPRITE_RECORDS,
@@ -136,6 +136,16 @@ def check_world(world: int) -> None:
         raise Refused(f"there is no world {world}: the worlds are 1 to {WORLDS}")
 
 
+def refuse_carried(eggs: int, keys: int, items: Sequence[int]) -> None:
+    """Refuse by name more eggs and keys than Yoshi carries, and counts of
+    items the pause screen cannot hold."""
+    try:
+        game.inventory(eggs, keys)
+        game.pause_items(items)
+    except ValueError as error:
+        raise Refused(str(error)) from None
+
+
 def refuse_run(
     world: int,
     levels: Sequence[HeldLevel],
@@ -145,10 +155,11 @@ def refuse_run(
     room: int,
     eggs: int = 0,
     keys: int = 0,
+    items: Sequence[int] = NO_PAUSE_ITEMS,
 ) -> None:
     """Refuse by name what a level's run cannot be asked: no level, another
-    world, a start off the grid, more items than Yoshi carries, and what
-    :func:`refuse_held` refuses."""
+    world, a start off the grid, and what :func:`refuse_carried` and
+    :func:`refuse_held` refuse."""
     if not levels:
         raise Refused("a run needs a level to enter")
     check_world(world)
@@ -156,11 +167,7 @@ def refuse_run(
         0 <= start[0] < CELLS_WIDE and 0 <= start[1] < CELLS_TALL
     ):
         raise Refused(f"a start is a cell of the grid, not {start}")
-    if eggs < 0 or keys < 0 or eggs + keys > INVENTORY_SLOTS:
-        raise Refused(
-            f"{eggs} eggs and {keys} keys: Yoshi carries at most "
-            f"{INVENTORY_SLOTS} items"
-        )
+    refuse_carried(eggs, keys, items)
     refuse_held(levels, pointers, properties, room)
 
 
@@ -171,10 +178,11 @@ def refuse_map(
     pointers: Sequence[int],
     properties: bytes,
     room: int,
+    items: Sequence[int] = NO_PAUSE_ITEMS,
 ) -> None:
     """Refuse by name what a world map's run cannot be asked: a count of
-    worlds the game lacks, a world past them, and what :func:`refuse_held`
-    refuses."""
+    worlds the game lacks, a world past them, and what
+    :func:`refuse_carried` and :func:`refuse_held` refuse."""
     if not 1 <= worlds <= WORLDS:
         raise Refused(
             f"{worlds} worlds cannot be unlocked: the worlds are 1 to {WORLDS}"
@@ -182,6 +190,7 @@ def refuse_map(
     check_world(world)
     if world > worlds:
         raise Refused(f"world {world} is not one of the {worlds} unlocked")
+    refuse_carried(0, 0, items)
     refuse_held(levels, pointers, properties, room)
 
 

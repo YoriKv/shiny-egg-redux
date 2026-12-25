@@ -42,9 +42,11 @@ from shiny_egg.build import needs_build_to_show
 from shiny_egg.crash import HANG, SUPERFX_RUNNING
 from shiny_egg.emu import CrashError, EmulatorError, WorkerLost, log_unreported
 from shiny_egg.play_request import (
+    NO_ITEMS,
     Entry,
     HeldLevel,
     Item,
+    Loadout,
     MapRun,
     Pumped,
     Read,
@@ -86,10 +88,7 @@ class RunSupervisor(Protocol):
         start: tuple[int, int] | None = None,
         patches: Mapping[int, bytes] = ...,
         clean: bool = False,
-        eggs: int = 0,
-        keys: int = 0,
-        no_tutorials: bool = False,
-        hasty: bool = False,
+        loadout: Loadout = ...,
     ) -> Entry: ...
 
     def prepare(
@@ -101,10 +100,7 @@ class RunSupervisor(Protocol):
         start: tuple[int, int] | None = None,
         patches: Mapping[int, bytes] = ...,
         clean: bool = False,
-        eggs: int = 0,
-        keys: int = 0,
-        no_tutorials: bool = False,
-        hasty: bool = False,
+        loadout: Loadout = ...,
     ) -> Entry: ...
 
     def enter_map(
@@ -114,6 +110,7 @@ class RunSupervisor(Protocol):
         levels: tuple[HeldLevel, ...],
         patches: Mapping[int, bytes] = ...,
         hasty: bool = False,
+        items: tuple[int, ...] = NO_ITEMS,
     ) -> Entry: ...
 
     def enter_title(
@@ -380,10 +377,7 @@ class PlayController(QObject):
                 run.start,
                 run.patches,
                 clean=run.clean,
-                eggs=run.eggs,
-                keys=run.keys,
-                no_tutorials=run.no_tutorials,
-                hasty=run.hasty,
+                loadout=run.loadout,
             )
         except Exception as error:  # noqa: BLE001 - quiet: the entry asked next meets it
             log_unreported(_log, error, "level $%02X was not prepared", run.level)
@@ -423,7 +417,12 @@ class PlayController(QObject):
                 entry = self._supervisor.power_on(run.levels, run.patches)
             elif isinstance(run, MapRun):
                 entry = self._supervisor.enter_map(
-                    run.world, run.worlds, run.levels, run.patches, run.hasty
+                    run.world,
+                    run.worlds,
+                    run.levels,
+                    run.patches,
+                    run.hasty,
+                    run.items,
                 )
             elif isinstance(run, TitleRun):
                 entry = self._supervisor.enter_title(
@@ -443,10 +442,7 @@ class PlayController(QObject):
                     run.start,
                     run.patches,
                     clean=run.clean,
-                    eggs=run.eggs,
-                    keys=run.keys,
-                    no_tutorials=run.no_tutorials,
-                    hasty=run.hasty,
+                    loadout=run.loadout,
                 )
         except EmulatorError as error:
             if isinstance(error, WorkerLost):

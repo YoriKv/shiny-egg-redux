@@ -633,6 +633,46 @@ class Trial:
     msu_music: bool = True
 
 
+def report_lines(trial: Trial, built: dict | None) -> list[str]:
+    """Every line the build reports of a song set, the built one first; of
+    one refused, its status, the reason and its details, then what the compile
+    said."""
+    if built is not None:
+        return list(built["report"])
+    if trial.placed is not None:
+        return list(trial.placed.report)
+    if trial.refused is None:
+        return list(trial.compiled)
+    lines = ["Status: Cannot be built", f"Reason: {trial.refused}"]
+    if trial.details:
+        lines += ["Details:", *(f"  - {one}" for one in trial.details)]
+    if trial.compiled:
+        lines += ["", *trial.compiled]
+    return lines
+
+
+def fit_line(name: str, fit: Fit) -> str:
+    """The line over what song set ``name`` takes of its template's free audio
+    memory: the bytes left, or those it needs past the free ones, or what
+    fits in no piece of them. The echo buffer is counted apart from the song
+    set's own bytes, as its status counts them, and in what is left."""
+    if fit.over > 0:
+        echo = f" and {fit.echo:,} for echo" if fit.echo else ""
+        return (
+            f"{name}: {fit.needed:,} bytes{echo}, {fit.over:,} more than the "
+            f"{fit.room:,} free."
+        )
+    if fit.echo_unplaced:
+        return f"{name}: its echo buffer ({fit.echo:,} bytes) fits in no free piece."
+    if fit.unplaced:
+        piece = fit.unplaced[0]
+        return f"{name}: {piece.name} ({piece.size:,} bytes) fits in no free piece."
+    echo = f"{fit.echo:,} more for echo, " if fit.echo else ""
+    return (
+        f"{name}: {fit.needed:,} of {fit.room:,} free bytes, {echo}{-fit.over:,} left."
+    )
+
+
 def check_track(
     project: Project, group: SongSet, track: CustomSong, folder: Path
 ) -> None:

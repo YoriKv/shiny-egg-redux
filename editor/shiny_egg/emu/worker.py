@@ -174,16 +174,17 @@ class _Held:
                     request.levels,
                     request.start,
                     request.clean,
-                    request.eggs,
-                    request.keys,
-                    request.no_tutorials,
-                    request.hasty,
+                    request.loadout,
                 )
             )
         if isinstance(request, protocol.EnterMap):
             return protocol.encode_entry(
                 session.enter_map(
-                    request.world, request.worlds, request.levels, request.hasty
+                    request.world,
+                    request.worlds,
+                    request.levels,
+                    request.hasty,
+                    request.items,
                 )
             )
         if isinstance(request, protocol.EnterTitle):

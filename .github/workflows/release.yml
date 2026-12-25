@@ -35,7 +35,14 @@ name: Release
 # when the pin or a patch changes; build.py refuses a stale one), and uploads
 # its artifacts to the run; a single `release` job (tag push only) downloads
 # them all and publishes ONE release, so the OS builds never race to create it.
-# A manual run (workflow_dispatch) runs the build matrix only - handy for
+#
+# The two macOS builds are optional. GitHub's macOS runners can stay out of
+# capacity for hours, so they build in their own `build-macos` matrix, which
+# `release` does not wait for, and `release-macos` attaches whichever of them
+# were built to the release once it exists. When a macOS leg fails, "Re-run
+# failed jobs" on the run builds it again and `release-macos` attaches it then.
+#
+# A manual run (workflow_dispatch) runs the build matrices only - handy for
 # testing the build without publishing anything.
 #
 # No test run gates this: a tag publishes whatever its commit holds, so both
@@ -66,17 +73,8 @@ jobs:
           - os: ubuntu-latest
             asset: shiny-egg-linux
             flags: --appimage
-          # Two native macOS builds. uv's Python is single-arch, so PyInstaller
-          # cannot emit a universal2 app - instead each architecture builds on
-          # its own runner. macos-latest is Apple Silicon; macos-15-intel is
-          # GitHub's last x86_64 image. build.py tells the two apart by the
-          # machine it runs on and names the archive to match.
-          - os: macos-latest
-            asset: shiny-egg-mac-arm64
-          - os: macos-15-intel
-            asset: shiny-egg-mac-intel
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &build-steps
       # Brings the committed cores in mesen-cores/<os>-<arch>/ too.
       - uses: actions/checkout@v5
 
@@ -159,8 +157,28 @@ jobs:
             dist/shiny-egg-*.AppImage.zsync
           if-no-files-found: error
 
+  build-macos:
+    if: github.repository == 'YoriKv/shiny-egg-redux' || github.event_name == 'workflow_dispatch'
+    name: build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Two native macOS builds. uv's Python is single-arch, so PyInstaller
+          # cannot emit a universal2 app - instead each architecture builds on
+          # its own runner. macos-latest is Apple Silicon; macos-15-intel is
+          # GitHub's last x86_64 image. build.py tells the two apart by the
+          # machine it runs on and names the archive to match.
+          - os: macos-latest
+            asset: shiny-egg-mac-arm64
+          - os: macos-15-intel
+            asset: shiny-egg-mac-intel
+    runs-on: ${{ matrix.os }}
+    steps: *build-steps
+
   release:
-    # Tag push only: gather all OS builds and publish a single release.
+    # Tag push only: gather the Windows and Linux builds and publish a single
+    # release. A macOS build that has already finished is picked up too.
     if: startsWith(github.ref, 'refs/tags/') && github.repository == 'YoriKv/shiny-egg-redux'
     needs: build
     runs-on: ubuntu-latest
@@ -241,3 +259,33 @@ jobs:
           files: artifacts/**/*
           fail_on_unmatched_files: true
           generate_release_notes: true
+
+  release-macos:
+    # Runs once the release exists and both macOS legs have ended, whether or
+    # not they built: one that did is attached, and the job fails when either
+    # did not, so the run shows the release is incomplete. A re-run of the
+    # failed jobs comes back here with the earlier attempt's artifacts still in
+    # the run, and --clobber replaces what is already attached.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    needs: [release, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the macOS build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shiny-egg-mac-*
+          path: artifacts
+
+      - name: Attach the macOS builds to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(artifacts/*/*)
+          if [ ${#files[@]} -gt 0 ]; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          fi
+          if [ "${{ needs.build-macos.result }}" != "success" ]; then
+            echo "::error::A macOS build did not finish; re-run the failed jobs to build and attach it."
+            exit 1
+          fi

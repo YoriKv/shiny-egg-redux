@@ -563,7 +563,7 @@ class PlayWindow(QMainWindow):
         """Read the gamepads exactly while the window is open and in front,
         paused or not: a button held while paused is what a frame advance
         runs with."""
-        self._set_pad_polling(not self._closing and self.isActiveWindow())
+        self._set_pad_polling(not self._closing and self._in_front())
 
     def _set_pad_polling(self, on: bool) -> None:
         """Start or stop asking the reader. It is opened the first time the
@@ -604,12 +604,17 @@ class PlayWindow(QMainWindow):
         run does when the window loses focus applies at once."""
         self._follow_front()
 
+    def _in_front(self) -> bool:
+        """The window is the active one and not minimized: a window is made
+        active as it is minimized, which is nobody playing."""
+        return self.isActiveWindow() and not self.isMinimized()
+
     def _mute_wanted(self) -> bool:
         """Muted by the person, or by the options behind another window: the
         one answer every path sends, so none unmutes the person's mute."""
         if self.mute_action.isChecked():
             return True
-        return options().unfocused == Unfocused.MUTE and not self.isActiveWindow()
+        return options().unfocused == Unfocused.MUTE and not self._in_front()
 
     def _follow_front(self) -> None:
         """Mute the run, or pause or resume it, as the options ask for the
@@ -619,7 +624,7 @@ class PlayWindow(QMainWindow):
         if self._closing or self._asking:
             return
         self._session.set_muted(self._mute_wanted())
-        behind = options().unfocused == Unfocused.PAUSE and not self.isActiveWindow()
+        behind = options().unfocused == Unfocused.PAUSE and not self._in_front()
         if behind and not (self._idle or self.pause_action.isChecked()):
             self._pause_for_window(True)
             self._paused_behind = True
@@ -640,10 +645,14 @@ class PlayWindow(QMainWindow):
         """The window coming to the front or leaving it: the keyboard is let
         go on the way out, the pads follow, and the run is muted or paused
         as the options ask (:meth:`_follow_front`). Activation, not focus:
-        the toolbar taking the keyboard is still somebody playing."""
+        the toolbar taking the keyboard is still somebody playing. Minimized
+        or restored is the same question asked again (:meth:`_in_front`)."""
         super().changeEvent(event)
-        if event.type() == QEvent.Type.ActivationChange:
-            if not self.isActiveWindow():
+        if event.type() in (
+            QEvent.Type.ActivationChange,
+            QEvent.Type.WindowStateChange,
+        ):
+            if not self._in_front():
                 self._release_keys()
             self._sync_pads()
             self._follow_front()

@@ -1,6 +1,6 @@
 """The kinds of record the level editor edits, each kind's editing setting,
-and whose editor a panel follows: what the menus, the toolbar and the panels
-name without importing the editor itself
+which autoscrollers' tracks show, and whose editor a panel follows: what the
+menus, the toolbar and the panels name without importing the editor itself
 (:class:`~shiny_egg.ui.level_editing.LevelEditor`)."""
 
 from __future__ import annotations
@@ -35,6 +35,15 @@ class Editing(Enum):
     OFF = "off"
     ON = "on"
     OUTLINES = "outlines"
+
+
+class Tracks(Enum):
+    """Which autoscrollers' tracks show on a tab that has none always shown:
+    with ``OFF``, the selected one's; with ``ON``, that of every one the
+    level places. ``value`` is what is stored."""
+
+    OFF = "off"
+    ON = "on"
 
 
 class Editors(Protocol):

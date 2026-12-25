@@ -10,5 +10,5 @@
 !Define_YI_ItemID_MagnifyingGlass = $05
 !Define_YI_ItemID_StarCloud = $06
 !Define_YI_ItemID_GreenMelon = $07
-!Define_YI_ItemID_BlueMelon = $08
-!Define_YI_ItemID_RedMelon = $09
+!Define_YI_ItemID_BlueMelon = $08		; ice
+!Define_YI_ItemID_RedMelon = $09		; fire

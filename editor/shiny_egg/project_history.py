@@ -300,3 +300,12 @@ def record_files(
     )
     if files:
         workspace.history.record(FilesChange(files, tuple(levels)), label)
+
+
+def edit_files(workspace: Workspace, changes: Mapping[Path, str], label: str) -> None:
+    """Stage ``changes`` in ``workspace`` as one undo step called ``label``;
+    none when no file reads otherwise."""
+    before = {path: workspace.read_file(path) for path in changes}
+    for path, text in changes.items():
+        workspace.put(path, text.encode("utf-8"))
+    record_files(workspace, before, label)

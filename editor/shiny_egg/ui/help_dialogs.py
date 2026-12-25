@@ -10,7 +10,8 @@ What no menu holds is :data:`MAIN_WINDOW`, :data:`LEVEL_CANVAS`,
 :data:`MINIMAP`, :data:`PREVIEW`, :data:`TILEMAP_EDITOR`,
 :data:`CUSTOM_TILES` and :data:`PIXEL_EDITOR`, written by hand: a gesture
 or a bare key that changes is changed there too. Those of a view whose wheel
-follows Editor Settings are shown through :func:`wheel_rows`. Only the
+follows Editor Settings are shown through :func:`wheel_rows`, and the level
+canvas's through :func:`canvas_rows`. Only the
 editors' tool rows are read, from their ``TOOL_SPECS``. The test window's
 own keys are :func:`test_window_rows`, read from the keys it binds.
 
@@ -48,6 +49,7 @@ from shiny_egg.ui.keys import (
     ACTUAL_SIZE_KEY,
     ZOOM_IN_KEYS,
     ZOOM_OUT_KEY,
+    canvas_keys,
     key_text,
     label_text,
 )
@@ -104,8 +106,15 @@ LEVEL_CANVAS: tuple[tuple[str, str], ...] = (
     ("Open the screen exit that lands there", "Double-click a landing"),
     ("Open a stage's entrance or checkpoint in the World Map", "Double-click its flag"),
     ("Move the selection", "Drag an object"),
+    ("Move the selection along one axis", "Ctrl + drag an object"),
     ("Resize the selected object", "Drag its far edge or corner"),
     ("Move the selection one cell", "Arrow keys"),
+    (
+        "Move an autoscroller and its whole track",
+        "Ctrl + drag, or Ctrl + arrow keys, while the track shows",
+    ),
+    ("Select an autoscroll checkpoint", "Click its box"),
+    ("Move an autoscroll checkpoint", "Drag its box, or arrow keys"),
     ("Move a screen exit to another screen", "Drag its label, or arrow keys"),
     ("Move where a screen exit lands", "Drag its landing, or arrow keys"),
     ("Move a stage's entrance or checkpoint", "Drag its flag, or arrow keys"),
@@ -135,6 +144,16 @@ LEVEL_CANVAS: tuple[tuple[str, str], ...] = (
     ("Place it and keep holding it", "Shift + click"),
     ("Stop placing", "Esc, or right-click empty space"),
     ("Clear the selection", "Esc, or click empty space"),
+)
+
+#: The rows of :data:`LEVEL_CANVAS` whose Shift and Ctrl Editor Settings swaps.
+SWAPPED_ROWS = frozenset(
+    {
+        "Add to or remove from the selection",
+        "Add a box to the selection",
+        "Move the selection along one axis",
+        "Move an autoscroller and its whole track",
+    }
 )
 
 MINIMAP: tuple[tuple[str, str], ...] = (
@@ -325,6 +344,15 @@ def wheel_rows(rows: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
     ]
 
 
+def canvas_rows() -> list[tuple[str, str]]:
+    """:data:`LEVEL_CANVAS` as Editor Settings has the wheel, and Shift and
+    Ctrl in :data:`SWAPPED_ROWS`."""
+    return [
+        (name, canvas_keys(keys) if name in SWAPPED_ROWS else keys)
+        for name, keys in wheel_rows(LEVEL_CANVAS)
+    ]
+
+
 def _zoom_row() -> tuple[str, str]:
     """The editor window's zoom keys, which both its modes take."""
     return (
@@ -430,7 +458,7 @@ def shortcut_sections(window: QMainWindow) -> list[Section]:
         if rows := entries(menus[holder]):
             sections.append((label_text(holder), rows))
     sections.append(("Main Window", list(MAIN_WINDOW)))
-    sections.append(("Level Canvas", wheel_rows(LEVEL_CANVAS)))
+    sections.append(("Level Canvas", canvas_rows()))
     sections.append(("Minimap", list(MINIMAP)))
     sections.append(("Graphics and Tilemaps", list(PREVIEW)))
     sections.append(("Tilemap Editor", tilemap_editor_rows()))

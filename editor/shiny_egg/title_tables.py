@@ -4,7 +4,7 @@ to read them and to rewrite them.
 
 An edit is a function of the files as they read (:data:`Read`) that answers
 the texts it changes (:data:`Texts`), staged as one step by
-``world_map.edit``. A value out of range raises naming the field
+``project_history.edit_files``. A value out of range raises naming the field
 (:func:`fits`); a define is rewritten on its own line (:func:`with_defines`);
 a record or a point added or deleted as its line must be a line of its own
 (:func:`own_line`).

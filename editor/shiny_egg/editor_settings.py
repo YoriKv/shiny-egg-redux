@@ -55,6 +55,9 @@ class Preferences:
     #: Whether the wheel over a closed dropdown that can keep still
     #: chooses its previous or next option, as the arrow keys do.
     wheel_turns_dropdowns: bool = False
+    #: Whether Shift and Ctrl trade places for selecting and moving on the
+    #: level canvas.
+    swap_shift_ctrl: bool = False
 
     @classmethod
     def read(
@@ -65,6 +68,7 @@ class Preferences:
         thumbnail_size: ThumbnailSize,
         wheel_steps_popup: bool,
         wheel_turns_dropdowns: bool,
+        swap_shift_ctrl: bool,
     ) -> Preferences:
         """The preferences from stored values, the count brought into its
         range: a store edited by hand may hold anything. A stored size that
@@ -78,4 +82,5 @@ class Preferences:
             thumbnail_size,
             wheel_steps_popup,
             wheel_turns_dropdowns,
+            swap_shift_ctrl,
         )

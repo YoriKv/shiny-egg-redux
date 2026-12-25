@@ -24,6 +24,9 @@ OVERWORLD = 0x22
 #: The same while the title screen or the island between worlds runs
 #: (``CODE_gm_fade_to_title_screen``): ``$19`` after Bowser.
 TITLE_MODES = (0x0A, 0x19)
+#: ``yi_tools.emu.game.NO_PAUSE_ITEMS``, said here since this module and the
+#: protocol import no core binding.
+NO_ITEMS = (0,) * 9
 
 
 class Kind(Enum):
@@ -73,6 +76,27 @@ class HeldLevel(NamedTuple):
 
 
 @dataclass(frozen=True)
+class Loadout:
+    """What a level's run starts with, of the test options
+    (:attr:`shiny_egg.test_options.TestOptions.loadout`)."""
+
+    #: Green eggs and keys following Yoshi as play begins, the keys on top.
+    eggs: int = 0
+    keys: int = 0
+    #: Every automatic tutorial message counted as shown, so none is.
+    no_tutorials: bool = False
+    #: Eggs thrown Hasty rather than Patient.
+    hasty: bool = False
+    #: How many of each item the pause screen holds, in ID order
+    #: (``yi_tools.emu.game.PAUSE_ITEM_IDS``).
+    items: tuple[int, ...] = NO_ITEMS
+
+
+#: Nothing carried, and the game as it is.
+NO_LOADOUT = Loadout()
+
+
+@dataclass(frozen=True)
 class Run:
     """What a run is asked to enter: the tested level first in ``levels``,
     then every other level it carries as held."""
@@ -94,13 +118,7 @@ class Run:
     #: Entered as the cartridge enters it, without the entry's short cuts
     #: (Test > Clean Test Level).
     clean: bool = False
-    #: Green eggs and keys following Yoshi as play begins, the keys on top.
-    eggs: int = 0
-    keys: int = 0
-    #: Every automatic tutorial message counted as shown, so none is.
-    no_tutorials: bool = False
-    #: Eggs thrown Hasty rather than Patient.
-    hasty: bool = False
+    loadout: Loadout = NO_LOADOUT
 
     @property
     def level(self) -> int:
@@ -113,7 +131,7 @@ class MapRun:
     """What Test > Test World Map asks: the world map with worlds 1 to
     ``worlds`` open, every stage, Extra and bonus in them, and every level it
     carries as held, so a level chosen on the map loads as held and plays
-    with the map's egg throwing."""
+    with the map's egg throwing and pause items."""
 
     #: The world the map opens on, one of the unlocked.
     world: int
@@ -121,8 +139,10 @@ class MapRun:
     levels: tuple[HeldLevel, ...]
     #: The patch set shown over the built ROM, as :attr:`Run.patches`.
     patches: Mapping[int, bytes] = field(default_factory=dict)
-    #: Eggs thrown Hasty rather than Patient, as :attr:`Run.hasty`.
+    #: Eggs thrown Hasty rather than Patient, as :attr:`Loadout.hasty`.
     hasty: bool = False
+    #: The pause screen's items, as :attr:`Loadout.items`.
+    items: tuple[int, ...] = NO_ITEMS
 
 
 @dataclass(frozen=True)

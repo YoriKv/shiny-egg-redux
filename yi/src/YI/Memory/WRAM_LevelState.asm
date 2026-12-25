@@ -36,7 +36,7 @@
 !RAM_YI_Global_CurrentSaveFile = $00030E
 !RAM_YI_Map_MapTileGraphics = $00030F				; 72 bytes; 1-byte indices local to current world
 
-!RAM_YI_Level_PauseMenuItemInventory = $000357			; 27 bytes; see SMWC for inventory item IDs
+!RAM_YI_Level_PauseMenuItemInventory = $000357			; 27 bytes, one !Define_YI_ItemID_* each, packed from the front: !Define_YI_ItemID_FreeSlot from the first free one on
 
 !RAM_YI_Level_TutorialMessageFlagsLo = $000372
 !RAM_YI_Level_TutorialMessageFlagsHi = !RAM_YI_Level_TutorialMessageFlagsLo+$01

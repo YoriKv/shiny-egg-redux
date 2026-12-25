@@ -10,7 +10,7 @@ drawn off the UI thread and kept per world) in a
 :class:`~shiny_egg.ui.canvas.Canvas`, each stage's walk drawn from its
 body's middle and its hop dashed to the next. A click selects a stage or one
 of its walk points; a drag moves it and is one step on release; arrows nudge. Every edit
-is one :func:`shiny_egg.world_map.edit` step; the window follows the
+is one :func:`~shiny_egg.project_history.edit_files` step; the window follows the
 workspace and reads the files again only when they read otherwise. Edit Map
 Tilemap asks for the Tilemap Editor on the world's map
 (:attr:`WorldMapWindow.edit_requested`), and Edit Level Icons for the Pixel
@@ -83,6 +83,7 @@ from shiny_egg.marks import boxed
 from shiny_egg.nicknames import with_nickname
 from shiny_egg.play_start import arrival_point
 from shiny_egg.preview import PALETTE_BLOB
+from shiny_egg.project_history import edit_files
 from shiny_egg.raster import Raster
 from shiny_egg.stages import MIDWAY_PAGES, StageMap, slot_label
 from shiny_egg.tilemap_layers import EditRequest
@@ -1510,7 +1511,7 @@ class WorldMapWindow(ProjectWindow):
             self._fill()
             self._say(str(error))
             return
-        world_map.edit(self._workspace, texts, label)
+        edit_files(self._workspace, texts, label)
         self.refresh()
 
     def _say(self, text: str) -> None:

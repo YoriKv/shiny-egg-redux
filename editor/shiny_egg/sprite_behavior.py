@@ -265,8 +265,9 @@ def _platforms(record: LevelSprite, _: LevelSnapshot | None) -> list[Mark]:
     """``main_four_rotating_platforms``: ``$056`` takes the tight radius,
     ``$064`` the tight one when bit 4 of its Y is clear, the rest the wide
     one, through ``CODE_04C433``. ``init_four_rotating_platforms`` lifts
-    the sprite 8 pixels first, and the platforms' tops ride the ring round
-    its X plus 8 and that Y."""
+    the sprite 8 pixels first, and the tops of the platforms' 16-pixel
+    tiles ride the ring round its X plus 8 and that Y: their middles ride
+    it round the hub, 8 pixels lower (``CODE_04C4C7``)."""
     y = record.y * CELL_SIDE - 8
     words = ""
     id = sprite_catalog.stock(record.id)
@@ -279,7 +280,7 @@ def _platforms(record: LevelSprite, _: LevelSnapshot | None) -> list[Mark]:
         radius = WIDE
     return [
         Ring(
-            (record.x * CELL_SIDE + 8, y),
+            (record.x * CELL_SIDE + 8, y + 8),
             radius,
             "orbit",
             f"The platforms ride a ring {_cells(radius)} out.{words}",

@@ -82,6 +82,16 @@ def packed(values: Sequence[int], bits: bytes, header: bytes) -> bytes:
     return word.to_bytes(len(header), "big")
 
 
+def pictured(header: bytes, bits: bytes) -> bytes:
+    """``header`` with the field no picture depends on, Music, cleared: two
+    alike in this draw a level, an object and a sprite the same. Item Memory
+    is not such a field: a Chomp Rock's palette row reads it
+    (``init_chomp_rock``)."""
+    values = list(fields(header, bits))
+    values[MUSIC] = 0
+    return packed(values, bits, header)
+
+
 def unsigned_widths(header: bytes, bits: bytes) -> bool:
     """Whether the loader reads this level's width bytes as 1 to 256
     (:attr:`shiny_egg.objects.LevelStream.unsigned_widths`)."""

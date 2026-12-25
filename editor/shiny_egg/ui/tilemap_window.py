@@ -271,7 +271,7 @@ def draw(
 
 def _picture(raster: Raster, cgram: bytes) -> tuple[QImage, QRegion]:
     """``raster`` over the backdrop, CGRAM's color 0, as the game shows a
-    layer alone; and where it is transparent, for the hatch."""
+    layer alone; and where it is transparent, for the Color 0 box."""
     shown = raster_to_image(composite(colors(cgram[:2])[0], (raster,)))
     alpha = bytes(raster.pixels[3::4])
     return shown, zero_region(alpha, raster.width, raster.height)

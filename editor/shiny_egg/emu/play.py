@@ -32,7 +32,16 @@ from shiny_egg.emu.crash_reading import (
 from shiny_egg.emu.guards import ram_guard, superfx_guards
 from shiny_egg.emu.session import DEFAULT_ENTRY, Refused, Session, patch_digest
 from shiny_egg.header import MODE_CAMERA_BEFORE_OBJECTS, MODE_FIELD, fields
-from shiny_egg.play_request import Buttons, Entry, HeldLevel, Item, Pumped, Read
+from shiny_egg.play_request import (
+    NO_ITEMS,
+    Buttons,
+    Entry,
+    HeldLevel,
+    Item,
+    Loadout,
+    Pumped,
+    Read,
+)
 from shiny_egg.run_layout import (
     differing_runs,
     placements,
@@ -185,20 +194,15 @@ class PlaySession(Session):
         seed: int,
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None,
-        clean: bool = False,
-        eggs: int = 0,
-        keys: int = 0,
-        no_tutorials: bool = False,
-        hasty: bool = False,
+        clean: bool,
+        loadout: Loadout,
     ) -> Entry:
         """Enter ``levels[0]`` and leave it running. Every one of ``levels``
         is placed in the free room with its row of the pointer table pointed
         at it, so an exit to one of them loads it as held. The tested level
         is entered through an exit record at ``start``, or where the canvas's
-        load enters it; its decorations are drawn from ``seed``; ``eggs``
-        green eggs and ``keys`` keys follow Yoshi; no automatic tutorial
-        message is shown when ``no_tutorials``; eggs are thrown Hasty when
-        ``hasty``, else Patient; the level plays in world-map slot ``slot``,
+        load enters it; its decorations are drawn from ``seed``; it
+        starts with ``loadout``; the level plays in world-map slot ``slot``,
         the stage the picker shows it under (``StageMap.slot_of``).
 
         The cartridge's own code runs the run: the seeded decorations are put
@@ -208,7 +212,13 @@ class PlaySession(Session):
         (:meth:`_reach_play`)."""
         began = time.perf_counter()
         reused = self._ready(
-            world, slot, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
+            world,
+            slot,
+            seed,
+            levels,
+            start,
+            clean,
+            loadout,
         )
         return self._go(began, reused)
 
@@ -218,22 +228,32 @@ class PlaySession(Session):
         worlds: int,
         levels: Sequence[HeldLevel],
         hasty: bool = False,
+        items: tuple[int, ...] = NO_ITEMS,
     ) -> Entry:
         """Open the world map on ``world`` with worlds 1 to ``worlds``
-        unlocked and eggs thrown Hasty when ``hasty`` (:func:`game.enter_map`),
-        and leave it running: a level chosen on it plays with them. ``levels``
-        are laid out and tried as an entry's are, so a level chosen on the
-        map loads as held; the seeded decorations are not installed, so each
-        level draws its own, as the game does."""
+        unlocked, eggs thrown Hasty when ``hasty`` and the pause screen
+        holding ``items`` (:func:`game.enter_map`), and leave it running: a
+        level chosen on it plays with them. ``levels`` are laid out and tried
+        as an entry's are, so a level chosen on the map loads as held; the
+        seeded decorations are not installed, so each level draws its own, as
+        the game does."""
         began = time.perf_counter()
         self._stop()
-        refuse_map(world, worlds, levels, self._pointers, self._properties, self._room)
+        refuse_map(
+            world,
+            worlds,
+            levels,
+            self._pointers,
+            self._properties,
+            self._room,
+            items,
+        )
         self._hurry()
         self._lay_out(levels, seeded=False)
         for held in levels:
             self._trial(held)
         self._core.restore(self._base)
-        game.enter_map(self._core, world, worlds, hasty)
+        game.enter_map(self._core, world, worlds, hasty, items)
         return self._go(began, False)
 
     def power_on(self, levels: Sequence[HeldLevel] = ()) -> Entry:
@@ -331,11 +351,8 @@ class PlaySession(Session):
         seed: int,
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None,
-        clean: bool = False,
-        eggs: int = 0,
-        keys: int = 0,
-        no_tutorials: bool = False,
-        hasty: bool = False,
+        clean: bool,
+        loadout: Loadout,
     ) -> Entry:
         """Do what :meth:`enter` does up to keeping the state the run starts
         from, and leave the machine halted, the pad released and the sound
@@ -343,7 +360,13 @@ class PlaySession(Session):
         state was kept already."""
         began = time.perf_counter()
         reused = self._ready(
-            world, slot, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
+            world,
+            slot,
+            seed,
+            levels,
+            start,
+            clean,
+            loadout,
         )
         return Entry(time.perf_counter() - began, reused, game.game_mode(self._core))
 
@@ -355,10 +378,7 @@ class PlaySession(Session):
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None,
         clean: bool,
-        eggs: int,
-        keys: int,
-        no_tutorials: bool,
-        hasty: bool,
+        loadout: Loadout,
     ) -> bool:
         """Halt, lay the held levels out and reach the run's first frame of
         play at maximum speed, by a kept state or by entering; keep the state
@@ -371,11 +391,18 @@ class PlaySession(Session):
             self._pointers,
             self._properties,
             self._room,
-            eggs,
-            keys,
+            loadout.eggs,
+            loadout.keys,
+            loadout.items,
         )
         key = self._key(
-            world, slot, seed, levels, start, clean, eggs, keys, no_tutorials, hasty
+            world,
+            slot,
+            seed,
+            levels,
+            start,
+            clean,
+            loadout,
         )
         core = self._core
         self._hurry()
@@ -398,10 +425,7 @@ class PlaySession(Session):
                 levels,
                 entry,
                 clean,
-                eggs,
-                keys,
-                no_tutorials,
-                hasty,
+                loadout,
             )
         _keep(self._kept, key, kept, READY_STATES)
         return reused
@@ -414,27 +438,21 @@ class PlaySession(Session):
         levels: Sequence[HeldLevel],
         entry: tuple[int, int, int],
         clean: bool,
-        eggs: int,
-        keys: int,
-        no_tutorials: bool,
-        hasty: bool,
+        loadout: Loadout,
     ) -> bytes:
         """Enter ``levels[0]`` at ``entry`` (X, Y, arrival state) to its first
-        frame of play, ``eggs`` and ``keys`` following Yoshi, every automatic
-        tutorial counted as shown when ``no_tutorials``, eggs thrown Hasty
-        when ``hasty``; the state there.
+        frame of play, starting with ``loadout``; the state there.
 
         The machine at the object loader's return is kept apart from the
-        start, the inventory, the tutorials and the egg throwing
-        (:meth:`_loaded_key`), and the player's position and those three
-        written for this run whether the state was kept or just made: up to
-        there the start has touched nothing else, the level's player setup
-        reads the inventory after the loader, and only play reads the
-        tutorials and the egg throwing. A
-        level whose mode places the camera first (``docs/yi/level-canvas.md``)
-        keeps its state by the start, and the position its load left is not
-        written over. A run not ``clean``
-        loads the objects on the 65816 alone and writes the result in
+        start and the loadout (:meth:`_loaded_key`), and the player's
+        position and the loadout (:func:`game.run_writes`) written for this
+        run whether the state was kept or just made: up to there the start
+        has touched nothing else, the level's player setup reads the
+        inventory after the loader, and only play reads the rest of the
+        loadout. A level whose mode
+        places the camera first (``docs/yi/level-canvas.md``) keeps its state
+        by the start, and the position its load left is not written over. A
+        run not ``clean`` loads the objects on the 65816 alone and writes the result in
         (:func:`objects.load_in_place`), and ends the arrival's iris at once
         (:func:`game.end_iris`); its load is its tested level's trial."""
         level = levels[0].level
@@ -450,10 +468,14 @@ class PlaySession(Session):
             else:
                 core.restore(loaded)
             _keep(self._loaded, loaded_key, loaded, LOADED_STATES)
-            game.carry(core, eggs, keys)
-            if no_tutorials:
-                game.skip_tutorials(core)
-            game.throw_eggs(core, hasty)
+            writes = game.run_writes(
+                loadout.eggs,
+                loadout.keys,
+                loadout.no_tutorials,
+                loadout.hasty,
+                loadout.items,
+            )
+            game.run_out(game.taking(core, writes))
             if not self._start_bound(levels):
                 game.place_player(core, x, y)
             game.wait_for_mode(core, game.MODE_LEVEL_LOADED, game.LEVEL_FRAMES)
@@ -505,16 +527,12 @@ class PlaySession(Session):
         seed: int,
         levels: Sequence[HeldLevel],
         start: tuple[int, int] | None,
-        clean: bool = False,
-        eggs: int = 0,
-        keys: int = 0,
-        no_tutorials: bool = False,
-        hasty: bool = False,
+        clean: bool,
+        loadout: Loadout,
     ) -> bytes:
         """Everything that changes what loads, the patch set shown with it,
-        whether the run is clean, what follows Yoshi, whether the tutorials
-        are shown and how eggs are thrown: a kept state under this key is
-        this run already entered."""
+        whether the run is clean, and what it starts with: a kept state under
+        this key is this run already entered."""
         return self._digest_of(
             (
                 "ready",
@@ -523,10 +541,7 @@ class PlaySession(Session):
                 seed,
                 start,
                 clean,
-                eggs,
-                keys,
-                no_tutorials,
-                hasty,
+                loadout,
             ),
             levels,
         )

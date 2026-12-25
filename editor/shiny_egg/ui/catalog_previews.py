@@ -31,12 +31,13 @@ already; the row the pointer is on rests again whenever an answer arrives or
 an ask is dropped, so it is never left waiting on an ask that is gone.
 
 The pictures are of one :class:`~shiny_egg.catalog_preview.CatalogBasis`:
-when the current one changes (another tab, a header edit, a reroll, another
-patch set, a rebuilt ROM) both lists are given that basis's pictures. The
-answers of the last :data:`KEPT_BASES` bases are kept, so a basis that comes
-back shows what it had and its fill goes on where it stopped; an answer over
-a kept basis is kept, one over any other dropped. ``docs/editor/editing.md``
-"The lists' pictures".
+when the current one changes (another tab, a header edit but the music's, a
+reroll, a change to the patch set that a picture depends on, a rebuilt ROM)
+both lists are given that basis's pictures. The answers of the last
+:data:`KEPT_BASES` bases are kept, so a basis that comes back shows what it
+had and its fill goes on where it stopped; an answer over a kept basis is
+kept, one over any other dropped. ``docs/editor/editing.md`` "The lists'
+pictures".
 
 **A shareable sprite** (:func:`~shiny_egg.sprite_pictures.shareable`) is
 answered across bases from :attr:`CatalogPreviews.shared`: before it is

@@ -108,8 +108,11 @@ class CheckpointPage(QWidget):
         speed = QWidget()
         row = QHBoxLayout(speed)
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(self.speed, 1)
-        row.addWidget(self.pixels)
+        # The box keeps the width of its widest value, whatever the words say.
+        self.speed.setRange(MIN_SPEED, MAX_SPEED)
+        self.speed.setFixedWidth(self.speed.sizeHint().width())
+        row.addWidget(self.speed)
+        row.addWidget(self.pixels, 1)
         self.add = push_button(
             ADD_POINT,
             lambda: editors.editor.add_checkpoint(),
@@ -148,7 +151,7 @@ class CheckpointPage(QWidget):
         show_value(self.y, here.y, 0, MAX_Y)
         show_value(self.speed, here.speed, MIN_SPEED, MAX_SPEED)
         self.pixels.setText(speed_words(here.speed))
-        self.owner.setEnabled(editor.track_sprite is not None)
+        self.owner.setEnabled(editor.track_uid is not None)
 
     def _moved(self) -> None:
         self._editors.editor.move_checkpoint_to(self.x.value(), self.y.value())

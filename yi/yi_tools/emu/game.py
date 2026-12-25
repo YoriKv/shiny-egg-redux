@@ -9,7 +9,7 @@ are offsets into ``wram`` (``$7E:0118`` is ``0x0118``), read from the
 from __future__ import annotations
 
 import re
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 
 from yi_tools.emu import objects, ram
@@ -155,6 +155,41 @@ def boot_to_title(core: MesenCore) -> int:
     return core.frame
 
 
+# -- the pause screen's items ------------------------------------------------------
+
+#: The pause screen's items, a byte each. No run's route passes through what
+#: else writes them: the save file's load (``CODE_1081B5``), an item won
+#: (``CODE_109C80``) and the pause screen itself.
+PAUSE_ITEMS = ram.wram("RAM_YI_Level_PauseMenuItemInventory")
+#: Items the pause screen holds: ``CODE_109C80`` drops the oldest for one more.
+PAUSE_ITEM_SLOTS = 27
+#: The items' IDs in order, ``!Define_YI_ItemID_10Star`` to ``_RedMelon``.
+PAUSE_ITEM_IDS = range(1, 10)
+#: A count of each item, in ID order: none.
+NO_PAUSE_ITEMS = (0,) * len(PAUSE_ITEM_IDS)
+
+
+def pause_items(counts: Sequence[int]) -> bytes:
+    """The pause screen's slots holding ``counts`` of each item, a count for
+    each of :data:`PAUSE_ITEM_IDS`: packed from the front in that order, the
+    rest free."""
+    if len(counts) != len(PAUSE_ITEM_IDS):
+        raise ValueError(
+            f"{len(counts)} counts of pause items: there are "
+            f"{len(PAUSE_ITEM_IDS)} kinds"
+        )
+    if min(counts) < 0 or sum(counts) > PAUSE_ITEM_SLOTS:
+        raise ValueError(
+            f"pause items {', '.join(map(str, counts))}: the pause screen holds "
+            f"at most {PAUSE_ITEM_SLOTS} items"
+        )
+    held = b"".join(
+        bytes((item,)) * count
+        for item, count in zip(PAUSE_ITEM_IDS, counts, strict=True)
+    )
+    return held.ljust(PAUSE_ITEM_SLOTS, b"\x00")
+
+
 # -- the routes ------------------------------------------------------------------
 
 #: The world-map slot a run enters its base level from: 1-1's.
@@ -208,15 +243,42 @@ def level_route(slot: int) -> Route:
     )
 
 
-def map_route(world: int, worlds: int, hasty: bool = False) -> Route:
+def map_route(world: int, worlds: int, hasty: bool, items: Sequence[int]) -> Route:
     """From the intro cutscene or a running level onto the world map on
     ``world``'s first slot with worlds 1 to ``worlds`` unlocked
-    (:func:`map_unlocks`) and eggs thrown Hasty when ``hasty``, else Patient
-    (:data:`EGG_THROW`), until the map is running (game mode ``$22``)."""
+    (:func:`map_unlocks`), eggs thrown Hasty when ``hasty``, else Patient
+    (:data:`EGG_THROW`), and the pause screen holding ``items``
+    (:func:`pause_items`), until the map is running (game mode ``$22``)."""
     return (
         *(Write(offset, data) for offset, data in map_unlocks(worlds)),
-        Write(EGG_THROW, egg_throw(hasty), "gsuram"),
+        *_held_writes(hasty, items),
         *_map_route((world - 1) * SLOTS_PER_WORLD),
+    )
+
+
+def run_writes(
+    eggs: int, keys: int, no_tutorials: bool, hasty: bool, items: Sequence[int]
+) -> tuple[Write, ...]:
+    """What a level's run starts with, written any time before the level's
+    player setup, the object loader's return included: ``eggs`` green eggs
+    and ``keys`` keys following Yoshi (:func:`inventory`), eggs thrown Hasty
+    when ``hasty``, else Patient, the pause screen holding ``items``, and
+    every automatic tutorial message counted as shown when
+    ``no_tutorials``."""
+    shown = (Write(TUTORIAL_FLAGS, TUTORIALS_SHOWN),) if no_tutorials else ()
+    return (
+        Write(INVENTORY, inventory(eggs, keys)),
+        *_held_writes(hasty, items),
+        *shown,
+    )
+
+
+def _held_writes(hasty: bool, items: Sequence[int]) -> tuple[Write, ...]:
+    """The egg throwing and the pause screen's items, which a level's run and
+    the world map's both hold from here on."""
+    return (
+        Write(EGG_THROW, egg_throw(hasty), "gsuram"),
+        Write(PAUSE_ITEMS, pause_items(items)),
     )
 
 
@@ -303,17 +365,24 @@ def map_unlocks(worlds: int) -> tuple[tuple[int, bytes], ...]:
     return ((CLEAR_FLAGS, flags), (MAP_TILES, tiles))
 
 
-def enter_map(core: MesenCore, world: int, worlds: int, hasty: bool = False) -> int:
+def enter_map(
+    core: MesenCore,
+    world: int,
+    worlds: int,
+    hasty: bool = False,
+    items: Sequence[int] = NO_PAUSE_ITEMS,
+) -> int:
     """From the intro cutscene or a running level, open the world map on
     ``world``'s first slot with worlds 1 to ``worlds`` unlocked
-    (:func:`map_unlocks`) and eggs thrown Hasty when ``hasty``, and run until
-    the map is running (game mode ``$22``). Returns the frame.
+    (:func:`map_unlocks`), eggs thrown Hasty when ``hasty`` and the pause
+    screen holding ``items`` (:func:`map_route`), and run until the map is
+    running (game mode ``$22``). Returns the frame.
 
     The map plays nothing on arrival, and a clear on it opens nothing new,
     so no walk, world change or high score's sequence follows one."""
     if not 1 <= world <= worlds:
         raise ValueError(f"world {world} is not one of the {worlds} unlocked")
-    return run_out(taking(core, map_route(world, worlds, hasty)))
+    return run_out(taking(core, map_route(world, worlds, hasty, items)))
 
 
 # -- the title screen --------------------------------------------------------------
@@ -521,12 +590,6 @@ HASTY = 2
 def egg_throw(hasty: bool) -> bytes:
     """The word :data:`EGG_THROW` holds for Hasty, or for Patient."""
     return (HASTY if hasty else PATIENT).to_bytes(2, "little")
-
-
-def throw_eggs(core: MesenCore, hasty: bool) -> None:
-    """Have Yoshi throw eggs Hasty when ``hasty``, else Patient: written any
-    time before play, and held from then on."""
-    core.write(MemoryType.GSU_WORK_RAM, EGG_THROW, egg_throw(hasty))
 
 
 # -- the debug body ----------------------------------------------------------------

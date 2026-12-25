@@ -1,5 +1,6 @@
-"""The patch set every load of the open project shows, and the set each
-level's picture was loaded with.
+"""The open project's patch set, which a test run carries, the part of it
+every picture is loaded with, and the set each level's picture was loaded
+with.
 
 Four gathers make it: the ASM data edited since the build
 (:class:`~shiny_egg.preview.Gather`), the level settings
@@ -12,10 +13,10 @@ data's over the custom tiles', over the settings', over the assets'. A set
 that cannot be gathered is said on :attr:`PreviewSet.warned`; a set that
 changes from what is pending or an asset gather landing is said on
 :attr:`PreviewSet.patches_changed`, and on :attr:`PreviewSet.changed` when
-it changed where a picture depends on it, while a gather the owner asks for
-itself answers whether it did. The asset set's refusal stands in
-:attr:`PreviewSet.asset_refusal` until a gather makes the set, for the
-editor windows to show.
+:attr:`PreviewSet.drawn_set`, the part a picture depends on, did, while a
+gather the owner asks for itself answers whether that part changed. The asset
+set's refusal stands in :attr:`PreviewSet.asset_refusal` until a gather makes
+the set, for the editor windows to show.
 ``docs/editor/preview.md`` is the design.
 """
 
@@ -73,7 +74,6 @@ class PreviewSet(QObject):
         self._held: Held = ()
         self._refusal = ""
         self._patches: dict[int, bytes] = {}
-        #: :attr:`patches` less the tables no picture depends on.
         self._drawn_set: dict[int, bytes] = {}
         self._code_patches: dict[int, bytes] = {}
         #: The set each open level's picture was loaded with.
@@ -81,12 +81,23 @@ class PreviewSet(QObject):
 
     @property
     def patches(self) -> dict[int, bytes]:
-        """The set every load shows."""
+        """The whole set: what a test run carries."""
         return self._patches
 
     @property
+    def drawn_set(self) -> dict[int, bytes]:
+        """The set a picture is a function of: :attr:`patches` less the
+        tables no picture depends on (``preview.UNDRAWN``), and with the
+        level settings as they were when one a picture depends on last moved
+        (:attr:`~shiny_egg.settings_preview.SettingsGather.drawn`). A load
+        over either shows the same, and every picture is loaded over this
+        one, so the worker keeps its warm state between a tab's load and a
+        list's."""
+        return self._drawn_set
+
+    @property
     def code_patches(self) -> dict[int, bytes]:
-        """:attr:`patches` but the asset set and the level settings' set:
+        """:attr:`drawn_set` but the asset set and the level settings' set:
         the tables' and the custom tiles'."""
         return self._code_patches
 
@@ -138,10 +149,9 @@ class PreviewSet(QObject):
 
     def regather(self) -> bool:
         """Gather the tables, the settings and the custom tiles again;
-        whether the set changed where a picture depends on it: a change to
-        the tables no picture depends on (``preview.UNDRAWN``) loads no level
-        again, and a test run carries it all the same. One that cannot be
-        gathered is said, and none is shown."""
+        whether :attr:`drawn_set` changed: a change to :attr:`patches` alone
+        loads no picture again, and a test run carries it all the same. One
+        that cannot be gathered is said, and none is shown."""
         before = self._drawn_set
         project = self._workspace.project
         rom = project.rom if project.built else None
@@ -229,12 +239,15 @@ class PreviewSet(QObject):
         return Gather(tables(built_features(self._workspace.project)))
 
     def _combine(self) -> None:
-        below = layer(
-            layer(self._asset_patches, self._settings.patches), self._tiles.patches
-        )
-        self._patches = layer(below, self._gather.patches)
-        self._drawn_set = layer(below, self._gather.drawn)
-        self._code_patches = layer(self._tiles.patches, self._gather.patches)
+        def laid(
+            settings: dict[int, bytes], tables: dict[int, bytes]
+        ) -> dict[int, bytes]:
+            below = layer(layer(self._asset_patches, settings), self._tiles.patches)
+            return layer(below, tables)
+
+        self._patches = laid(self._settings.patches, self._gather.patches)
+        self._drawn_set = laid(self._settings.drawn, self._gather.drawn)
+        self._code_patches = layer(self._tiles.patches, self._gather.drawn)
 
     def _assets_gathered(
         self, found: tuple[dict[int, bytes], AssetPreviewError | None]

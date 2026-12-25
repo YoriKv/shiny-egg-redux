@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor
-from PySide6.QtWidgets import QToolBar, QWidget
+from PySide6.QtWidgets import QMenu, QToolBar, QToolButton, QWidget
 
 from shiny_egg.ui.icon_font import palette_icon, swatch_icon
 from shiny_egg.ui.icons import Icon
@@ -24,7 +24,7 @@ BUTTON = 28
 
 @dataclass(frozen=True)
 class Face:
-    """What a cycling button wears for one row of its group: ``icon``, and
+    """What a group's button wears for one row of the group: ``icon``, and
     whether that row is the ``off`` one, worn dimmed on a button not
     pressed."""
 
@@ -41,6 +41,19 @@ class Swatch:
     mark: tuple[Icon, QColor] | None = None
 
 
+class RadioGroup(QActionGroup):
+    """A menu's exclusive rows, which may come and go."""
+
+    #: The row checked, however it came to be.
+    row_checked = Signal(QAction)
+
+    def addAction(self, row: QAction) -> QAction:
+        # The row checked, and not the one unchecked for it: the group
+        # unchecks that one before it takes the new one as checked.
+        row.toggled.connect(lambda checked: checked and self.row_checked.emit(row))
+        return super().addAction(row)
+
+
 class IconBar(QToolBar):
     """Icon-only buttons whose marks are re-baked when the theme or the
     screen's scale changes: both are baked into the pixmap.
@@ -54,7 +67,7 @@ class IconBar(QToolBar):
         self.setIconSize(QSize(ICON, ICON))
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self._faces: list[tuple[QAction, Icon]] = []
-        self._cycles: list[_Cycling] = []
+        self._groups: list[_GroupButton] = []
         self._swatches: list[tuple[QAction, Callable[[], Swatch]]] = []
         follow_theme(self, self._rebake, scale=True)
 
@@ -92,7 +105,7 @@ class IconBar(QToolBar):
     def wear_cycle(
         self,
         name: str,
-        group: QActionGroup,
+        group: RadioGroup,
         cycle: QAction,
         faces: Mapping[Hashable, Face],
     ) -> QAction:
@@ -102,11 +115,42 @@ class IconBar(QToolBar):
         key. A click triggers ``cycle``, which steps the group; the button
         follows the group however it changes. The button's action is the
         bar's own, returned."""
-        worn = _Cycling(self, name, group, cycle, faces)
-        self._cycles.append(worn)
+        worn = self._wear_group(name, group, cycle, faces.__getitem__)
+        worn.action.triggered.connect(lambda _checked=False: cycle.trigger())
+        return worn.action
+
+    def wear_menu(
+        self,
+        name: str,
+        group: RadioGroup,
+        cycle: QAction,
+        menu: QMenu,
+        face: Callable[[object], Face],
+    ) -> QAction:
+        """Put a menu's exclusive ``group`` on the bar as :meth:`wear_cycle`
+        does, as a button a click drops ``menu``, which holds the group,
+        down from. ``face`` answers a row's face by its ``data``, so the
+        rows may come and go."""
+        worn = self._wear_group(name, group, cycle, face)
+        # The click that opens the menu toggles the action: not a setting.
+        worn.action.triggered.connect(lambda _checked=False: worn.show())
+        button = self.widgetForAction(worn.action)
+        button.setMenu(menu)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        return worn.action
+
+    def _wear_group(
+        self,
+        name: str,
+        group: RadioGroup,
+        cycle: QAction,
+        face: Callable[[object], Face],
+    ) -> _GroupButton:
+        worn = _GroupButton(self, name, group, cycle, face)
+        self._groups.append(worn)
         self.addAction(worn.action)
         self._square(worn.action)
-        return worn.action
+        return worn
 
     def face(self, action: QAction, icon: Icon) -> QAction:
         """Give ``action`` ``icon``'s mark, kept in step with the theme."""
@@ -120,7 +164,7 @@ class IconBar(QToolBar):
     def _rebake(self) -> None:
         for action, icon in self._faces:
             self._bake(action, icon)
-        for worn in self._cycles:
+        for worn in self._groups:
             worn.show()
         self.show_swatches()
 
@@ -148,40 +192,38 @@ class IconBar(QToolBar):
         )
 
 
-class _Cycling:
-    """A cycling button's action, kept showing its group's checked row.
+class _GroupButton:
+    """A group's button's action, kept showing the group's checked row, its
+    tooltip with ``cycle``'s key.
 
     Checkable, so the button wears the pressed look and a face baked for
     both states: checked on every row but the off one, whose mark is then
-    the dimmed one. A click's own toggle is overwritten by the group's state
-    as soon as the step lands."""
+    the dimmed one. A cycling click's own toggle is overwritten by the
+    group's state as soon as the step lands."""
 
     def __init__(
         self,
         bar: IconBar,
         name: str,
-        group: QActionGroup,
+        group: RadioGroup,
         cycle: QAction,
-        faces: Mapping[Hashable, Face],
+        face: Callable[[object], Face],
     ) -> None:
         self._bar = bar
         self._name = name
         self._group = group
         self._cycle = cycle
-        self._faces = faces
+        self._face = face
         self.action = QAction(name, bar)
         self.action.setCheckable(True)
-        self.action.triggered.connect(lambda _checked=False: cycle.trigger())
-        for row in group.actions():
-            # The row checked, and not the one unchecked for it: the group
-            # unchecks that one before it takes the new one as checked.
-            row.toggled.connect(lambda checked, row=row: checked and self.show(row))
+        group.row_checked.connect(self.show)
         self.show()
 
     def show(self, row: QAction | None = None) -> None:
         """Wear ``row``'s face, by default the checked row's."""
         row = row or self._group.checkedAction()
-        face = self._faces[row.data()]
+        face = self._face(row.data())
         self.action.setChecked(not face.off)
-        self.action.setToolTip(keyed(f"{self._name}: {label_text(row)}", self._cycle))
+        tip = f"{self._name}: {label_text(row)}"
+        self.action.setToolTip(keyed(tip, self._cycle))
         self._bar._bake(self.action, face.icon)

@@ -13,13 +13,21 @@ from __future__ import annotations
 import json
 import struct
 from collections.abc import Mapping
-from dataclasses import astuple, dataclass
+from dataclasses import asdict, astuple, dataclass
 from types import MappingProxyType
 from typing import Any, BinaryIO
 
 from shiny_egg.crash import CrashReport, SuperFX
 from shiny_egg.level_snapshot import LevelSnapshot, LevelTables
-from shiny_egg.play_request import Entry, HeldLevel, Item, Pumped
+from shiny_egg.play_request import (
+    NO_ITEMS,
+    NO_LOADOUT,
+    Entry,
+    HeldLevel,
+    Item,
+    Loadout,
+    Pumped,
+)
 from shiny_egg.raster import Raster
 from shiny_egg.sprite_art import (
     SpriteArt,
@@ -174,10 +182,8 @@ class EnterLevel:
     """Play: enter the first of ``levels`` in ``world``, its decorations
     drawn from ``seed``, through an exit record at ``start`` (cells) or at
     the level's own entry, every one of ``levels`` placed for the run;
-    without the entry's short cuts when ``clean``; ``eggs`` green eggs and
-    ``keys`` keys following Yoshi; no automatic tutorial message when
-    ``no_tutorials``; eggs thrown Hasty when ``hasty``, else Patient; played
-    in world-map slot ``slot``."""
+    without the entry's short cuts when ``clean``; starting with
+    ``loadout``; played in world-map slot ``slot``."""
 
     world: int
     slot: int
@@ -185,10 +191,7 @@ class EnterLevel:
     levels: tuple[HeldLevel, ...]
     start: tuple[int, int] | None = None
     clean: bool = False
-    eggs: int = 0
-    keys: int = 0
-    no_tutorials: bool = False
-    hasty: bool = False
+    loadout: Loadout = NO_LOADOUT
 
 
 @dataclass(frozen=True)
@@ -200,14 +203,16 @@ class PrepareLevel(EnterLevel):
 
 @dataclass(frozen=True)
 class EnterMap:
-    """Play: the world map on ``world`` with worlds 1 to ``worlds`` open and
-    eggs thrown Hasty when ``hasty``, every one of ``levels`` placed for the
-    run, left running (Test > Test World Map)."""
+    """Play: the world map on ``world`` with worlds 1 to ``worlds`` open,
+    eggs thrown Hasty when ``hasty`` and the pause screen holding ``items``,
+    every one of ``levels`` placed for the run, left running (Test > Test
+    World Map)."""
 
     world: int
     worlds: int
     levels: tuple[HeldLevel, ...]
     hasty: bool = False
+    items: tuple[int, ...] = NO_ITEMS
 
 
 @dataclass(frozen=True)
@@ -414,10 +419,7 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
             "levels": [held.level for held in request.levels],
             "start": None if request.start is None else list(request.start),
             "clean": request.clean,
-            "eggs": request.eggs,
-            "keys": request.keys,
-            "no_tutorials": request.no_tutorials,
-            "hasty": request.hasty,
+            "loadout": _loadout_header(request.loadout),
             "slot": request.slot,
         }
         return header, _held_blobs(request.levels)
@@ -428,6 +430,7 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
             "worlds": request.worlds,
             "levels": [held.level for held in request.levels],
             "hasty": request.hasty,
+            "items": list(request.items),
         }
         return header, _held_blobs(request.levels)
     if isinstance(request, EnterTitle):
@@ -527,10 +530,7 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             _held(header["levels"], blobs),
             None if start is None else tuple(start),
             header["clean"],
-            header["eggs"],
-            header["keys"],
-            header["no_tutorials"],
-            header["hasty"],
+            _loadout(header["loadout"]),
         )
     if header["op"] == "map":
         return EnterMap(
@@ -538,6 +538,7 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             header["worlds"],
             _held(header["levels"], blobs),
             header["hasty"],
+            tuple(header["items"]),
         )
     if header["op"] == "title":
         return EnterTitle(
@@ -623,12 +624,29 @@ def _held(levels: list[int], blobs: list[bytes]) -> tuple[HeldLevel, ...]:
     )
 
 
+def _loadout_header(loadout: Loadout) -> dict[str, Any]:
+    return {**asdict(loadout), "items": list(loadout.items)}
+
+
+def _loadout(header: dict[str, Any]) -> Loadout:
+    return Loadout(**{**header, "items": tuple(header["items"])})
+
+
+def _items(counts: tuple[int, ...]) -> str:
+    """The pause screen's items in :func:`describe`'s line: how many of
+    each by ID, or nothing for none."""
+    held = (f"{n} of ${item:02X}" for item, n in enumerate(counts, 1) if n)
+    said = ", ".join(held)
+    return f", pause items {said}" if said else ""
+
+
 def describe(request: Request) -> str:
     """A request in a phrase, for the line that reports a failure."""
     if isinstance(request, Open):
         return f"opening {request.rom}"
     if isinstance(request, EnterLevel):
         tested = request.levels[0].level
+        loadout = request.loadout
         where = "its entry" if request.start is None else f"cell {request.start}"
         doing = "preparing" if isinstance(request, PrepareLevel) else "entering"
         if request.clean:
@@ -637,15 +655,15 @@ def describe(request: Request) -> str:
             f"{doing} level ${tested:02X} at {where} (world {request.world}, "
             f"slot ${request.slot:02X}, "
             f"seed {request.seed}, {len(request.levels)} held, "
-            f"{request.eggs} eggs, {request.keys} keys"
-            f"{', no tutorials' if request.no_tutorials else ''}"
-            f"{', hasty' if request.hasty else ''})"
+            f"{loadout.eggs} eggs, {loadout.keys} keys"
+            f"{', no tutorials' if loadout.no_tutorials else ''}"
+            f"{', hasty' if loadout.hasty else ''}{_items(loadout.items)})"
         )
     if isinstance(request, EnterMap):
         return (
             f"entering the world map on world {request.world} (worlds 1 to "
             f"{request.worlds} open, {len(request.levels)} held"
-            f"{', hasty' if request.hasty else ''})"
+            f"{', hasty' if request.hasty else ''}{_items(request.items)})"
         )
     if isinstance(request, EnterTitle):
         what = "the island after" if request.cleared else "the title of"

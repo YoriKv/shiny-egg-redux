@@ -20,7 +20,9 @@ naming an added graphics file or tilemap the built ROM does not hold
 (:func:`shiny_egg.asset_preview.built_added`) are refused too, not laid
 over it: the game would read a row the ROM lacks; :func:`needs_build` asks
 it of one level.
-:class:`SettingsGather` keeps one project's set between gathers.
+:class:`SettingsGather` keeps one project's set between gathers, and beside
+it the one a picture is loaded with, which a change to what no picture
+depends on (:func:`pictured`) leaves as it is.
 
 ``docs/editor/level-graphics.md`` is the design. Qt-free.
 """
@@ -28,6 +30,7 @@ it of one level.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from shiny_egg.asset_preview import Added, built_added, declared_added
@@ -39,9 +42,11 @@ from shiny_egg.preview import differing
 from shiny_egg.ring_checkpoints import built_settings
 from yi_tools.advanced_level_settings import (
     END,
+    LevelSettings,
     SettingsError,
     added_named,
     check_declared,
+    decode,
     encode,
     parse,
 )
@@ -149,24 +154,40 @@ def settings_patches(
     return differing(rom, at, listed + bytes((END,)) * (room - len(listed)))
 
 
+def pictured(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
+    """``settings`` less what no picture depends on, the middle rings'
+    checkpoints and the added music: two lists alike in this show every level
+    the same."""
+    less = (replace(one, checkpoints=None, music=None) for one in settings)
+    return tuple(one for one in less if one != LevelSettings(one.level))
+
+
 class SettingsGather:
     """One project's set, :attr:`patches`, kept between gathers: the built
-    ROM's bytes, the list's labels and the added files it holds are read
-    once per build
+    ROM's bytes, the list's labels and settings and the added files it holds
+    are read once per build
     (:meth:`forget`), and the list encoded again only when the records file
-    or a level's sprite file reads otherwise than at the last gather."""
+    or a level's sprite file reads otherwise than at the last gather.
+
+    :attr:`drawn` is the set a picture is loaded with: a whole list, as
+    :attr:`patches` is, but one that stays while the settings' :func:`pictured`
+    part does. It is empty while that part is the built ROM's, else
+    :attr:`patches` as they were when the part last moved."""
 
     def __init__(self) -> None:
         #: The built ROM's bytes, the list's labels, ``None`` for a ROM
         #: without the feature, and the added files it holds; unset until
         #: the first gather after a build.
         self._built: tuple[bytes, dict[str, int] | None, frozenset[Added]] | None = None
+        #: The :func:`pictured` part of the built ROM's list, and of the
+        #: settings :attr:`drawn` was last made for.
+        self._built_part: tuple[LevelSettings, ...] = ()
+        self._drawn_part: tuple[LevelSettings, ...] = ()
         #: The records file, the added files' and the sprite files as the
-        #: last gather read them, and their set or why it could not be gathered.
-        self._last: (
-            tuple[tuple[bytes, ...], dict[int, bytes] | SettingsPreviewError] | None
-        ) = None
+        #: last gather read them, which the sets are of.
+        self._last: tuple[bytes, ...] | None = None
         self.patches: dict[int, bytes] = {}
+        self.drawn: dict[int, bytes] = {}
 
     def forget(self) -> None:
         """The built ROM was replaced, or is another project's: the next
@@ -188,7 +209,7 @@ class SettingsGather:
         :class:`SettingsPreviewError`, once for each reading of the files."""
         if rom is None:
             self.forget()
-            self.patches = {}
+            self._show_none()
             return
         if self._built is None:
             names = built_room(rom)
@@ -197,10 +218,12 @@ class SettingsGather:
             else:
                 image = rom.read_bytes()
                 self._built = image, names, built_added(rom, image)
+                at, end = (rom_offset(names[name]) for name in (LIST, ROOM_END))
+                self._built_part = pictured(decode(image[at:end]))
+            self._show_none()
             self._last = None
         image, names, held = self._built
         if names is None:
-            self.patches = {}
             return
         listed = tuple(levels())
         source = (
@@ -208,16 +231,25 @@ class SettingsGather:
             read(ADDED_RECORDS),
             *(read_sprites(read, level) for level in listed),
         )
-        last = self._last
-        if last is not None and last[0] == source:
-            found = last[1]
-            self.patches = {} if isinstance(found, SettingsPreviewError) else found
+        if self._last == source:
             return
         try:
             found = settings_patches(read, image, names, listed, held)
-        except SettingsPreviewError as error:
-            self._last = source, error
-            self.patches = {}
+        except SettingsPreviewError:
+            self._last = source
+            self._show_none()
             raise
-        self._last = source, found
+        self._last = source
         self.patches = found
+        part = pictured(parse(read(RECORDS).decode("utf-8")))
+        if part == self._built_part:
+            self.drawn = {}
+        elif part != self._drawn_part:
+            self.drawn = found
+        self._drawn_part = part
+
+    def _show_none(self) -> None:
+        """Both sets are empty: what is shown is the built ROM's list."""
+        self.patches = {}
+        self.drawn = {}
+        self._drawn_part = self._built_part

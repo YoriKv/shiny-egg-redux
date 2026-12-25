@@ -23,7 +23,16 @@ from shiny_egg.emu.supervisor import (
     Supervisor,
     WorkerLost,
 )
-from shiny_egg.play_request import Entry, HeldLevel, Item, Pumped, Read
+from shiny_egg.play_request import (
+    NO_ITEMS,
+    NO_LOADOUT,
+    Entry,
+    HeldLevel,
+    Item,
+    Loadout,
+    Pumped,
+    Read,
+)
 
 #: Seconds a child may take to enter a level: placing and trying the held
 #: streams, the load through an exit, and the fade to control.
@@ -62,18 +71,13 @@ class PlaySupervisor(Supervisor):
         start: tuple[int, int] | None = None,
         patches: Mapping[int, bytes] = protocol.NO_PATCHES,
         clean: bool = False,
-        eggs: int = 0,
-        keys: int = 0,
-        no_tutorials: bool = False,
-        hasty: bool = False,
+        loadout: Loadout = NO_LOADOUT,
     ) -> Entry:
         """Enter ``levels[0]`` in ``world`` and leave it running, every one
         of ``levels`` as held, over the built ROM with ``patches`` shown; at
         the exit cell ``start``, or where the canvas's load enters the
-        level; without the entry's short cuts when ``clean``; ``eggs`` green
-        eggs and ``keys`` keys following Yoshi; no automatic tutorial message
-        when ``no_tutorials``; eggs thrown Hasty when ``hasty``; played in
-        world-map slot ``slot``."""
+        level; without the entry's short cuts when ``clean``; starting with
+        ``loadout``; played in world-map slot ``slot``."""
         return self._level(
             protocol.EnterLevel(
                 world,
@@ -82,10 +86,7 @@ class PlaySupervisor(Supervisor):
                 tuple(levels),
                 _cell(start),
                 clean,
-                eggs,
-                keys,
-                no_tutorials,
-                hasty,
+                loadout,
             ),
             patches,
         )
@@ -99,10 +100,7 @@ class PlaySupervisor(Supervisor):
         start: tuple[int, int] | None = None,
         patches: Mapping[int, bytes] = protocol.NO_PATCHES,
         clean: bool = False,
-        eggs: int = 0,
-        keys: int = 0,
-        no_tutorials: bool = False,
-        hasty: bool = False,
+        loadout: Loadout = NO_LOADOUT,
     ) -> Entry:
         """Do what :meth:`enter` does up to keeping the state the run starts
         from, and leave the child halted: the same run entered next is a
@@ -115,10 +113,7 @@ class PlaySupervisor(Supervisor):
                 tuple(levels),
                 _cell(start),
                 clean,
-                eggs,
-                keys,
-                no_tutorials,
-                hasty,
+                loadout,
             ),
             patches,
         )
@@ -130,13 +125,14 @@ class PlaySupervisor(Supervisor):
         levels: Sequence[HeldLevel],
         patches: Mapping[int, bytes] = protocol.NO_PATCHES,
         hasty: bool = False,
+        items: tuple[int, ...] = NO_ITEMS,
     ) -> Entry:
         """Open the world map on ``world`` with worlds 1 to ``worlds``
-        unlocked and eggs thrown Hasty when ``hasty``, and leave it running,
-        every one of ``levels`` as held, over the built ROM with ``patches``
-        shown."""
+        unlocked, eggs thrown Hasty when ``hasty`` and the pause screen
+        holding ``items``, and leave it running, every one of ``levels`` as
+        held, over the built ROM with ``patches`` shown."""
         return self._level(
-            protocol.EnterMap(world, worlds, tuple(levels), hasty), patches
+            protocol.EnterMap(world, worlds, tuple(levels), hasty, items), patches
         )
 
     def enter_title(
