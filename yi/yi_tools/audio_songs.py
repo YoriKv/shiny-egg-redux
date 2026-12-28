@@ -21,9 +21,10 @@ song ID at no song. A set of a track alone
 :func:`yi_tools.audio_layout.place_set` over its set's audio RAM, as its
 template's route and base row leave it, each at the song IDs of the slots
 that play it; a slot without one of its own is the set's entry song
-(``DATA_01B24B``). The tables were sized for the sets' rows and entries
-(:func:`need`). An echo delay the room cannot give is refused by name rather
-than shortened.
+(``DATA_01B24B``). A sample the set holds without them is played from there
+and not stored again (:func:`with_resident`). The tables were sized for the
+sets' rows and entries, those samples' too (:func:`need`). An echo delay the
+room cannot give is refused by name rather than shortened.
 
 **Placed alone** (:func:`place_alone`): a song by itself, to be heard as it
 was written, over the engine and nothing else (:data:`ALONE`). No build does
@@ -52,9 +53,8 @@ replaced blocks replaced by the stream's one, so the positional diff against
 ``!RAM_YI_Global_LoadedSPCBlocks`` sends it, and only it, after the world map
 or any level set with the global pack. Each setting of the set's
 ``settings`` has its index point at the row and its entry song be a slot's
-(:func:`entry_songs_of`); one no stock level uses
-(:data:`~yi_tools.custom_songs.OWN_SETTINGS`) also takes the item flag its
-``deny_items`` says. A set no setting names is built and placed all the
+(:func:`entry_songs_of`), its item flag staying the music ID's
+(:mod:`yi_tools.item_locks`). A set no setting names is built and placed all the
 same. A bound template's set points its setting's index at the row and
 leaves its entry song and item flag as they are; :func:`check_bound_routes`
 checks the routes into and out of it. A Title set (:func:`is_title`) takes no
@@ -92,8 +92,8 @@ from pathlib import Path, PurePosixPath
 from yi_tools import audio, audio_layout, brr, mml
 from yi_tools.audio import Tables
 from yi_tools.audio_give_up import (
-    TAIL_BIN,
-    TAIL_LABEL,
+    FIGHT_NAME,
+    TAIL_NAME,
     GivenUp,
     NotGivenUp,
     Tail,
@@ -105,7 +105,7 @@ from yi_tools.audio_give_up import (
     same_in,
     stock_runs,
     stream_bytes,
-    tail_stream,
+    tail_for,
     taken,
     with_tail,
     without_tail,
@@ -128,7 +128,6 @@ from yi_tools.custom_songs import (
     library,
     package,
     spelled,
-    spelled_list,
     track_slot,
 )
 from yi_tools.features import CUSTOM_AUDIO, MSU1
@@ -136,7 +135,15 @@ from yi_tools.mml.target import CUSTOM
 from yi_tools.msu import FILE_ROW, Part
 from yi_tools.paths import write_overlay
 from yi_tools.rom_map import rom_offset
-from yi_tools.sequence import LOCAL, STOCK, Command, Compiled, Sample, strip_echo
+from yi_tools.sequence import (
+    LOCAL,
+    STOCK,
+    Command,
+    Compiled,
+    Instrument,
+    Sample,
+    strip_echo,
+)
 
 #: Under a build's output directory: the include root of the songs' fragment
 #: and streams.
@@ -261,9 +268,7 @@ def _with_echo(item: Prepared, group: SongSet) -> Prepared:
         assert isinstance(echo, int)
         if compiled.echo is None or compiled.echo <= echo:
             return item
-        lines = (
-            f"echo delay {compiled.echo} written, capped at {echo} by {group.filename}",
-        )
+        lines = (f"Echo delay lowered from {compiled.echo} to {echo} by its slot",)
         compiled = replace(compiled, echo=echo)
     return replace(item, compiled=compiled, report=(*item.report, *lines))
 
@@ -315,19 +320,19 @@ def played_only(song: Compiled) -> tuple[Compiled, tuple[str, ...]]:
     lines = []
     if len(instruments) < len(song.instruments):
         lines.append(
-            f"{len(song.instruments) - len(instruments)} instrument rows no command "
-            "selects left out"
+            "Unused instrument rows: "
+            f"{len(song.instruments) - len(instruments)} left out"
         )
     played = {(s.data, s.loop) for s in samples}
     unplayed = [s for s in song.samples if (s.data, s.loop) not in played]
     if unplayed:
         lines.append(
-            f"{len(unplayed)} samples no selected row plays left out "
+            f"Unplayed samples: {len(unplayed)} left out "
             f"({sum(len(s.data) for s in unplayed):,} bytes)"
         )
     shared = len(song.samples) - len(unplayed) - len(samples)
     if shared:
-        lines.append(f"{shared} samples identical to another share its entry")
+        lines.append(f"Duplicate samples: {shared} merged")
     return (
         replace(
             song,
@@ -356,10 +361,9 @@ def trimmed(song: Compiled) -> tuple[Compiled, tuple[str, ...]]:
         samples.append(sample)
     if not cut:
         return song, ()
-    many = len(cut) != 1
     return replace(song, samples=tuple(samples)), (
-        f"{len(cut)} sample{'s' if many else ''} cut to what plays: "
-        f"{sum(cut):,} bytes never heard at {'their' if many else 'its'} end",
+        f"Samples trimmed to what plays: {len(cut)} "
+        f"({sum(cut):,} unheard bytes at the end)",
     )
 
 
@@ -555,7 +559,8 @@ def place_songs(
     """Each set of ``prepared`` placed in the build of ``tables`` (laid out
     for them; a tail it has read back is left out, :func:`without_tail`),
     whose ``DATA_01B24B`` is ``entry_songs``, with the room of the stock
-    sounds it gives up where its file asks (:func:`given_up`), its samples
+    sounds it gives up where its file asks (:func:`given_up`), the samples
+    it holds already played from there (:func:`with_resident`), the rest
     downsampled where its file asks and it does not fit (:func:`fit_set`),
     its stream reported in the MSU-1 data file when ``in_file``: refused by
     name for a set over its room or an echo delay the room cannot give
@@ -588,6 +593,7 @@ def place_songs(
                 raise CustomSongError(f"{group.filename}: {why}") from None
             for one in songs:
                 _check_stock_rows(group, one, given)
+        songs = with_resident(tables, at, songs, given)
         ids = {
             one.song.id: tuple(c.song_id for c in cast if c.song == one.song.id)
             for one in songs
@@ -618,7 +624,6 @@ def place_songs(
         )
         held = [audio_layout.Member(c, ()) for c in compiled]
         distinct = audio_layout.shared_samples(held)[0]
-        rows, entries = _taken(compiled)
         restored = (
             () if given is None else [e for e in pooled if e not in given.entries]
         )
@@ -626,11 +631,7 @@ def place_songs(
             (one.song.id, *audio_layout.song_bytes(c))
             for one, c in zip(songs, compiled, strict=True)
         )
-        gave = (
-            ()
-            if given is None
-            else (report_line(given, _largest(tables, group.set, given)),)
-        )
+        gave = () if given is None else (report_line(given),)
         placed = Placed(
             group,
             layout.song_id,
@@ -650,14 +651,12 @@ def place_songs(
         final = [
             replace(one, compiled=c) for one, c in zip(songs, compiled, strict=True)
         ]
-        report = _report(
-            placed, final, item.track, (*gave, *halved), rows, entries, in_file
-        )
+        report = _report(placed, final, item.track, (*halved, *gave), in_file)
         found.append(replace(placed, report=report))
     streams = len(found)
     if any(one.given_up is not None for one in found):
         found = _with_tail(tables, found)
-        streams += 1
+        streams += len(tails_of(found))
     if any(TEMPLATES[one.group.template].bound for one in found):
         check_bound_routes(tables, songs_tables(tables, found), found)
     if (
@@ -734,6 +733,58 @@ def _with_stock_samples(tables: Tables, song: Compiled) -> Compiled:
     )
 
 
+def _playback(sample: Sample) -> tuple[bytes, int | None]:
+    """What the DSP plays of ``sample``, by which one stands for another: its
+    blocks cut as a song's are (:func:`yi_tools.brr.trimmed`), and its loop,
+    ``None`` for one that does not loop, whatever loop address it is given."""
+    data = brr.trimmed(sample.data, sample.loop)
+    return data, sample.loop if brr.Sample(data).loops else None
+
+
+def with_resident(
+    tables: Tables,
+    at: audio_layout.Where,
+    songs: Sequence[Prepared],
+    given: GivenUp | None = None,
+) -> tuple[Prepared, ...]:
+    """``songs`` of a set placed at ``at``, less each sample that plays as one
+    the set holds without them (:func:`_playback`, :func:`yi_tools.
+    audio_layout.resident_samples`): the rows that play it name that one's
+    entry instead, their envelope and tuning as written, and a line says so.
+    A sample ``given`` gives up is not there to play; one a set before ``at``'s
+    gave up is back (:mod:`yi_tools.audio_give_up`)."""
+    released = () if given is None else given.samples
+    held: dict[tuple[bytes, int | None], int] = {}
+    for entry, sample in audio_layout.resident_samples(tables, at, released).items():
+        held.setdefault(_playback(sample), entry)
+    return tuple(_playing(item, held) for item in songs)
+
+
+def _playing(item: Prepared, held: Mapping[tuple[bytes, int | None], int]) -> Prepared:
+    """``item`` with each sample ``held`` has the like of played from the entry
+    it gives."""
+    song = item.compiled
+    entry_of = [held.get(_playback(sample)) for sample in song.samples]
+    if not any(entry is not None for entry in entry_of):
+        return item
+
+    def swapped(row: Instrument) -> Instrument:
+        if row.source != LOCAL:
+            return row
+        entry = entry_of[song.directory[row.value]]
+        return row if entry is None else replace(row, source=STOCK, value=entry)
+
+    compiled, _ = played_only(
+        replace(song, instruments=tuple(swapped(row) for row in song.instruments))
+    )
+    lines = tuple(
+        f"{sample.name}: uses the stock sample, {len(sample.data):,} bytes saved"
+        for sample, entry in zip(song.samples, entry_of, strict=True)
+        if entry is not None
+    )
+    return replace(item, compiled=compiled, report=(*item.report, *lines))
+
+
 def _label(song: CustomSong) -> str:
     """What the names of ``song``'s pieces in a set's layout start with."""
     return f"{song.filename}: "
@@ -754,30 +805,30 @@ def _check_stock_rows(group: SongSet, item: Prepared, given: GivenUp) -> None:
 def _with_tail(tables: Tables, found: Sequence[Placed]) -> list[Placed]:
     """``found`` with the tail: each set's row sending it in its last slot,
     or that slot empty for a set that gives sounds up; every route through
-    such a set checked."""
-    pack = tables.global_pack
+    such a set checked, and that no other set's stream writes over a tail its
+    row sends."""
     pooled = sorted({e for one in found if one.given_up for e in one.given_up.entries})
-    tail = Tail(
-        3 * (len(tables.streams) + len(found)) + 1,
-        tail_stream(tables, pooled),
-        pack,
-        tuple(pooled),
-    )
+    tail = tail_for(tables, 3 * (len(tables.streams) + len(found)) + 1, pooled)
     placed = [
         replace(
             one,
-            slots=with_tail(
-                one.slots,
-                pack,
-                audio.EMPTY if one.given_up is not None else tail.block,
-            ),
+            slots=tail.on(one.slots)
+            if one.given_up is None
+            else with_tail(one.slots, tail.pack, audio.EMPTY),
             tail=tail,
         )
         for one in found
     ]
+    songs = songs_tables(tables, placed)
+    for one in placed:
+        written = [False] * audio.ARAM_SIZE
+        for chunk in audio.read_stream(b"", FILE_ROW, one.block, one.stream).chunks:
+            written[chunk.dest : chunk.end] = [True] * (chunk.end - chunk.dest)
+        sent = {held.block for held in tail.streams}.intersection(one.slots)
+        _check_apart(songs, one.group.filename, sent, written)
     check_routes(
         tables,
-        songs_tables(tables, placed),
+        songs,
         {
             one.group.settings[0]: (one.group.set, one.given_up)
             for one in placed
@@ -791,19 +842,6 @@ def _with_tail(tables: Tables, found: Sequence[Placed]) -> list[Placed]:
         },
     )
     return placed
-
-
-def _largest(tables: Tables, setting: int, given: GivenUp) -> tuple[int, int]:
-    """The largest free piece in ``setting``'s audio RAM, and with what
-    ``given`` takes."""
-
-    def largest(runs):
-        return max(end - start for start, end in runs)
-
-    return (
-        largest(audio_layout.free_runs(tables, setting)),
-        largest(audio_layout.free_runs(tables, setting, given.samples)),
-    )
 
 
 def check_bound_routes(tables: Tables, songs: Tables, placed: Sequence[Placed]) -> None:
@@ -844,11 +882,11 @@ def check_bound_routes(tables: Tables, songs: Tables, placed: Sequence[Placed]) 
             variants.append(replace(songs, row_of={**songs.row_of, **stock}))
         held = audio_layout.base_tables(tables, at)
         base = held.rows[held.row_of[at.setting]]
-        # The base row sends the tail as a stock row with the global pack
-        # does: a route from a set that gives sounds up has it restored.
+        # The base row sends the tail as a stock row does: a route from a
+        # set that gives sounds up has it restored.
         tail = tail_of(placed)
         if tail is not None:
-            base = with_tail(base, tail.pack, tail.block)
+            base = tail.on(base)
         keep = [*kept_runs(tables, at), *audio_layout.sound_runs(tables, at)]
         if at.own_songs is not None:
             rows = tables.addresses.instruments
@@ -959,6 +997,13 @@ def tail_of(placed: Iterable[Placed]) -> Tail | None:
     return next((one.tail for one in placed if one.tail is not None), None)
 
 
+def tails_of(placed: Iterable[Placed]) -> tuple[Tail, ...]:
+    """Each tail of ``placed`` with a stream of its own, in block order
+    (:attr:`yi_tools.audio_give_up.Tail.streams`)."""
+    tail = tail_of(placed)
+    return () if tail is None else tail.streams
+
+
 #: The stock title's stream with a Title set: no chunk, and the jump
 #: (Banks/Bank50.asm's ``YI_SPCTitle``).
 TITLE_LABEL = "YI_SPCTitle"
@@ -979,12 +1024,11 @@ def title_of(placed: Iterable[Placed]) -> Placed | None:
 
 def songs_tables(tables: Tables, placed: Sequence[Placed]) -> Tables:
     """``tables`` as the build with ``placed`` has them: their streams and the
-    tail's, the stock rows sending the tail, and each set's row."""
-    tail = tail_of(placed)
+    tails', the stock rows sending the tail, and each set's row."""
     streams = dict(tables.streams)
     for block, data in [
         *((one.block, one.stream) for one in placed),
-        *(() if tail is None else ((tail.block, tail.stream),)),
+        *((tail.block, tail.stream) for tail in tails_of(placed)),
     ]:
         streams[block] = audio.read_stream(b"", FILE_ROW, block, data)
     # A Title set's stream is sent in the title's place, whose block names an
@@ -1012,9 +1056,7 @@ def _block_sets(
     """The block-set rows of the build with ``placed``: the ``stock`` ones
     sending the tail, the reset's a Title set's, then each other set's."""
     tail, title = tail_of(placed), title_of(placed)
-    rows = [
-        row if tail is None else with_tail(row, tail.pack, tail.block) for row in stock
-    ]
+    rows = [row if tail is None else tail.on(row) for row in stock]
     if title is not None:
         rows[title.row] = title.slots
     return (*rows, *(one.slots for one in placed if one is not title))
@@ -1098,34 +1140,43 @@ def _room_lines(fit: audio_layout.Fit) -> list[str]:
     """What a refusal says of the room ``fit`` lacks, which no echo delay
     makes up: the bytes needed and free, and the first thing that found no
     run."""
-    wet = fit.echo_asked is not None
-    echo = f" and {fit.echo:,} for echo delay {fit.echo_asked}" if wet else ""
-    over = f": {fit.over:,} over" if fit.over > 0 else ""
+    free = (
+        f"{fit.over:,} more than the {fit.room:,} free"
+        if fit.over > 0
+        else f"{fit.room:,} free"
+    )
     if fit.echo_unplaced:
-        name, size = "echo buffer", fit.echo_unplaced
+        name, size = f"echo buffer, delay {fit.echo_asked}", fit.echo_unplaced
     else:
         name, size = fit.unplaced[0].name, fit.unplaced[0].size
     lines = [
-        f"needs {fit.needed:,} bytes{echo}, {fit.room:,} free{over}",
-        f"{name}: {size:,} bytes, fits in no free run",
+        f"needs {fit.total:,} bytes ({fit.breakdown}), {free}",
+        f"{name}: {size:,} bytes, fits in no free piece",
     ]
-    if wet:
+    if fit.echo_asked is not None:
         lines.append("does not fit at any echo delay")
     return lines
 
 
 def _song_lines(items: Sequence[Prepared], compiled: Sequence[Compiled]) -> list[str]:
     """A set's songs and their bytes, for a refusal."""
-    lines = []
-    for item, song in zip(items, compiled, strict=True):
-        sequence, samples = audio_layout.song_bytes(song)
-        lines.append(
-            f"{item.song.filename}: {sequence + samples:,} bytes "
-            f"({sequence:,} song data, {samples:,} samples)"
-        )
+    lines = [
+        _song_line(item.song, *audio_layout.song_bytes(song))
+        for item, song in zip(items, compiled, strict=True)
+    ]
     if len(items) > 1:
         lines.append("a sample two songs play counts once")
     return lines
+
+
+def _named(one: CustomSong | SongSet) -> str:
+    """A song or a set as a person is told it: ``Room (room.json)``."""
+    return f"{one.name} ({one.filename})"
+
+
+def _song_line(song: CustomSong, sequence: int, samples: int) -> str:
+    """A song and its bytes."""
+    return f"{_named(song)}: {audio_layout.breakdown(sequence, samples)}"
 
 
 def _key(sample: Sample) -> tuple[bytes, int]:
@@ -1229,7 +1280,7 @@ def _halving_lines(
                 continue
             how = "halved" if times == 1 else "halved twice"
             lines.append(
-                f"{_label(item.song)}{before.name}: {how} to fit, "
+                f"{before.name} ({item.song.name}): quality {how}, "
                 f"{len(before.data):,} to {len(after.data):,} bytes"
             )
     return tuple(lines)
@@ -1239,75 +1290,53 @@ def _report(
     placed: Placed,
     songs: Sequence[Prepared],
     track: CustomSong | None,
-    common: Sequence[str],
-    rows: int,
-    entries: int,
+    changes: Sequence[str],
     in_file: bool,
 ) -> tuple[str, ...]:
     """Every line a person is told of ``placed``, whose ``songs`` are as they
-    were placed; ``track`` is the track it plays, ``common`` what was given
-    up and halved for the set."""
+    were placed, in sections a blank line apart; ``track`` is the track it
+    plays, ``changes`` what was halved and given up to fit the set."""
     group, layout = placed.group, placed.layout
-    by_id = {one.song.id: one.song for one in songs}
-    names = {one.slot.key: one.slot.name for one in placed.cast}
     template = TEMPLATES[group.template]
     # A bound template's set plays for what the game runs, not a music ID.
-    played = (
-        f"{template.serves} (setting {spelled(template.setting)})"
+    loaded = (
+        f"Plays for: {template.serves}"
         if template.bound
-        else spelled_list(group.settings)
+        else f"Music IDs: {', '.join(map(spelled, group.settings)) or 'none'}"
     )
-    lines = [
-        f"{group.filename} ({group.name}): {played}, on the {template.name} "
-        f"template, stream ${placed.block:02X}, row {placed.row}"
+    delay = "off" if layout.echo_delay is None else f"delay {layout.echo_delay}"
+    head = [
+        _named(group),
+        f"Template: {template.name}",
+        loaded,
+        f"Memory: {layout.fit.total:,} of {layout.room:,} bytes "
+        f"({layout.fit.breakdown})",
+        f"Echo: {delay}",
+        f"{'MSU-1 data file' if in_file else 'ROM'}: {len(placed.stream):,} bytes",
     ]
+    by_id = {one.song.id: one.song for one in songs}
+    slots = ["Slots"]
     for one in placed.cast:
-        head = f"  {one.slot.name}, song ${one.song_id:02X}: "
         if one.song is None:
-            lines.append(f"{head}kept: the world map's song ${one.song_id:02X}")
-            continue
-        if track is not None and one.song == track.id:
-            lines.append(
-                f"{head}{track.filename} ({track.name}), an MSU-1 track: no song on "
-                "the sound chip"
-            )
-            continue
-        song = by_id[one.song]
-        played = f"{song.filename} ({song.name})"
-        if one.via is not None:
-            played = f"as {names[one.via]}, {played}"
-        elif one.echo == NO_ECHO:
-            played += ", no echo"
-        elif one.echo != AS_WRITTEN:
-            played += f", echo delay {one.echo} at most"
-        lines.append(f"{head}{played}")
-    if placed.entries:
-        lines.append(
-            "  starts: "
-            + ", ".join(f"{spelled(s)} song ${song:02X}" for s, song in placed.entries)
-        )
+            plays = "stock song"
+        elif track is not None and one.song == track.id:
+            plays = f"{_named(track)}, MSU-1 track"
+        elif one.via is not None:
+            plays = f"same as {template.slot(one.via).name}"
+        else:
+            plays = _named(by_id[one.song])
+            if one.echo == NO_ECHO:
+                plays += ", echo off"
+            elif one.echo != AS_WRITTEN:
+                plays += f", echo delay {one.echo} at most"
+        slots.append(f"  {one.slot.name}: {plays}")
+    each = ["Songs"]
     for one, (_, sequence, samples) in zip(songs, placed.member_bytes, strict=True):
-        lines.append(
-            f"  {one.song.filename}: sequence {sequence:,} bytes, samples "
-            f"{samples:,} bytes in {len(one.compiled.directory)} entries and "
-            f"{len(one.compiled.instruments)} rows"
-        )
-        lines += [f"    - {line}" for line in one.report]
-    lines += [f"  - {line}" for line in (*common, *layout.report)]
-    lines.append(
-        f"  set: sequence {placed.sequence:,} bytes, samples {placed.samples:,} "
-        f"bytes in {entries} entries and {rows} rows: {layout.used:,} of "
-        f"{layout.room:,} free bytes of audio RAM"
-    )
-    if layout.echo_buffer is None:
-        lines.append("  echo: none")
-    else:
-        lines.append(
-            f"  echo: delay {layout.echo_delay}, buffer "
-            f"{audio.hex_span(*layout.echo_buffer)}"
-        )
-    where = "in the MSU-1 data file" if in_file else "of ROM"
-    lines.append(f"  stream: {len(placed.stream):,} bytes {where}")
+        each.append(f"  {_song_line(one.song, sequence, samples)}")
+        each += [f"    - {line}" for line in one.report]
+    lines = [*head, "", *slots, "", *each]
+    if changes:
+        lines += ["", "Changes to fit", *(f"  - {line}" for line in changes)]
     return tuple(lines)
 
 
@@ -1436,24 +1465,23 @@ def upload_stream(
     # what the stream writes back is the pack's own bytes.
     for start, end in [*(taken(tables, given) if given else ()), *returned]:
         apart[start:end] = [False] * (end - start)
-    _check_apart(base, setting, sent, apart)
+    kept_blocks = set(base.row_blocks(base.row_of[setting])).difference(sent)
+    _check_apart(base, f"setting ${setting:02X}'s song stream", kept_blocks, apart)
     return stream_bytes(addresses, memory, written, tables.streams[sent[-1]].jump)
 
 
 def _check_apart(
-    tables: Tables, setting: int, sent: Sequence[int], written: Sequence[bool]
+    tables: Tables, stream: str, others: Iterable[int], written: Sequence[bool]
 ) -> None:
-    """Raise when the stream writes a byte another block of its row does:
-    the order they are sent in would then matter."""
-    for block in tables.row_blocks(tables.row_of[setting]):
-        if block in sent:
-            continue
+    """Raise when ``stream``, which writes the bytes ``written`` marks, writes
+    one that ``others``, blocks of its row, do: the order they are sent in
+    would then matter."""
+    for block in sorted(others):
         for chunk in tables.streams[block].chunks:
             if any(written[chunk.dest : chunk.end]):
                 raise RuntimeError(
-                    f"setting ${setting:02X}'s song stream writes over block "
-                    f"${block:02X}'s chunk at ${chunk.dest:04X}, which its row "
-                    "also sends"
+                    f"{stream} writes over block ${block:02X}'s chunk at "
+                    f"${chunk.dest:04X}, which its row also sends"
                 )
 
 
@@ -1496,10 +1524,9 @@ def read_stock(image: bytes, tables: Tables, labels: Mapping[str, int]) -> Stock
 
 def tables_size(stock: Stock, placed: Sequence[Placed]) -> int:
     """The bytes of the fragment's copies of the tables."""
-    tail = tail_of(placed) is not None
     title = title_of(placed) is not None
     return (
-        3 * (len(stock.pointers) + len(placed) + tail)
+        3 * (len(stock.pointers) + len(placed) + len(tails_of(placed)))
         + sum(map(len, _block_sets(stock.rows, placed)))
         + len(stock.item_denial)
         + len(stock.set_indexes)
@@ -1559,23 +1586,17 @@ def fragment(
     Title set the stock title's stream is not placed
     (``!CustomAudio_StockTitle``): its entry names an empty stream, and the
     reset's row sends the set's."""
-    tail = tail_of(placed)
+    tails = tails_of(placed)
     title = title_of(placed)
-    item_denial = bytearray(stock.item_denial)
     set_indexes = bytearray(stock.set_indexes)
     entry_songs = bytearray(stock.entry_songs)
     for one in placed:
         # A bound template's setting (custom_songs.Template.bound) takes the
-        # row alone: game code asks for its songs, and the flag it reads is
-        # left as the game has it.
+        # row alone: game code asks for its songs.
         for setting in one.group.sent_for:
             set_indexes[setting + 1] = 4 * one.row
         for setting in one.group.settings:
             entry_songs[setting] = one.entry_of(setting)
-            # A stock setting keeps its own flag; one of its own, which no
-            # stock level uses, takes the set's.
-            if setting in OWN_SETTINGS:
-                item_denial[setting] = int(one.group.deny_items)
     lines = [
         "; The songs of a custom-audio build and the copies of the tables that send "
         "them, written by the build",
@@ -1592,8 +1613,8 @@ def fragment(
                 f"{one.label}:\t\t; {one.group.filename}",
                 f'\tincbin "{_bin(one)}"',
             ]
-        if tail is not None:
-            lines += [f"{TAIL_LABEL}:", f'\tincbin "{TAIL_BIN}"']
+        for tail in tails:
+            lines += [f"{tail.label}:", f'\tincbin "{_tail_bin(tail)}"']
     pointer = {
         one.block: (
             f"\tdl {one.label}"
@@ -1614,17 +1635,17 @@ def fragment(
         for n, address in enumerate(stock.pointers)
     ]
     lines += [pointer[one.block] for one in placed]
-    if tail is not None and offsets is None:
-        lines.append(f"\tdl {TAIL_LABEL}")
-    elif tail is not None:
-        lines.append(
-            f"\tdl ${FILE_ROW | offsets[TAIL_PART]:06X}\t\t; the given-up "
-            "sounds' tail, a file row"
-        )
+    lines += [
+        f"\tdl {tail.label}"
+        if offsets is None
+        else f"\tdl ${FILE_ROW | offsets[_tail_part(tail)]:06X}\t\t; "
+        f"{tail.name}, a file row"
+        for tail in tails
+    ]
     lines.append("CustomAudio_BlockSets:")
     lines += [_db(row) for row in _block_sets(stock.rows, placed)]
     for name, data in (
-        ("ItemDenial", item_denial),
+        ("ItemDenial", stock.item_denial),
         ("BlockSetIndexes", set_indexes),
         ("EntrySongs", entry_songs),
     ):
@@ -1639,6 +1660,10 @@ def _db(data: Iterable[int]) -> str:
 
 def _bin(one: Placed) -> str:
     return f"CustomAudio/Stream{one.block:02X}.bin"
+
+
+def _tail_bin(tail: Tail) -> str:
+    return f"CustomAudio/{tail.name}.bin"
 
 
 def write(
@@ -1660,9 +1685,8 @@ def write(
     if root is not None and offsets is None:
         for one in placed:
             (root / _bin(one)).write_bytes(one.stream)
-        tail = tail_of(placed)
-        if tail is not None:
-            (root / TAIL_BIN).write_bytes(tail.stream)
+        for tail in tails_of(placed):
+            (root / _tail_bin(tail)).write_bytes(tail.stream)
     return root
 
 
@@ -1671,9 +1695,6 @@ def write(
 #: What every part's name starts with: the module's own, which no other
 #: feature's part names start with.
 PART_PREFIX = "song:"
-#: The tail's part (:mod:`yi_tools.audio_give_up`): a space, which no
-#: set's id has, keeps it from any set's.
-TAIL_PART = f"{PART_PREFIX}given-up sounds"
 #: What the parts hold, as :func:`yi_tools.msu.owner` says it.
 PART_OWNER = "imported songs"
 
@@ -1691,26 +1712,32 @@ def part_name(one: Placed) -> str:
     return f"{PART_PREFIX}{one.group.id}"
 
 
+def _tail_part(tail: Tail) -> str:
+    """The name of a tail's part (:mod:`yi_tools.audio_give_up`): a space,
+    which no set's id has, keeps it from any set's."""
+    return f"{PART_PREFIX}tail {tail.name}"
+
+
 def is_part(name: str) -> bool:
     """Whether ``name`` is a set's part's name (:func:`part_name`)."""
     return name.startswith(PART_PREFIX)
 
 
 def parts(placed: Sequence[Placed]) -> tuple[Part, ...]:
-    """The parts of ``placed``, in their order, then the tail's: each its
+    """The parts of ``placed``, in their order, then the tails': each its
     stream's bytes, which end themselves."""
     found = [Part(part_name(one), one.stream) for one in placed]
-    tail = tail_of(placed)
-    if tail is not None:
-        found.append(Part(TAIL_PART, tail.stream))
+    found += [Part(_tail_part(tail), tail.stream) for tail in tails_of(placed)]
     return tuple(found)
 
 
 def streams_of(placed: Sequence[Placed]) -> list[tuple[str, bytes]]:
     """Each stream of ``placed`` in the order the fragment places them, the
-    tail's last, with what it is."""
+    tails' last, with what it is."""
     found = [(one.group.filename, one.stream) for one in placed]
-    tail = tail_of(placed)
-    if tail is not None:
-        found.append(("the given-up sounds' tail", tail.stream))
+    what = {
+        TAIL_NAME: "the given-up sounds' tail",
+        FIGHT_NAME: "the given-up sounds' tail for Baby Bowser's fight",
+    }
+    found += [(what[tail.name], tail.stream) for tail in tails_of(placed)]
     return found

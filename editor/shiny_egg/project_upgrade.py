@@ -115,7 +115,10 @@ class Upgraded:
 
 
 #: What :func:`yi_tools.custom_songs.migrate` changes in a project.
-SONG_SETS = "each AddmusicK song's music IDs and settings are now a song set's"
+MUSIC_FILES = (
+    "each AddmusicK song's music IDs and settings are now a song set's, and whether "
+    "the pause menu's items are locked is now each music ID's"
+)
 
 
 def upgrade(project: Project) -> Upgraded:
@@ -134,7 +137,7 @@ def upgrade(project: Project) -> Upgraded:
     refused = None
     try:
         if migrate(project.music_dir):
-            changes.append(SONG_SETS)
+            changes.append(MUSIC_FILES)
     except CustomSongError as error:
         refused = str(error)
     return Upgraded(tuple(changes), overlay_base.update(project), refused)

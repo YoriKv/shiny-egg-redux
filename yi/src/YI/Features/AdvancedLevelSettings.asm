@@ -19,6 +19,7 @@
 ;	%LEVEL_TILEMAPS($1F, $00E5, $FFFF)	; the tilemaps, the same around their two words
 ;	%LEVEL_CHECKPOINTS($1F, $42, $50, $1F, $40, $50, $00)	; the checkpoints, six bytes a middle ring
 ;	%LEVEL_MUSIC($1F, $14)			; the music, the same around its one byte
+;	%LEVEL_PAUSE_ITEMS($1F, $01)		; the pause items, the same around their one byte
 ;
 ; <length> is counted by the assembler: written as a placeholder and filled in where the setting closes.
 
@@ -28,6 +29,7 @@
 !AdvancedLevelSettings_Tag_Tilemaps = $03
 !AdvancedLevelSettings_Tag_Checkpoints = $04
 !AdvancedLevelSettings_Tag_Music = $05
+!AdvancedLevelSettings_Tag_PauseItems = $06
 
 ; Sets !AdvancedLevelSettings_IsLevel to 1 when <ID> is a level-data ID of this build: $00-$DD, and with
 ; Additional level IDs the IDs from !AdditionalLevelIDs_First up; to 0 otherwise. Two ifs: an assert's
@@ -157,6 +159,15 @@ macro LEVEL_MUSIC(Level, ID)
 	assert <ID> >= $14 && <ID> <= $3F, "%LEVEL_MUSIC(<Level>, <ID>): an added music ID is $14-$3F."
 	%LEVEL_SETTING(<Level>, !AdvancedLevelSettings_Tag_Music)
 	db <ID>
+	%LEVEL_SETTING_END()
+endmacro
+
+; <Level>'s pause items: $00 the pause menu's items are unlocked in the level, $01 locked, in place of its
+; music ID's entry in DATA_item_denial_table.
+macro LEVEL_PAUSE_ITEMS(Level, Locked)
+	assert <Locked> >= $00 && <Locked> <= $01, "%LEVEL_PAUSE_ITEMS(<Level>, <Locked>): the pause items are $00, unlocked, or $01, locked."
+	%LEVEL_SETTING(<Level>, !AdvancedLevelSettings_Tag_PauseItems)
+	db <Locked>
 	%LEVEL_SETTING_END()
 endmacro
 
@@ -531,5 +542,31 @@ CODE_AdvancedLevelSettings_Music:
 .Header:
 	SEP.b #$10
 	JML.l CODE_upload_music_data
+
+;---------------------------------------------------------------------------
+; CODE_AdvancedLevelSettings_PauseItems -- the pause items setting. JSLed from
+; the level load (CODE_01B0DA) right after the music's upload, in place of
+; LDA.w !RAM_YI_Level_LevelHeaderLevelModeLo : CMP.b #$09, which it ends with.
+; With the setting its byte replaces the flag the upload has written from the
+; music ID's entry in DATA_item_denial_table.
+;
+; INPUTS:   M and X 8-bit, DBR a bank that mirrors low work RAM.
+; OUTPUTS:  M and X 8-bit, A = the level mode, the flags of its compare with
+;           $09, as the displaced instructions leave them.
+; MODIFIES: X; with the setting !RAM_YI_Level_CantUseItemsFlagLo.
+;---------------------------------------------------------------------------
+CODE_AdvancedLevelSettings_PauseItems:
+	REP.b #$20
+	LDA.w #!AdvancedLevelSettings_Tag_PauseItems
+	JSL.l CODE_AdvancedLevelSettings_Find
+	SEP.b #$20
+	BCC.b .MusicIDs
+	LDA.l YI_AdvancedLevelSettings_Records,x
+	STA.w !RAM_YI_Level_CantUseItemsFlagLo
+.MusicIDs:
+	SEP.b #$10
+	LDA.w !RAM_YI_Level_LevelHeaderLevelModeLo
+	CMP.b #$09
+	RTL
 
 %endpatchcode()

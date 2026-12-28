@@ -134,7 +134,9 @@ class LevelSettings:
     ``checkpoints`` is one entry a middle ring of the level: a restart after
     touching it enters there. ``music`` is the added music ID
     (:data:`~yi_tools.custom_songs.ADDED_SETTINGS`) the level loads in place
-    of its header's.
+    of its header's. ``pause_items_locked`` is whether the pause menu's items
+    are locked in the level, in place of its music ID's rule
+    (:mod:`yi_tools.item_locks`).
     """
 
     level: int
@@ -143,6 +145,7 @@ class LevelSettings:
     tilemaps: tuple[int | None, ...] | None = None
     checkpoints: tuple[Checkpoint, ...] | None = None
     music: int | None = None
+    pause_items_locked: bool | None = None
 
 
 def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
@@ -152,9 +155,9 @@ def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
     outside ``$00``-``$FE``, a map arrival outside ``$00``-``$09``, tilemaps
     that are not two files of :data:`TILEMAP_FILES`, checkpoints of no
     ring or more than :data:`MAX_RINGS`, of two rings on one cell, or naming
-    a level, a cell or an arrival out of range, and music that is no added
-    music ID. Whether a build has the
-    levels named is :func:`check_built`'s."""
+    a level, a cell or an arrival out of range, music that is no added
+    music ID, and pause items neither unlocked nor locked. Whether a build
+    has the levels named is :func:`check_built`'s."""
     seen: dict[int, LevelSettings] = {}
     for one in settings:
         if one.level not in SETTABLE:
@@ -181,6 +184,11 @@ def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
             raise SettingsError(
                 f"{name}'s music is {one.music:#x}; an added music ID is "
                 f"${ADDED_SETTINGS[0]:02X}-${ADDED_SETTINGS[-1]:02X}"
+            )
+        if one.pause_items_locked not in (None, False, True):
+            raise SettingsError(
+                f"{name}'s pause items are {one.pause_items_locked:#x}; they are "
+                f"$00, unlocked, or $01, locked"
             )
         seen[one.level] = one
     return tuple(seen[level] for level in sorted(seen))
@@ -331,6 +339,8 @@ TILEMAPS_TAG = 0x03
 CHECKPOINTS_TAG = 0x04
 #: The music setting's tag.
 MUSIC_TAG = 0x05
+#: The pause items setting's tag.
+PAUSE_ITEMS_TAG = 0x06
 #: A checkpoint's bytes in the list.
 CHECKPOINT_LENGTH = 6
 #: What ends the list, in an entry's level byte; also a graphics slot's
@@ -341,6 +351,8 @@ END = 0xFF
 SETTABLE = tuple(level for level in ANY_LEVEL if level != END)
 #: A tilemap's "the tileset's file".
 TILESET_FILE = 0xFFFF
+#: A pause items setting's byte as whether they are locked.
+_LOCKED = {0x00: False, 0x01: True}
 #: Each tag's macro, which :func:`fragment` writes its entry with.
 _MACROS = {
     GRAPHICS_TAG: "LEVEL_GRAPHICS",
@@ -348,6 +360,7 @@ _MACROS = {
     TILEMAPS_TAG: "LEVEL_TILEMAPS",
     CHECKPOINTS_TAG: "LEVEL_CHECKPOINTS",
     MUSIC_TAG: "LEVEL_MUSIC",
+    PAUSE_ITEMS_TAG: "LEVEL_PAUSE_ITEMS",
 }
 
 _GRAPHICS_LINE = re.compile(
@@ -364,6 +377,9 @@ _CHECKPOINTS_LINE = re.compile(
 )
 
 _MUSIC_LINE = re.compile(r"^%LEVEL_MUSIC\(\$([0-9A-F]{2}), \$([0-9A-F]{2})\)$")
+_PAUSE_ITEMS_LINE = re.compile(
+    r"^%LEVEL_PAUSE_ITEMS\(\$([0-9A-F]{2}), \$([0-9A-F]{2})\)$"
+)
 
 
 def _words(payload: bytes) -> list[int]:
@@ -382,6 +398,12 @@ def _checkpoints(payload: bytes) -> tuple[Checkpoint, ...]:
         Checkpoint(*payload[at : at + CHECKPOINT_LENGTH])
         for at in range(0, len(payload), CHECKPOINT_LENGTH)
     )
+
+
+def _pause_items(byte: int) -> int:
+    """A pause items setting's byte as the field, one that is neither as it
+    is, which :func:`checked` refuses."""
+    return _LOCKED.get(byte, byte)
 
 
 def _entries(settings: Iterable[LevelSettings]) -> list[tuple[int, int, bytes]]:
@@ -405,6 +427,9 @@ def _entries(settings: Iterable[LevelSettings]) -> list[tuple[int, int, bytes]]:
             entries.append((one.level, CHECKPOINTS_TAG, rings))
         if one.music is not None:
             entries.append((one.level, MUSIC_TAG, bytes((one.music,))))
+        if one.pause_items_locked is not None:
+            locked = bytes((one.pause_items_locked,))
+            entries.append((one.level, PAUSE_ITEMS_TAG, locked))
     return sorted(entries)
 
 
@@ -437,8 +462,8 @@ def encode(settings: Iterable[LevelSettings]) -> bytes:
 def decode(data: bytes) -> tuple[LevelSettings, ...]:
     """The settings of the list :func:`encode` makes, read from ``data``'s
     first entry up to its ``$FF``; what follows it is not read. Checked; an
-    entry of another tag, a map arrival, tilemaps, checkpoints or music of
-    another length and a setting given twice are refused."""
+    entry of another tag, a map arrival, tilemaps, checkpoints, music or
+    pause items of another length and a setting given twice are refused."""
     found: dict[int, dict[str, object]] = {}
     at = 0
     while at < len(data) and data[at] != END:
@@ -464,6 +489,10 @@ def decode(data: bytes) -> tuple[LevelSettings, ...]:
             field, value = "music", payload[0]
         elif tag == MUSIC_TAG:
             raise SettingsError(f"{name}'s music is {length} bytes")
+        elif tag == PAUSE_ITEMS_TAG and length == 1:
+            field, value = "pause_items_locked", _pause_items(payload[0])
+        elif tag == PAUSE_ITEMS_TAG:
+            raise SettingsError(f"{name}'s pause items are {length} bytes")
         else:
             raise SettingsError(f"{name}'s entry has tag {tag:#04x}")
         fields = found.setdefault(level, {})
@@ -503,6 +532,9 @@ def parse(text: str) -> tuple[LevelSettings, ...]:
         elif given := _MUSIC_LINE.match(line):
             field, what = "music", "music"
             value = int(given[2], 16)
+        elif given := _PAUSE_ITEMS_LINE.match(line):
+            field, what = "pause_items_locked", "pause items"
+            value = _pause_items(int(given[2], 16))
         else:
             raise SettingsError(
                 f"line {number} is not a line of Advanced level settings' "
@@ -570,6 +602,8 @@ MIDDLE_RING = Hook(Site("CODE_02949D", 0x0D), 4)  # JSL.l CODE_029507
 # STA.l !RAM_YI_Level_ScreenExitTable+$03
 CHECKPOINT = Hook(Site("CODE_01E652", 0x2E), 4)
 MUSIC = Hook(Site("CODE_01B0DA", 0x00), 4)  # JSL.l CODE_upload_music_data
+# LDA.w !RAM_YI_Level_LevelHeaderLevelModeLo : CMP.b #$09
+PAUSE_ITEMS = Hook(Site("CODE_01B0DA", 0x04), 5)
 HOOKS: tuple[tuple[Hook, Routine], ...] = (
     (KEEP_LEVEL, Routine("CODE_KeepLevelID", 9)),
     (LOAD_GRAPHICS, Routine("CODE_AdvancedLevelSettings_LoadGraphics", 50)),
@@ -581,14 +615,17 @@ HOOKS: tuple[tuple[Hook, Routine], ...] = (
     (MIDDLE_RING, Routine("CODE_AdvancedLevelSettings_MiddleRing", 62)),
     (CHECKPOINT, Routine("CODE_AdvancedLevelSettings_Checkpoint", 33)),
     (MUSIC, Routine("CODE_AdvancedLevelSettings_Music", 26)),
+    (PAUSE_ITEMS, Routine("CODE_AdvancedLevelSettings_PauseItems", 28)),
 )
-#: The tilemap setting's hooks, the checkpoints' and the music's, each added
-#: after the feature's first build: an image built before one has none of its
-#: hooks and still holds the feature, its list read without that setting.
+#: The tilemap setting's hooks, the checkpoints', the music's and the pause
+#: items', each added after the feature's first build: an image built before
+#: one has none of its hooks and still holds the feature, its list read
+#: without that setting.
 TILEMAP_HOOKS = (BG2_TILEMAP, BG3_TILEMAP)
 CHECKPOINT_HOOKS = (MIDDLE_RING, CHECKPOINT)
 MUSIC_HOOKS = (MUSIC,)
-LATER_HOOKS = (TILEMAP_HOOKS, CHECKPOINT_HOOKS, MUSIC_HOOKS)
+PAUSE_ITEM_HOOKS = (PAUSE_ITEMS,)
+LATER_HOOKS = (TILEMAP_HOOKS, CHECKPOINT_HOOKS, MUSIC_HOOKS, PAUSE_ITEM_HOOKS)
 FIND = Routine("CODE_AdvancedLevelSettings_Find", 62)
 #: The hooks whose routine looks a setting up, and the step into that routine
 #: to its ``JSL.l CODE_AdvancedLevelSettings_Find``.
@@ -610,6 +647,8 @@ FINDERS: tuple[tuple[Hook, Step], ...] = (
     (MIDDLE_RING, Step("CODE_AdvancedLevelSettings_MiddleRing", 0x17, JSL)),
     # REP.b #$20 : LDA.w #!AdvancedLevelSettings_Tag_Music : JSL.l <Find>
     (MUSIC, Step("CODE_AdvancedLevelSettings_Music", 0x05, JSL)),
+    # REP.b #$20 : LDA.w #!AdvancedLevelSettings_Tag_PauseItems : JSL.l <Find>
+    (PAUSE_ITEMS, Step("CODE_AdvancedLevelSettings_PauseItems", 0x05, JSL)),
 )
 #: Find's reads of the list, and the byte of an entry each names:
 #: ``.Entry``'s ``LDA.l YI_AdvancedLevelSettings_Records,x`` and the
@@ -641,6 +680,12 @@ def carries_music(rom: Rom) -> bool:
     return hooked(rom, MUSIC_HOOKS, _NAME) is None
 
 
+def carries_pause_items(rom: Rom) -> bool:
+    """Whether :data:`PAUSE_ITEM_HOOKS`' site holds its ``JSL`` in ``rom``,
+    as :func:`carries_tilemaps` for the pause items setting."""
+    return hooked(rom, PAUSE_ITEM_HOOKS, _NAME) is None
+
+
 def identify(rom: Rom) -> Identified:
     """Whether ``rom`` holds the feature: every hook a ``JSL`` to its
     routine, the finders' ``JSL`` to Find agreeing, and Find's reads of the
@@ -651,7 +696,8 @@ def identify(rom: Rom) -> Identified:
     A build made before a setting of :data:`LATER_HOOKS` holds every hook
     but that setting's, each site stock's: it holds the feature, those
     hooks left out (:func:`carries_tilemaps`, :func:`carries_checkpoints`,
-    :func:`carries_music`). One of a pair without the other is part of it.
+    :func:`carries_music`, :func:`carries_pause_items`). One of a pair
+    without the other is part of it.
     :data:`KEEP_LEVEL` alone is a build's with level patches
     (:mod:`yi_tools.patch_hooks`), which plant it too: not the feature."""
     every = tuple(hook for hook, _ in HOOKS)

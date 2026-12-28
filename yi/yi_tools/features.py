@@ -228,6 +228,7 @@ ADVANCED_LEVEL_SETTINGS = Feature(
         "Choose how the player arrives from the world map",
         "Give each middle ring its own checkpoint instead of item memory checkpoints",
         "Give a level a music ID its header has no room for, with Custom audio on",
+        "Lock or unlock the pause menu's items in a level",
     ),
     technical=(
         "Normally a level's tilesets and sprite set decide which graphics it loads, "

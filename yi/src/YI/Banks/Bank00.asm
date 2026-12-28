@@ -97,12 +97,8 @@ macro AudioTable_BlockSets(title)
 endmacro
 
 macro AudioTable_ItemDenial()
-	db $00,$00,$00,$01,$00,$01,$00,$01,$01,$01,$00,$00,$01,$00
-if !Define_YI_Feature_MSU1Music == !TRUE
-	db !MSU1Music_ItemDenial0E,!MSU1Music_ItemDenial0F
-else
-	db $00,$00
-endif
+	db !ItemDenial00,!ItemDenial01,!ItemDenial02,!ItemDenial03,!ItemDenial04,!ItemDenial05,!ItemDenial06,!ItemDenial07
+	db !ItemDenial08,!ItemDenial09,!ItemDenial0A,!ItemDenial0B,!ItemDenial0C,!ItemDenial0D,!ItemDenial0E,!ItemDenial0F
 	db $FF,$00
 endmacro
 
@@ -1173,12 +1169,15 @@ DATA_spc_data_blocks:                              ; Raidenthequick: DATA_spc_da
 
 ;-------------------------------------------------------------------------
 ; DATA_item_denial_table -- per-music-track pause-menu item disable flag.
-; $00 = items enabled, $01 = disabled, $FF = inherit (no change).
+; $00 = items enabled, $01 = disabled, $FF = inherit (no change): the flag
+; stays as it is when the setting is uploaded. Every level load has zeroed it
+; by then (CODE_clear_basic_states), so inherit there is as good as $00; an
+; upload during a level, the giant Bowser's of $0C (CODE_0DD300), keeps what
+; the level's setting or a lunge fish's grab (CODE_0498A5) left.
 ; Indexed by setting $00-$13, but it has entries for $00-$11 only: settings
 ; $12 and $13 read DATA_spc_block_set_indexes' first two bytes, $FF (no
-; change) and $0C (stored as the flag). With MSU-1 music on, the entries of
-; settings $0E and $0F are MSU1Music/Settings.asm's (Features_YI.asm): a
-; song set of a track alone on one of them gives its own.
+; change) and $0C (stored as the flag). The entries of $00-$0F are
+; MusicIDs/ItemDenial.asm's (Features_YI.asm), the cartridge's or a project's.
 ; Raidenthequick: DATA_item_denial_table.
 ;-------------------------------------------------------------------------
 DATA_00851C:

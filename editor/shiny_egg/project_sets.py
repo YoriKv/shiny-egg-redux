@@ -24,9 +24,17 @@ from pathlib import Path
 
 from shiny_egg.audio import game_mode, set_id, settings_text
 from shiny_egg.project import Project
-from shiny_egg.project_audio import TRACK_TYPE, free_id, listed_sets, songs_by_id
+from shiny_egg.project_audio import (
+    TRACK_TYPE,
+    built_echo,
+    built_total,
+    free_id,
+    listed_sets,
+    songs_by_id,
+)
 from shiny_egg.wording import and_list
 from yi_tools import audio, audio_songs
+from yi_tools.audio_layout import breakdown
 from yi_tools.custom_songs import (
     KEPT,
     SET_SUFFIX,
@@ -309,16 +317,18 @@ def naming(sets: Sequence[SongSet], song: CustomSong) -> SongSet | None:
 def built_set_line(name: str, built: dict, names: Mapping[str, str]) -> str:
     """A built song set's line on the Audio Memory tab, from what its build
     recorded (:func:`shiny_egg.project_audio.built_sets`): the audio memory
-    it takes, of what its own sound set leaves free, and each song's share,
-    ``names`` naming them by id. A sample two songs play counts once in the
-    whole."""
+    it takes, its echo buffer's too, of what its own sound set leaves free, and
+    each song's share, ``names`` naming them by id. A sample two songs play
+    counts once in the whole."""
     each = ", ".join(
-        f"{names.get(one['id'], one['id'])} ({one['sequence']:,} bytes of song "
-        f"data, {one['samples']:,} of samples)"
+        f"{names.get(one['id'], one['id'])} "
+        f"({breakdown(one['sequence'], one['samples'])})"
         for one in built["songs"]
     )
+    song = sum(one["sequence"] for one in built["songs"])
+    parts = breakdown(song, built["used"] - song, built_echo(built))
     return (
-        f"{name} (song set): {built['used']:,} bytes of audio memory, of "
-        f"{built['room']:,} free in its sound set, Set ID {set_id(built['row'])}. "
-        f"Its songs: {each}."
+        f"{name} (song set): {built_total(built):,} bytes of audio memory "
+        f"({parts}), of {built['room']:,} free in its sound set, Set ID "
+        f"{set_id(built['row'])}. Its songs: {each}."
     )

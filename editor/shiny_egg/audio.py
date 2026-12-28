@@ -344,7 +344,6 @@ class RoomRow:
     set: SetInfo
     runs: tuple[tuple[int, int, str], ...]
     song_room: int | None
-    largest: int | None
 
 
 @dataclass(frozen=True)
@@ -539,7 +538,7 @@ def _room_row(tables: Tables, row: SetInfo, over: int, placing: Tables) -> RoomR
     for delay in audio.resident_echo(aram):
         start, end = audio.echo_buffer(delay, end_page)
         kinds[start:end] = [ECHO] * (end - start)
-    song_room = largest = None
+    song_room = None
     setting = row.setting
     # A bound template's set gives no stock sounds up.
     released = () if bound_to(setting) else audio_give_up.released_in(tables, setting)
@@ -551,8 +550,7 @@ def _room_row(tables: Tables, row: SetInfo, over: int, placing: Tables) -> RoomR
         pass
     else:
         song_room = sum(end - start for start, end in free)
-        largest = max((end - start for start, end in free), default=0)
-    return RoomRow(row, _kind_runs(kinds), song_room, largest)
+    return RoomRow(row, _kind_runs(kinds), song_room)
 
 
 def template_runs(

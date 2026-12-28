@@ -643,7 +643,9 @@ class _AdvancedLevelSettings(FeatureLifecycle):
     (:mod:`shiny_egg.level_settings`): a build without the feature reads
     none of them. Nothing holds it on the way on. The rings' checkpoints do
     not hold it: the way on gives each ring the stock game's checkpoint, the
-    way off drops them all (:mod:`shiny_egg.ring_population`)."""
+    way off drops them all (:mod:`shiny_egg.ring_population`). Nor does a
+    level's pause menu items setting: without the feature the level follows
+    its music ID, and the setting stays in the file for the next way on."""
 
     def on_enable(self, project: Project, pending: Pending) -> None:
         reads = WorkspaceView(project, MappingProxyType(dict(pending)))

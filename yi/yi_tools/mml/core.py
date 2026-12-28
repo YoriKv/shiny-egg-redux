@@ -340,8 +340,8 @@ class Compiler(Scanner):
         if not exact.is_integer():
             self.warn_once(
                 f"fraction-{what}",
-                f"#halvetempo or dividetempo leaves fractional {what} values; "
-                "rounded (AddmusicK refuses them)",
+                f"#halvetempo or dividetempo: fractional {what} values rounded "
+                "(AddmusicK refuses them)",
                 report.TIMING,
             )
         rounded = round_half_up(exact)
@@ -357,9 +357,8 @@ class Compiler(Scanner):
             return delay
         self.warn_once(
             f"echo-delay-{delay}",
-            f"echo delay {delay} clamped to {limit}: the echo buffer ends where "
-            "the sample directory starts and grows down 2 KB a step, and past "
-            f"{limit} it covers what {self.target.name} keeps resident there",
+            f"Echo delay {delay}: clamped to {limit}, the longest {self.target.name} "
+            "allows (2 KB a step)",
             report.ECHO,
         )
         return limit
@@ -375,9 +374,9 @@ class Compiler(Scanner):
         if scaled > 0xFF:
             self.warn_once(
                 "amplify-clip",
-                "$FA $03 amplify on a volume already high clips at the driver's "
-                "most: that channel plays up to a few dB quieter than under "
-                "AddmusicK (1 dB at amplify $40 on v255)",
+                "$FA $03 amplify on a high volume: clipped at the driver's most, "
+                "channel up to a few dB quieter than under AddmusicK (1 dB at "
+                "amplify $40 on v255)",
                 report.VOLUME,
             )
             return 0xFF
@@ -585,8 +584,8 @@ class Compiler(Scanner):
         except brr.LoopPastEnd:
             self.note(
                 report.SAMPLE,
-                f'sample "{path}": loop offset ${loop:X} is past its end; the loop '
-                "plays whatever follows it",
+                f'Sample "{path}": loop offset ${loop:X} past its end, the loop '
+                "plays whatever follows",
             )
         except brr.BrrError as e:
             raise self.fail(f'sample "{path}": {e}') from None
@@ -639,7 +638,7 @@ class Compiler(Scanner):
         if ch.row < 0:
             self.warn_once(
                 f"no-instrument:{what}",
-                f"{what} before any instrument was set: dropped",
+                f"{what} before any instrument: dropped",
                 report.INSTRUMENT,
             )
             return
@@ -680,8 +679,7 @@ class Compiler(Scanner):
         if count == 0 and low == 0:
             self.note(
                 report.OTHER,
-                "loop count 0: written as it is, the driver plays the body once and "
-                "ends the pattern there",
+                "Loop count 0: kept, plays the body once and ends the pattern",
             )
         if not low <= count <= 0xFF:
             raise self.fail(f"{what} {count} out of range {low}-255")
@@ -703,8 +701,7 @@ class Compiler(Scanner):
         if count == 0:
             self.note(
                 report.OTHER,
-                "loop count 0: written as it is, the driver plays the body once and "
-                "ends the pattern there",
+                "Loop count 0: kept, plays the body once and ends the pattern",
             )
         if count > 0xFF:
             raise self.fail(f"loop count {count} out of range 0-255")
@@ -742,8 +739,8 @@ class Compiler(Scanner):
         if count >= 2:
             self.warn_once(
                 "superloop",
-                "superloops holding a loop call are written out (the driver has "
-                "one loop level): their bytes grow with the count",
+                "Superloops with a loop call inside: written out, bytes grow with "
+                "the count",
             )
 
     # --- Reading --------------------------------------------------------------
@@ -924,7 +921,7 @@ class Compiler(Scanner):
             if field.lower() in fields:
                 self.meta[field.lower()] = value
             elif field.lower() != "dumper":
-                self.note(report.OTHER, f"#spc #{field} ignored")
+                self.note(report.OTHER, f"#spc #{field}: ignored")
 
     def parse_samples_block(self) -> None:
         self.open_brace("#samples")
@@ -1051,7 +1048,7 @@ class Compiler(Scanner):
     def parse_pan(self) -> None:
         pan = self.read_int("pan")
         if pan > 20:
-            self.note(report.OTHER, f"pan y{pan} out of range 0-20")
+            self.note(report.OTHER, f"Pan y{pan}: out of range 0-20")
         value = pan & 0x3F
         self.skip_space()
         if self.peek() == ",":
@@ -1267,7 +1264,7 @@ class Compiler(Scanner):
             for t in row:
                 if t >= 0 and t not in self.defined_tracks:
                     self.note(
-                        report.OTHER, f"track {t} is in #tracks but has no #{t}: silent"
+                        report.OTHER, f"Track {t}: in #tracks but no #{t}, silent"
                     )
                 voices.append(track(t) if t in self.defined_tracks else None)
             patterns.append(voices)

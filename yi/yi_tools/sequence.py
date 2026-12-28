@@ -237,10 +237,7 @@ def strip_echo(song: Compiled) -> Compiled:
         tracks=tuple(strip(t) for t in song.tracks),
         subroutines=tuple(strip(s) for s in song.subroutines),
         echo=None,
-        report=(
-            *song.report,
-            f"no echo: {removed} echo command(s) removed; the song plays dry",
-        ),
+        report=(*song.report, f"Echo turned off, commands removed: {removed}"),
     )
 
 

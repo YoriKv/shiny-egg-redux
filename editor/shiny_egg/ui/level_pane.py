@@ -1205,8 +1205,8 @@ class LevelPane(QTabWidget):
             level_settings.stage_tab_part(self._workspace, document.stored_settings())
         except level_settings.LevelSettingsError as error:
             self.warned.emit(
-                "The level's middle ring checkpoints and added music ID were "
-                f"not updated: {error}"
+                "The level's middle ring checkpoints, added music ID and pause "
+                f"menu items were not updated: {error}"
             )
 
     def _ask(

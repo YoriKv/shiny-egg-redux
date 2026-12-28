@@ -6271,8 +6271,15 @@ else
 	JSL.l CODE_upload_music_data
 endif
 %HOOK_END()
+%HOOK_START(5)
+if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
+	JSL.l CODE_AdvancedLevelSettings_PauseItems	; the level's pause items over the music ID's; then the two instructions below, whose flags the BNE takes
+	%HOOK_PAD()
+else
 	LDA.w !RAM_YI_Level_LevelHeaderLevelModeLo
 	CMP.b #$09
+endif
+%HOOK_END()
 	BNE.b CODE_01B0EA
 	JSR.w CODE_load_levelmode_09_settings
 	BRA.b CODE_01B118

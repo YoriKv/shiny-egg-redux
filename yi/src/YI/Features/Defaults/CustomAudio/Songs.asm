@@ -13,8 +13,8 @@
 ;# settings in it, and points the defines at the copies (docs/yi/audio-songs.md).
 ;#
 ;# The copies of the three tables a setting indexes also have entries for the added music IDs, $14-$3F, which a
-;# level names by Advanced level settings' music (%LEVEL_MUSIC): one nothing plays has the title's row, no song
-;# and items allowed, as the cartridge's $0E and $0F.
+;# level names by Advanced level settings' music (%LEVEL_MUSIC): one nothing plays has the title's row and no
+;# song, as the cartridge's $0E and $0F. Their item flags are MusicIDs/ItemDenial.asm's.
 ;#############################################################################################################
 
 !CustomAudio_StockTitle = !TRUE
@@ -33,11 +33,11 @@ else
 	!AudioTable_EntrySongs = DATA_01B24B
 endif
 
-; The entry of the added music ID <Setting>, two hex digits, in the table <Name>: what a song set of an
-; MSU-1 track alone on it gives it (MSU1Music/Settings.asm), else $00.
+; The entry of the added music ID <Setting>, two hex digits, in a table: the define <Name><Setting>, else $00.
+; A song set of an MSU-1 track alone on it defines its row and entry song (MSU1Music/Settings.asm).
 macro CustomAudio_AddedEntry(Name, Setting)
-	if defined("MSU1Music_<Name><Setting>")
-		db !{MSU1Music_<Name><Setting>}
+	if defined("<Name><Setting>")
+		db !{<Name><Setting>}
 	else
 		db $00
 	endif
@@ -70,11 +70,11 @@ CustomAudio_ItemDenial:
 	%CustomAudio_AddedEntries(ItemDenial)
 CustomAudio_BlockSetIndexes:
 	%AudioTable_BlockSetIndexes()
-	%CustomAudio_AddedEntries(BlockSetIndex)
+	%CustomAudio_AddedEntries(MSU1Music_BlockSetIndex)
 CustomAudio_EntrySongs:
 	%AudioTable_EntrySongs()
 	db $00								; $13, the credits', which nothing reads
-	%CustomAudio_AddedEntries(EntrySong)
+	%CustomAudio_AddedEntries(MSU1Music_EntrySong)
 CustomAudio_EntrySongs_End:
 endif
 endmacro

@@ -106,11 +106,12 @@ import re
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from yi_tools import added_graphics, advanced_title_screen_settings, kept_assembly
@@ -156,6 +157,7 @@ from yi_tools.features import (
     build_defines,
     checked,
 )
+from yi_tools.item_locks import read_locks, write_defines
 from yi_tools.level_data import built_levels
 from yi_tools.level_layout import TAILS, Plan, lay_out, tail_name, tail_spans
 from yi_tools.msu import MsuFile, Part, write_beside, write_stamp
@@ -717,7 +719,8 @@ def build_rom(
     the table is written before anything is assembled, the track files beside
     the ROM once the passes succeed (:mod:`yi_tools.msu_music`); a build
     without it removes those an earlier build left. A song or a track no set
-    plays builds nothing.
+    plays builds nothing. The folder's locks of the pause menu's items, by
+    music ID (:mod:`yi_tools.item_locks`), every build carries.
     """
     rom_version(version_id)
     # Before anything reads the root: one of an older layout is brought
@@ -754,6 +757,7 @@ def build_rom(
         read_custom_tiles(src_dir)
     rom = output_path(version_id, output_dir.resolve())
     sets, tracks = _music(music, held, src_dir, rom)
+    locks = {} if music is None else read_locks(music)
     if not assets_dir.is_dir():
         raise AsarError(f"no assets at {assets_dir} -- extract them from the cart")
     if ADVANCED_TITLE_SCREEN_SETTINGS.on(held):
@@ -801,6 +805,7 @@ def build_rom(
                 sets,
                 graphics,
                 tracks,
+                locks,
             )
         else:
             result, compiled, layout, text = _staged_build(
@@ -820,6 +825,7 @@ def build_rom(
                 sets,
                 graphics,
                 tracks,
+                locks,
             )
         result.msu_path = write_beside(result.output_path, result.msu)
         place_files(result.output_path, tracks, files)
@@ -898,6 +904,7 @@ def _lay_out_and_assemble(
     sets: tuple[PreparedSet, ...] = (),
     graphics: tuple[Part, ...] | None = None,
     tracks: tuple[Track, ...] = (),
+    locks: Mapping[int, str] = MappingProxyType({}),
 ) -> tuple[BuildResult, tuple[Plan, Path] | None, Placement]:
     """What :func:`build_rom` does after the compile step: place the text and
     the level files, write the patches, the levels' settings and the MSU-1
@@ -905,7 +912,8 @@ def _lay_out_and_assemble(
     compile cache and the assets root. ``graphics`` are the added graphics
     files' parts of the MSU-1 data file, ``None`` with MSU-1 data off; the
     result's :attr:`~BuildResult.msu` is the file laid out. ``tracks`` are
-    MSU-1 music's, whose table is written. ``home_dir`` is the build's own
+    MSU-1 music's, whose table is written, and ``locks`` the music IDs' item
+    locks, whose defines are. ``home_dir`` is the build's own
     output directory, which ``output_dir`` stands in for in a staged build."""
     laid = None if graphics is None else _msu_file(graphics, ())
     text, text_root = lay_out_strings(src_dir, output_dir, features)
@@ -919,6 +927,7 @@ def _lay_out_and_assemble(
     rows = write_rows(output_dir, sprites, src_dir, patches)
     stamp = write_stamp(output_dir, laid)
     table = write_table(output_dir, tracks, src_dir)
+    items = write_defines(output_dir, locks)
     offsets = added_graphics.write_offsets(
         output_dir,
         added(src_dir, features) if added_graphics.in_file(features) else (),
@@ -934,6 +943,7 @@ def _lay_out_and_assemble(
         records,
         stamp,
         table,
+        items,
         offsets,
     ]
     roots = [*(root for root in written if root is not None), compiled.root, assets_dir]
@@ -1206,6 +1216,7 @@ def _staged_build(
     sets: tuple[PreparedSet, ...] = (),
     graphics: tuple[Part, ...] | None = None,
     tracks: tuple[Track, ...] = (),
+    locks: Mapping[int, str] = MappingProxyType({}),
 ) -> tuple[BuildResult, Compiled, tuple[Plan, Path] | None, Placement]:
     """:func:`build_rom` over copies in ``root``, with its products copied
     back to ``output_dir``, the symbol files dated ``stamp``. The text's and
@@ -1269,6 +1280,7 @@ def _staged_build(
             sets,
             graphics,
             tracks,
+            locks,
         )
     except AsarError as error:
         raise unstaged(error) from None

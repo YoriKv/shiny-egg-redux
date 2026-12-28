@@ -886,6 +886,7 @@ def _sets_built(placed: Sequence, in_file: bool) -> dict[str, dict]:
             "row": one.row,
             "block": one.block,
             "report": list(one.report),
+            # Without the echo buffer (project_audio.built_total adds it).
             "used": one.layout.used,
             "room": one.layout.room,
             "echo": [one.layout.echo_asked, one.layout.echo_delay],

@@ -541,8 +541,6 @@ def run_compile(args: argparse.Namespace) -> int:
             f"  echo buffer: delay {layout.echo_delay} of {layout.echo_asked} "
             f"asked, {audio.hex_span(*layout.echo_buffer)}"
         )
-    for line in layout.report:
-        print(f"  - {line}")
     return 0
 
 
@@ -767,8 +765,8 @@ def add_audio_commands(commands) -> None:
     spc_.add_argument("file", type=Path, help="the .spc")
     migrate_ = sub.add_parser(
         "migrate",
-        help="rewrite a music folder whose songs hold their own settings, the "
-        "earlier form, as songs and song sets, and list the files written",
+        help="rewrite a music folder of an earlier form, whose songs hold their "
+        "own settings or song sets their item locks, and list the files written",
     )
     migrate_.add_argument("folder", type=Path, help="the music folder")
     migrate_.set_defaults(run=run_migrate)

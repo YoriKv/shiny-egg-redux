@@ -7,8 +7,8 @@ most. Level has the one slot of a level's song; the others have a slot for each
 song the game asks for by itself, such as a boss room's. The tab lists the
 sets, and beside the list shows the selected one: its name and template, a row
 per slot of its template with its song, that song's echo, a Play of it as
-the set places it and a Stop, the settings of the set as a whole
-(:class:`~shiny_egg.ui.audio_parts.FitFields`), its status and build report,
+the set places it and a Stop, the setting that fits its songs, its status
+and build report,
 and across the bottom its template's audio memory over what the set takes of
 it. Edits are a draft per set until Apply.
 Every slot and template comes from :data:`yi_tools.custom_songs.TEMPLATES`.
@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -46,10 +47,10 @@ from shiny_egg.project_sets import (
     with_slot,
 )
 from shiny_egg.ui.audio_parts import (
+    DOWNSAMPLE_TIP,
     ECHO_CHOICES,
     ECHO_TIP,
     SPLIT_MARGIN,
-    FitFields,
     RoomStrip,
     echo_text,
     fit_columns,
@@ -62,6 +63,7 @@ from shiny_egg.ui.messages import (
     SectionHeader,
     button_row,
     confirm,
+    headed_section,
     heading,
     note,
     push_button,
@@ -180,18 +182,15 @@ class SongSetsTab(QWidget):
         body.setContentsMargins(0, 0, 0, 0)
         about = section(body, "Song set")
         self.slots_form = section(body, "Slots")
-        fields = self.fields = FitFields(section(body, "Settings"))
+        self.settings_header, self.settings_form = headed_section(body, "Settings")
         self.name = QLineEdit()
         about.addRow("Name", self.name)
         self.template = QLabel()
         about.addRow("Template", self.template)
-        self.deny_items = fields.deny_items
-        self.downsample = fields.downsample
-        for signal in (
-            self.name.textChanged,
-            self.deny_items.toggled,
-            self.downsample.toggled,
-        ):
+        self.downsample = QCheckBox("Downsample samples to fit")
+        self.downsample.setToolTip(DOWNSAMPLE_TIP)
+        self.settings_form.addRow("", self.downsample)
+        for signal in (self.name.textChanged, self.downsample.toggled):
             signal.connect(lambda *_: self._fields_changed())
         self.apply_button = push_button(
             "&Apply", self.apply_set, "Save the song set's settings."
@@ -306,7 +305,6 @@ class SongSetsTab(QWidget):
         template = TEMPLATES[group.template]
         self.template.setText(template.name)
         self.template.setToolTip(template.about)
-        self.deny_items.setChecked(group.deny_items)
         self.downsample.setChecked(group.downsample)
         self._fill_slots(group)
         self._filling = False
@@ -315,11 +313,13 @@ class SongSetsTab(QWidget):
         """A row per slot of ``group``'s template: a dropdown offering what
         that slot may play and showing what it plays, and the echo of the
         song it plays, to choose where the slot names an AddmusicK song
-        itself; and the settings that fit what they play."""
+        itself; and the setting that fits what they play, which a set of a
+        track alone has not."""
         template = TEMPLATES[group.template]
         held = self._reading.songs_by_id
         alone = only_track(group, held)
-        self.fields.show_template(group.template, alone)
+        self.settings_header.setVisible(not alone)
+        self.settings_form.setRowVisible(self.downsample, not alone)
         if self._slots_of != group.template:
             while self.slots_form.rowCount():
                 self.slots_form.removeRow(0)
@@ -406,7 +406,8 @@ class SongSetsTab(QWidget):
     def _edited(self, group: SongSet) -> SongSet:
         """``group`` as the fields have it. The echo shown of a slot that
         named no song itself is another slot's, not one chosen for it. What no
-        field shows, such as the stock sounds given up, stays as saved."""
+        field shows, such as the music IDs and the stock sounds given up, stays
+        as saved."""
         before = self.drafts.get(group.id, group)
         edited = replace(group, slots={}, echo={})
         for key, row in self.slot_rows.items():
@@ -422,7 +423,6 @@ class SongSetsTab(QWidget):
             edited,
             echo=echo,
             name=self.name.text().strip() or group.name,
-            deny_items=self.deny_items.isChecked(),
             downsample=self.downsample.isChecked(),
         )
 

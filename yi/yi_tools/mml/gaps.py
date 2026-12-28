@@ -30,8 +30,8 @@ def remote_key_on(c: Compiler, events: tuple[Event, ...] | None) -> None:
     if events is not None:
         c.warn_once(
             "remote-key-on",
-            "key-on remote codes are written out before every note: their bytes "
-            "grow with the notes",
+            "Key-on remote codes: written out before every note, bytes grow with "
+            "the notes",
         )
 
 
@@ -42,8 +42,7 @@ def remote_timed(c: Compiler, kind: int | None) -> None:
         return
     c.warn_once(
         f"remote-timed-{kind}",
-        f"remote event type {kind} (timed or key-off) has no hook in this "
-        "driver: dropped",
+        f"Remote event type {kind} (timed or key-off): dropped",
     )
 
 
@@ -69,8 +68,8 @@ def gain(c: Compiler, value: int) -> None:
 def _envelope_note(c: Compiler) -> None:
     c.warn_once(
         "envelope",
-        "ADSR and GAIN changes become instrument rows of their own, selected "
-        "with $E0 (the sample restarts with the next note as it would anyway)",
+        "ADSR and GAIN changes: become their own instrument rows, selected with "
+        "$E0 (the sample restarts with the next note, as it would anyway)",
         report.INSTRUMENT,
     )
 
@@ -87,8 +86,7 @@ def noise(c: Compiler, clock: int) -> None:
 def legato(c: Compiler) -> None:
     c.warn_once(
         "legato",
-        "$F4 $01 legato has no command here: notes key on again (heard on "
-        "slides and runs)",
+        "$F4 $01 legato: dropped, notes key on again (heard on slides and runs)",
         report.TIMING,
     )
 
@@ -101,15 +99,14 @@ def light_staccato(c: Compiler) -> None:
     if c.emitted_notes:
         c.warn_once(
             "staccato-mid",
-            "$F4 $02 after notes: AddmusicK toggles light staccato for every "
-            "channel when it plays; here it applies from this point of this "
-            "channel",
+            "$F4 $02 light staccato after notes: applies from here on this "
+            "channel (AddmusicK: every channel, when it plays)",
             report.TIMING,
         )
     c.warn_once(
         "staccato",
-        "$F4 $02 light staccato: full-gate notes are written as a note and a "
-        "2-tick tie, ringing a tick longer as under AddmusicK (2-3 bytes a note)",
+        "$F4 $02 light staccato: full-gate notes written as a note and a 2-tick "
+        "tie, a tick longer as under AddmusicK (2-3 bytes a note)",
         report.TIMING,
     )
 
@@ -117,7 +114,7 @@ def light_staccato(c: Compiler) -> None:
 def echo_toggle(c: Compiler) -> None:
     c.warn_once(
         "echo-toggle",
-        "$F4 $03 per-channel echo toggle dropped: set the channels in the echo "
+        "$F4 $03 per-channel echo toggle: dropped, set the channels in the echo "
         "command instead",
         report.ECHO,
     )
@@ -126,20 +123,20 @@ def echo_toggle(c: Compiler) -> None:
 def fir(c: Compiler, coefficients: tuple[int, ...]) -> None:
     c.warn_once(
         "fir",
-        "$F5 FIR coefficients dropped: this driver has four FIR sets, chosen "
-        "by the echo command",
+        "$F5 FIR coefficients: dropped, choose one of four FIR sets in the echo "
+        "command instead",
         report.ECHO,
     )
 
 
 def dsp_write(c: Compiler, register: int, value: int) -> None:
-    c.warn_once("dsp-write", "$F6 DSP writes dropped: no command for them", report.ECHO)
+    c.warn_once("dsp-write", "$F6 DSP writes: dropped", report.ECHO)
 
 
 def pitch_modulation(c: Compiler, voices: int) -> None:
     c.warn_once(
         "pitch-modulation",
-        "$FA $00 pitch modulation dropped: no command for it",
+        "$FA $00 pitch modulation: dropped",
         report.ECHO,
     )
 
@@ -154,8 +151,7 @@ def amplify(c: Compiler, value: int) -> None:
         c.command(audio.VOLUME, c.fold_volume(ch.volume))
     c.warn_once(
         "amplify",
-        "$FA $03 amplify folded into the channel's volume (by its square root, "
-        "as both drivers square the volume)",
+        "$FA $03 amplify: folded into the channel's volume, by its square root",
         report.VOLUME,
     )
 
@@ -165,7 +161,7 @@ def echo_reserve(c: Compiler, delay: int) -> None:
     if delay > c.target.echo_delay_limit:
         c.note(
             report.ECHO,
-            f"$FA $04 reserves echo delay {delay}, past the "
+            f"$FA $04 echo reserve: delay {delay}, past the "
             f"{c.target.echo_delay_limit} {c.target.name} allows",
         )
 
@@ -177,8 +173,8 @@ def arpeggio(c: Compiler, spec: Arpeggio | None) -> None:
     if spec is not None:
         c.warn_once(
             "arpeggio",
-            "$FB arpeggio, trill and glissando are written out as short notes "
-            "keyed on again (no command for them)",
+            "$FB arpeggio, trill and glissando: written out as short notes, "
+            "keyed on again",
             report.TIMING,
         )
 
@@ -227,7 +223,7 @@ def _custom_envelope(
         if ch.row < 0:
             c.warn_once(
                 "no-instrument:envelope",
-                "an ADSR or GAIN change before any instrument was set: dropped",
+                "ADSR or GAIN change before any instrument: dropped",
                 report.INSTRUMENT,
             )
             return

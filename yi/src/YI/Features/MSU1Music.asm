@@ -15,8 +15,7 @@
 ;# track of the setting's song set plays in place of, and that track. The key is the setting the game holds when
 ;# it asks, !RAM_YI_Global_MusicHeaderMirrorLo less one, with the song's ID, the one its level starts with or one
 ;# asked for later. A song set of a track alone on $0E, $0F or an added music ID, $14-$3F, plays among a stock
-;# setting's songs: MSU1Music/Settings.asm (Features_YI.asm) gives its setting that one's row and entry song, and
-;# the item flag the song set says.
+;# setting's songs: MSU1Music/Settings.asm (Features_YI.asm) gives its setting that one's row and entry song.
 ;#
 ;# The hooks, each over stock instructions with NOP padding, so nothing in bank $00 moves:
 ;# - CODE_play_music_track (a JMP.w to CODE_MSU1Music_Play): every song and command the game sends to port 0.

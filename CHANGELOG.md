@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.9 - 2026-12-27
+
+- Advanced level settings: lock or unlock the pause menu items per level instead of per music ID
+- Project > Audio: added Pause menu items as editable to the Music IDs tab
+- Project > Audio: ui cleanup and improvements
+
 ## v0.2.8 - 2026-12-24
 
 - Level: hold Ctrl while dragging a selection to move it along one axis

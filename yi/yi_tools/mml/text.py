@@ -94,7 +94,7 @@ def amk_preprocess(text: str, file: str) -> tuple[str, list[str]]:
         else:
             raise MmlError(file, number, 1, f"#error: {rest}")
         out.append("")
-    notes = ["an #if or #ifdef is never closed by #endif"] if skipping else []
+    notes = ["#if or #ifdef: never closed by #endif"] if skipping else []
     return "\n".join(out), notes
 
 

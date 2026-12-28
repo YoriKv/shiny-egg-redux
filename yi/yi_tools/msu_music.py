@@ -21,7 +21,7 @@ little-endian sample, then 44.1 kHz 16-bit stereo little-endian samples.
 the source's own, which holds none; beside it, for a set of a track alone on a
 setting no stock level uses, ``MSU1Music/Settings.asm``
 (:func:`settings_fragment`), the defines of those settings' entries in the
-three stock tables, or for an added one in a custom-audio build's copies, read
+two stock tables, or for an added one in a custom-audio build's copies, read
 from the source's tables (:func:`stock_tables`). The code and the table take
 the last ``!MSU1Music_ReservedBytes`` of bank ``$00``'s free bytes, which
 :func:`reserved` takes off bank ``$00``'s level data pool for both planners
@@ -196,12 +196,11 @@ def record_path(rom: Path) -> Path:
 
 @dataclass(frozen=True)
 class Entries:
-    """A setting's entries in the three tables the game reads it by
+    """A setting's entries in the two tables the game finds its music by
     (:class:`StockTables`)."""
 
     block_set_index: int
     entry_song: int
-    item_denial: int
 
 
 @dataclass(frozen=True)
@@ -211,10 +210,10 @@ class Play:
 
     setting: int
     song_id: int
-    #: What the setting's entries become: a stock setting's row and entry song
-    #: and the set's item flag, for one no stock level uses with a set of the
-    #: track alone; ``None`` for a stock setting, which keeps its own, and for
-    #: any other set, whose row :mod:`yi_tools.audio_songs` writes.
+    #: What the setting's entries become: a stock setting's row and entry
+    #: song, for one no stock level uses with a set of the track alone;
+    #: ``None`` for a stock setting, which keeps its own, and for any other
+    #: set, whose row :mod:`yi_tools.audio_songs` writes.
     entries: Entries | None = None
 
 
@@ -320,9 +319,7 @@ def _plays_alone(group: SongSet, slot: str, stock: StockTables) -> list[Play]:
                 f"of song {spelled(answered)}: a set on the Level template plays "
                 "its track in place of the song a setting starts"
             )
-        entries = Entries(
-            stock.block_set_indexes[base + 1], song_id, int(group.deny_items)
-        )
+        entries = Entries(stock.block_set_indexes[base + 1], song_id)
         found.append(Play(setting, song_id, entries if own else None))
     return found
 
@@ -399,12 +396,10 @@ def _rows(directive: str, values: Sequence[int]) -> list[str]:
 
 
 #: The defines :func:`settings_fragment` writes, each beside the
-#: :class:`Entries` attribute it takes: a setting's row, its entry song and its
-#: item flag.
+#: :class:`Entries` attribute it takes: a setting's row and its entry song.
 SETTINGS_DEFINES = (
     ("BlockSetIndex", "block_set_index"),
     ("EntrySong", "entry_song"),
-    ("ItemDenial", "item_denial"),
 )
 
 
@@ -429,18 +424,18 @@ def _define(name: str, setting: int) -> str:
 
 
 def settings_fragment(found: Sequence[Track], stock: Mapping[str, int]) -> str:
-    """``MSU1Music/Settings.asm`` for ``found``: the row, entry song and item
-    flag of settings ``$0E`` and ``$0F``, its :attr:`Play.entries` where a
+    """``MSU1Music/Settings.asm`` for ``found``: the row and entry song of
+    settings ``$0E`` and ``$0F``, its :attr:`Play.entries` where a
     track has them on the setting, ``stock``'s (:func:`stock_settings`)
     otherwise; and of each added setting a track has them on."""
     by = _entries(found)
     lines = [
         _RULE,
-        ";# MSU1Music/Settings.asm -- the row, entry song and item flag of settings "
+        ";# MSU1Music/Settings.asm -- the row and entry song of settings "
         "$0E and $0F with MSU-1 music on:",
         ";# for a song set of a track alone on one, a stock setting's row and entry "
-        "song and the flag the song set says;",
-        ";# the cartridge's otherwise (the title's row, no song, items allowed).",
+        "song; the cartridge's",
+        ";# otherwise (the title's row, no song).",
         ";#",
         ";# Features_YI.asm includes this from the include path: a build with such "
         "a song set writes its own into its",
@@ -449,9 +444,9 @@ def settings_fragment(found: Sequence[Track], stock: Mapping[str, int]) -> str:
         ";# ID, $14-$3F, has its entries defined too, which the tables' copies of a "
         "custom-audio build read",
         ";# (CustomAudio/Songs.asm).",
-        ";# DATA_item_denial_table, DATA_spc_block_set_indexes (Banks/Bank00.asm) "
-        "and DATA_01B24B (Banks/Bank01.asm)",
-        ";# read these for the two settings' entries.",
+        ";# DATA_spc_block_set_indexes (Banks/Bank00.asm) and DATA_01B24B "
+        "(Banks/Bank01.asm) read these for the two",
+        ";# settings' entries.",
         _RULE,
         "",
     ]

@@ -156,9 +156,12 @@ def settings_patches(
 
 def pictured(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
     """``settings`` less what no picture depends on, the middle rings'
-    checkpoints and the added music: two lists alike in this show every level
-    the same."""
-    less = (replace(one, checkpoints=None, music=None) for one in settings)
+    checkpoints, the added music and the pause menu's items: two lists alike
+    in this show every level the same."""
+    less = (
+        replace(one, checkpoints=None, music=None, pause_items_locked=None)
+        for one in settings
+    )
     return tuple(one for one in less if one != LevelSettings(one.level))
 
 

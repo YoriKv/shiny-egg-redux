@@ -1600,8 +1600,9 @@ class MainWindow(QMainWindow):
         name = f"{label(level)} {short_name(pane.stage_map, pane.nicknames, level)}"
         if not self._confirm(
             f"Revert level {name}?",
-            "Its edits, saved and unsaved, are lost: its header, music, objects "
-            "and sprites go back to the original game's. You can undo this.",
+            "Its edits, saved and unsaved, are lost: its header, music, pause "
+            "menu items, objects and sprites go back to the original game's. "
+            "You can undo this.",
             "Revert",
         ):
             return

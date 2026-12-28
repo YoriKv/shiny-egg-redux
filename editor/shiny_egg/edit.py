@@ -129,6 +129,10 @@ class Level:
     #: header's, ``None`` for none; carried and written as
     #: :attr:`ring_targets` are.
     added_music: int | None = None
+    #: Whether the level's settings lock the pause menu's items in it, ``None``
+    #: for a level that follows its music ID; carried and written as
+    #: :attr:`ring_targets` are.
+    pause_items_locked: bool | None = None
 
     @classmethod
     def read(
@@ -255,11 +259,14 @@ class Level:
         """The level carrying its tab's part of ``settings``, or none for
         ``None``."""
         if settings is None:
-            return replace(self, ring_targets=None, added_music=None)
+            return replace(
+                self, ring_targets=None, added_music=None, pause_items_locked=None
+            )
         return replace(
             self,
             ring_targets=targets(self.rings_placed(), settings.checkpoints or ()),
             added_music=settings.music,
+            pause_items_locked=settings.pause_items_locked,
         )
 
     def stored_settings(self) -> LevelSettings:
@@ -269,6 +276,7 @@ class Level:
             self.level,
             checkpoints=self.stored_checkpoints() or None,
             music=self.added_music,
+            pause_items_locked=self.pause_items_locked,
         )
 
     def with_music(self, music: int) -> Level:
@@ -288,6 +296,19 @@ class Level:
         if changed.added_music is None:
             return changed
         return replace(changed, added_music=None)
+
+    def with_pause_items(self, locked: bool | None) -> Level:
+        """The level with the pause menu's items ``locked`` or unlocked by its
+        own settings, whatever its music ID says; ``None`` to follow its music
+        ID."""
+        if not self.carries_settings:
+            raise ValueError(
+                f"level ${self.level:02X} carries no settings to hold its pause "
+                "menu items"
+            )
+        if locked is self.pause_items_locked:
+            return self
+        return replace(self, pause_items_locked=locked)
 
     # -- the middle rings' checkpoints ------------------------------------------
 

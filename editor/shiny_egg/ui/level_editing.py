@@ -1253,6 +1253,12 @@ class LevelEditor(QObject):
         label = header_catalog.field(MUSIC).label
         self._commit(self.document.with_music(music), f"Change {label}")
 
+    def set_pause_items(self, locked: bool | None) -> None:
+        """Lock or unlock the pause menu's items in the level by its own
+        settings, or with ``None`` by its music ID
+        (:meth:`~shiny_egg.edit.Level.with_pause_items`)."""
+        self._commit(self.document.with_pause_items(locked), "Change Pause Menu Items")
+
     def select(self, uids: Iterable[int]) -> None:
         """Select ``uids``: records, or one screen exit alone. A marker
         selected is let go."""

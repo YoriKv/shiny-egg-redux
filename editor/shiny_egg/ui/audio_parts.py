@@ -1,9 +1,8 @@
 """What Project > Audio's tabs share: the words a song's compile and a song
-set's build are said in, the fields of a track (:class:`TrackFields`) and
-of a song set as a whole (:class:`FitFields`), a tab's list-and-detail page,
-and the window's drawings of a sample, of a sound set's audio memory
-(:class:`RoomBar`) and of a song set's in its template's
-(:class:`RoomStrip`). ``docs/editor/audio.md`` is the design."""
+set's build are said in, the fields of a track (:class:`TrackFields`), a
+tab's list-and-detail page, and the window's drawings of a sample, of a
+sound set's audio memory (:class:`RoomBar`) and of a song set's in its
+template's (:class:`RoomStrip`). ``docs/editor/audio.md`` is the design."""
 
 from __future__ import annotations
 
@@ -34,23 +33,21 @@ from shiny_egg.project_audio import (
     SongTrial,
     Trial,
     Unmeasured,
+    built_total,
     fit_line,
 )
-from shiny_egg.ui.scale_bar import ScaleBar
+from shiny_egg.ui.scale_bar import ScaleBar, blended, ground
 from shiny_egg.ui.settings import load_str_setting
 from shiny_egg.ui.theme import error_color, follow_theme, paint_error
 from yi_tools.audio import ARAM_SIZE, echo_buffer
 from yi_tools.audio_layout import SAMPLE, SONG, Fit
 from yi_tools.custom_songs import (
-    ADDED_SETTINGS,
     AS_WRITTEN,
     ECHO_DELAYS,
     NO_ECHO,
-    SPARE_SETTINGS,
     STOCK_SETTINGS,
     TEMPLATES,
     VOLUMES,
-    spelled,
 )
 from yi_tools.features import CUSTOM_AUDIO, MSU1_MUSIC
 from yi_tools.msu_music import RATE
@@ -60,13 +57,6 @@ from yi_tools.msu_music import RATE
 HEARD_ALONE = (
     "Play is the song alone; a slot's Play in the Song Sets tab is how it "
     "sounds in the game."
-)
-#: On a song set's Lock pause menu items.
-DENY_ITEMS_TIP = (
-    f"When this song set plays for music ID {spelled(SPARE_SETTINGS[0])}, "
-    f"{spelled(SPARE_SETTINGS[1])} or {spelled(ADDED_SETTINGS[0])}-"
-    f"{spelled(ADDED_SETTINGS[-1])}, the items in the pause menu cannot be used in "
-    "that level. For any other music ID, the game's own rule for that ID applies."
 )
 #: Echo choices: as written, none, or a cap on the delay.
 ECHO_CHOICES = (AS_WRITTEN, NO_ECHO, *ECHO_DELAYS)
@@ -206,7 +196,7 @@ def _trial_text(trial: Trial, built: dict | None) -> str:
             echo = f", echo delay {got}"
             if got != asked:
                 echo += f" (its songs ask for {asked})"
-        return f"Built: {built['used']:,} of {built['room']:,} bytes{echo}."
+        return f"Built: {built_total(built):,} of {built['room']:,} bytes{echo}."
     if trial.refused is not None:
         return f"Cannot be built: {trial.refused}."
     if trial.alone:
@@ -218,8 +208,8 @@ def _trial_text(trial: Trial, built: dict | None) -> str:
         return "Ready. Not checked that it fits: the last build's audio cannot be read."
     if trial.unmeasured is Unmeasured.NO_CUSTOM_AUDIO:
         return f"Ready. Build with {CUSTOM_AUDIO.name} on to check that it fits."
-    layout = trial.placed.layout
-    return f"Fits: {layout.used:,} of {layout.room:,} bytes. Not built yet."
+    fit = trial.placed.layout.fit
+    return f"Fits: {fit.total:,} of {fit.room:,} bytes. Not built yet."
 
 
 def stock_names(reading: Reading) -> dict[int, str | None] | None:
@@ -289,32 +279,6 @@ class TrackFields:
         return None if self.once.isChecked() else self.loop.value()
 
 
-class FitFields:
-    """The settings of a song set as a whole and the rows they take in
-    ``form``: Lock pause menu items and Downsample samples to fit, shown by
-    the template (:meth:`show_template`)."""
-
-    def __init__(self, form: QFormLayout) -> None:
-        self.form = form
-        self.deny_items = QCheckBox("Lock pause menu items")
-        self.deny_items.setToolTip(DENY_ITEMS_TIP)
-        self.downsample = QCheckBox("Downsample samples to fit")
-        self.downsample.setToolTip(DOWNSAMPLE_TIP)
-        form.addRow("", self.deny_items)
-        form.addRow("", self.downsample)
-
-    def show_template(self, template: str, alone: bool) -> None:
-        """Show what a song set on ``template`` may take: one that serves
-        one thing of the game alone plays for no music ID, and one of a
-        track ``alone`` has nothing to fit."""
-        held = TEMPLATES[template]
-        for field, shown in (
-            (self.deny_items, not held.bound),
-            (self.downsample, not alone),
-        ):
-            self.form.setRowVisible(field, shown)
-
-
 #: The width the list of a tab's page starts at, and the space between it
 #: and the detail beside it.
 LIST_WIDTH = 420
@@ -356,20 +320,14 @@ def room_title(
         name = f"{name}, replaced by {replaced}"
     if row.song_room is None:
         return name
-    return (
-        f"{name}. {row.song_room:,} bytes free for a song, at most "
-        f"{row.largest:,} in one piece."
-    )
+    return f"{name}. {row.song_room:,} bytes free for a song."
 
 
 def template_line(trial: Trial) -> str:
     """The line over the audio memory of ``trial``'s template: the bytes free
     in it."""
-    free = [end - start for start, end, kind in trial.template if kind == audio.FREE]
-    return (
-        f"{TEMPLATES[trial.group.template].name} template: {sum(free):,} bytes free, "
-        f"at most {max(free, default=0):,} in one piece."
-    )
+    free = sum(end - start for start, end, kind in trial.template if kind == audio.FREE)
+    return f"{TEMPLATES[trial.group.template].name} template: {free:,} bytes free."
 
 
 #: How tall each bar of a :class:`RoomStrip` is, which shares its tab's height
@@ -428,7 +386,7 @@ class RoomStrip(QWidget):
         used = {kind for _, _, kind in trial.template}
         if fit is not None:
             self.set_title.setText(fit_line(name, fit))
-            self.set_bar = SetBar(fit, past)
+            self.set_bar = SetBar(fit, trial.template, past)
             self.layout().insertWidget(3, self.set_bar)
             used |= {_PIECE_KINDS[one.kind] for one in fit.placed}
             if fit.echo_buffer is not None:
@@ -515,14 +473,20 @@ class TemplateBar(RunsBar):
 @dataclass(frozen=True)
 class SetSpan:
     """A stretch of a :class:`SetBar`: its color's kind, :data:`MISFIT` for
-    what does not fit; and its tooltip."""
+    what does not fit; its tooltip; and whether it is the template's, whose
+    color is faded."""
 
     kind: str
     tip: str
+    faded: bool = False
 
 
 #: A :class:`SetSpan` past the end of audio memory.
 MISFIT = "Does not fit"
+#: The tooltip of what the template uses, whatever its kind.
+USED_IN_TEMPLATE = "Used in template"
+#: How far the color of what the template uses goes toward the bar's ground.
+TEMPLATE_FADE = 0.7
 #: The color's kind of each kind of piece a song set places.
 _PIECE_KINDS = {SONG: audio.SEQUENCES, SAMPLE: audio.SAMPLES}
 #: The narrowest a piece is painted with a line between it and the one before.
@@ -570,12 +534,20 @@ def set_spans(fit: Fit) -> list[tuple[SetSpan, int, int]]:
 
 
 class SetBar(ScaleBar):
-    """What a song set takes of its template's audio memory: the free runs open
-    in a flat ground, the song set's pieces in them, a line at the end of audio
-    memory and the ``past`` bytes that do not fit after it."""
+    """What a song set takes of its template's audio memory: what the template
+    uses of it (``template``, its runs) in faded colors, the free runs open, the
+    song set's pieces in them, a line at the end of audio memory and the
+    ``past`` bytes that do not fit after it."""
 
-    def __init__(self, fit: Fit, past: int) -> None:
+    def __init__(
+        self, fit: Fit, template: Sequence[tuple[int, int, str]], past: int
+    ) -> None:
         super().__init__()
+        self.template_spans = [
+            (SetSpan(kind, USED_IN_TEMPLATE, faded=True), start, end)
+            for start, end, kind in template
+            if kind != audio.FREE
+        ]
         self.spans = set_spans(fit)
         self._past = past
         self.setFixedHeight(STRIP_BAR_HEIGHT)
@@ -587,16 +559,17 @@ class SetBar(ScaleBar):
         return ARAM_SIZE
 
     def _spans(self):
-        return self.spans
+        # The song set's own last, over a narrow run widened into the free one.
+        return [*self.template_spans, *self.spans]
 
     def _describe(self, at: int) -> str:
-        for span, start, end in self.spans:
-            if start <= at < end:
-                return span.tip
-        return "Not free in the template"
+        return next(span.tip for span, start, end in self._spans() if start <= at < end)
 
     def _paint_run(self, painter: QPainter, run, box, palette: QPalette) -> None:
-        if run.kind == audio.FREE:
+        if run.faded:
+            color = blended(KIND_COLORS[run.kind], ground(palette), TEMPLATE_FADE)
+            painter.fillRect(box, color)
+        elif run.kind == audio.FREE:
             painter.fillRect(box, palette.color(QPalette.ColorRole.Base))
         elif run.kind == MISFIT:
             ink = error_color(palette, QPalette.ColorRole.Window)

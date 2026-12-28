@@ -89,14 +89,19 @@ endif
 ; device plays in the sound chip's song's place. Features/MSU1Music.asm is the code and its track table, which take
 ; the last !MSU1Music_ReservedBytes of bank $00's free bytes (Banks/Bank00.asm), inside the block copied to
 ; work RAM, where the NMI's tail reaches them; yi_tools/msu_music.py takes the same bytes off bank $00's level
-; data pool. MSU1Music/Settings.asm, from the include path, holds what settings $0E and $0F upload, start and
-; allow: the cartridge's, or what a song set of a track alone on one of them gives it; and that of one on an added
-; music ID.
+; data pool. MSU1Music/Settings.asm, from the include path, holds what settings $0E and $0F upload and start:
+; the cartridge's, or what a song set of a track alone on one of them gives it; and that of one on an added music
+; ID.
 %FEATURE_SWITCH(MSU1Music)
 !MSU1Music_ReservedBytes = 1071
 if !Define_YI_Feature_MSU1Music == !TRUE
 	incsrc "MSU1Music/Settings.asm"
 endif
+
+; Each music ID's entry in DATA_item_denial_table (docs/yi/audio-songs.md#item-locks), whether it locks the pause
+; menu's items, from the include path: the build's own MusicIDs/ItemDenial.asm (yi_tools/item_locks.py), or the
+; source's, in Features/Defaults/, the cartridge's. Not a feature: a project's choices are in every build.
+incsrc "MusicIDs/ItemDenial.asm"
 
 ; A custom-audio build's songs (docs/yi/audio-songs.md): their upload streams after the sound engine's in bank
 ; $50 (%CustomAudioSongs), and the defines CODE_upload_music_data and CODE_01B25E read the audio tables by, from

@@ -3,8 +3,10 @@ headers, the graphics file each slot loads and the file each of Layer 2's
 and Layer 3's tilemaps decompresses (Level > Level Graphics), how the
 player arrives from the world map (an entrance's Arrival), where a
 restart after touching each middle ring enters
-(:mod:`shiny_egg.ring_checkpoints`), and the added music ID a level loads
-in place of its header's (the header's Music row).
+(:mod:`shiny_egg.ring_checkpoints`), the added music ID a level loads in
+place of its header's, and whether the pause menu's items are locked in it
+in place of its music ID's rule (the header window's Music and Pause Menu
+Items rows).
 
 The settings live in the overlay's copy of the records include,
 :data:`RECORDS`, at the path the source ships its empty one: the merge carries
@@ -22,15 +24,16 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
   :func:`set_map_arrival` are the same for its map arrival, and
   :func:`level_tilemaps`, :func:`with_tilemaps` and :func:`set_tilemaps`
   for its tilemaps. Each keeps the level's other settings.
-- A level's ring checkpoints and music are its tab's (:data:`TAB_FIELDS`):
-  :func:`stage_tab_part` writes what its document carries into the staged
-  file, that level's part alone, and :func:`tab_part_unsaved`,
+- A level's ring checkpoints, music and pause menu items are its tab's
+  (:data:`TAB_FIELDS`): :func:`stage_tab_part` writes what its document
+  carries into the staged file, that level's part alone, and
+  :func:`tab_part_unsaved`,
   :func:`discard_tab_part` and :func:`save_tab_part` are that part's for its
   tab's Save and Discard. :func:`rebased` keeps a project step of the file's
   other settings undoable across them.
 - :func:`every_loaded_music` is the one rule for the added music ID a level
   loads; :func:`with_duplicated` is what Level > Duplicate Level copies, and
-  :func:`without_music` what Level > Revert Level takes away.
+  :func:`without_header_settings` what Level > Revert Level takes away.
 - :func:`with_settings` and :func:`set_settings` make every level's
   settings a given set, as File > Import ROM does.
 - A file :func:`~yi_tools.advanced_level_settings.parse` refuses is a
@@ -84,7 +87,9 @@ TILEMAPS_LABEL = "Change Level Tilemaps"
 CHECKPOINT_LABEL = "Change Ring Checkpoint"
 #: The settings of a level that its tab edits, its document carrying them:
 #: the rest are the project's to change.
-TAB_FIELDS = ("checkpoints", "music")
+TAB_FIELDS = ("checkpoints", "music", "pause_items_locked")
+#: Those of them Level > Level Header edits, beside the header's own fields.
+HEADER_FIELDS = ("music", "pause_items_locked")
 #: The undo step a whole set of settings is written as: File > Import ROM's.
 IMPORT_LABEL = "Import Level Settings"
 #: How a level without a map arrival is entered from the map: the game's own.
@@ -356,26 +361,30 @@ def set_tilemaps(
 
 def with_duplicated(reads: Reads, source: int, target: int) -> bytes:
     """The records file's bytes with ``target`` given what goes with a copy of
-    ``source``'s files: its graphics setting and its music, or none where it
-    has none. ``target``'s other settings are kept."""
+    ``source``'s files: its graphics setting and its :data:`HEADER_FIELDS`,
+    or none where it has none. ``target``'s other settings are kept."""
     held = read_settings(reads).get(source, LevelSettings(source))
-    return _with(reads, target, graphics=held.graphics, music=held.music)
+    copied = {name: getattr(held, name) for name in ("graphics", *HEADER_FIELDS)}
+    return _with(reads, target, **copied)
 
 
-def without_music(reads: Reads, level: int) -> bytes:
-    """The records file's bytes with ``level`` given no added music ID, its
-    other settings kept: it plays its header's."""
-    return _with(reads, level, music=None)
+def without_header_settings(reads: Reads, level: int) -> bytes:
+    """The records file's bytes with ``level`` given none of
+    :data:`HEADER_FIELDS`, its other settings kept: it plays its header's
+    music, whose ID says whether the pause menu's items are locked."""
+    return _with(reads, level, **dict.fromkeys(HEADER_FIELDS))
 
 
-def holds_music(reads: Reads, level: int) -> bool:
-    """Whether ``level``'s settings give it an added music ID, whatever the
+def holds_header_settings(reads: Reads, level: int) -> bool:
+    """Whether ``level`` has one of :data:`HEADER_FIELDS`, whatever the
     features; none in a records file that cannot be read."""
     try:
         held = read_settings(reads).get(level)
     except LevelSettingsError:
         return False
-    return held is not None and held.music is not None
+    return held is not None and any(
+        getattr(held, name) is not None for name in HEADER_FIELDS
+    )
 
 
 def tab_part(settings: Mapping[int, LevelSettings], level: int) -> LevelSettings:

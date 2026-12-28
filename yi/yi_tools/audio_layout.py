@@ -49,7 +49,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 
-from yi_tools import audio
+from yi_tools import audio, brr
 from yi_tools.audio import Tables
 from yi_tools.custom_songs import TO_MAP
 from yi_tools.sequence import (
@@ -156,9 +156,18 @@ class Fit:
         return sum(end - start for start, end in self.free)
 
     @property
-    def needed(self) -> int:
-        """The bytes of every piece, the echo buffer not counted."""
-        return sum(one.size for one in (*self.placed, *self.unplaced))
+    def song(self) -> int:
+        """The bytes of the songs' sequences, placed or not."""
+        return self._kind(SONG)
+
+    @property
+    def samples(self) -> int:
+        """The bytes of the samples, placed or not."""
+        return self._kind(SAMPLE)
+
+    def _kind(self, kind: str) -> int:
+        pieces = (*self.placed, *self.unplaced)
+        return sum(one.size for one in pieces if one.kind == kind)
 
     @property
     def echo(self) -> int:
@@ -169,10 +178,26 @@ class Fit:
         return end - start
 
     @property
+    def total(self) -> int:
+        """The bytes of every piece and the echo buffer."""
+        return self.song + self.samples + self.echo
+
+    @property
     def over(self) -> int:
-        """The bytes past the free ones that the pieces and the echo buffer
-        need together; negative for those left."""
-        return self.needed + self.echo - self.room
+        """The bytes of :attr:`total` past the free ones; negative for those
+        left."""
+        return self.total - self.room
+
+    @property
+    def breakdown(self) -> str:
+        return breakdown(self.song, self.samples, self.echo)
+
+
+def breakdown(song: int, samples: int, echo: int = 0) -> str:
+    """The parts of an audio memory total, as a person is told them, the echo
+    left out where there is none."""
+    parts = f"{song:,} song, {samples:,} samples"
+    return f"{parts}, {echo:,} echo" if echo else parts
 
 
 @dataclass(frozen=True)
@@ -193,8 +218,6 @@ class Layout:
     #: songs' pieces take, the echo buffer not counted.
     room: int
     used: int
-    #: Each line a person is told.
-    report: tuple[str, ...]
     #: Where the pieces are in the free memory.
     fit: Fit
     #: Each song ID a member answers, with its phrase list's address.
@@ -431,6 +454,39 @@ def free_runs(
     return audio.runs_of(at for at, open_ in enumerate(free) if open_)
 
 
+def resident_samples(
+    tables: Tables, setting: int | Where, released: Sequence[tuple[int, int]] = ()
+) -> dict[int, Sample]:
+    """The stock samples ``setting``'s set holds beside the songs placed in
+    it, by directory entry: those whose entry and every byte an upload of its
+    route wrote and its stream leaves alone or writes back
+    (:func:`sound_runs`), under the first entry the songs take
+    (:func:`first_entry`), in no free run (:func:`free_runs`, with
+    ``released``). A sample that loops from past its end is none: what it
+    plays is whatever follows it."""
+    _, aram, _, taken = _level(tables, setting)
+    held = [writer is not None and writer not in taken for writer in aram.writer]
+    for start, end in sound_runs(tables, setting):
+        held[start:end] = [True] * (end - start)
+    for start, end in free_runs(tables, setting, released):
+        held[start:end] = [False] * (end - start)
+    own = first_entry(tables, setting)
+    found = {}
+    for entry, start in audio.directory_entries(aram).items():
+        if entry >= own or not held[start]:
+            continue
+        end = start + audio.sample_size(aram, start)
+        at = aram.addresses.entry_at(entry)
+        data = bytes(aram.memory[start:end])
+        loop = aram.word(at + 2) - start
+        if not all(held[at : at + 4]) or not all(held[start:end]):
+            continue
+        if brr.Sample(data).loops and not 0 <= loop < len(data):
+            continue
+        found[entry] = Sample(f"stock ${entry:02X}", data, loop)
+    return found
+
+
 def replaced_songs(tables: Tables, aram: audio.Aram, sent: set[int]) -> set[str]:
     """The songs whose pointer in ``aram`` one of the blocks ``sent`` wrote, as
     :func:`yi_tools.audio.sample_use` names them."""
@@ -535,13 +591,6 @@ def place_set(
             except LayoutError as why:
                 failure = why
                 continue
-            report = []
-            if delay != asked:
-                report.append(
-                    f"echo delay {asked} asked, {delay} given: the "
-                    f"{audio.echo_size(asked):,}-byte buffer leaves the song too "
-                    "little room"
-                )
             return Layout(
                 members[0].song_ids[0],
                 tuple(pieces),
@@ -550,7 +599,6 @@ def place_set(
                 buffer,
                 room,
                 sum(one.size for one in placed),
-                tuple(report),
                 Fit(tuple(runs), placed, (), asked, buffer),
                 pointers,
             )

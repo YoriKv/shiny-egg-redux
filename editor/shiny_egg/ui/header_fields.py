@@ -81,14 +81,11 @@ UNREAD_NAME = "(levels not read)"
 UNREAD = "Could not read the other levels' headers to name these values: {reason}"
 #: Each combo is as wide as this needs, whatever it holds.
 COMBO_SAMPLE = "$00  Castle, Watercourse and Candles"
-#: On the Music row: where the added music IDs are, what the header holds
-#: under one, and why none can be chosen.
+#: On the Music row: where the added music IDs are, and why none can be
+#: chosen.
 ADDED_TIP = (
     f"Music IDs {spelled(ADDED_SETTINGS[0])}-{spelled(ADDED_SETTINGS[-1])} are "
     "kept in the level's settings, outside the header."
-)
-HEADER_HOLDS = (
-    "The header itself holds {value}, which plays if the added music ID is removed."
 )
 ADDED_OFF_TIP = "Turn on {features} in Project > Features to choose an added music ID."
 #: The tooltip of a field's reference button.
@@ -428,7 +425,7 @@ class HeaderFields(QObject):
             width = position(index, bits)[1]
             offered = list(info.offers(width))
             if index == MUSIC:
-                value = self._music_shown(document)
+                value = self.music_shown(document)
                 offered += [
                     setting
                     for setting, choice in songs.items()
@@ -460,11 +457,6 @@ class HeaderFields(QObject):
             combo.blockSignals(False)
             if index == MUSIC:
                 detail = self.music.detail(value, choices.get(value))
-                if value in ADDED_SETTINGS:
-                    own = held[index]
-                    name = self.music.name(own, choices.get(own))
-                    under = HEADER_HOLDS.format(value=value_text(own, width, name))
-                    detail = f"{detail}\n{under}" if detail else under
                 self.music.show(value, choices.get(value))
                 self._music_level = self._editors.level
             else:
@@ -505,7 +497,7 @@ class HeaderFields(QObject):
         ]
         return ADDED_OFF_TIP.format(features=and_list(off)) if off else ""
 
-    def _music_shown(self, document: Level) -> int:
+    def music_shown(self, document: Level) -> int:
         """The music ID ``document``'s level loads, which the Music row
         shows: its added one while the project's features have it, else its
         header's."""
@@ -599,7 +591,7 @@ class HeaderFields(QObject):
         document = editor.document
         value = self.rows[index].combo.itemData(row)
         if index == MUSIC:
-            if value != self._music_shown(document):
+            if value != self.music_shown(document):
                 editor.set_music(value)
             return
         if value == document.field(index):

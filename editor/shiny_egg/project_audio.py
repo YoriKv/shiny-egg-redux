@@ -24,7 +24,9 @@ them.
 
 **What plays for a music ID** is each song set's ``settings``:
 :func:`repointed` moves a music ID from one, or from its stock song, to
-another, as the Music IDs tab does.
+another, as the Music IDs tab does. Whether a music ID locks the pause menu's
+items is its own, whatever plays there: :mod:`yi_tools.item_locks`' file beside
+the sets, which :func:`set_item_lock` changes.
 
 **What a song set does in a build** (:func:`set_trial`) is the build's own
 compile step, :func:`yi_tools.audio_songs.compile_song`,
@@ -82,7 +84,7 @@ from shiny_egg.stages import rom_header_bits
 from shiny_egg.wording import and_list
 from shiny_egg.workspace import saved
 from yi_tools import audio_songs, brr, mml, msu_music, wav
-from yi_tools.audio import BRR_BLOCK, AudioError, Tables
+from yi_tools.audio import BRR_BLOCK, AudioError, Tables, echo_size
 from yi_tools.audio_give_up import NotGivenUp, given_up
 from yi_tools.audio_layout import Fit, Layout, free_runs, song_bytes
 from yi_tools.audio_plan import Need, PlanError, Planner, largest
@@ -111,6 +113,7 @@ from yi_tools.custom_songs import (
     write,
 )
 from yi_tools.features import CUSTOM_AUDIO, MSU1_MUSIC
+from yi_tools.item_locks import lock_of, read_locks, write_locks
 from yi_tools.mml import smw
 
 # --- Songs ----------------------------------------------------------------------
@@ -266,6 +269,16 @@ def repointed(
             continue
         changed.append(replace(one, settings=settings))
     return tuple(changed)
+
+
+def set_item_lock(project: Project, setting: int, lock: str) -> bool:
+    """Write ``lock``, one of :data:`yi_tools.item_locks.FLAGS`, as music ID
+    ``setting``'s for the pause menu's items; whether that changed it."""
+    locks = read_locks(project.music_dir)
+    if lock_of(locks, setting) == lock:
+        return False
+    write_locks(project.music_dir, {**locks, setting: lock})
+    return True
 
 
 # --- Adding ---------------------------------------------------------------------
@@ -635,17 +648,15 @@ class Trial:
 
 def report_lines(trial: Trial, built: dict | None) -> list[str]:
     """Every line the build reports of a song set, the built one first; of
-    one refused, its status, the reason and its details, then what the compile
-    said."""
+    one refused, the reason and its details, then what the compile said."""
     if built is not None:
         return list(built["report"])
     if trial.placed is not None:
         return list(trial.placed.report)
     if trial.refused is None:
         return list(trial.compiled)
-    lines = ["Status: Cannot be built", f"Reason: {trial.refused}"]
-    if trial.details:
-        lines += ["Details:", *(f"  - {one}" for one in trial.details)]
+    lines = [f"Cannot be built: {trial.refused}"]
+    lines += [f"  - {one}" for one in trial.details]
     if trial.compiled:
         lines += ["", *trial.compiled]
     return lines
@@ -653,23 +664,21 @@ def report_lines(trial: Trial, built: dict | None) -> list[str]:
 
 def fit_line(name: str, fit: Fit) -> str:
     """The line over what song set ``name`` takes of its template's free audio
-    memory: the bytes left, or those it needs past the free ones, or what
-    fits in no piece of them. The echo buffer is counted apart from the song
-    set's own bytes, as its status counts them, and in what is left."""
+    memory, its echo buffer counted in: the bytes left, or those it needs past
+    the free ones, or what fits in no piece of them."""
     if fit.over > 0:
-        echo = f" and {fit.echo:,} for echo" if fit.echo else ""
         return (
-            f"{name}: {fit.needed:,} bytes{echo}, {fit.over:,} more than the "
-            f"{fit.room:,} free."
+            f"{name}: {fit.total:,} bytes ({fit.breakdown}), {fit.over:,} more "
+            f"than the {fit.room:,} free."
         )
     if fit.echo_unplaced:
         return f"{name}: its echo buffer ({fit.echo:,} bytes) fits in no free piece."
     if fit.unplaced:
         piece = fit.unplaced[0]
         return f"{name}: {piece.name} ({piece.size:,} bytes) fits in no free piece."
-    echo = f"{fit.echo:,} more for echo, " if fit.echo else ""
     return (
-        f"{name}: {fit.needed:,} of {fit.room:,} free bytes, {echo}{-fit.over:,} left."
+        f"{name}: {fit.total:,} of {fit.room:,} free bytes ({fit.breakdown}), "
+        f"{-fit.over:,} left."
     )
 
 
@@ -1202,6 +1211,9 @@ class Reading:
     #: The bytes of ROM the build on disk's music took, of those free for
     #: it (:func:`built_music_rom`).
     music_rom: tuple[int, int] | None = None
+    #: The project's locks of the pause menu's items, by music ID, those that
+    #: differ from the game's (:func:`yi_tools.item_locks.read_locks`).
+    item_locks: dict[int, str] = field(default_factory=dict)
 
     @property
     def saved_songs(self) -> tuple[CustomSong, ...]:
@@ -1234,6 +1246,19 @@ def built_sets(project: Project) -> dict[str, dict]:
     records it (``shiny_egg.build._sets_built``); none in a state written
     before sets."""
     return project.build_state.get("sets", {})
+
+
+def built_echo(record: dict) -> int:
+    """The bytes of the echo buffer of a built song set, ``record`` its build's
+    (:func:`built_sets`)."""
+    _, delay = record["echo"]
+    return 0 if delay is None else echo_size(delay)
+
+
+def built_total(record: dict) -> int:
+    """The bytes of audio memory a built song set takes, ``record`` its
+    build's: its songs' and its echo buffer's."""
+    return record["used"] + built_echo(record)
 
 
 def built_start(record: dict | None, setting: int) -> dict | None:
@@ -1412,4 +1437,5 @@ def reading(project: Project, read_file: Callable[[Path], bytes]) -> Reading:
         set_trials,
         sets_built,
         built_music_rom(project),
+        read_locks(project.music_dir),
     )

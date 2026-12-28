@@ -96,15 +96,14 @@ class AmkCompiler(Compiler):
             if self.version < 2:
                 self.warn_once(
                     "amk1",
-                    "#amk 1 song: written for SMW's quieter velocity table; its "
-                    "velocities play louder here",
+                    "#amk 1: for SMW's quieter velocity table, plays louder here",
                     report.VOLUME,
                 )
             if self.version > NEWEST:
                 self.note(
                     report.OTHER,
-                    f"#amk {self.version} is newer than this reader ({NEWEST}): read "
-                    f"as #amk {NEWEST}",
+                    f"#amk {self.version}: newer than supported ({NEWEST}), read as "
+                    f"#amk {NEWEST}",
                 )
         elif lower in ("am4", "amm"):
             raise self.fail(
@@ -123,11 +122,9 @@ class AmkCompiler(Compiler):
         elif lower == "pad":
             self.skip_space()
             self.word()
-            self.note(report.OTHER, "#pad ignored: the layout places the song")
+            self.note(report.OTHER, "#pad: ignored")
         elif lower == "louder":
-            self.note(
-                report.VOLUME, "#louder ignored: this driver's velocities are louder"
-            )
+            self.note(report.VOLUME, "#louder: ignored, already louder here")
         elif lower.startswith("tuning["):
             # AddmusicK knows no #tuning, and reads what follows the # as music.
             self.back(len(word))
@@ -151,8 +148,7 @@ class AmkCompiler(Compiler):
         elif lower == "smwvtable":
             self.note(
                 report.VOLUME,
-                "#option smwvtable: SMW's velocity table is not written; the song "
-                "plays louder",
+                "#option smwvtable: SMW's velocity table not written, plays louder",
             )
         elif lower == "tempoimmunity":
             self.tempo_immunity()
@@ -168,13 +164,12 @@ class AmkCompiler(Compiler):
             raise self.fail(f"unknown #option {option}")
 
     def tempo_immunity(self) -> None:
-        self.note(report.TIMING, "#option tempoimmunity ignored: no tempo hike here")
+        self.note(report.TIMING, "#option tempoimmunity: ignored")
 
     def hot_patch(self) -> None:
         self.warn_once(
             "hot-patch",
-            "hot patches ($FA $7F, $FA $FE, #option amk109hotpatch) ignored: they "
-            "change AddmusicK's own driver",
+            "Hot patches ($FA $7F, $FA $FE, #option amk109hotpatch): ignored",
         )
 
     # --- Instruments ----------------------------------------------------------
@@ -209,7 +204,7 @@ class AmkCompiler(Compiler):
         index = self.add_sample(name, f"SMW {what} plays the SMW sample of this name")
         self.warn_once(
             f"smw-{sample}",
-            f"SMW {what} plays the SMW sample {self.samples[index].name}",
+            f"SMW {what}: plays SMW sample {self.samples[index].name}",
             report.INSTRUMENT,
         )
         return self.local_entry(index)
@@ -228,7 +223,7 @@ class AmkCompiler(Compiler):
         elif not _is_drum(number):
             self.warn_once(
                 f"stock-{number}",
-                f"@{number} selects no instrument in AddmusicK: ignored",
+                f"@{number}: ignored, selects no instrument in AddmusicK",
                 report.INSTRUMENT,
             )
         self.channel().instrument = number
@@ -239,8 +234,8 @@ class AmkCompiler(Compiler):
         if smw.LAST_ROW < number < FIRST_CUSTOM:
             self.warn_once(
                 f"row-{number}",
-                f"$DA {_hex(number)} (@@{number}) is past the driver's instrument "
-                "table in AddmusicK: ignored",
+                f"$DA {_hex(number)} (@@{number}): ignored, past AddmusicK's "
+                "instrument table",
                 report.INSTRUMENT,
             )
             return
@@ -348,7 +343,7 @@ class AmkCompiler(Compiler):
     def sample_load_note(self) -> None:
         self.warn_once(
             "sample-load",
-            'sample loads ("sample", $XX) become instrument rows of their own',
+            'Sample loads ("sample", $XX): become their own instrument rows',
             report.INSTRUMENT,
         )
 
@@ -539,8 +534,8 @@ class AmkCompiler(Compiler):
         self.emit_timed(Tie(), ticks2)
         self.warn_once(
             "portamento",
-            "'&' portamento written as the note and a $F9 slide over the second "
-            "note's length: check it by ear",
+            "'&' portamento: written as the note and a $F9 slide over the second "
+            "note's length, check by ear",
             report.TIMING,
         )
         return True
@@ -670,13 +665,13 @@ class AmkCompiler(Compiler):
         elif op == 0xF7:
             for what in ("address low", "address high", "value"):
                 arg(what)
-            self.warn_once("aram-write", "$F7 audio RAM writes dropped", report.ECHO)
+            self.warn_once("aram-write", "$F7 audio RAM writes: dropped", report.ECHO)
         elif op == 0xF8:
             self.gap("noise", arg("noise clock"))
         elif op == 0xF9:
             arg("first byte")
             arg("second byte")
-            self.warn_once("data-send", "$F9 data sends to SMW dropped")
+            self.warn_once("data-send", "$F9 data sends to SMW: dropped")
         elif op == 0xFA:
             self.hex_fa(arg("$FA subcommand"))
         elif op == 0xFB:
@@ -692,9 +687,7 @@ class AmkCompiler(Compiler):
 
     def fir_set(self, index: int) -> int:
         if index > 3:
-            self.note(
-                report.ECHO, f"FIR set {index} clamped to 3: this driver has four"
-            )
+            self.note(report.ECHO, f"FIR set {index}: clamped to 3")
             return 3
         return index
 
@@ -733,7 +726,7 @@ class AmkCompiler(Compiler):
 
     def hex_f4(self, sub: int) -> None:
         if sub in (0x00, 0x06):
-            self.warn_once("yoshi-drums", "$F4 Yoshi drums are SMW's: dropped")
+            self.warn_once("yoshi-drums", "$F4 Yoshi drums: dropped, SMW only")
         elif sub == 0x01:
             self.gap("legato")
         elif sub == 0x02:
@@ -741,11 +734,11 @@ class AmkCompiler(Compiler):
         elif sub == 0x03:
             self.gap("echo_toggle")
         elif sub == 0x05:
-            self.warn_once("snes-sync", "$F4 $05 SNES sync is SMW's: dropped")
+            self.warn_once("snes-sync", "$F4 $05 SNES sync: dropped, SMW only")
         elif sub == 0x07:
             self.warn_once(
                 "tempo-hike",
-                "$F4 $07 tempo hike immunity ignored: no tempo hike here",
+                "$F4 $07 tempo hike immunity: ignored",
                 report.TIMING,
             )
         elif sub == 0x08:
@@ -774,7 +767,7 @@ class AmkCompiler(Compiler):
             arg("velocity table")
             self.warn_once(
                 "velocity-table",
-                "$FA $06 velocity table switch ignored: this driver plays its own",
+                "$FA $06 velocity table switch: ignored, the driver's own table plays",
                 report.VOLUME,
             )
         elif sub == 0x7F:
@@ -810,11 +803,11 @@ class AmkCompiler(Compiler):
             self.operand("gain value")
             self.warn_once(
                 "anticipation-gain",
-                "$FC anticipation gain (before #amk 2) has no hook here: dropped",
+                "$FC anticipation gain (before #amk 2): dropped",
             )
             return
         for what in ("address low", "address high", "event type", "delay"):
             self.operand(what)
         self.warn_once(
-            "raw-fc", "raw $FC remote commands dropped: write (!n)[...] instead"
+            "raw-fc", "Raw $FC remote commands: dropped, write (!n)[...] instead"
         )

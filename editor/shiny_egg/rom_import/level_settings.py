@@ -1,9 +1,10 @@
 """The Level settings kind of the ROM import: the list of Advanced level
 settings, ``YI_AdvancedLevelSettings_Records``, as
 :func:`yi_tools.advanced_level_settings.decode` reads it: each level's
-graphics setting, map arrival, tilemaps and middle rings' checkpoints, all
-in the one records file (:mod:`shiny_egg.level_settings`). Its music is read
-and not imported: an added music ID plays a song the import does not bring.
+graphics setting, map arrival, tilemaps, middle rings' checkpoints and pause
+menu items, all in the one records file (:mod:`shiny_egg.level_settings`).
+Its music is read and not imported: an added music ID plays a song the import
+does not bring.
 
 **Only an image built by this editor with the feature on holds a list**
 (``docs/yi/advanced-level-settings.md``). Whether it does the feature tells
@@ -12,10 +13,12 @@ and not imported: an added music ID plays a song the import does not bring.
 list, and its content is no settings; one that holds part of it is
 :class:`~yi_tools.foreign.CannotLocate`. The list is at the place the
 identification gives. An image built before the tilemap setting, the
-checkpoints or the music holds the feature without its hooks
+checkpoints, the music or the pause menu items holds the feature without its
+hooks
 (:func:`~yi_tools.advanced_level_settings.carries_tilemaps`,
 :func:`~yi_tools.advanced_level_settings.carries_checkpoints`,
-:func:`~yi_tools.advanced_level_settings.carries_music`): such an
+:func:`~yi_tools.advanced_level_settings.carries_music`,
+:func:`~yi_tools.advanced_level_settings.carries_pause_items`): such an
 entry in its list is one its code never reads, and is skipped.
 
 **The list is read** entry by entry to its ``$FF`` within its bank, which
@@ -25,7 +28,8 @@ setting of another length, an arrival past ``$09``, tilemaps of another
 length or naming a file past the table, checkpoints that are not one to
 :data:`~yi_tools.advanced_level_settings.MAX_RINGS` rings of six bytes or
 that :func:`~yi_tools.advanced_level_settings.checked` refuses, music that is
-not one of :data:`~yi_tools.custom_songs.ADDED_SETTINGS`, a level and
+not one of :data:`~yi_tools.custom_songs.ADDED_SETTINGS`, pause menu items
+neither ``$00`` nor ``$01``, a level and
 tag given again, which Find never reaches) is skipped by name; a list that
 does not parse is :class:`~yi_tools.foreign.CannotLocate`.
 
@@ -79,6 +83,7 @@ from yi_tools.advanced_level_settings import (
     LIST,
     MAP_ARRIVAL_TAG,
     MUSIC_TAG,
+    PAUSE_ITEMS_TAG,
     TILEMAP_FILES,
     TILEMAP_LAYERS,
     TILEMAPS_TAG,
@@ -88,6 +93,7 @@ from yi_tools.advanced_level_settings import (
     SettingsError,
     carries_checkpoints,
     carries_music,
+    carries_pause_items,
     carries_tilemaps,
     check_declared,
     checked,
@@ -105,12 +111,15 @@ MAP_ARRIVAL = "map arrival"
 TILEMAPS = "tilemaps"
 CHECKPOINTS = "checkpoints"
 MUSIC = "music"
+PAUSE_ITEMS = "pause menu items"
 #: Why a tilemaps entry of an image built before the setting is skipped.
 NOT_READ = "tilemaps, which the original game does not use"
 #: Why a checkpoints entry of an image built before the setting is skipped.
 CHECKPOINTS_NOT_READ = "checkpoints, which the original game does not use"
 #: Why a music entry of an image built before the setting is skipped.
 MUSIC_NOT_READ = "music, which the original game does not use"
+#: Why a pause items entry of an image built before the setting is skipped.
+PAUSE_ITEMS_NOT_READ = f"{PAUSE_ITEMS}, which the original game does not use"
 #: Why a music entry the image plays is not imported.
 MUSIC_NOT_BROUGHT = "music ID {music}, as the song it plays is not imported either"
 THE_TILESETS = "the tileset's"
@@ -164,14 +173,19 @@ def _words(payload: bytes) -> str:
 
 
 def parse(
-    data: bytes, tilemaps: bool = True, checkpoints: bool = True, music: bool = True
+    data: bytes,
+    tilemaps: bool = True,
+    checkpoints: bool = True,
+    music: bool = True,
+    pause_items: bool = True,
 ) -> tuple[Settings, int]:
     """The settings of the list at the start of ``data``, all it may reach,
     and the bytes it takes, its ``$FF`` included; a tilemaps entry is
     skipped unless the image's code reads ``tilemaps``, a checkpoints entry
-    unless it reads ``checkpoints``, and a music entry in any case, by why:
-    the image's code reads ``music`` or not. ``ValueError`` for a list that does not
-    parse: it runs past ``data``, or an entry names no level."""
+    unless it reads ``checkpoints``, a pause items entry unless it reads
+    ``pause_items``, and a music entry in any case, by why: the image's code
+    reads ``music`` or not. ``ValueError`` for a list that does not parse: it
+    runs past ``data``, or an entry names no level."""
     levels: dict[int, dict[str, object]] = {}
     refused: list[tuple[int, str]] = []
     at = 0
@@ -210,6 +224,11 @@ def parse(
             and (rings := _checkpoints(level, payload)) is not None
         ):
             field, value = "checkpoints", rings
+        elif tag == PAUSE_ITEMS_TAG and not pause_items:
+            refused.append((level, PAUSE_ITEMS_NOT_READ))
+            continue
+        elif tag == PAUSE_ITEMS_TAG and payload in (b"\x00", b"\x01"):
+            field, value = "pause_items_locked", payload == b"\x01"
         elif tag == GRAPHICS_TAG:
             refused.append(
                 (level, f"a {GRAPHICS} setting of {quantity(length, 'byte')}")
@@ -227,6 +246,10 @@ def parse(
         elif tag == CHECKPOINTS_TAG:
             refused.append((level, f"{CHECKPOINTS} of {quantity(length, 'byte')}"))
             continue
+        elif tag == PAUSE_ITEMS_TAG:
+            said = f"${payload[0]:02X}" if length == 1 else quantity(length, "byte")
+            refused.append((level, f"{PAUSE_ITEMS} of {said}"))
+            continue
         elif tag == MUSIC_TAG:
             if not music:
                 why = MUSIC_NOT_READ
@@ -242,7 +265,8 @@ def parse(
             refused.append((level, f"a setting of tag ${tag:02X}"))
             continue
         if field in held:
-            refused.append((level, f"its {field.replace('_', ' ')} given again"))
+            named = PAUSE_ITEMS if tag == PAUSE_ITEMS_TAG else field.replace("_", " ")
+            refused.append((level, f"its {named} given again"))
             continue
         held[field] = value
     settings = {
@@ -278,6 +302,8 @@ def _parts(one: LevelSettings | None) -> dict[str, object]:
         parts[CHECKPOINTS] = one.checkpoints
     if one.music is not None:
         parts[MUSIC] = one.music
+    if one.pause_items_locked is not None:
+        parts[PAUSE_ITEMS] = one.pause_items_locked
     return parts
 
 
@@ -285,7 +311,7 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
     """What changes of a level's settings, by part."""
     before, after = _parts(have), _parts(want)
     said = []
-    for part in (GRAPHICS, MAP_ARRIVAL, TILEMAPS, CHECKPOINTS, MUSIC):
+    for part in (GRAPHICS, MAP_ARRIVAL, TILEMAPS, CHECKPOINTS, MUSIC, PAUSE_ITEMS):
         if before.get(part) == after.get(part):
             continue
         if part not in after:
@@ -300,6 +326,8 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
             said.append(f"{CHECKPOINTS} of {rings}")
         elif part == MUSIC:
             said.append(f"{MUSIC} ID {spelled(after[part])}")  # type: ignore[arg-type]
+        elif part == PAUSE_ITEMS:
+            said.append(f"{PAUSE_ITEMS} {'locked' if after[part] else 'unlocked'}")
         else:
             said.append(f"{MAP_ARRIVAL} {MAP_ARRIVALS[after[part]]}")  # type: ignore[index]
     return "; ".join(said)
@@ -335,6 +363,7 @@ class LevelSettingsKind:
                 carries_tilemaps(rom),
                 carries_checkpoints(rom),
                 carries_music(rom),
+                carries_pause_items(rom),
             )
         except ValueError as error:
             raise CannotLocate(

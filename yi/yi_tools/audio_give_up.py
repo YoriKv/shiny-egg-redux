@@ -18,6 +18,14 @@ tail again, by the uploads' positional diff. The global pack is in slot 0,
 so when one upload sends it and the set's stream both, it goes first
 (:func:`yi_tools.audio.send_order`) and the stream writes over it.
 
+**The giant Baby Bowser's fight** follows the small one's room without the
+global pack: its row sends the Bowser pack in its place, so a set on that
+room would leave its sounds silent in the fight. Its row, the stock one and a
+Baby Bowser set's alike, has a tail in its last slot too (:attr:`Tail.fight`),
+which goes after the Bowser pack. So it holds only the entries that pack does
+not write (:func:`fight_entries`): the tail itself where that is all of them,
+no tail where it is none, else a second stream.
+
 **In the set's levels** (:func:`given_up`) the samples' memory is free to
 its layout and their entries point at a silent sample.
 
@@ -36,13 +44,12 @@ from functools import cache
 from yi_tools import audio, audio_layout
 from yi_tools.audio import Tables
 from yi_tools.audio_layout import SILENCE
-from yi_tools.custom_songs import TO_MAP
+from yi_tools.custom_songs import BOWSER, MAP, TO_MAP
 from yi_tools.paths import GAME_FOLDER, SRC_DIR
 from yi_tools.song_names import define_names
 
-#: The tail's label in the songs' fragment, and its stream's file there.
-TAIL_LABEL = "CustomAudio_GivenUpSounds"
-TAIL_BIN = "CustomAudio/GivenUpSounds.bin"
+#: What the tail and the fight's are called in the songs' fragment and files.
+TAIL_NAME, FIGHT_NAME = "GivenUpSounds", "GivenUpSoundsFight"
 SOUND_IDS = f"{GAME_FOLDER}/Constants/SoundIDs.asm"
 
 
@@ -88,21 +95,64 @@ class GivenUp:
 
 @dataclass(frozen=True)
 class Tail:
-    """The tail's stream, its block ID, the global pack's block, the rows
-    with which send it, and the entries it holds."""
+    """A tail's stream, its block ID, the block of the pack the rows with
+    which send it, and the entries it holds."""
 
     block: int
     stream: bytes
     pack: int
-    entries: tuple[int, ...] = ()
+    entries: tuple[int, ...]
+    name: str = TAIL_NAME
+    #: The tail the fight's rows send, those with the Bowser pack: this one's
+    #: own block where it holds the same, ``None`` where it holds nothing.
+    fight: Tail | None = None
+
+    @property
+    def label(self) -> str:
+        """Its stream's label in the songs' fragment."""
+        return f"CustomAudio_{self.name}"
+
+    @property
+    def streams(self) -> tuple[Tail, ...]:
+        """Each tail with a stream of its own, in block order: this one, and
+        the fight's where it is another."""
+        if self.fight is None or self.fight.block == self.block:
+            return (self,)
+        return (self, self.fight)
+
+    def on(self, row: Sequence[int]) -> tuple[int, ...]:
+        """``row`` with the tail its pack asks for (:func:`with_tail`)."""
+        row = with_tail(row, self.pack, self.block)
+        if self.fight is None:
+            return row
+        return with_tail(row, self.fight.pack, self.fight.block)
 
 
-def built_tail(tables: Tables) -> int | None:
+def tail_for(tables: Tables, block: int, entries: Sequence[int]) -> Tail:
+    """The tail of ``entries``, its stream ``block``, and the fight's, whose
+    stream is the block after it where it needs its own."""
+    held = tuple(sorted(entries))
+    stays = set(fight_entries(tables))
+    kept = tuple(e for e in held if e in stays)
+    bowser_pack = tables.rows[tables.row_of[BOWSER]][0]
+    stream = tail_stream(tables, held)
+    fight = None
+    if kept == held:
+        fight = Tail(block, stream, bowser_pack, held)
+    elif kept:
+        fight = Tail(
+            block + 3, tail_stream(tables, kept), bowser_pack, kept, FIGHT_NAME
+        )
+    return Tail(block, stream, tables.global_pack, held, fight=fight)
+
+
+def built_tail(tables: Tables, setting: int = MAP) -> int | None:
     """The tail's block in the tables of a build that has one, read back:
-    the world map's last slot, when every chunk its block writes is inside
-    the global pack's; ``None`` for a build without."""
+    the last slot of ``setting``'s row (the world map's; :data:`BOWSER`'s for
+    the fight's), when every chunk its block writes is inside the global
+    pack's; ``None`` for a build without."""
     pack = tables.global_pack
-    last = tables.rows[tables.row_of[audio.EVENT_NAMES["map"]]][-1]
+    last = tables.rows[tables.row_of[setting]][-1]
     if last == audio.EMPTY:
         return None
     spans = [(c.dest, c.end) for c in tables.streams[pack].chunks]
@@ -112,17 +162,16 @@ def built_tail(tables: Tables) -> int | None:
 
 
 def without_tail(tables: Tables) -> Tables:
-    """``tables`` without a built tail (:func:`built_tail`): its rows as the
-    build without the tail would have them, for songs to be placed in as
-    the build places them."""
-    tail = built_tail(tables)
-    if tail is None:
+    """``tables`` without a built tail and the fight's (:func:`built_tail`):
+    its rows as the build without them would have them, for songs to be placed
+    in as the build places them."""
+    tails = {built_tail(tables), built_tail(tables, BOWSER)} - {None}
+    if not tails:
         return tables
     rows = tuple(
-        (*(b for b in row if b != tail), *(audio.EMPTY,) * (tail in row))
-        for row in tables.rows
+        (*row[:-1], audio.EMPTY) if row[-1] in tails else row for row in tables.rows
     )
-    streams = {b: one for b, one in tables.streams.items() if b != tail}
+    streams = {b: one for b, one in tables.streams.items() if b not in tails}
     return replace(tables, rows=rows, streams=streams)
 
 
@@ -259,7 +308,7 @@ def with_tail(row: Sequence[int], pack: int, tail: int) -> tuple[int, ...]:
     without ``pack``. A song set that gives sounds up leaves it empty.
     The last slot keeps the order the row's other blocks are sent in
     (:func:`yi_tools.audio.send_order`): the tail, sent with others, goes
-    second, and writes only the pack's own bytes."""
+    second, after ``pack``."""
     row = tuple(row)
     if pack not in row:
         return row
@@ -284,17 +333,10 @@ def sound_list(sounds: Iterable[int], voice7: bool) -> list[str]:
     return found
 
 
-def report_line(given: GivenUp, largest: tuple[int, int]) -> str:
-    """What giving the sounds up gains and costs, in a line; ``largest``,
-    the largest free piece before and after, when it changes."""
-    grew = (
-        ""
-        if largest[0] == largest[1]
-        else f"; the largest free piece {largest[0]:,} to {largest[1]:,} bytes"
-    )
+def report_line(given: GivenUp) -> str:
+    """What giving the sounds up gains and which go silent, in a line."""
     return (
-        f"{given.gained:,} bytes gained from stock samples "
-        f"{audio.hex_ids(given.entries)}{grew}; silent in its levels: "
+        f"Stock sounds given up, {given.gained:,} bytes freed: "
         f"{', '.join(sound_list(given.sounds, given.voice7))}"
     )
 
@@ -321,14 +363,20 @@ def check_routes(
       set's level keeps after the world map is as entering that stock level
       by the same route leaves it, but for the given-up entries and samples
       and the pointers it answers, and those entries point at
-      :data:`SILENCE`.
+      :data:`SILENCE`. The same from its own level through the giant Baby
+      Bowser's fight, as a death there goes.
     - **Out of it**, to any row: what that row's blocks write is as on the
       route that skips the set, but for what a set on it gives up. The
       songs its level keeps are not compared: a set's stream leaves the
       pointers of songs it does not carry as :func:`yi_tools.audio_songs.
-      upload_stream` says, whether it gives sounds up or not."""
+      upload_stream` says, whether it gives sounds up or not.
+    - **On into the giant Baby Bowser's fight** (:data:`BOWSER`), whose row
+      sends no global pack: every entry and sample the stock fight keeps of
+      the pack (:func:`fight_entries`) is as the stock build's route through
+      the stock level leaves it, by the stock row and by a set's."""
     firsts = first_settings(songs)
     by_row = {songs.row_of[setting]: held[1] for setting, held in giving_up.items()}
+    fights = {tables.row_of[BOWSER], songs.row_of[BOWSER]}
     for setting, (song_set, given) in giving_up.items():
         own = songs.row_of[setting]
         others = [s for s in firsts if songs.row_of[s] != own]
@@ -344,7 +392,7 @@ def check_routes(
         keep = runs_without(
             kept_runs(tables, song_set), [*taken(tables, given), *pointers]
         )
-        for before in [(), *((s,) for s in others)]:
+        for before in [(), *((s,) for s in others), (setting, BOWSER)]:
             route = (*TO_MAP, *before, setting)
             aram, _ = audio.residency(songs, route)
             reference, _ = audio.residency(stock, route)
@@ -365,6 +413,26 @@ def check_routes(
             straight, _ = audio.residency(songs, (*TO_MAP, after))
             written = written_by(songs, after, by_row.get(songs.row_of[after]))
             same_in(aram, straight, written, route)
+        reference, _ = audio.residency(tables, (*TO_MAP, song_set, BOWSER))
+        fight_keeps = audio.entry_runs(reference, fight_entries(tables))
+        for row in sorted(fights):
+            route = (*TO_MAP, setting, BOWSER)
+            fight = replace(songs, row_of={**songs.row_of, BOWSER: row})
+            aram, _ = audio.residency(fight, route)
+            same_in(aram, reference, fight_keeps, route)
+
+
+def fight_entries(tables: Tables) -> tuple[int, ...]:
+    """The global pack's directory entries the giant Baby Bowser's fight
+    keeps: those the Bowser pack, which its row sends instead, does not
+    write."""
+    pack = tables.global_pack
+    aram, _ = audio.residency(tables, (*TO_MAP, BOWSER))
+    return tuple(
+        entry
+        for entry in audio.directory_entries(aram)
+        if aram.writer[tables.addresses.entry_at(entry)] == pack
+    )
 
 
 def first_settings(tables: Tables) -> list[int]:

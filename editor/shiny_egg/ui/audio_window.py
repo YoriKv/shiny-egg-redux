@@ -51,6 +51,7 @@ from shiny_egg import (
     APP_NAME,
     audio,
     features,
+    level_settings,
     project_audio,
     project_sets,
     project_tracks,
@@ -134,6 +135,7 @@ from yi_tools.custom_songs import (
 )
 from yi_tools.custom_songs import TITLE as TITLE_KEY
 from yi_tools.features import CUSTOM_AUDIO, MSU1_MUSIC
+from yi_tools.item_locks import INHERIT, LOCKED, UNLOCKED, lock_of
 
 TITLE = "Audio"
 #: The footer's name for SMW's samples, and what a song lacking one says to
@@ -191,6 +193,28 @@ PUT_IN_SET = " Put it in a song set on the Song Sets tab."
 PENDING_QUESTION = "Apply the changes to {sets}?"
 #: How the Music IDs tab tells a song set from a stock song.
 SET_KIND = "song set"
+#: The Music IDs tab's Pause menu items, by choice; Inherit, a row only while
+#: the selected music ID's file holds it, and its tip; the combo's tip, on it
+#: while a level can have its own, and for what the game loads itself.
+ITEM_LOCKS = {UNLOCKED: "Unlocked", LOCKED: "Locked"}
+INHERIT_NAME = "Inherit"
+ITEM_LOCK_TIP = (
+    "Whether the items in the pause menu can be used in levels with this music ID."
+)
+INHERIT_TIP = (
+    "Leaves the items as they are when the music loads. Entering a level or a room "
+    "unlocks them first, so only music that starts during a level, the giant "
+    "Bowser's $0C, can keep them locked."
+)
+LEVEL_LOCK_TIP = (
+    f"{ITEM_LOCK_TIP} A level's own choice in Level > Level Header wins over this one."
+)
+GAME_MODE_LOCK_TIP = "The game loads this music by itself, for no level."
+#: What the status line says of a music ID given each.
+LOCK_NEWS = {
+    UNLOCKED: "unlocks the pause menu items",
+    LOCKED: "locks the pause menu items",
+}
 #: On the Music IDs tab's Set and Song, and on it for what the game loads
 #: itself.
 SET_AND_SONG_TIP = (
@@ -517,6 +541,10 @@ class AudioWindow(ProjectWindow):
         self.setting_song = QComboBox()
         self.setting_song.setToolTip(SET_AND_SONG_TIP)
         self.setting_song.activated.connect(lambda _: self._setting_song_chosen())
+        self.item_lock = QComboBox()
+        for lock, name in ITEM_LOCKS.items():
+            self.item_lock.addItem(name, lock)
+        self.item_lock.activated.connect(lambda _: self._item_lock_chosen())
         page = QWidget()
         column = QVBoxLayout(page)
         row = QHBoxLayout()
@@ -525,6 +553,10 @@ class AudioWindow(ProjectWindow):
         self.setting_song_label.setBuddy(self.setting_song)
         row.addWidget(self.setting_song_label)
         row.addWidget(self.setting_song, 1)
+        self.item_lock_label = QLabel("&Pause menu items")
+        self.item_lock_label.setBuddy(self.item_lock)
+        row.addWidget(self.item_lock_label)
+        row.addWidget(self.item_lock)
         column.addLayout(row)
         column.addWidget(self.settings_list, 1)
         self._show_setting()
@@ -655,8 +687,13 @@ class AudioWindow(ProjectWindow):
     def _subscribe(self, workspace: Workspace) -> None:
         # Project > Features tells the workspace that its inputs changed.
         self._following.follow(
-            workspace, changed=self.stale, inputs_changed=self._enable_add_track
+            workspace, changed=self.stale, inputs_changed=self._inputs_changed
         )
+
+    def _inputs_changed(self) -> None:
+        """The project's features may be others."""
+        self._enable_add_track()
+        self._show_item_lock(self._current_setting())
 
     def _enable_add_track(self) -> None:
         """Offer Add MSU-1 Track... while MSU-1 music is on, which is what
@@ -844,6 +881,8 @@ class AudioWindow(ProjectWindow):
         serves that no level loads, which the game loads by itself
         (:func:`game_modes`)."""
         kept = self._current_setting()
+        # The controls above keep the keyboard while the rows are replaced.
+        self.settings_list.blockSignals(True)
         self.settings_list.clear()
         plays = self._plays(reading)
         tables = None if reading.map is None else reading.map.built.tables
@@ -867,6 +906,7 @@ class AudioWindow(ProjectWindow):
             self.settings_list.addTopLevelItem(item)
             if setting == kept:
                 self.settings_list.setCurrentItem(item)
+        self.settings_list.blockSignals(False)
         fit_columns(self.settings_list)
         self._show_setting()
 
@@ -980,6 +1020,7 @@ class AudioWindow(ProjectWindow):
         there disabled with the reason as its tip (:meth:`_set_refused`). An
         item's data is the set's id, ``None`` for the stock song."""
         setting = self._current_setting()
+        self._show_item_lock(setting)
         combo = self.setting_song
         combo.clear()
         combo.setEnabled(setting is not None)
@@ -1028,6 +1069,30 @@ class AudioWindow(ProjectWindow):
                 item.setToolTip(refused)
         combo.setCurrentIndex(combo.findData(None if playing is None else playing.id))
 
+    def _show_item_lock(self, setting: int | None) -> None:
+        """Show whether ``setting`` locks the pause menu's items, the project's
+        choice or else the game's; nothing for none or a game mode. Inherit
+        is a row only while ``setting`` holds it. While Advanced level
+        settings is on, its tip says a level's own wins."""
+        combo = self.item_lock
+        level = setting in SETTINGS
+        combo.setEnabled(level)
+        lock = lock_of(self._reading.item_locks, setting) if level else None
+        combo.removeItem(combo.findData(INHERIT))
+        if lock == INHERIT:
+            combo.addItem(INHERIT_NAME, INHERIT)
+            combo.setItemData(
+                combo.count() - 1, INHERIT_TIP, Qt.ItemDataRole.ToolTipRole
+            )
+        combo.setCurrentIndex(combo.findData(lock) if level else -1)
+        if level and level_settings.feature_on(self._workspace):
+            tip = LEVEL_LOCK_TIP
+        elif setting is not None and not level:
+            tip = GAME_MODE_LOCK_TIP
+        else:
+            tip = ITEM_LOCK_TIP
+        combo.setToolTip(tip)
+
     def _set_refused(self, group: SongSet, setting: int) -> str | None:
         """Why ``group``, a set of a track alone, cannot play it for music ID
         ``setting``; ``None`` where it can, and for any other set."""
@@ -1054,14 +1119,18 @@ class AudioWindow(ProjectWindow):
         files of those that change."""
         setting = self._current_setting()
         chosen = self.setting_song.currentData()
-        changed = project_audio.repointed(self._reading.saved_sets, setting, chosen)
+        # As their files are now, which a change made since the reading shown
+        # wrote.
+        rows = project_audio.listed_sets(self._workspace.project)
+        saved = [row.group for row in rows if row.group is not None]
+        changed = project_audio.repointed(saved, setting, chosen)
         if not changed:
             return
-        project = self._workspace.project
         if chosen is not None:
             plays = f"{self._reading.set_names[chosen]} ({SET_KIND})"
         else:
             plays = "no song" if setting in OWN_SETTINGS else "its stock song"
+        project = self._workspace.project
         try:
             drafts = self.sets_tab.drafts
             for one in changed:
@@ -1071,11 +1140,29 @@ class AudioWindow(ProjectWindow):
                 if draft is not None:
                     drafts[one.id] = replace(draft, settings=one.settings)
         except OSError as error:
-            warn(self, f"Music ID {spelled(setting)} was not changed.", str(error))
+            self._music_id_not_changed(setting, error)
         else:
             self._news = f"Music ID {spelled(setting)} now plays {plays}."
         self._workspace.inputs_changed()
         self.refresh()
+
+    def _item_lock_chosen(self) -> None:
+        """Write the selected music ID's lock of the pause menu's items as
+        chosen."""
+        setting = self._current_setting()
+        lock = self.item_lock.currentData()
+        try:
+            if not project_audio.set_item_lock(self._workspace.project, setting, lock):
+                return
+        except OSError as error:
+            self._music_id_not_changed(setting, error)
+        else:
+            self._news = f"Music ID {spelled(setting)} now {LOCK_NEWS[lock]}."
+        self._workspace.inputs_changed()
+        self.refresh()
+
+    def _music_id_not_changed(self, setting: int, error: OSError) -> None:
+        warn(self, f"Music ID {spelled(setting)} was not changed.", str(error))
 
     def _size_of(self, row: ProjectSong) -> tuple[str, bool]:
         """A song's Size cell, and whether it says the song cannot be built."""

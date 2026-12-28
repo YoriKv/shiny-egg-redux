@@ -253,16 +253,14 @@ class YiReader:
         rows = sorted(walked.instruments_used())
         row_of = {row: at for at, row in enumerate(rows)}
         if rows != list(range(len(rows))):
-            report.append(
-                f"instrument rows {audio.hex_ids(rows)} renumbered from 0 in that order"
-            )
+            report.append(f"Instrument rows {audio.hex_ids(rows)}: renumbered from 0")
         instruments, directory, samples = self._instruments(aram, song, rows)
         stock = dict.fromkeys(
             (i.block, i.value) for i in instruments if i.source == STOCK
         )
         if stock:
             named = " ".join(f"${block:02X}/{entry:02X}" for block, entry in stock)
-            report.append(f"stock samples named, not carried: {named}")
+            report.append(f"Stock samples named, not carried: {named}")
         sub_of = {address: at for at, address in enumerate(calls)}
 
         def renumber(events: list[Event]) -> tuple[Event, ...]:

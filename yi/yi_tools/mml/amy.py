@@ -124,8 +124,8 @@ class AmyCompiler(Compiler):
                 self.copy_rows(self.target.add_on_rows, 4, "#fg_set")
                 self.note(
                     report.INSTRUMENT,
-                    "#fg_set rows name the add-on samples ($18-$1B): only right where "
-                    "the level's set uploads that pack",
+                    "#fg_set rows: add-on samples $18-$1B, right only where the "
+                    "level's set uploads that pack",
                 )
             else:
                 raise self.fail(f"unknown instrument set #{name}")
@@ -172,8 +172,8 @@ class AmyCompiler(Compiler):
         if number >= len(self.instruments):
             self.warn_once(
                 f"row-{number}",
-                f"@{number} is past the {len(self.instruments)}-row instrument table: "
-                "written as it is, it plays whatever audio RAM holds there",
+                f"@{number}: past the {len(self.instruments)}-row instrument table, "
+                "kept; plays whatever audio RAM holds there",
                 report.INSTRUMENT,
             )
         self.command(audio.SET_INSTRUMENT, to_byte(self, number, "instrument"))
@@ -215,7 +215,7 @@ class AmyCompiler(Compiler):
 
     def unexpected(self, c: str) -> None:
         # AddMusicY skips a character it does not know, and files carry some.
-        self.warn_once(f"junk-{c}", f"stray '{c}' ignored, as AddMusicY skips it")
+        self.warn_once(f"junk-{c}", f"Stray '{c}': ignored, as in AddMusicY")
         self.next()
 
     def letter(self, letter: str, ch: Channel) -> None:
@@ -268,9 +268,7 @@ class AmyCompiler(Compiler):
             feedback = self.read_comma_int("echo feedback", signed=True)
             fir = self.read_comma_int("FIR set")
             if fir > 3:
-                self.note(
-                    report.ECHO, f"FIR set {fir} clamped to 3: this driver has four"
-                )
+                self.note(report.ECHO, f"FIR set {fir}: clamped to 3")
                 fir = 3
             self.command(
                 audio.ECHO_PARAMS, delay, to_byte(self, feedback, "feedback"), fir

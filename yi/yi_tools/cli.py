@@ -88,7 +88,7 @@ def run_build(args: argparse.Namespace) -> int:
         print(f"  with custom sprites {', '.join(s.filename for s in built.sprites)}")
     for placed in built.sets:
         for line in placed.report:
-            print(f"  {line}")
+            print(f"  {line}" if line else "")
     if built.song_room:
         used, free = built.song_room
         line = f"  song sets: {used:,} of the {free:,} free bytes of bank $50's tail"
@@ -206,7 +206,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FOLDER",
         help="build in the <id>.set.json song sets of a music folder with the "
         "<id>.json songs they play (with --feature custom-audio) and its "
-        "tracks (with --feature msu1-music), and report each",
+        "tracks (with --feature msu1-music), and report each; and its "
+        "items.ids.json, the pause menu item locks",
     )
     build.add_argument(
         "--symbols",
