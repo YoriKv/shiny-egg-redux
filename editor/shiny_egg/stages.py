@@ -32,6 +32,7 @@ from shiny_egg.preview import (
 )
 from shiny_egg.project import Project
 from shiny_egg.stage_names import NAME_LABELS, stage_names
+from shiny_egg.workspace import saved
 from yi_tools.asm_text import FONT_FILE
 from yi_tools.level_data import SLOTS, SLOTS_PER_WORLD
 from yi_tools.paths import GAME_FOLDER
@@ -39,8 +40,10 @@ from yi_tools.rom_map import labels_beside, table
 
 PROPERTIES = "DATA_object_property_table"
 PROPERTIES_END = "CODE_object_stream_walk"
-#: The Rotating Doors' four warps, ``CODE_0F892F``'s table: records like a
-#: screen exit's, the level first. The routine follows it.
+#: The Rotating Doors' four warps, ``DATA_rotating_door_warps``, by the label a
+#: ROM built before that name has too: records like a screen exit's, the level
+#: first. ``CODE_rotating_door_set_exit`` follows it. A level's own stand in
+#: for them (:func:`shiny_egg.level_settings.every_loaded_doors`).
 DOOR_WARPS = "DATA_0F891F"
 DOOR_WARPS_END = "CODE_0F892F"
 TABLE_LABELS = (
@@ -318,13 +321,25 @@ def holds_doors(stream: bytes) -> bool:
     return bool(door_screens(stream))
 
 
+def leads_to(
+    objects: bytes, sprite_stream: bytes, properties: bytes, doors: bytes
+) -> tuple[int, ...]:
+    """The levels a level leads on to: its object file ``objects``' exit
+    destinations, then, where its sprite file ``sprite_stream`` places the
+    Rotating Doors, those of ``doors``, the warps they have in it."""
+    found = exits_of(objects, properties)
+    if holds_doors(sprite_stream):
+        return found + door_warps(doors)
+    return found
+
+
 def door_screens(stream: bytes) -> tuple[int, ...]:
     """The screens a level's sprite file places the Rotating Doors on,
     ascending; none for a file that does not parse, which says why when it
     is opened."""
     try:
         placed = sprites.parse(stream).sprites
-    except (sprites.StreamError, sprites.SpriteError):
+    except sprites.StreamError, sprites.SpriteError:
         return ()
     return tuple(
         sorted(
@@ -377,14 +392,16 @@ def read_stage_map(
     """The stages of ``project``: the entrance and midway tables, the object
     property table, the Rotating Doors' warps and the stage names from its
     built ROM with the patch set ``patches`` laid over it, as a load that
-    carries the set holds them; each level's exits and whether it holds the
-    doors from its own files as saved; the names spelled with the character
-    table ``text`` reads, the saved one unless given (a workspace's, so a
-    table change shows before a save).
+    carries the set holds them; each level's exits, whether it holds the
+    doors and where doors of its own lead from its files and settings as
+    saved; the names spelled with the character table ``text`` reads, the
+    saved one unless given (a workspace's, so a table change shows before a
+    save).
 
     A project not built yet (it is built when a level is first opened) has
     no tables: every level is one of the others."""
-    # Here, not at the top: the text's modules read the stages.
+    # Here, not at the top: these modules read the stages.
+    from shiny_egg.level_settings import every_loaded_doors
     from shiny_egg.strings_table import read_codec
 
     levels = level_ids(project)
@@ -395,13 +412,16 @@ def read_stage_map(
     image = patched(image, 0, patches)
     rom = project.rom
     properties = _properties(image, names)
-    doors = door_warps(table(image, names, DOOR_WARPS, DOOR_WARPS_END))
+    doors = table(image, names, DOOR_WARPS, DOOR_WARPS_END)
+    own_doors = every_loaded_doors(saved(project))
 
     def exits(level: int) -> tuple[int, ...]:
-        found = exits_of(read_objects(project.read, level), properties)
-        if holds_doors(read_sprites(project.read, level)):
-            return found + doors
-        return found
+        return leads_to(
+            read_objects(project.read, level),
+            read_sprites(project.read, level),
+            properties,
+            own_doors.get(level, doors),
+        )
 
     return stage_map(
         table(image, names, *ENTRANCE_INDEXES.symbols),

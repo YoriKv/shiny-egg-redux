@@ -14,7 +14,6 @@ a record or a point added or deleted as its line must be a line of its own
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -59,11 +58,9 @@ def with_defines(
     value)."""
     text = read_file(path).decode("utf-8")
     for name, (digits, value) in values.items():
-        pattern = re.compile(rf"^(!{name}\s*=\s*)(\S+)", re.MULTILINE)
-        if len(pattern.findall(text)) != 1:
-            raise ValueError(f"{path.as_posix()} does not define !{name} once")
-        written = f"${value:0{digits}X}" if digits else str(value)
-        text = pattern.sub(lambda found, written=written: found[1] + written, text)
+        text = asm_data.with_define(
+            text, name, value, int(digits or 1), path.as_posix()
+        )
     return {path: text}
 
 

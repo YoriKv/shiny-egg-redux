@@ -71,7 +71,8 @@
 !EXRAM_YI_Global_CurrentSaveFileIndexHi = !EXRAM_YI_Global_CurrentSaveFileIndexLo+$01
 
 ;-------------------------------------------------------------------------
-; Unused battery-backed SRAM ($7E7E-$7FFF, 386 bytes); never cleared.
+; Battery-backed SRAM that nothing uses ($7E7E-$7FFF, 386 bytes) but the stray write of
+; !EXRAM_YI_Added_StrayWord; never cleared.
 ;-------------------------------------------------------------------------
 !EXRAM_YI_Global_UnusedSaveScratch #= $007E7E|!SRAMBankBaseAddress
 ;---------------------------------------------------------------------------

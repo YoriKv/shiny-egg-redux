@@ -48,7 +48,8 @@ from shiny_egg.ring_checkpoints import (
 from shiny_egg.sprites import LevelSprite, SpriteStream
 from shiny_egg.sprites import parse as parse_sprites
 from shiny_egg.sprites import serialize as serialize_sprites
-from yi_tools.advanced_level_settings import Checkpoint, LevelSettings
+from shiny_egg.stages import ROTATING_DOORS
+from yi_tools.advanced_level_settings import Checkpoint, DoorWarp, LevelSettings
 from yi_tools.custom_songs import ADDED_SETTINGS
 from yi_tools.custom_tiles import DIRECT_TILE, TILE_PATTERN
 from yi_tools.level_data import pattern_carried, word_carried
@@ -133,6 +134,11 @@ class Level:
     #: for a level that follows its music ID; carried and written as
     #: :attr:`ring_targets` are.
     pause_items_locked: bool | None = None
+    #: Where the level's settings have each of its Rotating Doors lead,
+    #: ``None`` for where the game's do; carried and written as
+    #: :attr:`ring_targets` are, written only while the level places the
+    #: doors.
+    doors: tuple[DoorWarp, ...] | None = None
 
     @classmethod
     def read(
@@ -260,13 +266,18 @@ class Level:
         ``None``."""
         if settings is None:
             return replace(
-                self, ring_targets=None, added_music=None, pause_items_locked=None
+                self,
+                ring_targets=None,
+                added_music=None,
+                pause_items_locked=None,
+                doors=None,
             )
         return replace(
             self,
             ring_targets=targets(self.rings_placed(), settings.checkpoints or ()),
             added_music=settings.music,
             pause_items_locked=settings.pause_items_locked,
+            doors=settings.doors,
         )
 
     def stored_settings(self) -> LevelSettings:
@@ -277,6 +288,7 @@ class Level:
             checkpoints=self.stored_checkpoints() or None,
             music=self.added_music,
             pause_items_locked=self.pause_items_locked,
+            doors=self.doors if self.places_doors else None,
         )
 
     def with_music(self, music: int) -> Level:
@@ -309,6 +321,23 @@ class Level:
         if locked is self.pause_items_locked:
             return self
         return replace(self, pause_items_locked=locked)
+
+    @property
+    def places_doors(self) -> bool:
+        """Whether the level places the Rotating Doors."""
+        return any(placed.sprite.id == ROTATING_DOORS for placed in self.sprites)
+
+    def with_doors(self, doors: tuple[DoorWarp, ...] | None) -> Level:
+        """The level with its Rotating Doors leading to ``doors``, or for
+        ``None`` where the game's do."""
+        if not self.carries_settings:
+            raise ValueError(
+                f"level ${self.level:02X} carries no settings to hold its "
+                "Rotating Doors' exits"
+            )
+        if doors == self.doors:
+            return self
+        return replace(self, doors=doors)
 
     # -- the middle rings' checkpoints ------------------------------------------
 

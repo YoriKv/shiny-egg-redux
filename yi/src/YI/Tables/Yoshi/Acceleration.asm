@@ -1,0 +1,63 @@
+; What a held direction adds to Yoshi's X speed a frame, in 1/256 pixel a frame.
+; Rows: a block a ground type (!EXRAM_YI_Player_GroundTypeLo); in it the sixteen slopes, the high nibble of
+; !EXRAM_YI_Player_GroundAngleLo ($00 flat, up to $40 rising to the right, down to $C0 falling to the right);
+; for each slope four words: running right, turning to the right (!EXRAM_YI_Player_TurnPoseTimerLo not 0),
+; running left, turning to the left. Index: type*128 + slope*8 + 4 when left + 2 when turning.
+; Included by SuperFX/Banks/Bank0A.asm. Read by Yoshi (CODE_0BE27E), Super Baby Mario (CODE_0B9E99) and Car
+; (CODE_0BC4E9).
+
+DATA_yoshi_acceleration_table:
+; Ground type 0 normal
+	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
+	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
+	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
+	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
+	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
+	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
+	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
+	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
+; Ground type 1 water
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+; Ground type 2 soap
+	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
+	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
+	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
+	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
+	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
+	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
+	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
+	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
+; Ground type 3 ice
+	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
+	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
+	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
+	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
+	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
+	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
+	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
+	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
+; Ground type 4 snow
+	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
+	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
+	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
+	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
+	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
+	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
+	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
+	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
+; Ground type 5 mud
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$0004,$FFFA,$FFF6
+	dw $0002,$0004,$FFF8,$FFF0,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
+	dw $0008,$0010,$FFFE,$FFFC,$0006,$000A,$FFFA,$FFF6

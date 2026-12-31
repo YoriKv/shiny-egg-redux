@@ -7769,6 +7769,10 @@ CODE_04B9B2:
 	LDX.b $12
 	RTS
 
+; Bigger Boo's (sprite $016) four colors, CGRAM $04-$07, a Layer 3 palette, in
+; a room whose BG2 tileset is not $16 ($1060 is 0), which no stock room of his
+; is. CODE_04BA19 copies the first four, or the second four on the flashing
+; frames of a hit (CODE_04BA0B).
 DATA_04B9B5:
 	dw $7F26,$7FFF,$6F35,$0000,$7F26,$477F,$323F,$7FFF
 

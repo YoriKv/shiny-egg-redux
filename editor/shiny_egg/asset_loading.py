@@ -56,6 +56,10 @@ STREAMS_FILE = PurePosixPath(RUN_FILE)
 LOADER_FILES = tuple(
     PurePosixPath(f"Banks/Bank{bank}.asm")
     for bank in ("00", "01", "02", "03", "06", "0C", "0D", "0F", "10", "11", "17")
+) + (
+    PurePosixPath("Features/AddedGraphics.asm"),
+    PurePosixPath("Features/SpriteGraphicsChanger.asm"),
+    PurePosixPath("Features/Layer1Changer.asm"),
 )
 
 #: Each scene program of ``DATA_scene_gfx_layout`` by its first byte: the
@@ -256,10 +260,27 @@ class ProgramEntry(NamedTuple):
     size: int | None
 
     @property
+    def offset(self) -> int:
+        """The file's first byte written: every entry writes from its
+        start."""
+        return 0
+
+    @property
     def slot(self) -> int | None:
         """The direct-page slot the entry names, ``n`` for ``$F0 + n``;
         ``None`` for a file number."""
         return self.number - FIRST_DIRECT if self.number >= FIRST_DIRECT else None
+
+
+class SliceEntry(NamedTuple):
+    """A piece of an uncompressed graphics file a screen's own code writes,
+    beside :class:`ProgramEntry` in its load."""
+
+    #: The VRAM word address it is written at.
+    destination: int
+    size: int
+    #: Its first byte in the file.
+    offset: int
 
 
 def direct_byte(number: int) -> int | None:
@@ -282,14 +303,16 @@ class Loading:
     set_by: Mapping[tuple[int, str], Mapping[int, frozenset[int]]]
 
 
+def _tileset_rows(text: str, name: str) -> tuple[tuple[int, ...], ...]:
+    """The rows of the tileset table :data:`TILESET_TABLES` has as ``name``."""
+    start, end, width = TILESET_TABLES[name]
+    data = run_data(text, start, end)
+    return tuple(tuple(data[at : at + width]) for at in range(0, len(data), width))
+
+
 def _read_loading(_project: Project, texts: Mapping[PurePosixPath, str]) -> Loading:
     text = texts[LOADER_FILES[0]]
-    rows = {}
-    for name, (start, end, width) in TILESET_TABLES.items():
-        data = run_data(text, start, end)
-        rows[name] = tuple(
-            tuple(data[at : at + width]) for at in range(0, len(data), width)
-        )
+    rows = {name: _tileset_rows(text, name) for name in TILESET_TABLES}
     programs: dict[int, list[ProgramEntry]] = defaultdict(list)
     for offset, entry in program_entries(scene_programs(text)):
         programs[offset].append(entry)
@@ -307,6 +330,17 @@ def _read_loading(_project: Project, texts: Mapping[PurePosixPath, str]) -> Load
 #: What ``project``'s loaders read (:class:`Loading`), read again only when
 #: a bank they are in moves.
 loading = Reading(LOADER_FILES, _read_loading)
+
+
+def _read_sprite_rows(
+    _project: Project, texts: Mapping[PurePosixPath, str]
+) -> tuple[tuple[int, ...], ...]:
+    return _tileset_rows(texts[LOADER_FILES[0]], "sprites")
+
+
+#: :attr:`Loading.rows`' ``sprites`` alone, from its one bank: the six files of
+#: each sprite tileset.
+sprite_rows = Reading(LOADER_FILES[:1], _read_sprite_rows)
 
 
 def run_data(text: str, start: str, end: str) -> bytes:
@@ -392,6 +426,12 @@ READ_ELSEWHERE = {
     "CODE_load_compressed_gfx_files": "the scene programs (program_entries)",
     "CODE_01E84F": "a level's BG2 tilemap: DATA_bg2_tilemap_gfx_entries",
     "CODE_load_bg3_tilemap": "a level's BG3 tilemap: DATA_bg3_tilemap_table",
+    "CODE_SpriteGraphicsChanger_Main": (
+        "a Sprite Graphics Changer's files: DATA_sprite_graphics_changers"
+    ),
+    "CODE_Layer1Changer_Init": (
+        "a Graphic/Palette Changer's files: DATA_layer1_changers"
+    ),
 }
 
 

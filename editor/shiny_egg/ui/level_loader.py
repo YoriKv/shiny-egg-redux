@@ -79,6 +79,13 @@ order their levels joined, and are not loads either. The answer is
 replaced, or dropped by :meth:`LevelLoader.forget_counts`, a build or a
 retire, is :attr:`LevelLoader.count_dropped`.
 
+**An intro check waits in a slot of one** (:meth:`LevelLoader.check_intro`):
+whether Yoshi lands at 1-1's entrance on the numbers asked of. A newer ask
+takes its place, or drops the running one's answer. It is served after
+counts and before art, and is no load. Its answer is
+:attr:`LevelLoader.intro_checked`; a failure is logged. A build replacing the
+ROM leaves it, since it says the numbers it is asked of.
+
 **The player follows the patch set of the last picture landed.** The art a
 child drew him with when it opened is :attr:`LevelLoader.player` under the
 empty set. When a picture lands under a set he is not drawn under, he is
@@ -99,7 +106,7 @@ from typing import Protocol
 from PySide6.QtCore import QObject, QThread, QTimer, Signal, SignalInstance, Slot
 
 from shiny_egg.background import Background, background
-from shiny_egg.bg1_regions import Changer, level_regions, wanted
+from shiny_egg.bg1_regions import Swap, level_regions, wanted
 from shiny_egg.build import needs_build_to_show
 from shiny_egg.catalog_preview import Plot, object_picture, plotted_pictures
 from shiny_egg.collision import collision_raster
@@ -108,10 +115,11 @@ from shiny_egg.emu import CrashError, EmulatorError, UndrawnError, log_unreporte
 from shiny_egg.emu.protocol import PatchItems, patch_items
 from shiny_egg.invisible import invisible
 from shiny_egg.level import Layer1
+from shiny_egg.level_intro import Missed
 from shiny_egg.level_snapshot import LevelSnapshot
 from shiny_egg.project import Project
 from shiny_egg.raster import Raster
-from shiny_egg.sprite_art import SpriteArt
+from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
 from shiny_egg.ui.messages import failure_text
 from yi_tools.level_data import SPRITE_RECORD_LENGTH, SPRITE_TERMINATOR
 
@@ -132,6 +140,8 @@ class LevelSupervisor(Protocol):
 
     def draw_player(self, patches: Mapping[int, bytes] = ...) -> SpriteArt | None: ...
 
+    def check_intro(self, numbers: Sequence[int]) -> Missed | None: ...
+
     def load_level(
         self,
         level: int,
@@ -139,8 +149,9 @@ class LevelSupervisor(Protocol):
         stream: bytes,
         seed: int,
         patches: Mapping[int, bytes] = ...,
-        tilesets: Iterable[int] = ...,
+        files: Iterable[int] = ...,
         palettes: Iterable[int] = ...,
+        tilesets: Iterable[int] = ...,
     ) -> LevelSnapshot: ...
 
     def sprite_art(
@@ -152,6 +163,7 @@ class LevelSupervisor(Protocol):
         sprites: bytes,
         wanted: Sequence[int],
         patches: Mapping[int, bytes] = ...,
+        changed: Mapping[int, InEffect] = ...,
     ) -> tuple[SpriteArt | None, ...]: ...
 
     def close(self) -> None: ...
@@ -197,15 +209,20 @@ class Request:
     #: The indexes of the records an art request asks for, in the order the
     #: answer gives them.
     wanted: tuple[int, ...] = field(default=(), kw_only=True)
+    #: For an art request, what is in effect at each record of
+    #: :attr:`sprites` where a Sprite Graphics Changer makes it other than
+    #: the level's own, by index
+    #: (:meth:`shiny_egg.sprite_regions.SpriteRegions.changed`).
+    changed: Mapping[int, InEffect] = field(default=NO_CHANGES, kw_only=True)
     #: The patch set the level is drawn with over the built ROM: headerless
     #: ROM offset to the bytes shown there. Empty draws the built ROM.
     patches: Mapping[int, bytes] = field(default_factory=dict, kw_only=True)
     #: Draw the collision overlay too: while View shows it.
     collision: bool = field(default=False, kw_only=True)
-    #: The level's Graphic/Palette Changers, of the document's sprites even
-    #: for a preview: Layer 1 is drawn under the BG1 tileset and palette
-    #: they put in effect in each part of it.
-    changers: tuple[Changer, ...] = field(default=(), kw_only=True)
+    #: What the level's Graphic/Palette Changers change, of the document's
+    #: sprites even for a preview: Layer 1 is drawn with the files and the
+    #: palette they put in effect in each part of it.
+    changers: tuple[Swap, ...] = field(default=(), kw_only=True)
 
     @property
     def slot(self) -> tuple[int, bool, bool]:
@@ -336,6 +353,9 @@ class _Worker(QObject):
     catalog_failed = Signal(object, object)
     counted = Signal(object, object)
     count_failed = Signal(object, object)
+    #: How the numbers checked miss the entrance, or ``None``.
+    intro_checked = Signal(object)
+    intro_failed = Signal(object)
     #: The player art and the patch set it is drawn under.
     player = Signal(object, object)
     #: A part of drawing the player ran: whether he is drawn.
@@ -388,6 +408,7 @@ class _Worker(QObject):
                     request.sprites,
                     request.wanted,
                     request.patches,
+                    request.changed,
                 )
                 self._report_player()
                 self.drawn.emit(request, art)
@@ -480,6 +501,20 @@ class _Worker(QObject):
         else:
             self._report_player()
             self.counted.emit(ask, result)
+
+    @Slot(object, object, bool)
+    def check_intro(
+        self, project: Project, numbers: tuple[int, ...], fresh: bool
+    ) -> None:
+        """Run 1-1's intro on ``numbers``."""
+        try:
+            rom = self._rom_of(project, fresh)
+            found = self._supervise(rom).check_intro(numbers)
+        except Exception as error:  # noqa: BLE001 - a thread reports everything
+            self.intro_failed.emit(error)
+        else:
+            self._report_player()
+            self.intro_checked.emit(found)
 
     @Slot(object, bool, bool, int)
     def prepare(self, project: Project, check: bool, fresh: bool, lapses: int) -> None:
@@ -599,6 +634,9 @@ class LevelLoader(QObject):
     count_failed = Signal(object, str)
     #: A :class:`CountAsk` dropped unanswered.
     count_dropped = Signal(object)
+    #: The numbers an intro check was asked of, and how Yoshi misses the
+    #: entrance on them (:class:`~shiny_egg.level_intro.Missed`), or ``None``.
+    intro_checked = Signal(object, object)
     #: A :class:`~shiny_egg.crash.CrashReport`: a load that failed was run
     #: again watched, and the cartridge stopped at an address none was
     #: reported at since the ROM was replaced or the project retired. The
@@ -612,6 +650,7 @@ class LevelLoader(QObject):
     _ask_catalog = Signal(object, bool)
     _ask_count = Signal(object, bool)
     _ask_player = Signal(object, object, bool)
+    _ask_intro = Signal(object, object, bool)
     _prepare = Signal(object, bool, bool, int)
     _retire = Signal()
     _keep = Signal(object, object)
@@ -651,6 +690,10 @@ class LevelLoader(QObject):
         #: A level to the count ask that waits for it, and the one that runs.
         self._counts: dict[int, CountAsk] = {}
         self._counting: _Lane[CountAsk] = _Lane()
+        #: The project and numbers whose intro check waits, and those of the
+        #: one that runs.
+        self._intro: tuple[Project, tuple[int, ...]] | None = None
+        self._introing: _Lane[tuple[Project, tuple[int, ...]]] = _Lane()
         #: The patch set of the last picture landed, which the player
         #: reported is to be drawn under.
         self._set: PatchItems = ()
@@ -662,6 +705,13 @@ class LevelLoader(QObject):
         #: of the part that runs.
         self._player_wanted: tuple[Project, Mapping[int, bytes]] | None = None
         self._playering: _Lane[tuple[Project, Mapping[int, bytes]]] = _Lane()
+        #: Every side queue's lane.
+        self._lanes = (
+            self._cataloguing,
+            self._counting,
+            self._playering,
+            self._introing,
+        )
         #: The ROM and the levels with a tab, as :meth:`keep` was last told.
         self._kept: tuple[Path, frozenset[int]] | None = None
         #: The addresses reported by :attr:`broke`.
@@ -774,14 +824,24 @@ class LevelLoader(QObject):
         for ask in dropped:
             self.count_dropped.emit(ask)
 
+    def check_intro(self, project: Project, numbers: tuple[int, ...]) -> None:
+        """Check the level intro on ``numbers``, in place of any check asked
+        before; the answer is :attr:`intro_checked`."""
+        self.forget_intro()
+        self._intro = (project, numbers)
+        if self._ready:
+            self._send_intro()
+
+    def forget_intro(self) -> None:
+        """Drop the intro check that waits and the running one's answer."""
+        self._intro = None
+        self._introing.abandon()
+
     @property
     def _idle(self) -> bool:
         """Nothing runs on the thread."""
-        return (
-            self._running is None
-            and self._cataloguing.running is None
-            and self._counting.running is None
-            and self._playering.running is None
+        return self._running is None and all(
+            lane.running is None for lane in self._lanes
         )
 
     @property
@@ -948,6 +1008,7 @@ class LevelLoader(QObject):
         self._forget_catalog()
         self.forget_counts()
         self._forget_player()
+        self.forget_intro()
         self._set = ()
         self._shown.clear()
         if self._thread is not None:
@@ -968,9 +1029,8 @@ class LevelLoader(QObject):
         self._worker = None
         self._running = None
         self._abandoned = False
-        self._cataloguing.reset()
-        self._counting.reset()
-        self._playering.reset()
+        for lane in self._lanes:
+            lane.reset()
 
     def _start(self) -> None:
         self._worker = _Worker(self._make_supervisor, self._lapses)
@@ -988,6 +1048,9 @@ class LevelLoader(QObject):
         self._worker.lapsed.connect(self._lapsed)
         self._worker.unbuilt.connect(self.unbuilt)
         self._ask_player.connect(self._worker.draw_player)
+        self._ask_intro.connect(self._worker.check_intro)
+        self._worker.intro_checked.connect(self._intro_checked)
+        self._worker.intro_failed.connect(self._intro_failed)
         self._worker.player.connect(self._player_drawn)
         self._worker.player_part.connect(self._player_part)
         self._worker.player_failed.connect(self._player_failed)
@@ -1031,10 +1094,15 @@ class LevelLoader(QObject):
         wanted, self._player_wanted = self._player_wanted, None
         self._send_side(self._playering, wanted, self._ask_player, *wanted)
 
+    def _send_intro(self) -> None:
+        asked, self._intro = self._intro, None
+        self._send_side(self._introing, asked, self._ask_intro, *asked)
+
     def _serve_next(self) -> None:
         """Send what waits of the first kind that waits: a picture or a
-        preview, then a hover's catalog ask, then a count, then art, then a
-        part of the player, then a background catalog ask; within a kind,
+        preview, then a hover's catalog ask, then a count, then an
+        intro check, then art, then a part of the player, then a background
+        catalog ask; within a kind,
         the current level first, then what waits longest. The last two are
         sent once the answers of the moment are handled. Nothing while
         held."""
@@ -1048,6 +1116,8 @@ class LevelLoader(QObject):
             self._send_catalog(ask)
         elif self._counts:
             self._send_count(self._counts.pop(next(iter(self._counts))))
+        elif self._intro is not None:
+            self._send_intro()
         elif self._waiting:
             self._send(self._waiting.pop(self._first(art=True)))
         elif self._player_wanted is not None or self._catalog_background is not None:
@@ -1174,6 +1244,15 @@ class LevelLoader(QObject):
         ask = self._side_answered(self._counting)
         if ask is not None:
             self.count_failed.emit(ask, failure_text(error, EmulatorError))
+
+    def _intro_checked(self, found: Missed | None) -> None:
+        asked = self._side_answered(self._introing)
+        if asked is not None:
+            self.intro_checked.emit(asked[1], found)
+
+    def _intro_failed(self, error: Exception) -> None:
+        self._side_answered(self._introing)
+        log_unreported(_log, error, "the level intro was not checked")
 
     def _loaded(self, _sent: Request, snapshot: object, picture: object) -> None:
         request = self._answered()

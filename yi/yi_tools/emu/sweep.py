@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from multiprocessing import get_context
 from pathlib import Path
 
-from yi_tools.build import symbol_files
+from yi_tools.build_outputs import symbol_files
 from yi_tools.level_data import (
     LEVEL_POINTERS,
     LEVELS,

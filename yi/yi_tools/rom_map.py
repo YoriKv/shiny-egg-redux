@@ -13,9 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-# At home in yi_tools.build; named here too for the callers that read a built
-# ROM through this module.
-from yi_tools.build import symbol_files as symbol_files
+from yi_tools.build_outputs import symbol_files
 from yi_tools.level_data import is_level_file
 from yi_tools.rom_versions import RomVersion
 from yi_tools.symbols import SymbolFile, SymbolTable, free_runs, load_symbol_file

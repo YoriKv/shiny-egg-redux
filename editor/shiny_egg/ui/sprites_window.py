@@ -1,26 +1,31 @@
 """Project > Sprites: every sprite ID. A normal one, stock or custom: its
 type and custom sprite, the patches of its code, and its seven property
 words shown as their fields. A special one, a stock special sprite or a new
-command sprite: its nickname and the patches of its code.
+command sprite: its nickname and the patches of its code; a changer, its files
+and palette.
 
 On the left, every ID, searchable, each with its portrait (the
 ``SpritePortraits`` it is given) and a dimmed tag where one applies:
-custom, unused or empty. Rows whose words differ from the stock files' are
-bold. Unused only, remembered, keeps the unused and empty rows; Edited
-only, remembered, those the project changes (:func:`changed_ids`). The search
-also finds a nicknamed sprite by its stock name. On the right, for the
+custom, unused or empty. Rows whose words, or whose row as a Graphic/Palette
+Changer, differ from the stock files' are bold. Unused only, remembered, keeps
+the unused and empty rows; Edited only, remembered, those the project changes
+(:func:`changed_ids`). The search also finds a nicknamed sprite by its stock
+name. On the right, for the
 selected sprite: its picture, name and description; its type and custom
-sprite, or a special sprite's nickname alone
+sprite, or a special sprite's nickname and, of a new command sprite, whether
+it is a clone of the Sprite Graphics Changer
 (:class:`~shiny_egg.ui.sprite_type_panel.SpriteTypePanel`); then sections
-that open and close, each remembered: its patches
+that open and close, each remembered: a changer's files
+(:class:`~shiny_egg.ui.changer_section.ChangerSection`), its patches
 (:class:`~shiny_egg.ui.sprite_patch_rows.SpritePatchRows`) and, for a
 normal sprite, the property sections
 (:class:`~shiny_egg.ui.sprite_sections.PropertySections`).
 
 **Every choice but a patch's is pending** (:class:`~shiny_egg.sprite_draft.Draft`)
-until Apply writes it: the sprite file, the nickname, then the fields as one
-step of the project's history. Discard drops them; leaving the sprite or
-closing the window with something pending asks which (:meth:`SpritesWindow.settle`).
+until Apply writes it: the sprite file, the nickname, then the fields, or a
+changer's row, as one step of the project's history. Discard drops them;
+leaving the sprite or closing the window with something pending asks which
+(:meth:`SpritesWindow.settle`).
 The pending changes have an Undo and Redo of their own, which the keys take
 before the project's.
 A sprite file or patch written is said by :attr:`SpritesWindow.sprites_changed`,
@@ -57,7 +62,6 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPalette,
-    QPixmap,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
@@ -78,27 +82,38 @@ from PySide6.QtWidgets import (
 from shiny_egg import (
     custom_sprites,
     graphics_rows,
+    header_catalog,
+    layer1_changers,
     palettes,
     patches,
     sprite_catalog,
     sprite_draft,
+    sprite_graphics_changers,
     sprite_hitbox,
     sprite_previews,
     sprite_properties,
 )
+from shiny_egg.changer_kinds import ChangerTables, changers_of, unpatched
 from shiny_egg.custom_sprite_choices import Census
 from shiny_egg.editor_settings import ThumbnailSize
 from shiny_egg.graphics_catalog import GraphicsFile
+from shiny_egg.graphics_png import GraphicsError
+from shiny_egg.header import position
+from shiny_egg.header_guide import paired_palettes, usage
 from shiny_egg.project import Project
 from shiny_egg.sprite_catalog import IDS, NEW_COMMANDS
 from shiny_egg.sprite_draft import (
     CHANGE_STEP,
+    CLONED_STEP,
     GRAPHICS_STEP,
     RESET_STEP,
+    SLOT_STEP,
+    TILESET_STEP,
     Draft,
     Held,
     Refused,
 )
+from shiny_egg.sprite_previews import SpriteColors
 from shiny_egg.sprite_properties import (
     COLLISION,
     DOCUMENTS,
@@ -117,7 +132,22 @@ from shiny_egg.sprite_properties import (
 )
 from shiny_egg.text_search import holds_words
 from shiny_egg.ui.catalog_panel import thumbnail, thumbnail_box
+from shiny_egg.ui.changer_section import (
+    FEATURE_OFF,
+    LAYER1_GRAPHICS,
+    LOCKED,
+    MATCHES_NO_TILESET,
+    MATCHES_NONE,
+    MATCHES_TIP,
+    SPRITE_GRAPHICS,
+    ChangerSection,
+    Changing,
+    HeaderChoices,
+    Matches,
+)
 from shiny_egg.ui.editor_settings_dialog import preferences
+from shiny_egg.ui.level_headers import LevelHeaders, OpenLevels
+from shiny_egg.ui.matching_palettes import MATCHES_READING, MATCHES_UNREAD
 from shiny_egg.ui.messages import (
     APPLY,
     Fold,
@@ -132,6 +162,7 @@ from shiny_egg.ui.messages import (
     show_folder,
 )
 from shiny_egg.ui.project_windows import ProjectWindow
+from shiny_egg.ui.render import enlarged
 from shiny_egg.ui.settings import load_bool_setting, save_bool_setting
 from shiny_egg.ui.sprite_patch_rows import SpritePatchRows
 from shiny_egg.ui.sprite_portraits import Portrait
@@ -144,12 +175,18 @@ from shiny_egg.ui.sprite_sections import (
     PropertySection,
     PropertySections,
 )
-from shiny_egg.ui.sprite_type_panel import MAKE_STOCK, SpriteTypePanel
+from shiny_egg.ui.sprite_type_panel import (
+    MAKE_EMPTY,
+    MAKE_STOCK,
+    Changers,
+    SpriteTypePanel,
+)
 from shiny_egg.ui.theme import follow_theme, paint_error
 from shiny_egg.ui.write_through import WriteThroughDialog
 from shiny_egg.workspace import Workspace
 from yi_tools.custom_sprites import STUB, UNUSED, CustomSpriteError, spelled, sprite_id
 from yi_tools.custom_sprites import slot as slot_of
+from yi_tools.sprite_graphics_changer import Row
 
 TITLE = "Sprites"
 #: Where Show advanced is remembered.
@@ -160,7 +197,7 @@ UNUSED_ONLY_KEY = "sprites-window/unused-only"
 EDITED_ONLY_KEY = "sprites-window/edited-only"
 EDITED_ONLY_TIP = (
     "Show only the sprites this project changes: properties, custom sprites, "
-    "nicknames and patches."
+    "what a changer loads, nicknames and patches."
 )
 PATCH_KEY = "patch"
 #: The sprite shown when the window first opens: Shy Guy.
@@ -172,6 +209,7 @@ TAG_ROLE = Qt.ItemDataRole.UserRole + 1
 CUSTOM_TAG = "custom"
 UNUSED_TAG = "unused"
 EMPTY_TAG = "empty"
+CLONE_TAG = "clone"
 #: The header picture's box side, in logical pixels, and the most it
 #: enlarges a portrait.
 PICTURE_BOX = 96
@@ -179,18 +217,33 @@ PICTURE_ZOOM = 4
 PENDING_QUESTION = "Apply the changes to {sprite}?"
 #: How long after the last change the draft picture is asked for.
 DRAFT_DELAY_MS = 250
+#: Why no sprite tileset can be chosen for a changer.
+TILESETS_UNREAD = "The sprite tilesets can't be read: {error}"
+#: Reset Sprite's tooltip, for a normal sprite and for a changer.
+RESET_TIP = "Set this sprite's properties back to stock. Takes effect on Apply."
+RESET_CHANGER_TIP = (
+    "Set the files and the palette back to the original game's. Takes effect on Apply."
+)
 #: The Undo and Redo buttons' tooltips with no step to take.
 NO_UNDO = "Nothing to undo."
 NO_REDO = "Nothing to redo."
 
 
-def tag(id: int, files: frozenset[int], coded: frozenset[int]) -> str:
+def tag(
+    id: int,
+    files: frozenset[int],
+    coded: frozenset[int],
+    changers: frozenset[int],
+) -> str:
     """The tag a row carries: custom where the project has a file of the
     ID, else unused or empty as its slot is, else none. A new command
     sprite is custom while it is in ``coded``, which an enabled sprite patch
-    gives code, else empty; a stock special sprite has none."""
+    gives code, a clone while it is in ``changers``, the first of which has no
+    tag, else empty; a stock special sprite has none."""
     if id in files:
         return CUSTOM_TAG
+    if id in changers:
+        return "" if id == sprite_graphics_changers.FIRST else CLONE_TAG
     if id in NEW_COMMANDS:
         return CUSTOM_TAG if id in coded else EMPTY_TAG
     if id >= SPRITES:
@@ -264,7 +317,8 @@ class _TagDelegate(QStyledItemDelegate):
 class SpritesWindow(ProjectWindow, WriteThroughDialog):
     """Every sprite ID. Kept by the main window and given the workspace
     by :meth:`show_workspace`; ``portraits`` gives each sprite's picture and
-    ``placed`` counts the records of the project's levels of an ID."""
+    ``placed`` counts the records of the project's levels of an ID; ``editors``
+    has the open tabs' headers, by which a sprite tileset is named."""
 
     TITLE = TITLE
     #: A sprite file or a patch was written, or the folder was found
@@ -276,9 +330,24 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
     #: to draw it under, the level's row of the sprite's palette row.
     graphics_requested = Signal(object, str)
 
-    def __init__(self, portraits, placed: Census, parent: QWidget | None = None):
+    def __init__(
+        self,
+        portraits,
+        placed: Census,
+        editors: OpenLevels,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
         self._portraits = portraits
+        self._editors = editors
+        #: The levels' headers, which a header value with no name is named
+        #: after, asked for while a changer is shown.
+        self._level_headers = LevelHeaders(
+            editors, self._reader_for(), self._headers_moved, self
+        )
+        #: What the two header dropdowns of each kind of changer offer, by its
+        #: tileset field, and what it was made from.
+        self._choices: dict[int, tuple[tuple, HeaderChoices]] = {}
         #: Whether a sprite file, or an enabled sprite patch, was written
         #: since the main window last read it.
         self.written = False
@@ -299,9 +368,11 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self._unbuilt: frozenset[int] = frozenset()
         #: The new command sprites an enabled sprite patch gives code.
         self._coded: frozenset[int] = frozenset()
-        #: The sprite palette rows, and the files and bytes they were read
-        #: from.
-        self._palette_rows: tuple[tuple[int, ...], ...] = ()
+        #: Both kinds of changer's tables as last read.
+        self._changers = ChangerTables()
+        #: The sprite palette rows and the header's Sprite Palettes, and the
+        #: files and bytes they were read from.
+        self._colors: SpriteColors | None = None
         self._palette_from: dict = {}
         self._factor = preferences().thumbnail_size.factor
         #: The sprite shown, and its pending changes.
@@ -388,7 +459,21 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self.type_panel = SpriteTypePanel(portraits, placed)
         self.type_panel.edited.connect(self._show_sprite)
         self.type_panel.typed.connect(self._show_pending)
+        self.type_panel.clone_asked.connect(self.clone_changer)
         self._column.addWidget(self.type_panel)
+        self.changer_section, self.layer1_section = (
+            ChangerSection(
+                changing,
+                self._word_chosen,
+                self._tileset_chosen,
+                lambda file: self.graphics_requested.emit(
+                    file, graphics_rows.AUTOMATIC
+                ),
+            )
+            for changing in (SPRITE_GRAPHICS, LAYER1_GRAPHICS)
+        )
+        self._column.addWidget(self.changer_section)
+        self._column.addWidget(self.layer1_section)
         self.patch_fold = Fold("Patch", FOLD_KEY.format(PATCH_KEY))
         self.patch_rows = SpritePatchRows(self, placed)
         self.patch_rows.wrote.connect(self._wrote)
@@ -435,7 +520,7 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self.reset_button = push_button(
             "&Reset Sprite",
             self.reset_sprite,
-            "Set this sprite's properties back to stock. Takes effect on Apply.",
+            RESET_TIP,
         )
         self.folder_button = push_button(
             "Open &Folder", self.open_folder, "Show the project's sprites folder."
@@ -542,16 +627,7 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
                 1,
                 min(PICTURE_ZOOM, PICTURE_BOX // max(image.width(), image.height(), 1)),
             )
-            self.picture.setPixmap(
-                QPixmap.fromImage(
-                    image.scaled(
-                        image.width() * times,
-                        image.height() * times,
-                        Qt.AspectRatioMode.IgnoreAspectRatio,
-                        Qt.TransformationMode.FastTransformation,
-                    )
-                )
-            )
+            self.picture.setPixmap(enlarged(image, times))
         self._draw_hitbox(portrait)
         self._spin()
 
@@ -712,12 +788,14 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self._data = None
         self._stock = sprite_properties.stock(workspace.project)
         self._palette_from = {}
+        self._level_headers.set_workspace(workspace)
         self._draft = Draft(self.sprite)
         self.property_sections.forget_graphics()
         # Pictures that changed while it showed no workspace were not heard.
         self._draw_icons()
 
     def _leaving(self) -> None:
+        self._level_headers.set_workspace(None)
         self._awaiting = False
         self._draft_timer.stop()
         self._draft_words = None
@@ -727,14 +805,17 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
     def refill(self) -> None:
         """Activated: read the sprites folder and the patches again, which
         are edited outside the window; the catalog follows a folder, the
-        nicknames or the coded new command sprites where they read
-        otherwise."""
+        nicknames, the coded new command sprites or the changers where they
+        read otherwise."""
         project = self.project
         held = {sprite.id: sprite for sprite in custom_sprites.readable(project)}
         if (
             held != dict(sprite_catalog.customs())
             or project.sprite_nicknames != dict(sprite_catalog.nicknames())
             or custom_sprites.coded(project) != sprite_catalog.coded()
+            or sprite_graphics_changers.ids(self._workspace)
+            != sprite_catalog.changers()
+            or unpatched(self._workspace) != sprite_catalog.unpatched()
         ):
             self.sprites_changed.emit()
         self.refresh()
@@ -749,7 +830,21 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
             self._files.get(self.sprite),
             self.project.sprite_nicknames.get(self.sprite, ""),
             self.properties,
+            self._changers.row_of(self.sprite, self._patches),
         )
+
+    @property
+    def _changing(self) -> Changing:
+        """What the kind of changer the sprite shown may be has of its own."""
+        layer1 = self.sprite in layer1_changers.IDS
+        return LAYER1_GRAPHICS if layer1 else SPRITE_GRAPHICS
+
+    def _shown_changers(self) -> Changers:
+        on, tables = custom_sprites.is_on(self.project), self._changers
+        if tables.sprite is None or self.sprite in layer1_changers.IDS:
+            return Changers(on, error=tables.error_of(self.sprite))
+        patched = tables.row_of(sprite_graphics_changers.FIRST, self._patches) is None
+        return Changers(on, tables.sprite[0], patched, tables.free(self._patches))
 
     def _reread(self) -> None:
         """Read the folders and the files again, and show them."""
@@ -765,6 +860,7 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
             id for id in NEW_COMMANDS if custom_sprites.supplied(self._patches, id)
         )
         self._unbuilt = custom_sprites.unbuilt(project, self._patches)
+        self._changers = ChangerTables.read(self._workspace)
         data = tuple(
             self._workspace.read_file(path) for path in (*DOCUMENTS, SHAPES_FILE)
         )
@@ -784,7 +880,11 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
                 if shapes != self._shapes:
                     self._shapes = shapes
                     self.property_sections.fill_shapes(shapes)
-            self._mark()
+            self._edited = (
+                frozenset()
+                if self.properties is None
+                else sprite_properties.edited(self.properties, self._stock)
+            )
             self.property_sections.forget_graphics()
         self._read_palettes()
         self._name_rows()
@@ -794,7 +894,7 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self._show_sprite()
 
     def _read_palettes(self) -> None:
-        """Read the sprite palette rows again where a file they come from
+        """Read the sprite colors again where a file they come from
         reads otherwise."""
         read = self._workspace.read_file
         if self._palette_from and all(
@@ -807,45 +907,40 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
             seen[path] = read(path)
             return seen[path]
 
-        self._palette_rows = sprite_previews.palette_rows(reading)
+        self._colors = sprite_previews.sprite_colors(reading)
         self._palette_from = seen
 
     def _name_rows(self) -> None:
         """Name and tag each row as the catalog and the folder have it
-        now; a row that reads as it did is left alone, so the list does
-        not move."""
+        now, bold where its words or its row as a Graphic/Palette Changer are
+        not the stock ones; a row that reads as it did is left alone, so the
+        list does not move."""
         files = frozenset(self._files)
+        bold = self._edited.union(self._changers.edited_layer1)
         for sprite in IDS:
             item = self.list.item(sprite)
             named = sprite_catalog.named(sprite)
             if item.text() != named:
                 item.setText(named)
-            said = tag(sprite, files, self._coded)
+            said = tag(sprite, files, self._coded, sprite_catalog.changers())
             if item.data(TAG_ROLE) != said:
                 item.setData(TAG_ROLE, said)
+            font = item.font()
+            if font.bold() != (sprite in bold):
+                font.setBold(sprite in bold)
+                item.setFont(font)
         self._changed = changed_ids(
-            self._edited, files, self.project.sprite_nicknames, self._patches
+            bold.union(self._changers.edited_sprite),
+            files,
+            self.project.sprite_nicknames,
+            self._patches,
         )
         self._hide_filtered(self.search.text())
 
-    def _mark(self) -> None:
-        """Embolden the sprites whose words differ from the stock ones."""
-        self._edited = (
-            frozenset()
-            if self.properties is None
-            else sprite_properties.edited(self.properties, self._stock)
-        )
-        for sprite in range(SPRITES):
-            item = self.list.item(sprite)
-            font = item.font()
-            if font.bold() != (sprite in self._edited):
-                font.setBold(sprite in self._edited)
-                item.setFont(font)
-
     def _show_sprite(self) -> None:
         """Show the selected sprite as its pending changes have it: a
-        special one has only its header, its nickname and its patches. The
-        header shows what is applied."""
+        special one has only its header, its nickname, a changer's row and
+        its patches. The header shows what is applied."""
         sprite = self.sprite
         held = self._held()
         self._draft.prune(held)
@@ -853,16 +948,30 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self.name.setText(sprite_catalog.named(sprite))
         self.description.setText(sprite_catalog.info(sprite).description)
         self.type_panel.show_sprite(
-            self._workspace, sprite, held, self._draft, self._patches
+            self._workspace,
+            sprite,
+            held,
+            self._draft,
+            self._patches,
+            self._shown_changers(),
         )
+        changer = self._draft.shown_changer(held)
+        self._show_changer(changer)
         self.patch_rows.show_patches(
-            self.project, sprite, held.found, self._patches, self._unbuilt
+            self.project,
+            sprite,
+            held.found,
+            self._patches,
+            self._unbuilt,
+            changer if custom_sprites.is_on(self.project) else None,
         )
         self.advanced.setEnabled(normal)
         self._show_sections()
+        stock = layer1_changers.row_of(layer1_changers.STOCK, sprite)
+        self.reset_button.setToolTip(RESET_TIP if stock is None else RESET_CHANGER_TIP)
         if not normal:
             self._same_row.hide()
-            self.reset_button.setEnabled(False)
+            self.reset_button.setEnabled(changer not in (None, stock) and bool(stock))
             self._draw_picture()
             self._show_pending()
             return
@@ -882,13 +991,117 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
             self.property_sections.fill_graphics_choice(self._workspace, custom)
         self._show_values()
 
+    def _show_changer(self, changer: Row) -> None:
+        """Show the row the sprite shown has as a changer, in its kind's
+        section; ``None`` for none."""
+        model = None if changer is None else changers_of(self.sprite)
+        choices = None if changer is None else self._header_choices()
+        for section in (self.changer_section, self.layer1_section):
+            section.setVisible(section.model is model)
+            if section.model is model:
+                section.show_row(
+                    self._workspace,
+                    changer,
+                    self._changing.drawn_in(self._colors, model.palette(changer)),
+                    choices,
+                    self._matches(changer, choices),
+                    self._changer_locked(changer),
+                )
+
+    def _changer_locked(self, changer: tuple[int, ...]) -> str:
+        """Why the changer shown stays as it is; ``""`` where it may change.
+        An edited one may, a patch beside it or not: it is put back so."""
+        patched = custom_sprites.sprite_patches(self._patches, self.sprite)
+        if patched and changers_of(self.sprite).leaves_patch(self.sprite, changer):
+            return LOCKED
+        return "" if custom_sprites.is_on(self.project) else FEATURE_OFF
+
+    def _matches(self, changer: tuple[int, ...], choices: HeaderChoices) -> Matches:
+        """The palettes the levels pair the tileset of ``changer``'s files
+        with, whichever of the tilesets with those files each has. Of Layer
+        1's only those outside World 6, where a tileset may be other files and
+        a palette other colors."""
+        stage_map = self._editors.stage_map
+        files = changers_of(self.sprite).files(changer)
+        held = {at for at, one in enumerate(choices.tilesets) if one == files}
+        headers = self._level_headers.held()
+        found = ()
+        if choices.unread:
+            tip = choices.unread
+        elif not held:
+            tip = MATCHES_NO_TILESET
+        elif headers is None:
+            unread = self._level_headers.unread
+            tip = MATCHES_READING if unread is None else MATCHES_UNREAD
+        else:
+            found = paired_palettes(
+                headers,
+                self._colors.header_bits,
+                self._changing.tileset_field,
+                held,
+                False,
+                stage_map,
+            )
+            tip = MATCHES_TIP if found else MATCHES_NONE
+        return Matches(found, tip, stage_map)
+
+    def _headers_moved(self) -> None:
+        """The levels' headers landed, or are to be read again."""
+        if self.isVisible():
+            self._show_changer(self._draft.shown_changer(self._held()))
+
+    def _header_choices(self) -> HeaderChoices:
+        """What the tileset and palette dropdowns of the changer shown offer,
+        made again where what names them moved."""
+        unread = ""
+        colors = self._colors
+        changing = self._changing
+        tileset, palette = changing.tileset_field, changing.palette_field
+        try:
+            tilesets = changing.model.tilesets(self._workspace)
+        except (GraphicsError, OSError) as error:
+            tilesets, unread = (), TILESETS_UNREAD.format(error=error)
+        offered = changing.palettes(colors)
+        headers = self._level_headers.held()
+        made_from = (
+            tilesets,
+            unread,
+            colors,
+            headers,
+            self._level_headers.unread,
+            self._editors.stage_map,
+        )
+        made = self._choices.get(tileset)
+        if made is not None and made[0] == made_from:
+            return made[1]
+        used = None if headers is None else usage(headers, colors.header_bits)
+
+        def names(index: int, count: int) -> tuple[str, ...]:
+            info = header_catalog.field(index)
+            width = position(index, colors.header_bits)[1]
+            levels = None if used is None else used[index]
+            return tuple(
+                self._level_headers.value_text(info, value, width, levels)
+                for value in range(count)
+            )
+
+        choices = HeaderChoices(
+            tilesets,
+            names(tileset, len(tilesets)),
+            unread,
+            offered,
+            names(palette, len(offered)),
+        )
+        self._choices[tileset] = made_from, choices
+        return choices
+
     def _show_values(self) -> None:
         """Show the tables' words as pending, and what is drawn from them."""
         held, draft = self._held(), self._draft
         words = {table: draft.word(held, table) for table in TABLES}
         found = draft.derived(held)
         self.property_sections.show_words(words, () if found is None else found.tables)
-        colors = self._palette_rows[
+        colors = self._colors.rows[
             self.property_sections.field_of("palette").get(words[PRIORITY])
         ]
         self.swatches.show_colors(colors, PALETTE_TIP)
@@ -1008,7 +1221,12 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self._show_values()
 
     def reset_sprite(self) -> None:
-        """Make the sprite's own words the stock ones, pending."""
+        """Make the sprite's own words the stock ones, or a Graphic/Palette
+        Changer's row, pending."""
+        if self.sprite in layer1_changers.IDS:
+            stock = layer1_changers.row_of(layer1_changers.STOCK, self.sprite)
+            self._change_row(stock, RESET_STEP)
+            return
         with self._draft.step(RESET_STEP):
             self._draft.reset(self._held(), self._stock)
         self._show_values()
@@ -1020,6 +1238,46 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
             with self._draft.step(GRAPHICS_STEP):
                 self._draft.set_custom(self._held(), replace(sprite, graphics=chosen))
             self._show_sprite()
+
+    def _word_chosen(self, at: int, word: int) -> None:
+        """Make the word at ``at`` of a changer's row, a slot's or the
+        palette's, ``word``, pending."""
+        row = self._draft.shown_changer(self._held())
+        self._change_row(
+            (*row[:at], word, *row[at + 1 :]),
+            SLOT_STEP.format(slot=changers_of(self.sprite).WORD_NAMES[at]),
+        )
+
+    def _tileset_chosen(self, number: int) -> None:
+        """Make a changer's slots load tileset ``number``'s files, pending,
+        and leave its palette."""
+        row = self._draft.shown_changer(self._held())
+        model = changers_of(self.sprite)
+        files = self._header_choices().tilesets[number]
+        self._change_row(
+            (*files, model.palette(row)),
+            TILESET_STEP.format(slots=model.TILES, number=f"${number:02X}"),
+        )
+
+    def _change_row(self, row: tuple[int, ...], step: str) -> None:
+        """Make a changer's row ``row``, pending, as the step ``step``."""
+        held = self._held()
+        if row != self._draft.shown_changer(held):
+            with self._draft.step(step):
+                self._draft.set_changer(held, row)
+            self._show_sprite()
+
+    def clone_changer(self) -> None:
+        """Clone: once what is pending is settled, show the lowest free ID as
+        a clone with this changer's files and palette, pending."""
+        if not self.settle():
+            return
+        source, row = self.sprite, self._held().changer
+        id = self._changers.free(self._patches)
+        self.select(id)
+        with self._draft.step(CLONED_STEP.format(id=spelled(source))):
+            self._draft.set_changer(self._held(), row)
+        self._show_sprite()
 
     def _edit_graphics(self, file: GraphicsFile) -> None:
         """Ask for the Pixel Editor on ``file``, under the pending Palette
@@ -1078,7 +1336,8 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         return super().eventFilter(watched, event)
 
     def apply(self) -> bool:
-        """Write the sprite's pending changes; going stock is asked first.
+        """Write the sprite's pending changes; going stock, and emptying a
+        changer, is asked first.
         ``False`` where that was cancelled or a write was refused, which is
         said: what was written before it stays, the rest stays pending."""
         draft, held = self._draft, self._held()
@@ -1087,6 +1346,10 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         if draft.going_stock(held):
             question, detail = self.type_panel.stock_question()
             if not self._confirm(question, detail, MAKE_STOCK):
+                return False
+        if draft.going_empty(held):
+            question, detail = self.type_panel.empty_question()
+            if not self._confirm(question, detail, MAKE_EMPTY):
                 return False
         # Its picture follows what is written to the build: awaited before
         # the write, which may already bring it.

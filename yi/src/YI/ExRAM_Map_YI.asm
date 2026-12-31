@@ -9,3 +9,4 @@
 	incsrc "Memory/SRAM_CGRAM_Mirror.asm"
 	incsrc "Memory/SRAM_Buffers.asm"
 	incsrc "Memory/SRAM_SaveData.asm"
+	incsrc "Memory/SRAM_Added.asm"

@@ -100,7 +100,6 @@ from shiny_egg.ui.file_list import file_table, selected_row
 from shiny_egg.ui.keys import arrow_step
 from shiny_egg.ui.messages import (
     button_row,
-    confirm,
     heading,
     note,
     push_button,
@@ -1487,10 +1486,6 @@ class WorldMapWindow(ProjectWindow):
             lambda read: world_map.reverted(read, stock, edited),
             world_map.REVERT_ALL_STEP,
         )
-
-    def _confirm(self, message: str, detail: str, action: str) -> bool:
-        """Ask before losing work; a method so a test can answer."""
-        return confirm(self, message, detail, action)
 
     def _apply(
         self,

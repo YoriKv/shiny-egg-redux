@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from shiny_egg import parallax
 from shiny_egg.autoscroll_run import CameraRun
 from shiny_egg.background import backdrop_lines
-from shiny_egg.bg1_regions import Changer
+from shiny_egg.bg1_regions import Swap
 from shiny_egg.collision import collision_raster
 from shiny_egg.custom_tiles_sheet import ghost_pieces
 from shiny_egg.edit import Level
@@ -110,7 +110,7 @@ class LevelTab(QWidget):
         #: snapshot and its picture: the picture of the edit, should the
         #: gesture end there.
         self.previewed: (
-            tuple[bytes, tuple[Changer, ...], LevelSnapshot, Picture] | None
+            tuple[bytes, tuple[Swap, ...], LevelSnapshot, Picture] | None
         ) = None
         #: The level's settings its document is opened with, ``None`` for a
         #: document carrying none: the pane's to set.
@@ -124,9 +124,10 @@ class LevelTab(QWidget):
         #: The object stream the last load was asked to draw: an edit that
         #: leaves it as it is needs no load, only the sprites' art.
         self.drawn_stream: bytes | None = None
-        #: The Graphic/Palette Changers that load drew Layer 1 under: an
-        #: edit that changes them needs a load too.
-        self.drawn_changers: tuple[Changer, ...] = ()
+        #: What the Graphic/Palette Changers change that load drew Layer 1
+        #: under: an edit that moves it, of the level or of their table,
+        #: needs a load too.
+        self.drawn_changers: tuple[Swap, ...] = ()
         #: When the sprite art still being asked for began to be, by
         #: ``time.monotonic``; ``None`` once it is all drawn.
         self.art_started: float | None = None

@@ -7,17 +7,20 @@ closed with the project; it is kept, closed, for the next project.
 workspace followed, its changes read again once they settle while the window
 shows, the signals of objects that outlive it heard only while it shows a
 workspace, and the window's readers forgotten as it leaves a workspace and
-closed with it.
+closed with it. The modals it asks with are its methods, so a test
+replaces them.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
 from PySide6.QtCore import QMetaObject, QObject, SignalInstance
-from PySide6.QtWidgets import QDialog, QWidget
+from PySide6.QtWidgets import QDialog, QFileDialog, QWidget
 
 from shiny_egg import APP_NAME
+from shiny_egg.ui.messages import confirm, warn
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 
@@ -42,6 +45,9 @@ class ProjectWindow(QDialog):
     nothing."""
 
     TITLE: str
+    #: The files :meth:`_choose_open` and :meth:`_choose_save` offer, where a
+    #: window asks for one.
+    FILE_FILTER: str
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -124,6 +130,30 @@ class ProjectWindow(QDialog):
         self._workspace = None
         for reader in self._readers:
             reader.forget()
+
+    # -- asking ----------------------------------------------------------------
+
+    def _confirm(self, message: str, detail: str, action: str) -> bool:
+        """Ask before going on; ``True`` for the button ``action``."""
+        return confirm(self, message, detail, action)
+
+    def _warn(self, message: str, detail: str) -> None:
+        """Say that something did not work."""
+        warn(self, message, detail)
+
+    def _choose_open(self, title: str, start: Path) -> Path | None:
+        """The file to read, ``None`` if canceled."""
+        chosen, _ = QFileDialog.getOpenFileName(
+            self, title, str(start), self.FILE_FILTER
+        )
+        return Path(chosen) if chosen else None
+
+    def _choose_save(self, title: str, suggested: Path) -> Path | None:
+        """Where to write, ``None`` if canceled."""
+        chosen, _ = QFileDialog.getSaveFileName(
+            self, title, str(suggested), self.FILE_FILTER
+        )
+        return Path(chosen) if chosen else None
 
     # -- what a window supplies and may add -------------------------------------
 

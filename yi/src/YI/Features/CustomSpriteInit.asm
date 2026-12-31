@@ -8,9 +8,10 @@
 ;#
 ;# A site calls with M 16-bit, X 8-bit, X the new slot's index, D = $7960 and a data bank in $00-$3F. The
 ;# Init row is entered as CODE_spr_state_init enters it: the data bank and Y the routine's bank, X the slot,
-;# also in direct page $12. The slot's status is left as the site has it. On return the site has its data
-;# bank, direct page $00-$03 and $12 as it called, and X the slot; Y, the carry and the overflow are the
-;# Init's, A is the site's $12-$13 and N and Z are the restore's.
+;# also in direct page $12, whose high byte is 0 as the sprite loop leaves it. The slot's status is left as the
+;# site has it. On return the site has its data bank and $12 as it called, and X the slot; $00-$03 are the Init
+;# row's and scratch, Y, the carry and the overflow are the Init's, A is the site's $12-$13 and N and Z are the
+;# restore's.
 ;#############################################################################################################
 
 %patchcode()
@@ -18,15 +19,8 @@
 CustomSprites_InitRow:
 	PHB
 	PEI.b ($12)
-	PEI.b ($00)
-	PEI.b ($02)
-	STZ.b $12
 	STX.b $12
 	JSL.l CustomSprites_InitRowRun
-	PLA
-	STA.b $02
-	PLA
-	STA.b $00
 	PLA
 	STA.b $12
 	PLB
@@ -39,8 +33,7 @@ CustomSprites_InitRow:
 CustomSprites_InitRowRun:
 	PHP
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	ASL
-	CLC
+	ASL						; an ID is under $200: the carry is clear
 	ADC.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
 	REP.b #$10
 	PHX
@@ -61,10 +54,8 @@ CustomSprites_InitRowRun:
 ; site's return, the Main row through CODE_spr_state_main, whose RTL returns to the site's routine's caller.
 CustomSprites_InitRowThenMain:
 	JSL.l CustomSprites_InitRow
-	TSC
-	CLC
-	ADC.w #$0003
-	TCS
+	PLA
+	PLY						; the site's return
 	JML.l CODE_spr_state_main
 
 %endpatchcode()

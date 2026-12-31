@@ -39,6 +39,7 @@ from pathlib import Path
 from shiny_egg.build import built_data_file, needs_build
 from shiny_egg.project import TARGET, Project
 from yi_tools import msu, rom_map
+from yi_tools.build_outputs import symbol_files
 from yi_tools.packed import RUN_END, RUN_START
 from yi_tools.paths import GAME_FOLDER
 from yi_tools.strings_layout import CREDITS_POOL, HOMES, TAIL_FILE
@@ -240,7 +241,7 @@ def memory_map(project: Project) -> MemoryMap:
     there (:func:`read` asks)."""
     text = project.read(Path(GAME_FOLDER, rom_map.rom_map_file(TARGET)))
     skeleton = rom_map.banks(text.decode("utf-8"), TARGET.size)
-    main_path, superfx_path = rom_map.symbol_files(project.rom)
+    main_path, superfx_path = symbol_files(project.rom)
     main, superfx = load_symbol_file(main_path), load_symbol_file(superfx_path)
     free = [
         Segment(FREE, one.name, one.start, one.end - one.start)

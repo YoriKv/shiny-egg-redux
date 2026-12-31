@@ -18,9 +18,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from types import MappingProxyType
 
-from shiny_egg.emu import warm_cache
+from shiny_egg.emu import changed_files, warm_cache
 from shiny_egg.emu.art_cache import ArtCache, art_key
 from shiny_egg.emu.warm_cache import Warm
 from shiny_egg.level import CELL_SIDE, page_offset
@@ -33,7 +32,7 @@ from shiny_egg.run_layout import (
     sprite_records,
     stock_sprites,
 )
-from shiny_egg.sprite_art import SpriteArt
+from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
 from shiny_egg.sprite_compose import OamPiece, compose, layer_raster
 from yi_tools import rom_map
 from yi_tools.emu import coverage, game, objects, sprite_capture
@@ -130,8 +129,14 @@ class _Ready:
     #: The patch set shown, as :func:`~shiny_egg.emu.session.patch_digest`:
     #: empty for none.
     patches: bytes
-    #: Each record's key, made once.
-    keys: dict[sprite_capture.Record, bytes] = field(
+    #: Each record's key, made once, by the record and what a changer put in
+    #: effect at it.
+    keys: dict[tuple[sprite_capture.Record, InEffect | None], bytes] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+    #: The machine with other files in its sprite slots or another sprite
+    #: palette, by the two, and the files the ROM was built without.
+    changed: dict[InEffect, tuple[bytes, frozenset[int]]] = field(
         default_factory=dict, compare=False, repr=False
     )
 
@@ -140,21 +145,26 @@ class _Ready:
         """The object stream stamped."""
         return self.asked[2]
 
-    def key(self, record: sprite_capture.Record) -> bytes:
+    def key(
+        self, record: sprite_capture.Record, changed: InEffect | None = None
+    ) -> bytes:
         """A record's art key: the level, world, entrance (where, and the
         ROM's records it spawned) and header, the record, the Map16 words
         round its cell, and the patch set shown when there is one, so an
-        art of a patched ROM is never one of the built ROM's. Not the seed:
-        the decorations it draws are cells, and the capture's own numbers
+        art of a patched ROM is never one of the built ROM's; and ``changed``,
+        the files and the palette a changer put in effect where they are not
+        the level's own, whose palette is in its header. Not the seed: the
+        decorations it draws are cells, and the capture's own numbers
         are the record's. Not the level's exits: nothing in a capture leaves
         by one."""
-        key = self.keys.get(record)
+        key = self.keys.get((record, changed))
         if key is None:
-            key = self.keys[record] = art_key(
+            key = self.keys[record, changed] = art_key(
                 self.level,
                 record.sprite.to_bytes(2, "little") + bytes((record.x, record.y)),
                 _window(self.tilemap, self.screens, record.x, record.y),
                 *((self.patches,) if self.patches else ()),
+                *((changed.files, bytes((changed.palette,))) if changed else ()),
             )
         return key
 
@@ -182,12 +192,15 @@ class ArtCapture:
         prepare: Callable[[int, int, bytes, int], tuple[Warm, list[int], int]],
         stamp: Callable[[int, bytes, list[int], int, int], object],
         play_file: Callable[[int], tuple[Path, bytes, bool] | None],
-        bases: Mapping[int, int | None] = MappingProxyType({}),
+        bases: Mapping[int, int | None],
+        rom: Path,
     ) -> None:
         self._core = core
         #: The custom sprites of the ROM, each ID's base or ``None``
         #: (:func:`built_bases`): a record of one is captured as its base's.
         self._bases = bases
+        #: The ROM the core loaded, whose MSU-1 data file is beside it.
+        self._rom = rom
         self._symbols = symbols
         self._image = image
         self._arts = arts
@@ -235,11 +248,15 @@ class ArtCapture:
         seed: int,
         sprites: bytes,
         wanted: Sequence[int],
+        changed: Mapping[int, InEffect] = NO_CHANGES,
     ) -> tuple[SpriteArt | None, ...]:
         """What the game draws for records of the sprite stream ``sprites``
         that ``wanted`` names, in its order, each spawned alone in the level
         as ``stream`` stamps it; ``None`` for a record that draws nothing and
-        for a special sprite.
+        for a special sprite. ``changed`` has what is in effect at each
+        record of the stream, by index, where a Sprite Graphics Changer makes
+        it other than the level's own: the record is captured with that. One
+        whose own file the ROM was built without draws nothing.
 
         Answers the first of ``wanted`` at least, and stops before an
         uncached record once the request has run :data:`PART_BOUND`: the
@@ -268,7 +285,8 @@ class ArtCapture:
             if record.sprite >= FIRST_SPECIAL_SPRITE:
                 arts.append(None)
                 continue
-            key = ready.key(record)
+            held = changed.get(index)
+            key = ready.key(record, held)
             if key not in self._arts:
                 if arts and time.perf_counter() - started >= PART_BOUND:
                     break
@@ -277,15 +295,41 @@ class ArtCapture:
                     # another ready machine, may have placed its own since.
                     core.write("rom", self._free, ready.stream + PAD + sprites)
                     placed = True
-                self._arts.put(key, self._draw(records, index, ready))
+                machine = ready
+                absent = frozenset()
+                if held is not None:
+                    machine, absent = self._changed(ready, held)
+                drawn = None
+                if not absent or self._own_file(record.sprite) not in absent:
+                    drawn = self._draw(records, index, machine)
+                self._arts.put(key, drawn)
             arts.append(self._arts.get(key))
         if placed and all(
-            ready.key(record) in self._arts
-            for record in records
+            ready.key(record, changed.get(index)) in self._arts
+            for index, record in enumerate(records)
             if record.sprite < FIRST_SPECIAL_SPRITE
         ):
             _say(self._arts.save())
         return tuple(arts)
+
+    def _changed(
+        self, ready: _Ready, changed: InEffect
+    ) -> tuple[_Ready, frozenset[int]]:
+        """``ready`` with ``changed`` in its machine
+        (:func:`shiny_egg.emu.changed_files.lay`), made once and kept with
+        it, and the files the ROM was built without."""
+        held = ready.changed.get(changed)
+        if held is None:
+            self._core.restore(ready.state)
+            absent = changed_files.lay(
+                self._core, self._symbols.names, self._rom, changed
+            )
+            held = ready.changed[changed] = self._core.snapshot(), absent
+        state, absent = held
+        return replace(ready, state=state), absent
+
+    def _own_file(self, sprite: int) -> int:
+        return changed_files.own_file(self._core, self._symbols.names, sprite)
 
     def _prepare_sprites(
         self, level: int, world: int, stream: bytes, seed: int

@@ -15,12 +15,12 @@ Qt-free.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from shiny_egg.workspace import Workspace, WorkspaceView
+from yi_tools.cartridge_ram import STOCK_RAM
 from yi_tools.foreign import Range, Rom
 
 #: What a plan says of what the import puts back to the cartridge's.
@@ -66,6 +66,8 @@ class KindPlan:
     replaces: tuple[Path, ...] = ()
     #: The features the project must have on, by id, that it has off.
     features: tuple[str, ...] = ()
+    #: The cartridge RAM the project must have at least, in KB.
+    cartridge_ram: int = STOCK_RAM
     #: Why this kind cannot be applied as planned; a plan with any is not
     #: applied.
     problems: tuple[str, ...] = ()
@@ -82,11 +84,6 @@ class KindPlan:
             or self.features
             or self.problems
         )
-
-
-#: Overlay files to stage: their bytes, or ``None`` to put the stock file
-#: back (``Workspace.stage``).
-type Staged = Mapping[Path, bytes | None]
 
 
 class Kind(Protocol):

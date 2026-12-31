@@ -55,7 +55,8 @@ from shiny_egg.stages import read_stage_map
 from shiny_egg.stock_build import Stock
 from shiny_egg.wording import plural
 from shiny_egg.workspace import Workspace, WorkspaceView
-from yi_tools.features import ADVANCED_LEVEL_SETTINGS, MSU1, checked
+from yi_tools.cartridge_ram import STOCK_RAM, ram_name
+from yi_tools.features import ADVANCED_LEVEL_SETTINGS, MSU1, checked, feature
 from yi_tools.foreign import (
     CannotLocate,
     ForeignError,
@@ -70,6 +71,7 @@ from yi_tools.foreign import (
 from yi_tools.msu import STAMP, STAMP_BYTES, msu_path
 from yi_tools.patch_formats import Span
 from yi_tools.patch_import import Anchors
+from yi_tools.progress import Progress
 from yi_tools.rom_map import FreeSpan, free_spans, image_span
 
 #: The internal header's checksum complement and checksum, which every build
@@ -186,6 +188,14 @@ class ImportPlan:
         return tuple(dict.fromkeys(wanted))
 
     @property
+    def cartridge_ram(self) -> int:
+        """The least cartridge RAM the applied kinds need, in KB."""
+        return max(
+            (result.plan.cartridge_ram for result in self.applied),  # type: ignore[union-attr]
+            default=STOCK_RAM,
+        )
+
+    @property
     def applied(self) -> tuple[KindResult, ...]:
         """The kinds :func:`apply_import` stages: located, planned with no
         problem, and not turned off."""
@@ -285,18 +295,21 @@ def read_import(
 ) -> Planner:
     """``rom``, the file ``name``, read by every kind for importing into the
     project as ``view`` reads it; ``stock`` is the stock cartridge and its
-    symbols. ``on_progress`` hears each kind's title as it is read."""
+    symbols. ``on_progress`` hears each kind's title as it is read, with the
+    share of the kinds behind (:class:`yi_tools.progress.Progress`)."""
+    kinds = tuple(kinds)
     stock_rom = Rom.stock(stock.image, rom.labels)
     reads: list[KindRead] = []
     if on_progress:
-        on_progress("finding which Shiny Egg features the ROM uses")
+        on_progress(Progress(f"Finding the Shiny Egg features {name} uses", 0.0))
     found = tuple(
         one for one in identify.identities(rom) if one.state is not Holding.NONE
     )
     claims: list[Range] = [CHECKSUM, *identify.claims(rom)]
-    for kind in kinds:
+    for at, kind in enumerate(kinds):
         if on_progress:
-            on_progress(f"reading {kind.title}")
+            line = f"Reading {name}: {kind.title}"
+            on_progress(Progress(line, at / len(kinds)))
         home = kind.read(stock_rom)
         try:
             theirs = kind.read(rom)
@@ -420,19 +433,23 @@ def apply_import(
     workspace: Workspace,
     on_progress: Callable[[str], None] | None = None,
 ) -> None:
-    """Switch on the features ``plan`` needs and stage every kind it applies
-    into ``workspace``. The features are written to the project as they are
-    switched on; the staged files wait for Save. ``on_progress`` hears each
-    step."""
+    """Switch on the features ``plan`` needs, raise the cartridge RAM to what
+    it needs, and stage every kind it applies into ``workspace``. The
+    features and the size are written to the project as they are switched;
+    the staged files wait for Save. ``on_progress`` hears each step."""
     project = workspace.project
     for feature_id in plan.features:
         if feature_id not in project.feature_state:
             if on_progress:
-                on_progress(f"switching on {feature_id}")
+                on_progress(f"Switching on {feature(feature_id).name}")
             project_features.enable(project, feature_id, workspace.view().changes)
+    if plan.cartridge_ram > project.cartridge_ram:
+        if on_progress:
+            on_progress(f"Setting the cartridge RAM to {ram_name(plan.cartridge_ram)}")
+        project.set_cartridge_ram(plan.cartridge_ram)
     for result in plan.applied:
         if on_progress:
-            on_progress(f"writing {result.kind.title}")
+            on_progress(f"Writing into the project: {result.kind.title}")
         result.kind.apply(result.plan, workspace)  # type: ignore[arg-type]
     if ADVANCED_LEVEL_SETTINGS.id in project.feature_state and ring_population.owed(
         workspace
@@ -440,7 +457,7 @@ def apply_import(
         # The image's code reads no checkpoints: its rings restart as the
         # stock game's do, its midway records and levels now the project's.
         if on_progress:
-            on_progress("giving the middle rings their checkpoints")
+            on_progress("Giving the middle rings their checkpoints")
         ring_population.populate(workspace, read_stage_map(project, {}))
     workspace.inputs_changed()
 

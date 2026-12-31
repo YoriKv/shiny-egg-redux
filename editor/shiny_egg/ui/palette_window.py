@@ -5,26 +5,33 @@ Two tabs: **Level**, the current tab's CGRAM as its last picture captured
 it, and its gradient's keyframes when it has one; **All Palettes**, the
 catalogue's families (:func:`shiny_egg.palettes.catalogue`), the selected
 family's entries built alone. A color with no source is hatched and cannot
-be picked. Change, Revert Color and Revert All write the blob's file through
+be picked. Change, copy and paste, Revert Color, Revert All and the Level
+tab's Import Palette (:mod:`shiny_egg.pal_file`) write the blob's file through
 :mod:`shiny_egg.palettes`, each one step of the project's history; the canvas
 shows the edit by loading the level again with the patch set the pane
 gathers (:mod:`shiny_egg.preview`). Change is the color dialog
 (:class:`~shiny_egg.ui.color_change.ColorChange`), which stages the color
-picked without a step and records one on OK.
+picked without a step and records one on OK. A gradient's Edit Gradient asks
+for the gradient window (:attr:`PaletteWindow.gradient_requested`).
 
-The window follows the workspace (every pending change, read again only when
-the files read differently) and the pane's current tab, whose selection's
-colors (:mod:`shiny_egg.used_colors`) are marked in the Level tab's grids.
+What the window shares with that one is
+:class:`~shiny_egg.ui.color_window.ColorWindow`. The window follows the
+workspace (every pending change, read again only when the files read
+differently) and the pane's current tab, whose selection's colors
+(:mod:`shiny_egg.used_colors`) are marked in the Level tab's grids.
 ``docs/editor/palettes.md`` is the design.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from collections.abc import Callable
+
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QColorDialog,
+    QHBoxLayout,
     QLabel,
     QListWidget,
+    QPushButton,
     QScrollArea,
     QSplitter,
     QTabWidget,
@@ -32,70 +39,64 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import palette_map, palettes, used_colors
+from shiny_egg import APP_NAME, header_swatches, pal_file, palettes, used_colors
 from shiny_egg.header import BACKGROUND_COLOR, GRADIENT_COLORS, fields
 from shiny_egg.nicknames import long_name
-from shiny_egg.palette_map import COLORS, GRADIENT_KEYFRAMES, ROW, SOURCES
-from shiny_egg.palettes import DOCUMENT, Family, Swatch
+from shiny_egg.pal_file import PalError
+from shiny_egg.palette_map import COLORS, GRADIENT_KEYFRAMES, ROW
+from shiny_egg.palettes import Family, Swatch
 from shiny_egg.preview import PALETTE_BLOB
-from shiny_egg.ui.color_change import ColorChange
+from shiny_egg.ui.color_window import ColorWindow, entry_notes
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import (
     button_row,
-    confirm,
+    failure_text,
     heading,
     note,
     push_button,
     scrolled,
 )
-from shiny_egg.ui.project_windows import ProjectWindow
+from shiny_egg.ui.settings import load_folder_setting, save_folder_setting
 from shiny_egg.ui.swatch_grid import SwatchGrid
 from shiny_egg.wording import quantity
-from shiny_egg.workspace import Workspace
 
 TITLE = "Palettes"
-WARNING = (
-    "Colors belong to the game, not the level: changing one changes every "
-    "level and screen that uses it. The canvas shows the change right away; "
-    "Save keeps it, and the next build puts it in the game."
-)
 NO_LEVEL = "No level is loaded: open one to see its colors."
 NO_PICTURE = "The canvas does not draw this level: its colors are read from a picture."
 NO_GRADIENT = "This level's backdrop is one color: Background row 1, color 0."
 STREAMS_NONE = "This level replaces its gradient with its own effect: none is shown."
 #: The family list's width beside the entries, in pixels.
-FAMILY_WIDTH = 160
-
+FAMILY_WIDTH = 200
+#: The window's size as it first opens: a gradient's keyframes fit beside
+#: the family list.
+START_SIZE = (840, 760)
+#: The folder palette files were last read from or written to.
+PAL_FOLDER_KEY = "palettes/pal-folder"
+PAL_FILTER = "Palette files (*.pal);;All files (*)"
 
 #: The Level tab's index, and the All Palettes tab's.
 LEVEL_TAB = 0
 ALL_TAB = 1
 
 
-class PaletteWindow(ProjectWindow):
+class PaletteWindow(ColorWindow):
     """The project's colors. Kept by the window and given the workspace by
     :meth:`show_workspace`."""
 
     TITLE = TITLE
+    FILE_FILTER = PAL_FILTER
+
+    #: Edit Gradient: the gradient window is asked for on the entry of this
+    #: title.
+    gradient_requested = Signal(str)
 
     def __init__(self, pane: LevelPane, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._pane = pane
-        #: :data:`SOURCES` as last read, and what was read from them. The
-        #: tables are read again only when the files besides the blob's, or
-        #: the blob's labels, change, not for a color.
-        self._sources: tuple[bytes, ...] | None = None
-        self._layout: tuple[object, ...] | None = None
-        self._tables: palette_map.PaletteTables | None = None
         self.families: tuple[Family, ...] = ()
-        self._blob = b""
-        self._stock = b""
-        self._edited: dict[int, int] = {}
         #: The grid holding the selection, while one does.
         self._active: SwatchGrid | None = None
         self._routing = False
-        #: Change's color dialog, which refreshes the window as it closes.
-        self._color_change = ColorChange(self, self.refresh)
 
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
@@ -105,7 +106,21 @@ class PaletteWindow(ProjectWindow):
         column = QVBoxLayout(level)
         self.level_title = QLabel()
         self.level_title.setWordWrap(True)
-        column.addWidget(self.level_title)
+        self.export_button = push_button(
+            "&Export Palette...",
+            self.export_palette,
+            "Write the level's 256 colors to a .pal file.",
+        )
+        self.import_button = push_button(
+            "&Import Palette...",
+            self.import_palette,
+            "Change the level's colors to those of a .pal file.",
+        )
+        top = QHBoxLayout()
+        top.addWidget(self.level_title, 1)
+        top.addWidget(self.export_button)
+        top.addWidget(self.import_button)
+        column.addLayout(top)
         self.background_title = heading("Background")
         self.background = SwatchGrid(ROW)
         self.sprites_title = heading("Sprites")
@@ -113,16 +128,21 @@ class PaletteWindow(ProjectWindow):
         self.gradient_title = heading("Gradient, bottom of the level first")
         self.gradient_note = note()
         self.gradient = SwatchGrid(GRADIENT_KEYFRAMES)
+        #: The title of the catalog's gradient the Level tab shows.
+        self._level_gradient = ""
+        self.gradient_button = _gradient_button(
+            lambda: self.gradient_requested.emit(self._level_gradient)
+        )
         for widget in (
             self.background_title,
             self.background,
             self.sprites_title,
             self.sprites,
-            self.gradient_title,
-            self.gradient_note,
-            self.gradient,
         ):
             column.addWidget(widget)
+        column.addLayout(_headed(self.gradient_title, self.gradient_button))
+        column.addWidget(self.gradient_note)
+        column.addWidget(self.gradient)
         column.addStretch(1)
         self.tabs.addTab(scrolled(level), "Level")
 
@@ -134,16 +154,14 @@ class PaletteWindow(ProjectWindow):
         self._entries_area.setWidgetResizable(True)
         every.addWidget(self._entries_area)
         every.setStretchFactor(1, 1)
-        every.setSizes([FAMILY_WIDTH, 4 * FAMILY_WIDTH])
+        every.setSizes([FAMILY_WIDTH, 3 * FAMILY_WIDTH])
         self.tabs.addTab(every, "All Palettes")
         #: The selected family's entries' grids, by entry title.
         self.entry_grids: dict[str, SwatchGrid] = {}
+        #: Its gradients' Edit Gradient buttons, likewise.
+        self.entry_buttons: dict[str, QPushButton] = {}
 
-        self.line = QLabel()
-        self.line.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.line)
-        layout.addWidget(note(WARNING))
-        self.change_button = push_button("&Change...", self.change)
         self.revert_button = push_button(
             "Revert C&olor",
             self.revert_color,
@@ -166,13 +184,9 @@ class PaletteWindow(ProjectWindow):
         self._listen(pane.level_changed, self._level_changed)
         self._listen(pane.nicknames_changed, self._level_changed)
         self._listen(pane.changed, self._selection_changed)
-        self.resize(720, 760)
+        self.resize(*START_SIZE)
 
     # -- what is shown ---------------------------------------------------------
-
-    def _entered(self, workspace: Workspace) -> None:
-        self._sources = None
-        self._stock = palettes.blob(workspace.project.stock(DOCUMENT).decode("utf-8"))
 
     def _level_changed(self) -> None:
         self._fill_level()
@@ -183,40 +197,15 @@ class PaletteWindow(ProjectWindow):
         changed."""
         self._mark()
 
-    def _reread(self) -> None:
-        """Read the files again where they changed, and show them."""
-        read = self._workspace.read_file
-        sources = tuple(read(path) for path in SOURCES)
-        if sources != self._sources:
-            try:
-                run = palettes.blob_run(sources[-1].decode("utf-8"))
-                layout = (*sources[:-1], run.labels)
-                tables = (
-                    palette_map.read_tables(read)
-                    if layout != self._layout
-                    else self._tables
-                )
-                blob = run.data
-                edited = palettes.changed(blob, self._stock)
-            except ValueError as error:
-                # A source file as the person wrote it: said, nothing offered.
-                self._sources = None
-                self._layout = None
-                self._tables = None
-                self.line.setText(f"The colors cannot be read: {error}")
-                self.tabs.setEnabled(False)
-                self._sync()
-                return
-            self.tabs.setEnabled(True)
-            self._sources = sources
-            self._layout = layout
-            self._blob, self._edited = blob, edited
-            if tables != self._tables:
-                self._tables = tables
-                self._list_families(palettes.catalogue(tables))
+    def _enable(self, readable: bool) -> None:
+        self.tabs.setEnabled(readable)
+
+    def _show_colors(self, changed: bool) -> None:
+        if changed:
+            if self._colors.families != self.families:
+                self._list_families(self._colors.families)
             self._fill_entries()
         self._fill_level()
-        self._sync()
 
     def _list_families(self, families: tuple[Family, ...]) -> None:
         """List ``families``, keeping the one selected by its title."""
@@ -234,14 +223,21 @@ class PaletteWindow(ProjectWindow):
         if self._active in self.entry_grids.values():
             self._activate(None)
         self.entry_grids = {}
+        self.entry_buttons = {}
         page = QWidget()
         column = QVBoxLayout(page)
         for entry in self._family.entries if self._family else ():
-            column.addWidget(heading(entry.title))
-            if entry.selected_by != entry.title:
-                column.addWidget(note(f"Selected by {entry.selected_by}."))
-            if entry.shares:
-                column.addWidget(note(f"Shares colors with {', '.join(entry.shares)}."))
+            title = heading(entry.title)
+            if entry.is_gradient:
+                button = _gradient_button(
+                    lambda title=entry.title: self.gradient_requested.emit(title)
+                )
+                self.entry_buttons[entry.title] = button
+                column.addLayout(_headed(title, button))
+            else:
+                column.addWidget(title)
+            for text in entry_notes(entry):
+                column.addWidget(note(text))
             grid = SwatchGrid(max(len(row) for row in entry.rows))
             self._join(grid)
             self.entry_grids[entry.title] = grid
@@ -281,7 +277,7 @@ class PaletteWindow(ProjectWindow):
             return
         for entry in self._family.entries:
             self.entry_grids[entry.title].set_rows(
-                palettes.entry_swatches(entry, self._blob, self._edited)
+                palettes.entry_swatches(entry, self._colors.blob, self._colors.edited)
             )
 
     def _fill_level(self) -> None:
@@ -291,7 +287,7 @@ class PaletteWindow(ProjectWindow):
         snapshot = None if tab is None else tab.snapshot
         captured = (
             None
-            if snapshot is None or self._tables is None
+            if snapshot is None or not self._readable
             else self._pane.drawn_data(tab.level, PALETTE_BLOB)
         )
         shown = captured is not None
@@ -320,9 +316,9 @@ class PaletteWindow(ProjectWindow):
             stages.world_of(tab.level),
             captured,
             snapshot.cgram,
-            self._blob,
-            self._tables,
-            self._edited,
+            self._colors.blob,
+            self._colors.tables,
+            self._colors.edited,
         )
         half = COLORS // 2
         for grid, part in (
@@ -367,12 +363,15 @@ class PaletteWindow(ProjectWindow):
                 else STREAMS_NONE
             )
             self.gradient_title.setVisible(False)
+            self.gradient_button.setVisible(False)
             self.gradient_note.setText(text)
             self.gradient_note.setVisible(bool(text))
             self.gradient.set_rows(())
             self.gradient.setVisible(False)
             return
+        self._level_gradient = header_swatches.entry(self.families, background).title
         self.gradient_title.setVisible(True)
+        self.gradient_button.setVisible(True)
         self.gradient_note.setVisible(False)
         self.gradient.setVisible(True)
         self.gradient.set_rows(
@@ -381,9 +380,9 @@ class PaletteWindow(ProjectWindow):
                     background,
                     captured,
                     gradient,
-                    self._blob,
-                    self._tables,
-                    self._edited,
+                    self._colors.blob,
+                    self._colors.tables,
+                    self._colors.edited,
                 )
             ]
         )
@@ -423,58 +422,97 @@ class PaletteWindow(ProjectWindow):
         """The selected color."""
         return None if self._active is None else self._active.swatch
 
-    def _sync(self) -> None:
+    def _sync_buttons(self, idle: bool) -> None:
         swatch = self.swatch
-        readable = self._tables is not None
-        if readable:
-            self.line.setText(palettes.line(swatch))
-        idle = self.color_dialog is None
-        self.change_button.setEnabled(idle and swatch is not None)
         self.revert_button.setEnabled(idle and swatch is not None and swatch.edited)
-        self.revert_all_button.setEnabled(idle and readable and bool(self._edited))
+        self.revert_all_button.setEnabled(idle and bool(self._colors.edited))
+        # The two halves are empty while the tab shows no level.
+        shown = self._readable and bool(self.background.swatches)
+        self.export_button.setEnabled(shown)
+        self.import_button.setEnabled(shown and idle)
 
-    # -- changing a color -----------------------------------------------------
-
-    @property
-    def color_dialog(self) -> QColorDialog | None:
-        """The color dialog Change put up, while it is."""
-        return self._color_change.dialog
-
-    def change(self) -> None:
-        """Put the color dialog up for the selected color
-        (:class:`~shiny_egg.ui.color_change.ColorChange`)."""
-        swatch = self.swatch
-        if swatch is None or self.color_dialog is not None:
-            return
-        self._color_change.start(self._workspace, swatch.offset, swatch.word)
-        self._sync()
+    # -- changing colors ---------------------------------------------------------
 
     def revert_color(self) -> None:
         """The selected color back to the stock file's."""
-        offset = self.swatch.offset
-        palettes.edit(
-            self._workspace,
-            {offset: palette_map.word(self._stock, offset)},
-            "Revert Color",
-        )
-        self.refresh()
+        self._edit(self._colors.reverted([self.swatch.offset]), "Revert Color")
 
     def revert_all(self) -> None:
         """Every color back to the stock file's, once asked."""
-        count = len(self._edited)
+        count = len(self._colors.edited)
         if not self._confirm(
             f"Revert all {quantity(count, 'changed color')}?",
             "Every color goes back to the original. Undo can reverse this.",
             "Revert All",
         ):
             return
-        palettes.edit(
-            self._workspace,
-            {offset: palette_map.word(self._stock, offset) for offset in self._edited},
-            "Revert All Colors",
-        )
-        self.refresh()
+        self._edit(self._colors.reverted(self._colors.edited), "Revert All Colors")
 
-    def _confirm(self, message: str, detail: str, action: str) -> bool:
-        """Ask before losing work; a method so a test can answer."""
-        return confirm(self, message, detail, action)
+    # -- palette files -----------------------------------------------------------
+
+    @property
+    def _level_colors(self) -> tuple[Swatch, ...]:
+        """CGRAM's colors as the Level tab's two grids show them."""
+        return self.background.swatches + self.sprites.swatches
+
+    def export_palette(self) -> None:
+        """Write the level's colors, those with no source too, where the
+        person asks."""
+        chosen = self._choose_save(
+            f"{APP_NAME} - Export Palette",
+            load_folder_setting(PAL_FOLDER_KEY)
+            / f"Level {self._pane.tab.level:02X}.pal",
+        )
+        if chosen is None:
+            return
+        try:
+            chosen.write_bytes(
+                pal_file.encode([swatch.word for swatch in self._level_colors])
+            )
+        except OSError as error:
+            self._warn(f"{chosen.name} was not written.", str(error))
+            return
+        save_folder_setting(PAL_FOLDER_KEY, chosen)
+        self.line.setText(f"Exported the level's colors to {chosen}.")
+
+    def import_palette(self) -> None:
+        """Make the level's colors those of a file the person picks, as one
+        step, and say how many could not be."""
+        chosen = self._choose_open(
+            f"{APP_NAME} - Import Palette", load_folder_setting(PAL_FOLDER_KEY)
+        )
+        if chosen is None:
+            return
+        try:
+            words = pal_file.decode(chosen.read_bytes())
+        except (OSError, PalError) as error:
+            self._warn(
+                f"{chosen.name} was not imported.",
+                failure_text(error, (OSError, PalError)),
+            )
+            return
+        save_folder_setting(PAL_FOLDER_KEY, chosen)
+        changes, unsourced = pal_file.changes(self._level_colors, words)
+        self._edit(changes, "Import Palette")
+        if unsourced:
+            self._warn(
+                f"{quantity(unsourced, 'color')} could not be changed.",
+                "The file differs from the level in colors that cannot be "
+                "edited, shown hatched: where the game loads them from is not "
+                "known.",
+            )
+
+
+def _gradient_button(act: Callable[[], object]) -> QPushButton:
+    return push_button(
+        "Edit Gradient...", act, "Change, fill or clear the whole gradient."
+    )
+
+
+def _headed(title: QLabel, button: QPushButton) -> QHBoxLayout:
+    """``title`` with ``button`` beside it."""
+    row = QHBoxLayout()
+    row.addWidget(title)
+    row.addWidget(button)
+    row.addStretch(1)
+    return row

@@ -23,12 +23,13 @@ from PySide6.QtWidgets import (
 from shiny_egg import APP_NAME, patches
 from shiny_egg.build import BuildError
 from shiny_egg.project import Project, ProjectError
-from shiny_egg.stock_build import stock
+from shiny_egg.stock_build import stock, stock_seconds
 from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.job_dialog import JobDialog
 from shiny_egg.ui.messages import answered
 from shiny_egg.wording import quantity
 from yi_tools.patches import PatchError
+from yi_tools.progress import Meter
 
 #: The item data slot holding the patch's id.
 _ID_ROLE = Qt.ItemDataRole.UserRole
@@ -73,10 +74,13 @@ class ImportDialog(JobDialog):
         self._workers = editor_preferences().build_processes
 
     def work(self, on_progress: Callable[[str], None]) -> list[ImportOutcome]:
-        found = stock(self._project, on_progress, self._workers)
+        # About a second a file.
+        stages = {"stock": stock_seconds(), "files": len(self._paths)}
+        meter = Meter(on_progress, stages)
+        found = stock(self._project, meter.within("stock"), self._workers)
         outcome = []
-        for path in self._paths:
-            on_progress(f"converting {path.name}")
+        for at, path in enumerate(self._paths):
+            meter.at("files", f"Converting {path.name}", at / len(self._paths))
             try:
                 result: patches.Arrived | str = patches.import_file(
                     self._project, path, found, self._headers.get(path)

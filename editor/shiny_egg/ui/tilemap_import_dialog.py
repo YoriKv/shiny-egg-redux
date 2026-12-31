@@ -10,8 +10,8 @@ the test waits for. The settings are the picture's place and size in the
 layer's tiles, the palette rows it may use, the colors matched or made, the
 engine's Edge colors, Dither and Detail, the priority bit and which cells it
 may overwrite (:class:`~shiny_egg.image_import_tilemap.Overwrite`). The test
-runs the engine in the dialog's child process
-(:class:`~shiny_egg.image_import_child.Converter`) off the UI thread,
+runs the engine in an interpreter of its own
+(:class:`~shiny_egg.image_import_converter.Converter`) off the UI thread,
 started again :data:`~shiny_egg.ui.image_import_parts.DEBOUNCE_MS` after a
 setting last changed, and rules on its result in this process
 (:func:`~shiny_egg.image_import_tilemap.plan`). Import hands the plan to the
@@ -61,7 +61,7 @@ from shiny_egg.image_import import (
     Settings,
     aligned,
 )
-from shiny_egg.image_import_child import Converter
+from shiny_egg.image_import_converter import Converter
 from shiny_egg.image_import_tilemap import COLORS_LABEL, LABEL, Overwrite, Plan, Target
 from shiny_egg.layer_area import LAYOUTS
 from shiny_egg.raster import rgb
@@ -670,7 +670,7 @@ class TilemapImportDialog(QDialog):
         settings: Settings,
         reserved: Collection[int],
     ) -> tuple[Result, Picture]:
-        """The engine's run, in the converter's child process; run on the
+        """The engine's run, in the converter's interpreter; asked on the
         reader's thread. A method so tests replace it."""
         return self._converter.run(picture, spec, rows, settings, reserved)
 
@@ -736,9 +736,8 @@ class TilemapImportDialog(QDialog):
 
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
         self._timer.stop()
-        self._converter.stop()
-        # As Import Image's: a job still running could start another child.
+        # First, as Import Image's.
+        self._converter.close()
         self._reader.wait_and_close()
         self._others.close()
-        self._converter.close()
         super().done(result)

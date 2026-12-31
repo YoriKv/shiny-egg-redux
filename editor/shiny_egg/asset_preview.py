@@ -55,9 +55,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cached_property
-from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
+from shiny_egg.added_rows import row_at
 from shiny_egg.build import (
     ASSET_FOLDERS,
     GRAPHICS_FOLDER,
@@ -232,15 +232,11 @@ def built_added(rom: Path, image: bytes) -> frozenset[Added]:
     }
     names = labels_held_beside(rom, {*streams, *(kind.rows_table for kind in KINDS)})
     held = {streams[name] for name in names if name in streams}
-    # A kind's rows end where the next kind's start.
-    for kind, after in pairwise(KINDS):
-        if kind.streamed or after.rows_table not in names:
+    for kind in KINDS:
+        if kind.streamed:
             continue
-        # The LZ16 rows continue the LZ16 table, whose first row is file $00's.
-        first = 0 if kind.rows_table == kind.table else kind.first
         for number in kind.numbers:
-            at = names[kind.rows_table] + (number - first) * ROW_BYTES
-            if at >= names[after.rows_table]:
+            if (at := row_at(names, kind, number)) is None:
                 break
             offset = rom_offset(at)
             if int.from_bytes(image[offset : offset + ROW_BYTES], "little") & FILE_ROW:

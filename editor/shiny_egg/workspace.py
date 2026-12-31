@@ -217,7 +217,7 @@ class Workspace:
             written = [relative for relative in paths if relative in self._pending]
             if written:
                 self.save(written)
-        except (ProjectError, OSError):
+        except ProjectError, OSError:
             for relative in paths:
                 if relative in before:
                     self._pending[relative] = before[relative]

@@ -17,6 +17,7 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
+from yi_tools.cli_progress import Printed
 from yi_tools.closure import bundle, closure
 from yi_tools.codegraph import CodeGraph, Label, Site, is_memory, load_graph
 from yi_tools.features import add_feature_argument, checked
@@ -54,8 +55,7 @@ _NOTE = (
 )
 
 
-def _say(message: str) -> None:
-    print(f"> {message}", file=sys.stderr)
+_say = Printed(stderr=True)
 
 
 def command_graph(args: argparse.Namespace, features: Iterable[str] = ()) -> CodeGraph:

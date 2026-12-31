@@ -20,11 +20,10 @@
 ; less while bit 7 of !RAM_YI_TitleScreen_Reason is set: a world's end, after the boss clear or
 ; the final cinema has moved CurrentWorld on a world.
 ;
-; INPUTS:   8-bit A; !RAM_YI_Level_CurrentWorldLo; !RAM_YI_TitleScreen_Reason; DBR $00.
-; OUTPUTS:  !RAM_YI_Level_FinalWorldUnlockedFlagLo; DP $10 = $68; 8-bit X.
+; INPUTS:   8-bit A and X; !RAM_YI_Level_CurrentWorldLo; !RAM_YI_TitleScreen_Reason; DBR $00.
+; OUTPUTS:  !RAM_YI_Level_FinalWorldUnlockedFlagLo; DP $10 = $68.
 ;---------------------------------------------------------------------------
 CODE_AdvancedTitle_SetVersion:
-	SEP.b #$10
 	LDA.w !RAM_YI_Level_CurrentWorldLo
 	LSR
 	BIT.w !RAM_YI_TitleScreen_Reason

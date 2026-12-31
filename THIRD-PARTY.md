@@ -181,7 +181,7 @@ The interpreter, bundled by PyInstaller.
 |---|---|
 | Upstream | <https://www.python.org/downloads/> |
 | Licence | PSF License Agreement |
-| Version | 3.12 (`.python-version`) |
+| Version | 3.15 (`.python-version`) |
 
 ## Keeping this file true
 

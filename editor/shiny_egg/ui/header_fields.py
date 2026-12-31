@@ -5,9 +5,9 @@ share, so a field reads and changes the same way in both.
 A value is named from :mod:`shiny_egg.header_catalog` or, where it has no
 name, after the levels that use it (:mod:`shiny_egg.header_guide`). The
 saved headers those names come from are read off the UI thread
-(:class:`~shiny_egg.ui.reader.Reader`) when first needed and again after
-anything is written: the rows show at once, and the names from usage when
-the headers land. Choosing a row is one undo step through the tab's
+(:class:`~shiny_egg.ui.level_headers.LevelHeaders`) when first needed and
+again after anything is written: the rows show first, and the names from usage
+when the headers land. Choosing a row is one undo step through the tab's
 :class:`~shiny_egg.ui.level_editing.LevelEditor`; a change across BG1
 tileset 2 that reads a record's width differently is asked about first,
 through the window's ``ask``. A field with a reference has a ``?`` beside its
@@ -15,9 +15,9 @@ combo that opens it (:class:`~shiny_egg.ui.header_reference.ReferenceWindow`),
 and under the combo the layers of the value it shows
 (:class:`~shiny_egg.ui.layer_stack.LayerStack`), following it at once. The
 rows work out which of each value's example levels still hold it, for the
-reference's cards. Beside a tileset field's combo, a menu wearing a palette
-mark (:attr:`~shiny_egg.ui.icons.Icon.PALETTE`), its tooltip naming it,
-offers the palettes the other levels holding that tileset pair it with
+reference's cards. Beside a tileset field's combo, a menu
+(:class:`~shiny_egg.ui.matching_palettes.MatchingPalettes`) offers the
+palettes the other levels holding that tileset pair it with
 (:func:`~shiny_egg.header_guide.matching_palettes`); a pick sets the paired
 palette field, one undo step as any. The Music row names each setting by the
 song it starts in the last build and has a Play beside its combo
@@ -33,13 +33,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from PySide6.QtCore import QObject, Qt, SignalInstance
+from PySide6.QtCore import QObject, SignalInstance
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
 from shiny_egg import header_catalog, project_audio
 from shiny_egg.edit import Level, reinterpreted
 from shiny_egg.header import MUSIC, fields, position
-from shiny_egg.header_catalog import FieldInfo
 from shiny_egg.header_guide import (
     PAIRED_PALETTES,
     Usage,
@@ -47,9 +46,7 @@ from shiny_egg.header_guide import (
     examples,
     matching_palettes,
     reread_question,
-    saved_headers,
     usage,
-    usage_name,
     value_text,
 )
 from shiny_egg.stages import StageMap
@@ -57,15 +54,16 @@ from shiny_egg.ui.audition_player import AuditionPlayer
 from shiny_egg.ui.editing_kinds import Editors
 from shiny_egg.ui.header_music import HeaderMusic
 from shiny_egg.ui.header_reference import ReferenceWindow
-from shiny_egg.ui.icon_font import palette_icon
-from shiny_egg.ui.icons import Icon
 from shiny_egg.ui.layer_stack import LayerStack, mode_line, set_mode
-from shiny_egg.ui.level_tab import LevelTab
+from shiny_egg.ui.level_headers import LevelHeaders, OpenLevels
+from shiny_egg.ui.matching_palettes import (
+    MATCHES_READING,
+    MATCHES_UNREAD,
+    MatchingPalettes,
+)
 from shiny_egg.ui.messages import bring_forward, failure_text, note
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.searchable_combo import StillComboBox
-from shiny_egg.ui.theme import follow_theme
-from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.wording import and_list
 from shiny_egg.workspace import Workspace
 from yi_tools.custom_songs import ADDED_SETTINGS, spelled
@@ -74,10 +72,6 @@ from yi_tools.features import ADVANCED_LEVEL_SETTINGS, CUSTOM_AUDIO
 if TYPE_CHECKING:
     from shiny_egg.ui.level_editing import LevelEditor
 
-#: An unnamed value's name while the levels' headers are read, and once
-#: they could not be.
-READING = "(reading the levels)"
-UNREAD_NAME = "(levels not read)"
 UNREAD = "Could not read the other levels' headers to name these values: {reason}"
 #: Each combo is as wide as this needs, whatever it holds.
 COMBO_SAMPLE = "$00  Castle, Watercourse and Candles"
@@ -90,41 +84,21 @@ ADDED_TIP = (
 ADDED_OFF_TIP = "Turn on {features} in Project > Features to choose an added music ID."
 #: The tooltip of a field's reference button.
 REFERENCE_TIP = "What each {label} does"
-#: A tileset field's matching palettes menu, which wears a palette mark: its
-#: accessible name, its tooltip while it offers some, and why it is disabled
-#: otherwise. The face has no words, so each tooltip names it.
-MATCHING_PALETTES = "Matching Palettes"
+#: The tooltip of a tileset field's matching palettes while it offers some, and
+#: where no other level holds the tileset.
 MATCHES_TIP = (
     "Matching palettes: set the {label} to one that other levels with this tileset use."
 )
-MATCHES_READING = "Matching palettes: reading the other levels."
-MATCHES_UNREAD = "Matching palettes: could not read the other levels."
 MATCHES_NONE = "Matching palettes: no other level uses this tileset."
 
 
-def _wear_palette(combo: StillComboBox) -> None:
-    """``combo``'s palette mark, baked again for the theme and the screen."""
-    combo.label_icon = palette_icon(
-        Icon.PALETTE, combo.palette(), combo.iconSize(), combo.devicePixelRatioF()
-    )
-    combo.update()
-
-
-class HeaderEditors(Editors, Protocol):
+class HeaderEditors(Editors, OpenLevels, Protocol):
     """The level pane, as a header window follows it: the current tab's
-    editor, the stage map usage is grouped by, and the open tabs, whose
-    documents are the levels' headers as Save would leave them."""
+    editor, and what :class:`~shiny_egg.ui.level_headers.LevelHeaders`
+    reads."""
 
     #: The tabs, the project or the stage map changed.
     level_changed: SignalInstance
-
-    @property
-    def stage_map(self) -> StageMap: ...
-
-    @property
-    def open_levels(self) -> list[int]: ...
-
-    def tab_of(self, level: int) -> LevelTab | None: ...
 
     def go_to(self, level: int) -> None: ...
 
@@ -145,7 +119,7 @@ class FieldRow:
     mode: QLabel | None = None
     #: The palettes other levels pair the tileset with, beside the combo;
     #: ``None`` for a field other than a tileset.
-    matches: StillComboBox | None = None
+    matches: MatchingPalettes | None = None
 
 
 class HeaderFields(QObject):
@@ -172,13 +146,8 @@ class HeaderFields(QObject):
         self._ask = ask
         self._changed = changed
         self._workspace: Workspace | None = None
-        #: Follows the workspace's writes.
-        self._following = WorkspaceFollower(self)
-        #: Every level's header as saved, read when first needed and again
-        #: after anything is written; and why the last reading failed.
-        self._saved: dict[int, bytes] | None = None
-        self.unread: Exception | None = None
         self._reader = Reader(self)
+        self._levels = LevelHeaders(editors, self._reader, self._moved, self)
         #: What the rows were last filled from: the document's header, every
         #: level's (``None`` until read), the stage map, the document's
         #: level, which the matching palettes leave out, the version of the
@@ -224,15 +193,9 @@ class HeaderFields(QObject):
                 self._samples[index] = {}
             matches = None
             if index in PAIRED_PALETTES:
-                matches = StillComboBox("")
-                matches.label = ""
-                matches.setAccessibleName(MATCHING_PALETTES)
-                follow_theme(
-                    matches, lambda matches=matches: _wear_palette(matches), scale=True
-                )
-                _wear_palette(matches)
-                matches.activated.connect(
-                    lambda chosen, index=index: self._matched(index, chosen)
+                matches = MatchingPalettes()
+                matches.picked.connect(
+                    lambda value, index=index: self._matched(index, value)
                 )
             row = FieldRow(
                 QLabel(info.label),
@@ -274,24 +237,16 @@ class HeaderFields(QObject):
     def set_workspace(self, workspace: Workspace | None) -> None:
         """Read usage from ``workspace``'s project from here on; ``None``
         when no project is open."""
-        self._following.follow(workspace, inputs_changed=self._written)
+        self._levels.set_workspace(workspace)
         self._workspace = workspace
         if self.music is not None:
             self.music.set_project(None if workspace is None else workspace.project)
-        self._forget()
-
-    def _forget(self) -> None:
-        """The saved headers are read again when next needed, and nothing
-        read before lands."""
-        self._saved = None
-        self.unread = None
         self._filled = None
-        self._reader.forget()
 
-    def _written(self) -> None:
-        """Something was written: the saved headers are read again, now if
-        the window shows."""
-        self._forget()
+    def _moved(self) -> None:
+        """The levels' headers landed or could not be read, or something was
+        written: they are read again, now if the window shows."""
+        self._filled = None
         self._changed()
 
     @property
@@ -303,9 +258,10 @@ class HeaderFields(QObject):
     def unread_text(self) -> str:
         """Why no value is named after its levels; ``""`` while they can
         be."""
-        if self.unread is None:
+        unread = self._levels.unread
+        if unread is None:
             return ""
-        return UNREAD.format(reason=failure_text(self.unread, OSError))
+        return UNREAD.format(reason=failure_text(unread, OSError))
 
     def close(self) -> None:
         """End the reader's thread, and close the reference windows. Headers
@@ -347,32 +303,6 @@ class HeaderFields(QObject):
     def _editor(self) -> LevelEditor | None:
         return self._editors.editor
 
-    def _headers(self) -> dict[int, bytes] | None:
-        """Every level's header as Save would leave it; ``None`` until the
-        saved ones are read, which this asks for."""
-        if self._saved is None:
-            if not self._reader.reading and self.unread is None:
-                project = self._workspace.project
-                self._reader.ask(
-                    lambda: saved_headers(project), self._read, self._failed
-                )
-            return None
-        headers = dict(self._saved)
-        for level in self._editors.open_levels:
-            document = self._editors.tab_of(level).editor.document
-            if document is not None:
-                headers[level] = document.header
-        return headers
-
-    def _read(self, saved: dict[int, bytes]) -> None:
-        self._saved = saved
-        self._changed()
-
-    def _failed(self, error: Exception) -> None:
-        self.unread = error
-        self._filled = None
-        self._changed()
-
     def show_document(self, document: Level) -> None:
         """Fill the rows from ``document``'s header, when it, the levels'
         headers, the stage map or the build's music changed since they were
@@ -381,7 +311,7 @@ class HeaderFields(QObject):
             self.music.follow_build()
         filled = (
             document.header,
-            self._headers(),
+            self._levels.held(),
             self._editors.stage_map,
             self._editors.level,
             None if self.music is None else self.music.version,
@@ -416,7 +346,7 @@ class HeaderFields(QObject):
         # What the project's song sets make of the music settings.
         songs = (
             project_audio.music_choices(self._workspace.project)
-            if MUSIC in self.rows and self._workspace is not None
+            if MUSIC in self.rows
             else {}
         )
         for index, row in self.rows.items():
@@ -445,7 +375,7 @@ class HeaderFields(QObject):
                 if index == MUSIC:
                     text = value_text(option, width, self.music.name(option, choice))
                 else:
-                    text = self._value_text(info, option, width, levels, stage_map)
+                    text = self._levels.value_text(info, option, width, levels)
                 combo.addItem(text, option)
                 if choice is not None and not choice.available and option != value:
                     combo.model().item(combo.count() - 1).setEnabled(False)
@@ -505,26 +435,6 @@ class HeaderFields(QObject):
             return document.field(MUSIC)
         return document.added_music
 
-    def _value_text(
-        self,
-        info: FieldInfo,
-        value: int,
-        width: int,
-        levels: dict[int, tuple[int, ...]] | None,
-        stage_map: StageMap,
-    ) -> str:
-        """``value``'s row of field ``info``: its name, or one after the
-        ``levels`` holding each value; with ``levels`` ``None``, as being
-        read or as unread."""
-        named = info.values.get(value)
-        if named is not None:
-            name = named.name
-        elif levels is not None:
-            name = usage_name(levels.get(value, ()), stage_map)
-        else:
-            name = READING if self.unread is None else UNREAD_NAME
-        return value_text(value, width, name)
-
     def _fill_matches(
         self,
         index: int,
@@ -547,28 +457,18 @@ class HeaderFields(QObject):
             if headers is None
             else matching_palettes(headers, bits, self._editors.level, index, stage_map)
         )
-        matches.blockSignals(True)
-        matches.clear()
-        for value, levels in found:
-            text = self._value_text(info, value, width, used[palette], stage_map)
-            noun = "level" if len(levels) == 1 else "levels"
-            matches.addItem(f"{text}  ({len(levels)} {noun})", value)
-            matches.setItemData(
-                matches.count() - 1,
-                usage_name(levels, stage_map),
-                Qt.ItemDataRole.ToolTipRole,
-            )
-        # The first item added to a combo becomes current.
-        matches.setCurrentIndex(-1)
-        matches.blockSignals(False)
         if headers is None:
-            tip = MATCHES_READING if self.unread is None else MATCHES_UNREAD
+            tip = MATCHES_READING if self._levels.unread is None else MATCHES_UNREAD
         elif not found:
             tip = MATCHES_NONE
         else:
             tip = MATCHES_TIP.format(label=info.label)
-        matches.setEnabled(bool(found))
-        matches.setToolTip(tip)
+        matches.show_matches(
+            found,
+            lambda value: self._levels.value_text(info, value, width, used[palette]),
+            stage_map,
+            tip,
+        )
 
     def _show_stack(self, index: int) -> None:
         """Under field ``index``'s combo, the SNES mode and the layers of the
@@ -604,11 +504,10 @@ class HeaderFields(QObject):
             return
         editor.set_header_field(index, value)
 
-    def _matched(self, index: int, row: int) -> None:
-        """Make the palette paired with tileset field ``index`` hold the
-        value of its matching palettes' ``row``."""
+    def _matched(self, index: int, value: int) -> None:
+        """Make the palette paired with tileset field ``index`` hold
+        ``value``, picked among its matching palettes."""
         palette = PAIRED_PALETTES[index]
-        value = self.rows[index].matches.itemData(row)
         editor = self._editor
         if value != editor.document.field(palette):
             editor.set_header_field(palette, value)

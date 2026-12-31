@@ -20,6 +20,9 @@
 ;	%LEVEL_CHECKPOINTS($1F, $42, $50, $1F, $40, $50, $00)	; the checkpoints, six bytes a middle ring
 ;	%LEVEL_MUSIC($1F, $14)			; the music, the same around its one byte
 ;	%LEVEL_PAUSE_ITEMS($1F, $01)		; the pause items, the same around their one byte
+;	%LEVEL_DOORS($1F, $B8, $05, $77, $00, ...)	; the Rotating Doors' warps, the same around their sixteen bytes
+;	%LEVEL_YOSHI_MODE($1F, $01)		; the Yoshi mode, the same around its one byte, with Advanced level
+;						; Yoshi settings on (YoshiModes_Load.asm)
 ;
 ; <length> is counted by the assembler: written as a placeholder and filled in where the setting closes.
 
@@ -30,6 +33,8 @@
 !AdvancedLevelSettings_Tag_Checkpoints = $04
 !AdvancedLevelSettings_Tag_Music = $05
 !AdvancedLevelSettings_Tag_PauseItems = $06
+!AdvancedLevelSettings_Tag_Doors = $07
+; $08 is Advanced level Yoshi settings' (YoshiModes_Load.asm).
 
 ; Sets !AdvancedLevelSettings_IsLevel to 1 when <ID> is a level-data ID of this build: $00-$DD, and with
 ; Additional level IDs the IDs from !AdditionalLevelIDs_First up; to 0 otherwise. Two ifs: an assert's
@@ -101,6 +106,7 @@ endmacro
 ; DATA_lz2_compressed_gfx_ptrs, an added tilemap AddedGraphics/Files.asm declares (Features/AddedGraphics.asm)
 ; or $FFFF for the file the level's BG2 or BG3 tileset gives.
 macro LEVEL_TILEMAPS(Level, BG2, BG3)
+	assert <BG3> != $0000, "%LEVEL_TILEMAPS(<Level>, <BG2>, <BG3>): file $0000 is no Layer 3 tilemap."
 	%AdvancedLevelSettings_TilemapFile(<Level>, <BG2>, <BG3>, <BG2>, 2)
 	%AdvancedLevelSettings_TilemapFile(<Level>, <BG2>, <BG3>, <BG3>, 3)
 	%LEVEL_SETTING(<Level>, !AdvancedLevelSettings_Tag_Tilemaps)
@@ -171,6 +177,28 @@ macro LEVEL_PAUSE_ITEMS(Level, Locked)
 	%LEVEL_SETTING_END()
 endmacro
 
+; <Level>'s doors: where its Rotating Doors lead in place of DATA_rotating_door_warps, four bytes a door in
+; that table's order: a level-data ID, the X and Y cell and the arrival state, as a screen exit's record.
+macro LEVEL_DOORS(Level, ...)
+	if sizeof(...) != 16
+		error "%LEVEL_DOORS(<Level>, ...) takes four bytes a door, four doors."
+	else
+		%LEVEL_SETTING(<Level>, !AdvancedLevelSettings_Tag_Doors)
+		!AdvancedLevelSettings_Slot = 0
+		while !AdvancedLevelSettings_Slot < 16
+			!AdvancedLevelSettings_Door #= !AdvancedLevelSettings_Slot/4+1
+			%ADVANCED_LEVEL_SETTINGS_IS_LEVEL(<...[!AdvancedLevelSettings_Slot]>)
+			assert !AdvancedLevelSettings_IsLevel == 1, "%LEVEL_DOORS(<Level>, ...): door !AdvancedLevelSettings_Door's level is not a level-data ID of the build."
+			assert <...[!AdvancedLevelSettings_Slot+1]> >= $00 && <...[!AdvancedLevelSettings_Slot+1]> <= $FF, "%LEVEL_DOORS(<Level>, ...): door !AdvancedLevelSettings_Door's X cell is not a byte."
+			assert <...[!AdvancedLevelSettings_Slot+2]> >= $00 && <...[!AdvancedLevelSettings_Slot+2]> <= $7F, "%LEVEL_DOORS(<Level>, ...): door !AdvancedLevelSettings_Door's Y cell is not $00-$7F."
+			assert <...[!AdvancedLevelSettings_Slot+3]> >= $00 && <...[!AdvancedLevelSettings_Slot+3]> <= $0A, "%LEVEL_DOORS(<Level>, ...): door !AdvancedLevelSettings_Door's arrival is not $00-$0A."
+			db <...[!AdvancedLevelSettings_Slot]>, <...[!AdvancedLevelSettings_Slot+1]>, <...[!AdvancedLevelSettings_Slot+2]>, <...[!AdvancedLevelSettings_Slot+3]>
+			!AdvancedLevelSettings_Slot #= !AdvancedLevelSettings_Slot+4
+		endwhile
+		%LEVEL_SETTING_END()
+	endif
+endmacro
+
 %patchcode()
 
 ;---------------------------------------------------------------------------
@@ -180,7 +208,7 @@ endmacro
 ; !RAM_YI_Level_KeptLevelID and <tag>, compared as one word.
 ; JSL it.
 ;
-; INPUTS:   M 16-bit; A's low byte = the tag. Any X width, any DBR and D.
+; INPUTS:   M 16-bit; A = the tag. Any X width, any DBR and D.
 ; OUTPUTS:  Carry set when found, X = the offset of its payload in
 ;           YI_AdvancedLevelSettings_Records (LDA.l YI_AdvancedLevelSettings_Records,x
 ;           reads its first byte). Carry clear when the level has no setting
@@ -191,7 +219,6 @@ endmacro
 CODE_AdvancedLevelSettings_Find:
 	REP.b #$10
 	XBA
-	AND.w #$FF00
 	PHA
 	LDA.l !RAM_YI_Level_KeptLevelID		; the level, high byte zero
 	ORA.b $01,s
@@ -290,8 +317,7 @@ CODE_AdvancedLevelSettings_BG2Tilemap:
 	CMP.w #$FFFF
 	BNE.b .Done
 .Tileset:
-	TYX
-	LDA.l DATA_bg2_tilemap_gfx_entries+$01,x
+	LDA.w DATA_bg2_tilemap_gfx_entries+$01,y
 	AND.w #$00FF
 .Done:
 	RTL
@@ -300,14 +326,14 @@ CODE_AdvancedLevelSettings_BG2Tilemap:
 ; CODE_AdvancedLevelSettings_BG3Tilemap -- Layer 3's file of the tilemaps
 ; setting. JSLed from CODE_load_bg3_tilemap, once the BG3 tileset is known
 ; not to be $00, in place of REP.b #$20 : LDA.w DATA_bg3_tilemap_table-$03,y,
-; the tileset's file, which it runs without the setting's. A file of 0 loads
-; nothing, the setting's as the tileset's: the loader's BEQ skips the load and
-; the tileset's action byte.
+; the tileset's file, which it runs without the setting's. A tileset's file of
+; 0 loads nothing: the loader's BEQ skips the load and the tileset's action
+; byte. The setting's is never 0, which %LEVEL_TILEMAPS refuses.
 ;
 ; INPUTS:   M and X 8-bit, Y = the tileset's row of DATA_bg3_tilemap_table
 ;           plus 3.
-; OUTPUTS:  M 16-bit, X 8-bit, A = the file, Z set for file 0, as the
-;           displaced LDA leaves them; Y kept.
+; OUTPUTS:  M 16-bit, X 8-bit, A = the file, Z set for the tileset's file 0,
+;           as the displaced LDA leaves them; Y kept.
 ; MODIFIES: X.
 ;---------------------------------------------------------------------------
 CODE_AdvancedLevelSettings_BG3Tilemap:
@@ -319,11 +345,9 @@ CODE_AdvancedLevelSettings_BG3Tilemap:
 	CMP.w #$FFFF
 	BNE.b .Done
 .Tileset:
-	TYX
-	LDA.l DATA_bg3_tilemap_table-$03,x
+	LDA.w DATA_bg3_tilemap_table-$03,y
 .Done:
 	SEP.b #$10					; X 8-bit, as given
-	ORA.w #$0000					; Z for the file, as the LDA sets it
 	RTL
 
 ;---------------------------------------------------------------------------
@@ -382,12 +406,11 @@ CODE_AdvancedLevelSettings_MapArrivalHold:
 ; setup, the camera and the layers from the player, Baby Mario.
 ;
 ; INPUTS:   M 16-bit, DBR as the entrance has them.
-; OUTPUTS:  M 8-bit, the X flag as given.
+; OUTPUTS:  M 8-bit, X of either width: the entrance sets it next.
 ; MODIFIES: A, X; with the setting Y, the player, the camera and what
 ;           CODE_04DB68 writes.
 ;---------------------------------------------------------------------------
 CODE_AdvancedLevelSettings_MapArrival:
-	PHP
 	LDA.w #!AdvancedLevelSettings_Tag_MapArrival
 	JSL.l CODE_AdvancedLevelSettings_Find
 	BCC.b .Done
@@ -400,7 +423,6 @@ CODE_AdvancedLevelSettings_MapArrival:
 	STA.w !EXRAM_YI_Player_XPosLo|!EXRAMBankMirror	; back on the entrance's cell
 	JSL.l CODE_04DB68				; returns with M and X 8-bit
 .Done:
-	PLP						; the X flag as given
 	SEP.b #$20
 	STZ.w $0121
 	RTL
@@ -413,24 +435,29 @@ CODE_AdvancedLevelSettings_MapArrival:
 ; on a load from the map the STZ ends the level intro's state as the player
 ; gets control. It runs the INC, and the STZ unless the level has a map
 ; arrival, which CODE_AdvancedLevelSettings_MapArrival gave the player on
-; this load.
+; this load. With Advanced level Yoshi settings on, it then loads the level's
+; Yoshi mode, which the intro does not run on.
 ;
-; INPUTS:   M 8-bit, DBR as game mode $0E has them.
-; OUTPUTS:  M and X as given.
+; INPUTS:   M and X 8-bit, DBR as game mode $0E has them.
+; OUTPUTS:  M and X 8-bit.
 ; MODIFIES: A, X; !RAM_YI_Global_CurrentGameMode; without the arrival the low
-;           byte of !EXRAM_YI_Player_CurrentStateLo.
+;           byte of !EXRAM_YI_Player_CurrentStateLo; with the Yoshi mode Y and
+;           !EXRAM_YI_YoshiMode_*.
 ;---------------------------------------------------------------------------
 CODE_AdvancedLevelSettings_MapArrivalKeep:
 	INC.w !RAM_YI_Global_CurrentGameMode
-	PHP
 	REP.b #$20
 	LDA.w #!AdvancedLevelSettings_Tag_MapArrival
 	JSL.l CODE_AdvancedLevelSettings_Find
-	SEP.b #$20
+	SEP.b #$30
 	BCS.b .Keep
 	STZ.w !EXRAM_YI_Player_CurrentStateLo|!EXRAMBankMirror
 .Keep:
-	PLP						; M and X as given
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	REP.b #$20
+	JSR.w CODE_YoshiModes_LoadLevel			; the intro is over (YoshiModes_Load.asm)
+	SEP.b #$30
+endif
 	RTL
 
 ;---------------------------------------------------------------------------
@@ -446,9 +473,9 @@ CODE_AdvancedLevelSettings_MapArrivalKeep:
 ; its sparkle is done (CODE_02949D), in place of JSL.l CODE_029507, which it
 ; calls. It looks the ring's cell up in the level's entry, comparing its
 ; first two bytes as a word with the cell its position gives: a level-data
-; sprite is placed at its cell's pixel and the ring does not move. Without
-; an entry the offset is 0. An entry must hold every ring of its level: a
-; ring it lacks is looked for past it.
+; sprite is placed at its cell's pixel and the ring does not move. Every
+; level with a ring must have an entry of every ring it has: a ring without
+; one is looked for from the list's end, one its entry lacks past the entry.
 ;
 ; INPUTS:   M 16-bit, X 8-bit, X = the ring's slot, DBR as the sprite's.
 ; OUTPUTS:  M 16-bit, X 8-bit, X = the slot, as CODE_029507 leaves them.
@@ -469,7 +496,6 @@ CODE_AdvancedLevelSettings_MiddleRing:
 	TSB.w !RAM_YI_Level_MiddleRingCheckpointLo	; the ring's cell: X, then Y
 	LDA.w #!AdvancedLevelSettings_Tag_Checkpoints
 	JSL.l CODE_AdvancedLevelSettings_Find
-	BCC.b .Stock
 .Ring:
 	LDA.l YI_AdvancedLevelSettings_Records,x
 	CMP.w !RAM_YI_Level_MiddleRingCheckpointLo
@@ -482,8 +508,6 @@ CODE_AdvancedLevelSettings_MiddleRing:
 	INX
 	BRA.b .Ring
 
-.Stock:
-	LDX.w #$FFFE					; INX : INX make it 0
 .Found:
 	INX
 	INX
@@ -567,6 +591,41 @@ CODE_AdvancedLevelSettings_PauseItems:
 	SEP.b #$10
 	LDA.w !RAM_YI_Level_LevelHeaderLevelModeLo
 	CMP.b #$09
+	RTL
+
+;---------------------------------------------------------------------------
+; CODE_AdvancedLevelSettings_Doors -- the doors setting. JSLed from
+; CODE_rotating_door_set_exit in place of
+; STA.l !RAM_YI_Level_ScreenExitTable+$02,x, the second word of the stock warp
+; it has written to the center's screen exit, which it runs. With the setting
+; the door's own four bytes replace the record.
+;
+; INPUTS:   M and X 16-bit, A = the stock warp's second word, X = the exit's
+;           offset in !RAM_YI_Level_ScreenExitTable, $105C = the door's
+;           number, 2, 4, 6 or 8, DBR a bank that mirrors low work RAM.
+; OUTPUTS:  M and X 16-bit.
+; MODIFIES: A, X, Y; direct page $00; the exit's record.
+;---------------------------------------------------------------------------
+CODE_AdvancedLevelSettings_Doors:
+	STA.l !RAM_YI_Level_ScreenExitTable+$02,x
+	TXY						; Y = the exit's offset, which Find keeps
+	LDA.w #!AdvancedLevelSettings_Tag_Doors
+	JSL.l CODE_AdvancedLevelSettings_Find
+	BCC.b .Done					; DATA_rotating_door_warps' stands
+	LDA.w $105C
+	ASL						; 4 for the first door; carry clear
+	STA.b $00
+	TXA
+	ADC.b $00
+	TAX						; X = the door's four bytes + 4
+	LDA.l YI_AdvancedLevelSettings_Records-$02,x
+	PHA
+	LDA.l YI_AdvancedLevelSettings_Records-$04,x
+	TYX
+	STA.l !RAM_YI_Level_ScreenExitTable,x
+	PLA
+	STA.l !RAM_YI_Level_ScreenExitTable+$02,x
+.Done:
 	RTL
 
 %endpatchcode()

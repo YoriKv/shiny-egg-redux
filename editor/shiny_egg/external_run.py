@@ -62,6 +62,7 @@ from shiny_egg.run_layout import (
 from shiny_egg.stages import PROPERTIES, PROPERTIES_END
 from shiny_egg.track_files import link_or_copy, track_files
 from yi_tools import rom_map
+from yi_tools.build_outputs import symbol_files
 from yi_tools.emu import game, objects
 from yi_tools.msu import msu_path
 from yi_tools.symbols import SymbolTable, load_symbol_file
@@ -204,10 +205,10 @@ def _seeded(rom: Path, seed: int) -> tuple[SymbolTable, bytes, _Mapped]:
     """The built ROM ``rom``'s symbols, its image, and the image mapped with
     the seeded generator installed for ``seed``. :class:`Refused` for a ROM
     without its symbol files or the code the generator replaces."""
-    for needed in (rom, *rom_map.symbol_files(rom)):
+    for needed in (rom, *symbol_files(rom)):
         if not needed.is_file():
             raise Refused(f"{needed} does not exist: build the project first")
-    symbols = SymbolTable(*map(load_symbol_file, rom_map.symbol_files(rom)))
+    symbols = SymbolTable(*map(load_symbol_file, symbol_files(rom)))
     image = rom.read_bytes()
     mapped = _Mapped(image)
     try:

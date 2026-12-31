@@ -197,12 +197,12 @@ BOOT_HOOK = Hook(Site("CODE_yi_reset", 0x54), 4)
 BOOT_CHECK = "CODE_MSU1_BootCheck"
 #: The bytes of the feature's code and data from :data:`BOOT_CHECK` on: the
 #: boot check, the readers, the screen and its messages.
-CODE_LENGTH = 639
+CODE_LENGTH = 582
 #: The boot check's two compares, ``CMP.l <table>,x``: the ID's, then the
 #: stamp's, whose operand is the place :data:`STAMP` the image holds it at.
 CMP_LONG_X = 0xDF
-ID_COMPARE = Step(BOOT_CHECK, 0x09, CMP_LONG_X)
-STAMP_COMPARE = Step(BOOT_CHECK, 0x24, CMP_LONG_X)
+ID_COMPARE = Step(BOOT_CHECK, 0x06, CMP_LONG_X)
+STAMP_COMPARE = Step(BOOT_CHECK, 0x21, CMP_LONG_X)
 STAMP = "DATA_MSU1_Stamp"
 
 _NAME = MSU1.name

@@ -56,7 +56,7 @@ from shiny_egg.rom_import.importer import (
     verify,
 )
 from shiny_egg.rom_import.writing import WriteFailed, Written, write
-from shiny_egg.stock_build import Stock, stock
+from shiny_egg.stock_build import Stock, stock, stock_seconds
 from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.job_dialog import JobDialog
 from shiny_egg.ui.messages import close_box, failure_text, note
@@ -64,11 +64,16 @@ from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.theme import error_color, paint_error
 from shiny_egg.workspace import saved
 from yi_tools.foreign import ForeignError
+from yi_tools.progress import Meter
 
 #: What the jobs refuse with: an image that is no hack of the stock
 #: cartridge, a stock build that failed, a write that stopped part-way, a
 #: file that could not be read.
 REFUSALS = (ForeignError, BuildError, WriteFailed, OSError)
+
+#: About the seconds each stage of reading an image takes once the stock
+#: cartridge is there, for its progress.
+READ_SECONDS = {"open": 0.5, "kinds": 10.0, "plan": 8.0}
 
 #: Under the plan: the import is one step that Undo does not take back.
 NOT_UNDONE = (
@@ -394,7 +399,6 @@ class ImportJob(JobDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(QDialogButtonBox.StandardButton.Close, title, lead, parent)
-        self._lead.setWordWrap(True)
         self._work = work
         self._heading = heading
 
@@ -414,13 +418,14 @@ def read_plan(
     workers = editor_preferences().build_processes
 
     def work(on_progress: Callable[[str], None]) -> tuple[Stock, Planner, ImportPlan]:
-        found = stock(project, on_progress, workers)
-        on_progress(f"reading {path.name}")
+        meter = Meter(on_progress, {"stock": stock_seconds(), **READ_SECONDS})
+        found = stock(project, meter.within("stock"), workers)
+        meter.at("open", f"Reading {path.name}")
         rom = open_rom(path, found)
         planner = read_import(
-            rom, found, saved(project), path.name, on_progress=on_progress
+            rom, found, saved(project), path.name, on_progress=meter.within("kinds")
         )
-        on_progress(f"working out what {path.name} changes")
+        meter.at("plan", f"Working out what {path.name} changes")
         return found, planner, planner.plan()
 
     def heading(error: Exception) -> str:
@@ -460,7 +465,7 @@ def check_build(
     once a failure has been read."""
 
     def work(on_progress: Callable[[str], None]) -> tuple[Verified, ...]:
-        on_progress(f"reading {project.rom.name}")
+        on_progress("Reading the built cartridge")
         return verify(plan, built_rom(project.rom, found))
 
     return ImportJob(  # type: ignore[return-value]

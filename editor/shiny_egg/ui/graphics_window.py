@@ -68,7 +68,6 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QStandardItem
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QFileDialog,
     QMenu,
     QPushButton,
     QWidget,
@@ -115,6 +114,7 @@ from shiny_egg.level_colors import LevelCurrent, current_colors
 from shiny_egg.level_graphics import unused_groups
 from shiny_egg.level_snapshot import LevelSnapshot
 from shiny_egg.record_wording import describe
+from shiny_egg.sprite_regions import as_setting
 from shiny_egg.sprites import LevelSprite
 from shiny_egg.ui.file_list import GRAPHICS_READING, GRAPHICS_UNREAD, ROW_SAMPLE, cells
 from shiny_egg.ui.files_window import (
@@ -328,6 +328,7 @@ class GraphicsWindow(FilesWindow):
     workspace by :meth:`show_workspace`; closing it ends its threads."""
 
     TITLE = TITLE
+    FILE_FILTER = PNG_FILTER
     HINT = HINT
     READING = GRAPHICS_READING
     UNREAD = GRAPHICS_UNREAD
@@ -732,6 +733,7 @@ class GraphicsWindow(FilesWindow):
                 self.files,
                 self._loading,
                 self._workspace.view(),
+                self._pane.past_changers(self._pane.tab),
             ),
         )
 
@@ -804,6 +806,11 @@ class GraphicsWindow(FilesWindow):
         current = self._level_current
         named = describe(record)
         workspace = self._workspace
+        loaded = current.graphics
+        (uid,) = editor.selection
+        changed = self._pane.past_changers(self._pane.tab).get(uid)
+        if changed is not None:
+            loaded = as_setting(loaded, changed.files)
         try:
             found = graphics_source.selection_source(
                 self._pane.tab.snapshot,
@@ -815,7 +822,7 @@ class GraphicsWindow(FilesWindow):
                 current.fields,
                 current.world,
                 lambda file: graphics.raw(workspace, file),
-                graphics=current.graphics,
+                graphics=loaded,
             )
         except GraphicsError as error:
             self.list_note.setText(SOURCE_UNREAD.format(record=named, reason=error))
@@ -1113,18 +1120,6 @@ class GraphicsWindow(FilesWindow):
 
     def _swept(self) -> None:
         self._workspace.inputs_changed()
-
-    # -- asking --------------------------------------------------------------------
-
-    def _choose_open(self, title: str, start: Path) -> Path | None:
-        """The PNG to import, or ``None`` if the chooser was cancelled."""
-        chosen, _ = QFileDialog.getOpenFileName(self, title, str(start), PNG_FILTER)
-        return Path(chosen) if chosen else None
-
-    def _choose_save(self, title: str, suggested: Path) -> Path | None:
-        """Where to export, or ``None`` if the chooser was cancelled."""
-        chosen, _ = QFileDialog.getSaveFileName(self, title, str(suggested), PNG_FILTER)
-        return Path(chosen) if chosen else None
 
 
 def _deletable(file: GraphicsFile) -> bool:

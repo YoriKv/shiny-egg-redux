@@ -182,4 +182,6 @@
 ; In the coverage sweep (a few seconds per unit) the intro, the title, the file
 ; select and the credits read and write all of it. Levels and mini-battles read
 ; none of it but $7800-$7801 and $7810-$7811, through no operand that names them.
+; A build's Sprite Graphics Changer decompresses a file there in a level
+; (docs/yi/sprite-graphics-changer.md).
 !EXRAM_YI_Global_SceneScratch1K #= $007800|!SRAMBankBaseAddress

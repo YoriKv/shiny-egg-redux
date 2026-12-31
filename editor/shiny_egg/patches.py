@@ -46,8 +46,9 @@ from shiny_egg import custom_sprites, sprite_catalog, sprite_template
 from shiny_egg.levels import level_ids
 from shiny_egg.nicknames import Nicknames, id_label
 from shiny_egg.project import TARGET, Project
-from yi_tools.build import symbol_files
+from yi_tools.build_outputs import symbol_files
 from yi_tools.custom_sprites import (
+    CHANGER_ENTRIES,
     NORMAL_IDS,
     STUB,
     file_name,
@@ -402,6 +403,16 @@ def foreign_sprite(patch: ProjectPatch, ids: Iterable[int]) -> bool:
     )
 
 
+def changer_sprite(patch: ProjectPatch) -> bool:
+    """Whether a sprite patch names one of the project's Sprite Graphics
+    Changers or Graphic/Palette Changers whose row keeps a patch from it
+    (:func:`shiny_egg.sprite_catalog.takes_patch`): a build with it on is
+    refused."""
+    return patch.header.kind == SPRITE and not sprite_catalog.takes_patch(
+        patch.header.targets[0]
+    )
+
+
 def custom_ids(project: Project) -> frozenset[int]:
     """The IDs of the project's custom sprites whose files can be read."""
     return frozenset(sprite.id for sprite in custom_sprites.readable(project))
@@ -437,15 +448,15 @@ def target_choices(
     ascending: the project's levels nicknamed, every game mode described, or
     the project's custom sprites, every stock sprite and every special
     sprite, new ones included, named as :func:`sprite_named` names them, a
-    custom sprite marked :data:`CUSTOM_MARK`. A level or stub of
-    ``held``, what the patch names now, is offered even where the project
-    lacks it, so it can be dropped."""
+    custom sprite marked :data:`CUSTOM_MARK`. A changer that takes no patch
+    (:func:`changer_sprite`) is not offered. A level, stub or changer of ``held``, what
+    the patch names now, is offered even so, so it can be dropped."""
     if kind == SPRITE:
         ours = custom_ids(project)
         offered = (
             ours
             | {id for id in NORMAL_IDS if slot(id).kind != STUB}
-            | set(SPECIAL_SPRITE_IDS)
+            | {id for id in SPECIAL_SPRITE_IDS if sprite_catalog.takes_patch(id)}
         )
         return tuple(
             (
@@ -453,7 +464,7 @@ def target_choices(
                 f"{sprite_named(id)}  {CUSTOM_MARK}"
                 if id in ours
                 else sprite_named(id)
-                if id in offered
+                if id in offered or not sprite_catalog.takes_patch(id)
                 else f"{sprite_named(id)}  {NOT_IN_PROJECT}",
             )
             for id in sorted(offered | set(held))
@@ -607,7 +618,7 @@ def asks_header(path: Path) -> bool:
         return False
     try:
         return ips_header(read_ips(path.read_bytes()), TARGET.size) is None
-    except (PatchFormatError, OSError):
+    except PatchFormatError, OSError:
         return False
 
 
@@ -693,6 +704,9 @@ def last_build(project: Project) -> ConflictReport | None:
         if patch_id in now and digest(now[patch_id].path) == sha
     }
     symbols = load_symbol_file(main)
+    # A cartridge built before Custom sprites had the changers holds it
+    # without their block.
+    feature_on = any(name == CHANGER_ENTRIES["main"] for name, _ in symbols.labels)
     sprites = with_stand_ins(
         custom_sprites.as_built(project), (now[i] for i in sources)
     )
@@ -702,8 +716,9 @@ def last_build(project: Project) -> ConflictReport | None:
             SymbolTable(
                 symbols, load_symbol_file(symbol_files(project.rom)[1])
             ).resolve,
+            feature_on,
         )
-        if sprites
+        if sprites or feature_on
         else {}
     )
     return ConflictReport(find_conflicts(symbols, sources, others))

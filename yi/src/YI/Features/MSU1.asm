@@ -34,13 +34,11 @@ assert (pc()>>16)&$7F < $40, "MSU-1 data's code writes the PPU's registers with 
 ; CODE_MSU1_Stop shows why and never returns.
 ;
 ; INPUTS:   the reset's state: A and X 8-bit, DBR $00, D $0000, interrupts
-;           masked, the screen in forced blank.
-; OUTPUTS:  P as it entered; then CODE_0082D0's.
-; MODIFIES: A, X, Y.
+;           masked, the NMI, DMA and HDMA off, the screen in forced blank.
+; OUTPUTS:  A and X 8-bit; then CODE_0082D0's.
+; MODIFIES: A, X.
 ;---------------------------------------------------------------------------
 CODE_MSU1_BootCheck:
-	PHP
-	SEP.b #$30
 	LDX.b #$05
 .ID:
 	LDA.l !REGISTER_MSU1_Read_ID1,x
@@ -52,7 +50,7 @@ CODE_MSU1_BootCheck:
 	LDA.w #$0000
 	TAX
 	JSL.l CODE_MSU1_Seek
-	SEP.b #$30
+	SEP.b #$10
 	LDX.b #$00
 .Stamp:
 	LDA.l !REGISTER_MSU1_Read_DataReadPort
@@ -61,7 +59,6 @@ CODE_MSU1_BootCheck:
 	INX
 	CPX.b #!MSU1_StampBytes
 	BNE.b .Stamp
-	PLP
 	JML.l CODE_0082D0
 
 .Missing:
@@ -80,12 +77,10 @@ CODE_MSU1_BootCheck:
 ; follow one.
 ;
 ; INPUTS:   A and X 16-bit; A = the offset's low word, X = its high word.
-; OUTPUTS:  the data port reads the file from that offset.
-; MODIFIES: A; P is kept.
+; OUTPUTS:  the data port reads the file from that offset; A 8-bit.
+; MODIFIES: A.
 ;---------------------------------------------------------------------------
 CODE_MSU1_Seek:
-	PHP
-	REP.b #$20
 	STA.l !REGISTER_MSU1_Write_DataSeekPortLo	; the low word to $2000, $2001
 	TXA
 	STA.l !REGISTER_MSU1_Write_DataSeekPortMidHi	; the high word to $2002, then $2003, which starts the seek
@@ -93,7 +88,6 @@ CODE_MSU1_Seek:
 .Busy:
 	LDA.l !REGISTER_MSU1_Read_StatusPort
 	BMI.b .Busy					; !MSU1_DataBusyFlag
-	PLP
 	RTL
 
 ;---------------------------------------------------------------------------
@@ -104,56 +98,25 @@ CODE_MSU1_Seek:
 ;
 ; INPUTS:   A and X 16-bit; A = the bytes, even, $0000 for 65,536; X = the
 ;           VRAM word address; the data port at the first byte
-;           (CODE_MSU1_Seek).
-; OUTPUTS:  the data port past the last byte sent.
+;           (CODE_MSU1_Seek); a data bank with the PPU's and DMA's registers.
+; OUTPUTS:  the data port past the last byte sent; A 8-bit.
 ; MODIFIES: A; DMA channel 0's registers; the VRAM address and its
-;           increment ($80, after the high byte). P is kept.
+;           increment ($80, after the high byte).
 ;---------------------------------------------------------------------------
 CODE_MSU1_DmaToVram:
-	PHP
-	REP.b #$20
-	STA.l DMA[$00].SizeLo
-	TXA
-	STA.l !REGISTER_VRAMAddressLo
+	STA.w DMA[$00].SizeLo
+	STX.w !REGISTER_VRAMAddressLo
 	LDA.w #!REGISTER_MSU1_Read_DataReadPort
-	STA.l DMA[$00].SourceLo
+	STA.w DMA[$00].SourceLo
 	LDA.w #((!REGISTER_WriteToVRAMPortLo&$0000FF)<<8)+!DMAParams_TransferMode_2Regs1Write+$08
-	STA.l DMA[$00].Parameters			; one fixed source, to $2118 and $2119
+	STA.w DMA[$00].Parameters			; one fixed source, to $2118 and $2119
 	SEP.b #$20
 	LDA.b #$80
-	STA.l !REGISTER_VRAMAddressIncrementValue
+	STA.w !REGISTER_VRAMAddressIncrementValue
 	LDA.b #!REGISTER_MSU1_Read_DataReadPort>>16
-	STA.l DMA[$00].SourceBank
+	STA.w DMA[$00].SourceBank
 	LDA.b #$01
-	STA.l !REGISTER_DMAEnable
-	PLP
-	RTL
-
-;---------------------------------------------------------------------------
-; CODE_MSU1_CopyLong -- copies the next bytes of the file to a long address
-; by a loop of reads of the data port: the way to the cartridge RAM, which
-; DMA cannot reach from the port.
-;
-; INPUTS:   A, X and Y 16-bit; A = the destination's bank in its low byte;
-;           X = its address in the bank; Y = the bytes, $0000 for 65,536;
-;           the data port at the first byte (CODE_MSU1_Seek).
-; OUTPUTS:  the data port past the last byte copied.
-; MODIFIES: A, X, Y. P and DBR are kept.
-;---------------------------------------------------------------------------
-CODE_MSU1_CopyLong:
-	PHP
-	PHB
-	SEP.b #$20
-	PHA
-	PLB
-.Next:
-	LDA.l !REGISTER_MSU1_Read_DataReadPort
-	STA.w $0000,x
-	INX
-	DEY
-	BNE.b .Next
-	PLB
-	PLP
+	STA.w !REGISTER_DMAEnable
 	RTL
 
 ;---------------------------------------------------------------------------
@@ -175,26 +138,20 @@ table "Tables/Fonts/Main.txt"
 
 ;---------------------------------------------------------------------------
 ; CODE_MSU1_Stop -- shows a message on a screen of its own and stops: every
-; PPU register it reads is set, interrupts, DMA and HDMA are off, and the CPU
-; loops at CODE_MSU1_Halt. The letters are the game's message font, read
+; PPU register it reads is set, and the CPU loops at CODE_MSU1_Halt. The letters are the game's message font, read
 ; from FXDATA_09BD2F as it draws: glyph n, 12 rows, is characters 2n (rows
 ; 0-7) and 2n+1 (rows 8-11, then four blank), a letter one above the other
 ; in fixed 8-pixel cells.
 ;
-; INPUTS:   X 16-bit = the message's address in this bank: lines, each a VRAM
-;           word address, its font codes and $FF, then a word $0000.
+; INPUTS:   A 8-bit; X 16-bit = the message's address in this bank: lines,
+;           each a VRAM word address, its font codes and $FF, then a word
+;           $0000; CODE_MSU1_BootCheck's state: interrupts, DMA and HDMA off,
+;           the screen in forced blank.
 ; OUTPUTS:  none -- it never returns.
 ;---------------------------------------------------------------------------
 CODE_MSU1_Stop:
-	SEI
-	SEP.b #$20
 	PHK
 	PLB
-	STZ.w !REGISTER_IRQNMIAndJoypadEnableFlags
-	STZ.w !REGISTER_HDMAEnable
-	STZ.w !REGISTER_DMAEnable
-	LDA.b #$80
-	STA.w !REGISTER_ScreenDisplayRegister		; forced blank
 	PHX
 	LDY.w #$0002					; twice, for the registers written twice
 .Clear:

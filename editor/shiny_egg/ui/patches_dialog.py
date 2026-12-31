@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import APP_NAME, patches, sprite_catalog
+from shiny_egg import APP_NAME, layer1_changers, patches, sprite_catalog
 from shiny_egg.levels import level_ids
 from shiny_egg.nicknames import id_label
 from shiny_egg.project import Project, ProjectError
@@ -348,6 +348,19 @@ class PatchesDialog(WriteThroughDialog):
                 "No custom sprite in this project has this ID, so a build with "
                 "this patch checked fails. Make the sprite in Project > Sprites, "
                 "or change Targets."
+            )
+        elif patches.changer_sprite(row) and targets[0] in layer1_changers.IDS:
+            lines.append(
+                "This Graphic/Palette Changer has files or a palette of your own in "
+                "this project, so a build with this patch checked fails. Change "
+                "Targets, or put the original game's back with Reset Sprite in "
+                "Project > Sprites."
+            )
+        elif patches.changer_sprite(row):
+            lines.append(
+                "This ID is a Sprite Graphics Changer in this project, so a "
+                "build with this patch checked fails. Change Targets, or make a "
+                "clone Empty in Project > Sprites."
             )
         elif kind == SPRITE and targets[0] in NEW_SPECIAL_SPRITE_IDS:
             lines.append(

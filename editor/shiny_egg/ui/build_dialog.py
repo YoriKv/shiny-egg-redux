@@ -63,11 +63,12 @@ class BuildDialog(JobDialog):
 
         self._log_button = QPushButton("Show Log")
         self._log_button.setAutoDefault(False)
-        self._log_button.setVisible(False)
         self._log_button.clicked.connect(lambda: self.show_log(self.log_path))
         self._buttons.addButton(
             self._log_button, QDialogButtonBox.ButtonRole.ActionRole
         )
+        # After it is added: the box shows the buttons it is given.
+        self._log_button.setVisible(False)
 
     def work(self, on_progress: Callable[[str], None]) -> Build:
         return build(

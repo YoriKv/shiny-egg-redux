@@ -4,10 +4,11 @@ caller of the decompressors, resolved to the file numbers it can pass.
 The decompressors (:data:`DECOMPRESSORS`) take a file number in a register:
 ``CODE_00B753`` and ``CODE_00B756`` an LZ2 number in A,
 ``CODE_decompress_gfx_file`` a number in A for the format X's bit 15 picks;
-and a routine that indexes ``DATA_06F95E`` or ``DATA_06FC79`` itself
-(:data:`POINTER_TABLES`) holds the number times three in X. :func:`resolve`
-finds every such site and walks the source backwards from it to where the
-register is set:
+``CODE_AddedGraphics_LZ2Source``, which gives the decoder an LZ2 file's stream,
+the number times three in X; and a routine that indexes ``DATA_06F95E`` or
+``DATA_06FC79`` itself (:data:`POINTER_TABLES`) holds the number times three in
+X. :func:`resolve` finds every such site and walks the source backwards from it
+to where the register is set:
 
 - **an immediate** (``LDA.w #$0020``), which is one number;
 - **a table** (``LDA.w DATA_10E5F6,x``) of one directive, read an entry at a
@@ -62,12 +63,14 @@ CODE_FOLDERS = ("Banks", "Routines", "Features")
 #: The LZ2 and LZ16 pointer tables (``DATA_06F95E``, ``DATA_06FC79``), each
 #: a ``dl`` a file, three bytes.
 LZ2_TABLE, LZ16_TABLE = POINTER_TABLES
-#: The decompressors' entries: the register each takes the number in, and
-#: the pointer table it indexes; ``None`` where X's bit 15 picks it.
+#: The decompressors' entries: the register each takes the number in, X the
+#: number times three, and the pointer table it indexes; ``None`` where X's bit
+#: 15 picks it.
 DECOMPRESSORS: dict[str, tuple[str, str | None]] = {
     "CODE_00B753": ("A", LZ2_TABLE),
     "CODE_00B756": ("A", LZ2_TABLE),
     "CODE_decompress_gfx_file": ("A", None),
+    "CODE_AddedGraphics_LZ2Source": ("X", LZ2_TABLE),
 }
 #: How :class:`Loader.how` says each way of passing a number.
 IMMEDIATE = "immediate"
@@ -714,14 +717,16 @@ def _sites(found: Program) -> list[tuple[int, str, _State]]:
     inside = _inside(found, entries)
     sites = []
     for at, statement in enumerate(found.statements):
+        if found.routine_of[at] in inside:
+            continue
         if statement.op in CALLS or statement.op in JUMPS:
             target = _target(statement.operand)
             if target in entries:
                 name, register, table = entries[target]
                 # CODE_decompress_gfx_file keeps A's low byte.
-                state = _State(register, False, masked=table is None)
+                state = _State(register, register == "X", masked=table is None)
                 sites.append((at, name, state))
-        elif statement.op == "LDA" and found.routine_of[at] not in inside:
+        elif statement.op == "LDA":
             operand = _OPERAND_TABLE.fullmatch(statement.operand.strip())
             if (
                 operand

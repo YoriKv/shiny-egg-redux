@@ -13,13 +13,15 @@ them (:func:`shiny_egg.ring_checkpoints.built_settings`), encoded
 (:func:`yi_tools.advanced_level_settings.encode`), then ``$FF`` to the
 room's end, compared with the built ROM's bytes
 (:func:`shiny_egg.preview.differing`); after a build it is empty by
-construction. Only a built ROM whose symbol file has the list's two labels
+construction. Only a built ROM whose symbol file has :data:`LABELS`
 holds the feature; without them the set is empty, and the change needs a
 build to be shown (:func:`shiny_egg.build.needs_build_to_show`). Settings
 naming an added graphics file or tilemap the built ROM does not hold
 (:func:`shiny_egg.asset_preview.built_added`) are refused too, not laid
 over it: the game would read a row the ROM lacks; :func:`needs_build` asks
-it of one level.
+it of one level. A level's Yoshi mode is the built ROM's of its number, which
+:mod:`shiny_egg.yoshi_preview` gives the project's numbers, and one past the
+ROM's last is left out, which plays the default until a build brings it.
 :class:`SettingsGather` keeps one project's set between gathers, and beside
 it the one a picture is loaded with, which a change to what no picture
 depends on (:func:`pictured`) leaves as it is.
@@ -40,6 +42,7 @@ from shiny_egg.level_settings import RECORDS
 from shiny_egg.levels import read_sprites
 from shiny_egg.preview import differing
 from shiny_egg.ring_checkpoints import built_settings
+from shiny_egg.yoshi_preview import MODE_LABELS, modes_held
 from yi_tools.advanced_level_settings import (
     END,
     LevelSettings,
@@ -50,11 +53,13 @@ from yi_tools.advanced_level_settings import (
     encode,
     parse,
 )
-from yi_tools.rom_map import labels_beside, rom_offset
+from yi_tools.rom_map import labels_beside, labels_held_beside, rom_offset
 
 #: The list's first byte, and one past its room's last.
 LIST = "YI_AdvancedLevelSettings_Records"
 ROOM_END = "YI_AdvancedLevelSettings_RecordsRoomEnd"
+#: What a ROM built with the feature is asked for.
+LABELS = (LIST, ROOM_END)
 
 
 class SettingsPreviewError(ValueError):
@@ -63,13 +68,15 @@ class SettingsPreviewError(ValueError):
 
 
 def built_room(rom: Path) -> dict[str, int] | None:
-    """The addresses of :data:`LIST` and :data:`ROOM_END` from the symbol
-    file beside ``rom``; ``None`` for a ROM built without the feature, whose
-    symbol file has neither."""
+    """The addresses of :data:`LABELS` from the symbol file beside ``rom``,
+    and of :data:`~shiny_egg.yoshi_preview.MODE_LABELS` where it holds the
+    Yoshi modes; ``None`` for a ROM built without the feature, whose symbol
+    file has none."""
     try:
-        return labels_beside(rom, (LIST, ROOM_END))
+        names = labels_beside(rom, LABELS)
     except KeyError:
         return None
+    return names | labels_held_beside(rom, MODE_LABELS)
 
 
 def needs_build(read: Callable[[Path], bytes], rom: Path | None, level: int) -> bool:
@@ -107,6 +114,7 @@ def settings_patches(
     names: Mapping[str, int],
     levels: Iterable[int],
     held: Collection[Added],
+    modes: int = 1,
 ) -> dict[int, bytes]:
     """The list as the next build would write it from :data:`LIST` to
     :data:`ROOM_END` in ``names``, the records file, the added files' and
@@ -116,7 +124,9 @@ def settings_patches(
     an added file not declared, rings a level cannot hold, and a list past
     its room, are refused as the build refuses them; settings naming an
     added file not in ``held``, the files ``rom`` holds
-    (:func:`~shiny_egg.asset_preview.built_added`), by :data:`UNBUILT_ADDED`."""
+    (:func:`~shiny_egg.asset_preview.built_added`), by :data:`UNBUILT_ADDED`.
+    ``modes`` is how many Yoshi modes ``rom`` holds, the default counted, 0
+    for one without Advanced level Yoshi settings."""
     try:
         stored = parse(read(RECORDS).decode("utf-8"))
     except (SettingsError, UnicodeDecodeError) as error:
@@ -127,8 +137,9 @@ def settings_patches(
         raise SettingsPreviewError(str(error)) from None
     try:
         check_declared(stored, declared)
+        playable = _in_built_modes(stored, modes)
         listed = encode(
-            built_settings(read, levels, {one.level: one for one in stored})
+            built_settings(read, levels, {one.level: one for one in playable})
         )
     except SettingsError as error:
         raise SettingsPreviewError(str(error)) from None
@@ -154,12 +165,33 @@ def settings_patches(
     return differing(rom, at, listed + bytes((END,)) * (room - len(listed)))
 
 
+def _in_built_modes(
+    settings: tuple[LevelSettings, ...], modes: int
+) -> tuple[LevelSettings, ...]:
+    """``settings``, without a Yoshi mode the built ROM, which holds
+    ``modes``, lacks."""
+    return tuple(
+        one
+        if one.yoshi_mode is None or one.yoshi_mode < modes
+        else replace(one, yoshi_mode=None)
+        for one in settings
+    )
+
+
 def pictured(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
     """``settings`` less what no picture depends on, the middle rings'
-    checkpoints, the added music and the pause menu's items: two lists alike
-    in this show every level the same."""
+    checkpoints, the added music, the pause menu's items, the Rotating
+    Doors' exits and the Yoshi mode: two lists alike in this show every level
+    the same."""
     less = (
-        replace(one, checkpoints=None, music=None, pause_items_locked=None)
+        replace(
+            one,
+            checkpoints=None,
+            music=None,
+            pause_items_locked=None,
+            doors=None,
+            yoshi_mode=None,
+        )
         for one in settings
     )
     return tuple(one for one in less if one != LevelSettings(one.level))
@@ -167,7 +199,7 @@ def pictured(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
 
 class SettingsGather:
     """One project's set, :attr:`patches`, kept between gathers: the built
-    ROM's bytes, the list's labels and settings and the added files it holds
+    ROM's bytes, the list's labels and settings, and the added files it holds
     are read once per build
     (:meth:`forget`), and the list encoded again only when the records file
     or a level's sprite file reads otherwise than at the last gather.
@@ -237,7 +269,9 @@ class SettingsGather:
         if self._last == source:
             return
         try:
-            found = settings_patches(read, image, names, listed, held)
+            found = settings_patches(
+                read, image, names, listed, held, modes_held(names)
+            )
         except SettingsPreviewError:
             self._last = source
             self._show_none()

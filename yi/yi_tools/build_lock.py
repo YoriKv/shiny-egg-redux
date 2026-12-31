@@ -27,11 +27,12 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from yi_tools.asar import AsarError
+from yi_tools.progress import Say
 
 #: The lock's name in the output directory: build output, never an input.
 LOCK_NAME = ".build.lock"
@@ -51,9 +52,7 @@ class BuildLockError(AsarError):
 
 
 @contextmanager
-def build_lock(
-    output_dir: Path, on_progress: Callable[[str], None] | None = None
-) -> Iterator[int]:
+def build_lock(output_dir: Path, on_progress: Say | None = None) -> Iterator[int]:
     """Hold ``output_dir``'s build lock for the block, waiting for another
     holder first (saying so through ``on_progress``). Yields the lock's
     creation time in nanoseconds, on the filesystem's clock: the moment
@@ -80,7 +79,7 @@ def build_lock(
         _release(path, text)
 
 
-def _acquire(path: Path, text: str, say: Callable[[str], None] | None) -> int:
+def _acquire(path: Path, text: str, say: Say | None) -> int:
     """Create the lock holding ``text``, waiting for it first; its mtime."""
     watched: tuple[tuple[int, int], float] | None = None
     broken: tuple[int, int] | None = None
@@ -100,8 +99,7 @@ def _acquire(path: Path, text: str, say: Callable[[str], None] | None) -> int:
         if seen is None:
             continue
         if say and not told:
-            holder = _holder(path)
-            say(f"waiting for the build already running in {path.parent} ({holder})")
+            say("Waiting for another build of this project to finish")
             told = True
         now = time.monotonic()
         if watched is None or watched[0] != seen:
@@ -133,18 +131,7 @@ def _observe(path: Path) -> tuple[int, int] | None:
     return found.st_mtime_ns, found.st_ino
 
 
-def _holder(path: Path) -> str:
-    """Who holds the lock, as it says; for messages only."""
-    try:
-        said = path.read_text(encoding="utf-8").partition("\n")[0]
-    except OSError:
-        return "a build ending"
-    return said or "a build starting"
-
-
-def _break(
-    path: Path, seen: tuple[int, int], say: Callable[[str], None] | None
-) -> None:
+def _break(path: Path, seen: tuple[int, int], say: Say | None) -> None:
     """Delete the lock if it is still as ``seen``, one waiter at a time."""
     breaker = path.with_name(f"{path.name}.break")
     try:
@@ -154,13 +141,9 @@ def _break(
     os.close(fd)
     try:
         if _observe(path) == seen:
-            holder = _holder(path)
             _unlink(path)
             if say:
-                say(
-                    f"deleted {path}: its holder, {holder}, has not refreshed it "
-                    f"in {ABANDONED:.0f} s"
-                )
+                say("The other build stopped without finishing, so this one goes on")
     finally:
         _unlink(breaker)
 

@@ -4,9 +4,10 @@ and Layer 3's tilemaps decompresses (Level > Level Graphics), how the
 player arrives from the world map (an entrance's Arrival), where a
 restart after touching each middle ring enters
 (:mod:`shiny_egg.ring_checkpoints`), the added music ID a level loads in
-place of its header's, and whether the pause menu's items are locked in it
-in place of its music ID's rule (the header window's Music and Pause Menu
-Items rows).
+place of its header's, whether the pause menu's items are locked in it
+in place of its music ID's rule and the Yoshi mode it is played in (the
+header window's Music, Pause Menu Items and Yoshi Mode rows), and where its
+Rotating Doors lead (their Properties page).
 
 The settings live in the overlay's copy of the records include,
 :data:`RECORDS`, at the path the source ships its empty one: the merge carries
@@ -23,8 +24,12 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
   project's history; :func:`map_arrival`, :func:`with_map_arrival` and
   :func:`set_map_arrival` are the same for its map arrival, and
   :func:`level_tilemaps`, :func:`with_tilemaps` and :func:`set_tilemaps`
-  for its tilemaps. Each keeps the level's other settings.
-- A level's ring checkpoints, music and pause menu items are its tab's
+  for its tilemaps, :func:`yoshi_mode` and :func:`set_yoshi_mode` for its
+  Yoshi mode. Each keeps the level's other settings.
+- A level names its Yoshi mode by number, which moves as another mode is
+  deleted (:mod:`shiny_egg.yoshi_modes`): it is the project's to change, not
+  a tab's, whose own undo steps would bring back a number that moved.
+- A level's ring checkpoints, music, pause menu items and doors are its tab's
   (:data:`TAB_FIELDS`): :func:`stage_tab_part` writes what its document
   carries into the staged file, that level's part alone, and
   :func:`tab_part_unsaved`,
@@ -32,8 +37,9 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
   tab's Save and Discard. :func:`rebased` keeps a project step of the file's
   other settings undoable across them.
 - :func:`every_loaded_music` is the one rule for the added music ID a level
-  loads; :func:`with_duplicated` is what Level > Duplicate Level copies, and
-  :func:`without_header_settings` what Level > Revert Level takes away.
+  loads, and :func:`every_loaded_doors` for the warps of its Rotating Doors;
+  :func:`with_duplicated` is what Level > Duplicate Level copies, and
+  :func:`without_file_settings` what Level > Revert Level takes away.
 - :func:`with_settings` and :func:`set_settings` make every level's
   settings a given set, as File > Import ROM does.
 - A file :func:`~yi_tools.advanced_level_settings.parse` refuses is a
@@ -48,10 +54,17 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from shiny_egg.exits import ARRIVALS
 from shiny_egg.project import Project
-from shiny_egg.project_history import Change, FileContent, FilesChange, record_files
+from shiny_egg.project_history import (
+    Change,
+    FileContent,
+    FilesChange,
+    edit_files,
+    record_files,
+)
 from shiny_egg.workspace import Reads, Workspace
 from yi_tools import advanced_level_settings
 from yi_tools.advanced_level_settings import (
@@ -62,9 +75,12 @@ from yi_tools.advanced_level_settings import (
     fragment,
     parse,
 )
-from yi_tools.build import DEFAULTS
-from yi_tools.features import ADVANCED_LEVEL_SETTINGS, CUSTOM_AUDIO
-from yi_tools.paths import GAME_FOLDER
+from yi_tools.features import (
+    ADVANCED_LEVEL_SETTINGS,
+    ADVANCED_LEVEL_YOSHI_SETTINGS,
+    CUSTOM_AUDIO,
+)
+from yi_tools.paths import DEFAULTS, GAME_FOLDER
 
 #: The records file, overlay-relative: the source's own, which holds no
 #: entry, under :data:`yi_tools.paths.DEFAULTS` in the game folder.
@@ -83,13 +99,17 @@ CHANGE_LABEL = "Change Level Graphics"
 ARRIVAL_LABEL = "Change Map Arrival"
 #: The undo step a tilemaps edit is recorded as.
 TILEMAPS_LABEL = "Change Level Tilemaps"
+#: The undo step a level's Yoshi mode edit is recorded as.
+YOSHI_MODE_LABEL = "Change Level's Yoshi Mode"
 #: The undo step a ring's checkpoint edit in its level's tab is.
 CHECKPOINT_LABEL = "Change Ring Checkpoint"
 #: The settings of a level that its tab edits, its document carrying them:
 #: the rest are the project's to change.
-TAB_FIELDS = ("checkpoints", "music", "pause_items_locked")
-#: Those of them Level > Level Header edits, beside the header's own fields.
-HEADER_FIELDS = ("music", "pause_items_locked")
+TAB_FIELDS = ("checkpoints", "music", "pause_items_locked", "doors")
+#: The settings that go with the level's files, so a revert of the files takes
+#: them away and a duplicate copies them: the three Level > Level Header edits
+#: beside the header's own fields, and where the Rotating Doors lead.
+FILE_FIELDS = ("music", "pause_items_locked", "doors", "yoshi_mode")
 #: The undo step a whole set of settings is written as: File > Import ROM's.
 IMPORT_LABEL = "Import Level Settings"
 #: How a level without a map arrival is entered from the map: the game's own.
@@ -130,6 +150,16 @@ def _settings_of(data: bytes) -> dict[int, LevelSettings]:
     return dict(found)
 
 
+def _each(reads: Reads, field: str) -> dict[int, Any]:
+    """The setting ``field`` of each level that has one, by level, whatever
+    the features."""
+    return {
+        level: value
+        for level, one in read_settings(reads).items()
+        if (value := getattr(one, field)) is not None
+    }
+
+
 def level_graphics(reads: Reads, level: int) -> Graphics | None:
     """``level``'s graphics setting as ``reads`` has it; ``None`` for a level
     without one."""
@@ -141,6 +171,12 @@ def feature_on(reads: Reads) -> bool:
     """Whether the next build of ``reads``' project has the feature that
     reads the settings."""
     return ADVANCED_LEVEL_SETTINGS.id in reads.project.feature_state
+
+
+def yoshi_feature_on(reads: Reads) -> bool:
+    """Whether the next build of ``reads``' project has the feature that adds
+    Yoshi modes and reads a level's."""
+    return ADVANCED_LEVEL_YOSHI_SETTINGS.id in reads.project.feature_state
 
 
 def loaded_graphics(reads: Reads, level: int) -> Graphics | None:
@@ -168,11 +204,7 @@ def every_loaded_graphics(reads: Reads) -> dict[int, Graphics]:
     files, by level: none while the project's feature is off."""
     if not feature_on(reads):
         return {}
-    return {
-        level: one.graphics
-        for level, one in read_settings(reads).items()
-        if one.graphics is not None
-    }
+    return _each(reads, "graphics")
 
 
 def map_arrival(reads: Reads, level: int) -> int | None:
@@ -191,14 +223,9 @@ def map_arrivals(reads: Reads, on: bool) -> dict[int, int] | None:
     if not on:
         return None
     try:
-        held = read_settings(reads)
+        return _each(reads, "map_arrival")
     except LevelSettingsError:
         return None
-    return {
-        level: one.map_arrival
-        for level, one in held.items()
-        if one.map_arrival is not None
-    }
 
 
 def music_on(project: Project) -> bool:
@@ -213,10 +240,25 @@ def every_loaded_music(reads: Reads) -> dict[int, int]:
     false. Any other level loads its header's."""
     if not music_on(reads.project):
         return {}
+    return _each(reads, "music")
+
+
+def every_loaded_doors(reads: Reads) -> dict[int, bytes]:
+    """The warps of the Rotating Doors of each level that has its own, by
+    level, as the table they stand in for has them
+    (:data:`shiny_egg.stages.DOOR_WARPS`): none while the project's feature is
+    off, or while the records file cannot be read, whose reason the level
+    pane's gather says in the status bar (:mod:`shiny_egg.settings_preview`).
+    Any other level's doors take that table's."""
+    if not feature_on(reads):
+        return {}
+    try:
+        held = _each(reads, "doors")
+    except LevelSettingsError:
+        return {}
     return {
-        level: one.music
-        for level, one in read_settings(reads).items()
-        if one.music is not None
+        level: b"".join(door.payload() for door in doors)
+        for level, doors in held.items()
     }
 
 
@@ -241,6 +283,15 @@ def _file(project: Project, settings: Mapping[int, LevelSettings]) -> bytes:
 def _with(reads: Reads, level: int, **changed: object) -> bytes:
     """:func:`_changed` of the records file as ``reads`` has it."""
     return _changed(reads.project, reads.read_file(RECORDS), level, **changed)
+
+
+def _set(workspace: Workspace, data: bytes, label: str) -> None:
+    """Make the records file ``data`` in ``workspace``, staged for Save, as
+    one step of the project's history called ``label``; none when nothing
+    changes."""
+    before = workspace.read_file(RECORDS)
+    workspace.put(RECORDS, data)
+    record_files(workspace, {RECORDS: before}, label)
 
 
 def with_graphics(reads: Reads, level: int, graphics: Sequence[int | None]) -> bytes:
@@ -270,9 +321,7 @@ def set_graphics(
     for Save, as one step of the project's history called
     :data:`CHANGE_LABEL`; none when nothing changes. Every ``None`` clears
     the level's entry."""
-    before = workspace.read_file(RECORDS)
-    workspace.put(RECORDS, with_graphics(workspace, level, graphics))
-    record_files(workspace, {RECORDS: before}, CHANGE_LABEL)
+    _set(workspace, with_graphics(workspace, level, graphics), CHANGE_LABEL)
 
 
 def with_map_arrival(reads: Reads, level: int, arrival: int | None) -> bytes:
@@ -289,9 +338,7 @@ def set_map_arrival(workspace: Workspace, level: int, arrival: int | None) -> No
     """Make ``level``'s map arrival ``arrival`` in ``workspace``, staged for
     Save, as one step of the project's history called :data:`ARRIVAL_LABEL`;
     none when nothing changes."""
-    before = workspace.read_file(RECORDS)
-    workspace.put(RECORDS, with_map_arrival(workspace, level, arrival))
-    record_files(workspace, {RECORDS: before}, ARRIVAL_LABEL)
+    _set(workspace, with_map_arrival(workspace, level, arrival), ARRIVAL_LABEL)
 
 
 def level_tilemaps(reads: Reads, level: int) -> Tilemaps | None:
@@ -324,11 +371,7 @@ def every_loaded_tilemaps(reads: Reads) -> dict[int, Tilemaps]:
     files, by level: none while the project's feature is off."""
     if not feature_on(reads):
         return {}
-    return {
-        level: one.tilemaps
-        for level, one in read_settings(reads).items()
-        if one.tilemaps is not None
-    }
+    return _each(reads, "tilemaps")
 
 
 def with_tilemaps(reads: Reads, level: int, tilemaps: Sequence[int | None]) -> bytes:
@@ -354,37 +397,75 @@ def set_tilemaps(
     """Make ``level``'s tilemaps setting ``tilemaps`` in ``workspace``,
     staged for Save, as one step of the project's history called
     :data:`TILEMAPS_LABEL`; none when nothing changes."""
-    before = workspace.read_file(RECORDS)
-    workspace.put(RECORDS, with_tilemaps(workspace, level, tilemaps))
-    record_files(workspace, {RECORDS: before}, TILEMAPS_LABEL)
+    _set(workspace, with_tilemaps(workspace, level, tilemaps), TILEMAPS_LABEL)
+
+
+def yoshi_mode(reads: Reads, level: int) -> int:
+    """The number of ``level``'s Yoshi mode as ``reads`` has it, 0 for the
+    default."""
+    held = read_settings(reads).get(level)
+    return 0 if held is None else held.yoshi_mode or 0
+
+
+def every_loaded_yoshi_mode(reads: Reads) -> dict[int, int]:
+    """The number of each level's added Yoshi mode, by level: none while
+    Advanced level Yoshi settings is off. Any other level is played in the
+    default."""
+    if not yoshi_feature_on(reads):
+        return {}
+    return _each(reads, "yoshi_mode")
+
+
+def set_yoshi_mode(workspace: Workspace, level: int, mode: int) -> None:
+    """Make ``level``'s Yoshi mode ``mode``, a number, 0 for the default, in
+    ``workspace``, staged for Save, as one step of the project's history
+    called :data:`YOSHI_MODE_LABEL`; none when nothing changes."""
+    _set(workspace, _with(workspace, level, yoshi_mode=mode or None), YOSHI_MODE_LABEL)
+
+
+def with_yoshi_modes(reads: Reads, modes: Mapping[int, int | None]) -> bytes:
+    """The records file's bytes with each level of ``modes`` naming the Yoshi
+    mode of that number, ``None`` for the default, every other setting
+    kept."""
+    settings = read_settings(reads)
+    for level, mode in modes.items():
+        settings[level] = replace(settings[level], yoshi_mode=mode)
+    return _file(reads.project, settings)
 
 
 def with_duplicated(reads: Reads, source: int, target: int) -> bytes:
     """The records file's bytes with ``target`` given what goes with a copy of
-    ``source``'s files: its graphics setting and its :data:`HEADER_FIELDS`,
+    ``source``'s files: its graphics setting and its :data:`FILE_FIELDS`,
     or none where it has none. ``target``'s other settings are kept."""
     held = read_settings(reads).get(source, LevelSettings(source))
-    copied = {name: getattr(held, name) for name in ("graphics", *HEADER_FIELDS)}
+    copied = {name: getattr(held, name) for name in ("graphics", *FILE_FIELDS)}
     return _with(reads, target, **copied)
 
 
-def without_header_settings(reads: Reads, level: int) -> bytes:
+def without_file_settings(reads: Reads, level: int) -> bytes:
     """The records file's bytes with ``level`` given none of
-    :data:`HEADER_FIELDS`, its other settings kept: it plays its header's
-    music, whose ID says whether the pause menu's items are locked."""
-    return _with(reads, level, **dict.fromkeys(HEADER_FIELDS))
+    :data:`FILE_FIELDS`, its other settings kept: it plays its header's
+    music, whose ID says whether the pause menu's items are locked, in the
+    default Yoshi mode, and its Rotating Doors lead where the game's do."""
+    return _with(reads, level, **dict.fromkeys(FILE_FIELDS))
 
 
-def holds_header_settings(reads: Reads, level: int) -> bool:
-    """Whether ``level`` has one of :data:`HEADER_FIELDS`, whatever the
+def without_doors(reads: Reads, level: int) -> bytes:
+    """The records file's bytes with ``level``'s Rotating Doors leading where
+    the game's do, its other settings kept."""
+    return _with(reads, level, doors=None)
+
+
+def holds_file_settings(
+    reads: Reads, level: int, fields: Iterable[str] = FILE_FIELDS
+) -> bool:
+    """Whether ``level`` has one of ``fields``, whatever the
     features; none in a records file that cannot be read."""
     try:
         held = read_settings(reads).get(level)
     except LevelSettingsError:
         return False
-    return held is not None and any(
-        getattr(held, name) is not None for name in HEADER_FIELDS
-    )
+    return held is not None and any(getattr(held, name) is not None for name in fields)
 
 
 def tab_part(settings: Mapping[int, LevelSettings], level: int) -> LevelSettings:
@@ -491,10 +572,14 @@ def with_settings(reads: Reads, settings: Iterable[LevelSettings]) -> bytes:
     return fragment(given).encode("utf-8")
 
 
-def set_settings(workspace: Workspace, settings: Iterable[LevelSettings]) -> None:
-    """Make every level's settings ``settings`` in ``workspace``, staged for
+def set_settings(
+    workspace: Workspace,
+    settings: Iterable[LevelSettings],
+    modes: Mapping[Path, str],
+) -> None:
+    """Make every level's settings ``settings`` in ``workspace``, and
+    ``modes`` the texts of the Yoshi modes' files they name, staged for
     Save, as one step of the project's history called :data:`IMPORT_LABEL`;
     none when nothing changes."""
-    before = workspace.read_file(RECORDS)
-    workspace.put(RECORDS, with_settings(workspace, settings))
-    record_files(workspace, {RECORDS: before}, IMPORT_LABEL)
+    records = with_settings(workspace, settings).decode("utf-8")
+    edit_files(workspace, {**modes, RECORDS: records}, IMPORT_LABEL)

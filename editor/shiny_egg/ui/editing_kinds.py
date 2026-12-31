@@ -11,10 +11,12 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from PySide6.QtCore import SignalInstance
 
+    from shiny_egg.project_levels import ProjectLevels
     from shiny_egg.stages import StageMap
     from shiny_egg.ui.level_editing import LevelEditor
     from shiny_egg.uses import UseIndex
     from shiny_egg.workspace import Workspace
+    from yi_tools.sprite_graphics_changer import Rows
 
 
 class RecordKind(Enum):
@@ -58,6 +60,16 @@ class Editors(Protocol):
     @property
     def use_index(self) -> UseIndex | None:
         """Every use of every target in the project's levels."""
+        ...
+
+    @property
+    def project_levels(self) -> ProjectLevels | None:
+        """The workspace's one reader of its level files."""
+        ...
+
+    @property
+    def sprite_changers(self) -> Rows:
+        """The project's Sprite Graphics Changers, as Save would leave them."""
         ...
 
     @property

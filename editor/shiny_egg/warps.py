@@ -11,7 +11,8 @@ landing changed from another level into the source's object file.
 
 The index also holds what the Exits Map draws beside the warps
 (``docs/editor/exits-map.md``): each level's mini-battles, and the Rotating
-Doors' warps from each level that places them, which no marker shows.
+Doors' warps from each level that places them, the level's own or the
+game's, which no marker shows.
 
 Qt-free.
 """
@@ -109,13 +110,14 @@ def index_warps(files: ProjectLevels) -> WarpIndex:
         (level, screen) for level in files.levels() for screen in files.doors(level)
     ]
     table = files.door_warps() if doors else b""
+    own = files.own_door_warps() if doors else {}
     return WarpIndex(
         tuple(warp for warp in exits if not warp.exit.is_battle),
         tuple(warp for warp in exits if warp.exit.is_battle),
         tuple(
             Warp(level, item)
             for level, screen in doors
-            for item in door_exits(table, screen)
+            for item in door_exits(own.get(level, table), screen)
         ),
     )
 

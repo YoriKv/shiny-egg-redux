@@ -10,13 +10,51 @@
 ;# it is a few lines and in a file of this folder when it is more. With every switch off the build is the
 ;# shipped cartridge. Where a feature replaces stock instructions in place with a JSL or JMP to its code, the
 ;# site is %HOOK_START(<stock bytes>) before the if, %HOOK_PAD() last in the feature's arm and %HOOK_END()
-;# after the endif (SNES_Macros_YI.asm), which pad the arm to the stock arm's bytes and check both.
+;# after the endif, the macros below, which pad the arm to the stock arm's bytes and check both.
 ;#############################################################################################################
 
 macro FEATURE_SWITCH(Name)
 	if defined("Define_YI_Feature_<Name>") == !FALSE
 		!Define_YI_Feature_<Name> = !FALSE
 	endif
+endmacro
+
+; A hook site: stock instructions a feature replaces in place with a call to its own code, padded with NOPs to
+; the same bytes, so nothing after it moves. <Bytes> is the stock arm's size, stated once:
+;
+;	%HOOK_START(<Bytes>)
+;	if !Define_YI_Feature_<Name> == !TRUE
+;		JSL.l <the feature's routine>
+;		%HOOK_PAD()
+;	else
+;		<the stock instructions>
+;	endif
+;	%HOOK_END()
+;
+; %HOOK_START() emits nothing; %HOOK_PAD() emits NOPs up to the site's end and refuses an arm already past it;
+; %HOOK_END() refuses a site whose arm is not <Bytes>. Every build runs %HOOK_END(), the stock one included,
+; so the byte gate checks the stated size against the stock arm. One site is open at a time.
+
+macro HOOK_START(Bytes)
+	assert not(defined("HookSiteEnd")), "A hook site is open; close it with %HOOK_END() first."
+	!HookSiteBytes #= <Bytes>
+	!HookSiteEnd #= pc()+<Bytes>
+endmacro
+
+macro HOOK_PAD()
+	assert defined("HookSiteEnd"), "%HOOK_PAD() has no %HOOK_START() before it."
+	assert pc() <= !HookSiteEnd, "The hook at $", hex(!HookSiteEnd-!HookSiteBytes, 6), " runs ", dec(pc()-!HookSiteEnd), " bytes past the ", dec(!HookSiteBytes), " its site states."
+	!HookSitePad #= !HookSiteEnd-pc()
+	if !HookSitePad > 0
+		rep !HookSitePad : NOP
+	endif
+endmacro
+
+macro HOOK_END()
+	assert defined("HookSiteEnd"), "%HOOK_END() has no %HOOK_START() before it."
+	assert pc() == !HookSiteEnd, "The hook site at $", hex(!HookSiteEnd-!HookSiteBytes, 6), " is ", dec(pc()-(!HookSiteEnd-!HookSiteBytes)), " bytes where %HOOK_START() states ", dec(!HookSiteBytes), "."
+	undef "HookSiteEnd"
+	undef "HookSiteBytes"
 endmacro
 
 ; Expandable graphics: the compressed streams of Banks/Bank57.asm may end anywhere in the free bytes after
@@ -60,8 +98,18 @@ endif
 ; patch freespace (Features/AdvancedLevelSettings_Records.asm), read by the code of
 ; Features/AdvancedLevelSettings.asm from its hooks (docs/yi/advanced-level-settings.md): the graphics file
 ; each of the level's thirteen slots loads, how the player arrives from the world map, Layer 2's and Layer 3's
-; tilemaps, its middle rings' checkpoints and an added music ID.
+; tilemaps, its middle rings' checkpoints, an added music ID, its pause items and its Rotating Doors.
 %FEATURE_SWITCH(AdvancedLevelSettings)
+
+; Advanced level Yoshi settings, on Advanced level settings: a build may add Yoshi modes, sets of the numbers
+; Yoshi's movement runs on, and an entry of a level's in that list names the one it is played in
+; (docs/yi/yoshi-movement.md#yoshi-modes). The code is Features/YoshiModes_Load.asm and, in the SuperFX pass, in
+; SuperFX/Banks/Bank0B.asm, which moves SuperFX/Routines/YoshiAirborne.asm to its patch freespace. The mode is kept
+; in added cartridge RAM (Memory/SRAM_Added.asm), so it needs 64 KB, which YoshiModes_Load.asm asserts.
+%FEATURE_SWITCH(AdvancedLevelYoshiSettings)
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE && !Define_YI_Feature_AdvancedLevelSettings != !TRUE
+	error "Advanced level Yoshi settings is built on Advanced level settings, which is not switched on."
+endif
 
 ; Custom tiles: Map16 pages $A8-$FF past the cartridge's, each with a collision entry and its tiles, declared by
 ; CustomTiles/Tiles.asm (Features/CustomTiles.asm), and standard objects $F7, which places one cell word over a
@@ -93,7 +141,7 @@ endif
 ; the cartridge's, or what a song set of a track alone on one of them gives it; and that of one on an added music
 ; ID.
 %FEATURE_SWITCH(MSU1Music)
-!MSU1Music_ReservedBytes = 1071
+!MSU1Music_ReservedBytes = 810
 if !Define_YI_Feature_MSU1Music == !TRUE
 	incsrc "MSU1Music/Settings.asm"
 endif
@@ -122,7 +170,14 @@ incsrc "PatchHooks/Hooks.asm"
 ; %CUSTOM_SPRITE_ROWS(<table>), which runs the macro of that table's rows from the include path: the
 ; build's own CustomSprites/Rows.asm (yi_tools/custom_sprites.py), or the source's, in Features/Defaults/,
 ; with none. A build's sprite patches write rows there too, with the feature off. With it on, every stock
-; Init call site runs its ID's Init row (%CUSTOM_SPRITE_INIT).
+; Init call site runs its ID's Init row (%CUSTOM_SPRITE_INIT), and command sprite $1F5 and the clones of it that
+; Tables/Sprites/SpriteGraphicsChangers.asm gives rows are Sprite Graphics Changers
+; (docs/yi/sprite-graphics-changer.md): Rows.asm sends each of $1F5-$1FF that no sprite patch codes to
+; Features/SpriteGraphicsChanger.asm, and one hook in Banks/Bank01.asm keeps the level's own files and sprite palette,
+; and Layer 1's tileset and palette.
+; It sends each of $1BA-$1C9 that no sprite patch codes to Features/Layer1Changer.asm, where a Graphic/Palette
+; Changer loads what its row of Tables/Sprites/Layer1Changers.asm names (docs/yi/layer1-changer.md), and a second
+; hook there keeps the files the load put in Layer 1's slots.
 %FEATURE_SWITCH(CustomSprites)
 incsrc "CustomSprites/Rows.asm"
 
@@ -166,10 +221,11 @@ macro CUSTOM_SPRITE_INIT_THEN_MAIN(ID, Init)
 endmacro
 
 ; What the features place first in patch freespace: the level-data ID's keeper, Additional level IDs' test
-; of a screen exit's destination, Custom tiles' moved table, Advanced level settings' code, the patch hooks'
-; dispatch, the special sprite patches' bridge, the Init wrapper the stock Init call sites call (all eight with
-; Custom sprites on), Expandable graphics' hook for added LZ2 files, MSU-1 data's boot check, its screen and
-; its readers, and the hooks that read added graphics files and songs' streams from its file.
+; of a screen exit's destination, Custom tiles' moved table, Advanced level settings' code, the Yoshi modes
+; and their code, the patch hooks' dispatch, the command sprites' bridge, the Init wrapper the stock Init
+; call sites call (all eight with Custom sprites on), Expandable graphics' hook for added LZ2 files,
+; MSU-1 data's boot check, its screen and its readers, the hooks that read added graphics files and
+; songs' streams from its file, the Sprite Graphics Changer and the Graphic/Palette Changers.
 ; EndofROM runs it at the end of the main pass, after every %PATCH_FREESPACE region is declared and before a
 ; build's patches, which get what is left and may name its labels. With every switch off it places nothing.
 macro YI_InsertFeatureCode()
@@ -199,6 +255,9 @@ macro YI_InsertFeatureCode()
 	if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
 		incsrc "Features/AdvancedLevelSettings.asm"
 	endif
+	if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+		incsrc "Features/YoshiModes_Load.asm"
+	endif
 	if !Define_YI_Feature_ExpandableGraphics == !TRUE
 		%ADDED_GRAPHICS_CODE()
 	endif
@@ -207,6 +266,10 @@ macro YI_InsertFeatureCode()
 	endif
 	if !Define_YI_Feature_ExpandableGraphics == !TRUE && !Define_YI_Feature_MSU1 == !TRUE
 		%ADDED_GRAPHICS_FILE_CODE()
+	endif
+	if !Define_YI_Feature_CustomSprites == !TRUE
+		incsrc "Features/SpriteGraphicsChanger.asm"
+		incsrc "Features/Layer1Changer.asm"
 	endif
 	if !Define_YI_Feature_CustomAudio == !TRUE && !Define_YI_Feature_MSU1 == !TRUE
 		incsrc "Features/CustomAudioMSU1.asm"

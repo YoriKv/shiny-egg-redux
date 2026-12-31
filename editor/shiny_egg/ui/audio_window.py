@@ -1455,7 +1455,7 @@ class AudioWindow(ProjectWindow):
         )
         try:
             decoded = brr.decode(self._workspace.read_file(file.relative))
-        except (OSError, brr.BrrError):
+        except OSError, brr.BrrError:
             self.waveform.show_sample((), None)
             return
         loop = file.loop // BRR_BLOCK * brr.BLOCK_SAMPLES if decoded.loops else None

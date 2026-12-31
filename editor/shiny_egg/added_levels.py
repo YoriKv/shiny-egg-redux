@@ -24,6 +24,7 @@ from shiny_egg.levels import level_ids, object_file, read_objects
 from shiny_egg.project import Project
 from shiny_egg.stages import exits_in, rom_properties
 from shiny_egg.workspace import WorkspaceView
+from yi_tools.advanced_level_settings import levels_named
 from yi_tools.features import ADDITIONAL_LEVEL_IDS
 from yi_tools.level_data import ADDED_LEVELS
 from yi_tools.patches import LEVEL
@@ -38,8 +39,9 @@ def leads(project: Project, pending: Pending) -> tuple[str, ...]:
     Save would leave them with ``pending`` the workspace's pending files: an
     exit of a level the overlay holds, a mini-battle's return among them,
     the enabled level patches, the world map's entrances and midway
-    entrances, and the level settings, a middle ring's checkpoint among
-    them. A level settings file that cannot be read is said so."""
+    entrances, and the level settings, a middle ring's checkpoint and a
+    Rotating Door's exit among them. A level settings file that cannot be
+    read is said so."""
     reads = WorkspaceView(project, MappingProxyType(dict(pending)))
     found = []
     has = f"which only a build with {ADDITIONAL_LEVEL_IDS.name} has"
@@ -82,18 +84,15 @@ def leads(project: Project, pending: Pending) -> tuple[str, ...]:
         settings = level_settings.read_settings(reads)
     except level_settings.LevelSettingsError as error:
         return (*found, f"The level settings cannot be read: {error}")
-    rings = {
+    settling = {
         level: added
         for level, one in settings.items()
-        if (
-            added := ({level} | {ring.level for ring in one.checkpoints or ()})
-            & set(ADDED_LEVELS)
-        )
+        if (added := levels_named(one) & set(ADDED_LEVELS))
     }
-    if rings:
+    if settling:
         found.append(
-            f"The settings of levels {_ids(rings)} name levels "
-            f"{_ids(set().union(*rings.values()))}, {has}."
+            f"The settings of levels {_ids(settling)} name levels "
+            f"{_ids(set().union(*settling.values()))}, {has}."
         )
     return tuple(found)
 

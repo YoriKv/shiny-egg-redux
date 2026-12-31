@@ -136,6 +136,7 @@ includeonce
 !ExpansionMemorySize_16KB = $04
 !ExpansionMemorySize_32KB = $05
 !ExpansionMemorySize_64KB = $06
+!ExpansionMemorySize_128KB = $07
 
 ;Allowed Play Count (Satelliview game only)
 !PlayCount_Infinite = $8000

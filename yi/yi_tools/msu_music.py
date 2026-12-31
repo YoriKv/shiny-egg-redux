@@ -331,7 +331,7 @@ def fragment(found: Sequence[Track]) -> str:
     """``MSU1Music/Tracks.asm`` for ``found``: each column a setting's of
     :data:`COLUMNS`; a setting without a track has song 0. The levels are the
     volume, then the ducked volume (:data:`DUCK_LEVEL` of :data:`DUCK_BASE`);
-    the steps a fade's from each, 8.8, over :data:`FADE_FRAMES`."""
+    the steps a fade's from the volume, 8.8, over :data:`FADE_FRAMES`."""
     by = _by_setting(found)
     songs = [by[s][1].song_id if s in by else 0 for s in COLUMNS]
     numbers = [by[s][0].number if s in by else 0 for s in COLUMNS]
@@ -359,7 +359,7 @@ def fragment(found: Sequence[Track]) -> str:
         "MSU1Music_Levels:",
         *_rows("db", (*volumes, *ducked)),
         "MSU1Music_Steps:",
-        *_rows("dw", [(v << 8) // FADE_FRAMES for v in (*volumes, *ducked)]),
+        *_rows("dw", [(v << 8) // FADE_FRAMES for v in volumes]),
         "",
     ]
     return "\n".join(lines)

@@ -42,12 +42,10 @@ macro YIBank06Macros(StartBank, EndBank)
 
 ;-------------------------------------------------------------------------
 ; Slime Block ($03F) Init handler.
-; The Slime Block is the floor/ceiling tile that Salvo the Slime ($02D)
-; oozes through and onto. This routine probes the level data buffer to
-; locate the host tile (id $0174 in the buffer) and locks the sprite to
-; that tile by writing the buffer index into $18,x. Once the host index
-; is known, control falls through into shared logic at CODE_068064 which
-; is also used by Salvo's body sprite for ground/wall projection.
+; The Slime Block is a block that turns into a slime as Yoshi nears it, and
+; the slime then runs Salvo the Slime's ($02D) Main. This routine probes the
+; level data buffer to locate the host tile (id $0174 in the buffer) and
+; locks the sprite to that tile by writing the buffer index into $18,x.
 ; Raidenthequick: init_slime.
 ;-------------------------------------------------------------------------
 YI_NorSpr03F_SlimeBlock_Init:
@@ -302,6 +300,8 @@ endif
 ;   $05 -- dripping from ceiling (gathering into body)
 ;   $06 -- bouncing back after spawn
 ;   $07 -- growing into the full blob form
+; The fight runs $00, $01, $02, $07, $06; nothing sets $03, so $03-$05 and
+; the colors $05 loads (DATA_5FE344) go unused.
 ; The Main state-pointer table sits at DATA_salvo_main_state_ptr below.
 ; Raidenthequick: DATA_salvo_init_state_ptr.
 ;-------------------------------------------------------------------------

@@ -17,9 +17,10 @@ drawn and the characters' line, then the whole
 :func:`~shiny_egg.image_import_level.plan`, whose room can take a minute on
 a cold compile cache. A choice the engine does not take (Make new files,
 or one make choice of Colors for the other) asks only the plan again. The
-conversion and the plan's compression of the import's files run in a child
-process, the dialog's :class:`~shiny_egg.image_import_child.Converter`,
-stopped when the settings change. Import stages a plan that passes as one step
+conversion and the plan's compression of the import's files run in
+interpreters of their own, the dialog's
+:class:`~shiny_egg.image_import_converter.Converter`, stopped when the
+settings change. Import stages a plan that passes as one step
 (:func:`~shiny_egg.image_import_level.apply`) and closes; the windows that
 show the level follow the workspace's change, as they do a choice of file,
 and the level's open tab is made anew where its header changed; where the
@@ -77,7 +78,7 @@ from shiny_egg.image_import import (
     aligned,
     placed_size,
 )
-from shiny_egg.image_import_child import Converter
+from shiny_egg.image_import_converter import Converter
 from shiny_egg.image_import_level import (
     FEATURES_MENU,
     LAYERS,
@@ -762,13 +763,13 @@ class ImportImageDialog(QDialog):
         settings: Settings,
         reserved: Collection[int],
     ) -> tuple[Result, Picture]:
-        """The engine's run, in the converter's child process; run on the
+        """The engine's run, in the converter's interpreter; asked on the
         reader's thread. A method so tests replace it."""
         return self._converter.run(picture, spec, rows, settings, reserved)
 
     def sizes(self, streams: Sequence[tuple[PurePosixPath, bytes]]) -> tuple[int, ...]:
         """The import's own files compressed for the plan's room, in the
-        converter's child process; run on the reader's thread. A method so
+        converter's interpreters; asked on the reader's thread. A method so
         tests replace it."""
         return self._converter.sizes(streams)
 
@@ -903,12 +904,11 @@ class ImportImageDialog(QDialog):
         warn(self, message, detail)
 
     def done(self, result: int) -> None:  # noqa: D102 - Qt override
-        # The run in flight stopped first, so the wait is short; waited for,
-        # as a job still running could start another child.
+        # The converter first, so the reader's job in flight ends at its next
+        # request, and the wait for it is short.
         self._timer.stop()
-        self._converter.stop()
-        self._reader.wait_and_close()
         self._converter.close()
+        self._reader.wait_and_close()
         super().done(result)
 
 

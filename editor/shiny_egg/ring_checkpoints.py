@@ -66,7 +66,7 @@ def rings(stream: bytes) -> tuple[Cell, ...]:
     level is opened."""
     try:
         placed = sprites.parse(stream).sprites
-    except (sprites.StreamError, sprites.SpriteError):
+    except sprites.StreamError, sprites.SpriteError:
         return ()
     return tuple((item.x, item.y) for item in placed if item.id == MIDDLE_RING)
 

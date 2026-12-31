@@ -1,10 +1,16 @@
-"""The SuperFX program's labels and patch freespace, handed to a build's patches.
+"""The SuperFX program's labels, handed to the main pass, and its patch
+freespace, handed to a build's patches.
 
-The GSU program is its own asar pass, and a patch assembles at the end of the
-main pass (:mod:`yi_tools.patches`), where none of its labels or defines
-exist. So a build with patches has the SuperFX pass write its symbol file and,
-between that pass and the main one, writes :data:`EXPORTS_FILE` into the patch
-directory, which the hook includes before the patch list:
+The GSU program is its own asar pass, and none of its labels or defines exist
+in the main one. So the SuperFX pass writes its symbol file, and between that
+pass and the main one a build writes :data:`LINKS_FILE`, which the ROM map
+includes: ``FX<name> = $<address>`` for each ``CODE_`` and ``DATA_`` label of
+the program. That is how 65816 code names a GSU routine or table; a name the
+program does not have is asar's own error at the line that uses it.
+
+A patch assembles at the end of the main pass (:mod:`yi_tools.patches`), so a
+build with patches also writes :data:`EXPORTS_FILE` into the patch directory,
+which the hook includes before the patch list:
 
 - **each patch freespace region** of a GSU code bank, as
   ``%SUPERFX_PATCH_FREESPACE(<start>, <end>, <n>)`` (``YI/SNES_Macros_YI.asm``),
@@ -21,7 +27,7 @@ directory, which the hook includes before the patch list:
   also land in a patched build's main symbol file, at the addresses the
   SuperFX file gives them.
 
-A build without patches writes none of it.
+A build without patches writes no :data:`EXPORTS_FILE`.
 """
 
 from __future__ import annotations
@@ -39,23 +45,44 @@ from yi_tools.symbols import (
     superfx_runs,
 )
 
+#: What the ROM map includes in the main pass, on the include path.
+LINKS_FILE = "SuperFXLinks_YI.asm"
+#: The labels it links, by the start of their names, and what goes in front.
+LINKED = ("CODE_", "DATA_")
+LINK_PREFIX = "FX"
+
 #: What the hook includes before the patch list, in the patch directory.
 EXPORTS_FILE = "SuperFXLabels_YI.asm"
 
 
 def exported_labels(superfx: SymbolFile) -> list[tuple[str, int]]:
     """``(name, bus address)`` of every label the SuperFX symbol file places
-    inside a GSU bank's run, but the free-run and patch freespace markers."""
+    inside a GSU bank's run or at its end, but the free-run and patch freespace
+    markers."""
     spans = [
         (run.base, run.base + run.end - run.start) for run in superfx_runs(superfx)
     ]
     return [
         (name, address)
         for name, address in superfx_on_bus(superfx).labels
-        if any(low <= address < high for low, high in spans)
+        if any(low <= address <= high for low, high in spans)
         and not FREE_BYTES_LABEL.match(name)
         and not PATCH_FREESPACE_LABEL.match(name)
     ]
+
+
+def links_asm(superfx: SymbolFile) -> str:
+    """:data:`LINKS_FILE`'s text for the SuperFX symbol file ``superfx``."""
+    lines = [
+        "; Written by yi_tools/superfx_exports.py from this build's SuperFX symbol "
+        "file.",
+        *(
+            f"{LINK_PREFIX}{name} = ${address:06X}"
+            for name, address in exported_labels(superfx)
+            if name.startswith(LINKED)
+        ),
+    ]
+    return "\n".join([*lines, ""])
 
 
 def patch_freespace(superfx: SymbolFile) -> tuple[FreeRun, ...]:
@@ -93,11 +120,13 @@ def exports_asm(superfx: SymbolFile) -> str:
     return "\n".join([*lines, ""])
 
 
-def write_exports(superfx_symbols: Path, folder: Path) -> Path:
-    """Write :data:`EXPORTS_FILE` into ``folder`` from the SuperFX symbol file
-    at ``superfx_symbols``, and return its path."""
-    path = folder / EXPORTS_FILE
-    path.write_text(
-        exports_asm(load_symbol_file(superfx_symbols)), encoding="utf-8", newline="\n"
-    )
-    return path
+def write_exports(superfx_symbols: Path, links: Path, patches: Path | None) -> None:
+    """Write :data:`LINKS_FILE` into the folder ``links`` and, for a build with
+    patches, :data:`EXPORTS_FILE` into ``patches``, from the SuperFX symbol file
+    at ``superfx_symbols``."""
+    superfx = load_symbol_file(superfx_symbols)
+    written = {links / LINKS_FILE: links_asm(superfx)}
+    if patches is not None:
+        written[patches / EXPORTS_FILE] = exports_asm(superfx)
+    for path, text in written.items():
+        path.write_text(text, encoding="utf-8", newline="\n")

@@ -28,11 +28,35 @@
 ;# Cross-references:
 ;#   Raidenthequick bank0B.asm                          -- parallel disassembly, anonymous
 ;#                                                        labels with cart-address comments
-;#   yi/src/YI/SuperFX/RoutinePointers.asm                    -- entry points exported to 65816
 ;#   docs/yi/superfx.md                            -- standalone SuperFX reference
 ;#############################################################################################################
 
 %SuperFXBankStart(!FXBank0B)
+
+; Yoshi's movement numbers. With Advanced level Yoshi settings on, those of ModeValues.asm are a mode's, read from
+; !EXRAM_YI_YoshiMode_* (docs/yi/yoshi-movement.md#yoshi-modes). Its LM is longer than the immediate it replaces, so
+; each is in a %HOOK_START() span that gets the bytes back, and nothing after one moves. The flutter and gravity,
+; with eight, are in the bank's patch freespace instead (CODE_0BCD52).
+	incsrc "Tables/Yoshi/ModeValues.asm"
+	incsrc "Tables/Yoshi/WholeGame.asm"
+
+; A word of ModeValues.asm into <Register>: the mode's with the feature on, a byte longer than the immediate.
+macro YOSHI_MODE_WORD(Register, Name)
+	if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+		LM <Register>, (!EXRAM_YI_YoshiMode_<Name>&$00FFFF)
+	else
+		IWT <Register>, #!Define_YI_Yoshi_<Name>
+	endif
+endmacro
+
+; The same for a word the cartridge loads as a byte: the mode's is two bytes longer.
+macro YOSHI_MODE_BYTE(Register, Name)
+	if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+		LM <Register>, (!EXRAM_YI_YoshiMode_<Name>&$00FFFF)
+	else
+		IBT <Register>, #!Define_YI_Yoshi_<Name>
+	endif
+endmacro
 
 ; -- 16-bit lookup tables at the head of the bank --
 ; Two "wide" sin/cos tables (per the source naming, WCOS / WSIN). Both are
@@ -9350,7 +9374,7 @@ CODE_0BC8B1:
 
 CODE_0BC8FB:
 	SMS ($D4), R7
-	IWT R0, #DATA_0AEA94
+	IWT R0, #DATA_0AEA98-$04
 	ADD R7
 	TO R14
 	ADD R7
@@ -9366,7 +9390,10 @@ CODE_0BC908:
 	BRA CODE_0BC983 : NOP
 
 CODE_0BC91A:
-	SUB R0
+%HOOK_START(25)
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !FALSE
+	SUB R0						; its BEQ's slot has done it: left out for the LM below
+endif
 CODE_0BC91B:
 	SMS ($B4), R0
 	SMS ($A8), R0
@@ -9378,7 +9405,8 @@ CODE_0BC91B:
 	BRA CODE_0BC983 : NOP
 
 CODE_0BC930:
-	IWT R0, #$0800
+	%YOSHI_MODE_WORD(R0, PoundFallSpeed)
+%HOOK_END()
 	SMS ($AA), R0
 	LM R0, ($1974)
 	LSR
@@ -9468,7 +9496,7 @@ CODE_0BC9AC:
 	FROM R1
 	ADD R1
 	ADD R0
-	IWT R14, #DATA_0AEABE
+	IWT R14, #DATA_0AEAC2-$04
 	TO R14
 	ADD R14
 	GETBS
@@ -9521,7 +9549,7 @@ CODE_0BCA26:
 	SBK
 CODE_0BCA2D:
 	LMS R2, ($AA)
-	IBT R3, #$F0
+	IBT R3, #!Define_YI_Yoshi_Buoyancy
 	LMS R0, ($FC)
 	IBT R4, #$18
 	AND R4
@@ -9547,9 +9575,17 @@ CODE_0BCA50:
 	LMS R0, ($D0)
 	SUB #0
 	BNE CODE_0BCA76 : NOP
+%HOOK_START(9)
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	IBT R0, #$06					; a byte shorter than stock's IWT, for the LM
+	SMS ($C0), R0
+	LM R0, (!EXRAM_YI_YoshiMode_WaterJumpSpeed&$00FFFF)
+else
 	IWT R0, #$0006
 	SMS ($C0), R0
-	IWT R0, #$FB80
+	IWT R0, #!Define_YI_Yoshi_WaterJumpSpeed
+endif
+%HOOK_END()
 	SMS ($AA), R0
 	BRA CODE_0BCA84 : SUB R0
 
@@ -9564,21 +9600,28 @@ CODE_0BCA84:
 	SMS ($C6), R0
 	LINK #4
 	IWT R15, #CODE_0BCBC0 : NOP
+%HOOK_START(23)
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	SUB R0						; CODE_0BCB30's code, a byte shorter than the jump, for the LM below
+	STOP : NOP
+else
 	IWT R15, #CODE_0BCB30 : NOP
+endif
 
 CODE_0BCA90:
-	IBT R0, #$D0
+	IBT R0, #!Define_YI_Yoshi_SurfaceRiseLimit
 	SUB R2
 	BMI CODE_0BCA97 : TO R2
 	ADD R2
 CODE_0BCA97:
-	IBT R3, #$02
+	IBT R3, #!Define_YI_Yoshi_SurfaceSink
 CODE_0BCA99:
 	LINK #4
 	IWT R15, #CODE_0BCC6F : NOP
 	FROM R2
 	ADD R3
-	IWT R3, #$FF00
+	%YOSHI_MODE_WORD(R3, WaterRiseLimit)
+%HOOK_END()
 	SUB R3
 	BMI CODE_0BCAA8 : TO R3
 	ADD R3
@@ -9703,12 +9746,24 @@ CODE_0BCB7F:
 	SUB R0
 	SMS ($B4), R0
 	SMS ($A8), R0
+%HOOK_START(32)
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	BRA CODE_0BCBB6					; its slot is the SUB R0 below, R0 being 0 already
+else
 	BRA CODE_0BCBB6 : NOP
+endif
 
 CODE_0BCB8E:
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	SUB R0
+	IBT R4, #$00
+	LMS R1, ($AA)
+	OR R1						; R1's sign, a byte shorter than MOVES
+else
 	IBT R4, #$00
 	LMS R1, ($AA)
 	MOVES R1, R1
+endif
 	BMI CODE_0BCBB6 : SUB R0
 	SMS ($D4), R0
 	SMS ($F8), R0
@@ -9716,7 +9771,8 @@ CODE_0BCB8E:
 	SMS ($D0), R0
 	INC R0
 	SMS ($C6), R0
-	IWT R0, #$0280
+	%YOSHI_MODE_WORD(R0, WaterEntryLimit)
+%HOOK_END()
 	SUB R1
 	BPL CODE_0BCBB2 : ADD R1
 	SMS ($AA), R0
@@ -9966,146 +10022,17 @@ CODE_0BCD4B:
 CODE_0BCD4E:
 	IWT R15, #CODE_0BCE5A : NOP
 
+; The flutter and gravity, up to CODE_0BCE5A.
 CODE_0BCD52:
-	SMS ($A8), R6
-	DEC R3
-	BPL CODE_0BCD74 : INC R3
-	LMS R0, ($72)
-	LMS R7, ($84)
-	AND R7
-	BEQ CODE_0BCD6B : NOP
-	LMS R0, ($1E6)
-	SUB #8
-	BCC CODE_0BCD6F : NOP
-CODE_0BCD6B:
-	IWT R15, #CODE_0BCE0A : NOP
+%HOOK_START(264)
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	IWT R15, #CODE_YoshiModes_Airborne : NOP		; in the bank's patch freespace
+	%HOOK_PAD()
+else
+	incsrc "SuperFX/Routines/YoshiAirborne.asm"
+endif
+%HOOK_END()
 
-CODE_0BCD6F:
-	IBT R3, #$01
-	SMS ($D2), R3
-CODE_0BCD74:
-	LMS R0, ($1E6)
-	DEC R0
-	BPL CODE_0BCD6B : NOP
-	LMS R0, ($AE)
-	DEC R0
-	BMI CODE_0BCD88 : INC R0
-	IBT R7, #$10
-	SUB R7
-	BNE CODE_0BCDFA : NOP
-CODE_0BCD88:
-	LMS R0, ($C2)
-	DEC R0
-	BPL CODE_0BCDFA : DEC R3
-	BNE CODE_0BCDAA : INC R3
-	IWT R0, #$0160
-	SUB R2
-	BPL CODE_0BCE0A : NOP
-	LMS R0, ($84)
-	AND R1
-	BNE CODE_0BCDA4 : NOP
-	IWT R15, #CODE_0BCE24 : NOP
-
-CODE_0BCDA4:
-	INC R3
-	FROM R3
-	OR R8
-	SMS ($D2), R0
-CODE_0BCDAA:
-	LMS R0, ($84)
-	AND R1
-	BEQ CODE_0BCDFA : NOP
-	LMS R0, ($AE)
-	IBT R7, #$10
-	SUB R7
-	BNE CODE_0BCDBE : NOP
-	IWT R15, #CODE_0BCECA : NOP
-
-CODE_0BCDBE:
-	IWT R0, #$FE80
-	MOVES R8, R8
-	BPL CODE_0BCDC9 : NOP
-	IWT R0, #$FD40
-CODE_0BCDC9:
-	SUB R2
-	BPL CODE_0BCDFA : NOP
-	LMS R0, ($1D4)
-	LOB
-	BNE CODE_0BCDE9 : INC R0
-	INC R0
-	SBK
-	INC R3
-	FROM R3
-	SUB #8
-	BCC CODE_0BCDE4 : INC R3
-	IBT R3, #$04
-	IBT R0, #!Define_YI_SoundID37_FlutterJump
-	SMS ($7A), R0
-CODE_0BCDE4:
-	FROM R3
-	OR R8
-	SMS ($D2), R0
-CODE_0BCDE9:
-	IWT R0, #$FEF0
-	ADD R2
-	BPL CODE_0BCDF1 : NOP
-	SUB R0
-CODE_0BCDF1:
-	LSR
-	LSR
-	LSR
-	NOT
-	IBT R7, #$F1
-	BRA CODE_0BCE27 : ADD R7
-
-CODE_0BCDFA:
-	IBT R3, #$00
-	SMS ($D2), R3
-	IBT R0, #$12
-	SMS ($1E6), R0
-	IWT R0, #$0006
-	SMS ($C0), R0
-CODE_0BCE0A:
-	LMS R0, ($1DC)
-	DEC R0
-	BPL CODE_0BCE27 : SUB R0
-	IBT R7, #$40
-	LMS R0, ($AE)
-	SUB #2
-	BEQ CODE_0BCE27 : FROM R7
-	IBT R7, #$28
-	LMS R0, ($84)
-	AND R1
-	BNE CODE_0BCE27 : FROM R7
-CODE_0BCE24:
-	IWT R0, #$00A0
-CODE_0BCE27:
-	TO R2
-	ADD R2
-	BMI CODE_0BCE57 : NOP
-	IWT R0, #$0400
-	SUB R2
-	BCS CODE_0BCE35 : ADD R2
-	MOVE R2, R0
-CODE_0BCE35:
-	MOVES R5, R5
-	BEQ CODE_0BCE57 : FROM R3
-	SUB #2
-	BCS CODE_0BCE57 : NOP
-	IWT R7, #$0008
-	FROM R5
-	SUB R7
-	BCS CODE_0BCE54 : NOP
-	LMS R0, ($1D4)
-	LOB
-	BNE CODE_0BCE54 : NOP
-	INC R5
-	IBT R0, #$08
-	SMS ($1D4), R0
-CODE_0BCE54:
-	SMS ($C0), R5
-CODE_0BCE57:
-	SMS ($AA), R2
 CODE_0BCE5A:
 	IBT R0, #DATA_0AEA74>>16
 	ROMB
@@ -12554,7 +12481,7 @@ CODE_0BE004:
 	LMS R0, ($D6)
 	INC R0
 	BEQ CODE_0BE054 : TO R8
-	SUB #8
+	SUB #!Define_YI_Yoshi_PoundHold
 	BCC CODE_0BE051 : NOP
 	IBT R0, #!Define_YI_SoundID73_PrepareGroundPound
 	SMS ($7A), R0
@@ -12617,7 +12544,8 @@ CODE_0BE090:
 	IBT R4, #$18
 	AND R4
 	BNE CODE_0BE0B4 : SUB R0
-	IWT R0, #$FB60
+%HOOK_START(53)
+	%YOSHI_MODE_WORD(R0, JumpSpeed)
 CODE_0BE0B4:
 	SMS ($AA), R0
 	LM R6, ($1E3A)
@@ -12635,17 +12563,29 @@ CODE_0BE0B4:
 	NOT
 	INC R0
 CODE_0BE0D0:
-	IWT R4, #$0300
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	LM R4, (!EXRAM_YI_YoshiMode_JumpXSpeedLimit&$00FFFF)
+	SUB R4
+	BCC CODE_0BE0E0 : WITH R6			; with the FROM R6, MOVES R6, R6 begun in the slot: a byte for the LM
+	FROM R6
+else
+	IWT R4, #!Define_YI_Yoshi_JumpXSpeedLimit
 	SUB R4
 	BCC CODE_0BE0E0 : NOP
 	MOVES R6, R6
+endif
 	MOVE R6, R4
 	BPL CODE_0BE0E0 : WITH R6
 	NOT
 	INC R6
 CODE_0BE0E0:
 	SMS ($B4), R6
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	IBT R0, #$06					; a byte for JumpSpeed's LM
+else
 	IWT R0, #$0006
+endif
+%HOOK_END()
 	SMS ($C0), R0
 	SUB R0
 	SMS ($DA), R0
@@ -15538,6 +15478,12 @@ CODE_0BF3AB:
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
 	%InsertGarbageData($0BF3B7, incbin, DATA_0BF3B7_YI_U2.bin)
 else
+	if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+		; The flutter and gravity, which CODE_0BCD52 jumps to.
+		CODE_YoshiModes_Airborne:
+		incsrc "SuperFX/Routines/YoshiAirborne.asm"
+		IWT R15, #CODE_0BCE5A : NOP
+	endif
 	%PATCH_FREESPACE($0BF3B7, 3145, $FF)
 endif
 %SuperFXBankEnd(!FXBank0B)

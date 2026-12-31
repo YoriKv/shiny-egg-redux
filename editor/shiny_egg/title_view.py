@@ -209,7 +209,7 @@ def plane_picture(
         plane_y = ((c * h) & ~63) + ((d * v) & ~63) + ((d * y) & ~63) + (CENTER_Y << 8)
         xs = [at >> 8 & mask for at in _steps(plane_x, a)]
         ys = [(at >> 8 & mask) * PLANE_SIDE for at in _steps(plane_y, c)]
-        values += map(sample, map(add, ys, xs))
+        values += map(sample, map(add, ys, xs, strict=True))
     out = bytearray(array("I", values))
     return Raster(WIDTH, LINES - first, out)
 

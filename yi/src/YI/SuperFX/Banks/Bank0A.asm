@@ -48,7 +48,6 @@
 ;# Cross-references:
 ;#   Raidenthequick bank0A.asm                          -- parallel disassembly, anonymous
 ;#                                                        labels with cart-address comments
-;#   yi/src/YI/SuperFX/RoutinePointers.asm                    -- routine entry points
 ;#   docs/yi/superfx.md                            -- standalone SuperFX reference
 ;#############################################################################################################
 
@@ -8750,19 +8749,28 @@ CODE_0AEA72:
 DATA_0AEA74:
 	dw $4400,$0484,$0000,$0064
 
+; The ground pound's pose by its state, !EXRAM_YI_Player_CurrentGroundPoundStateLo (CODE_0BC8B1): 1-7 the
+; hang, 7 the fall too, 8-13 the landing.
 DATA_0AEA7C:
 	dw $0000,$0021,$0022,$0023,$0024,$0025,$0026,$0027
-	dw $0027,$0028,$0029,$002A
+	dw $0027,$0028,$0029,$002A,$0029,$0028
 
-DATA_0AEA94:
-	dw $0029,$0028,$0003,$0002,$0002,$0002,$0002,$0008
-	dw $0000,$0001,$0001,$0002,$0001,$0001,$0000
+; The frames each of its states from 2 lasts, read as bytes (CODE_0BC8FB); the first is CODE_0BE004's own.
+DATA_0AEA98:
+	dw $0003,$0002,$0002,$0002,$0002,$0008		; states 2-7
+	dw $0000,$0001,$0001,$0002,$0001		; states 8-12
+	dw $0001,$0000					; states 13 and 14: read by nothing
 
+; The eight places, X and Y from Yoshi, of the stars around his fall in a ground pound (CODE_0BC930).
 DATA_0AEAB2:
-	dw $18F8,$1CFC,$0800,$1404,$0608,$0602
+	dw $18F8,$1CFC,$0800,$1404,$0608,$0602,$1AFE,$0E02
 
-DATA_0AEABE:
-	dw $1AFE,$0E02,$04C0,$014E,$00FF,$014F
+; Yoshi falling into water, by !EXRAM_YI_Player_CurrentSwimStateLo from 1 (CODE_0BC9AC): what a frame adds to
+; the Y speed, the Y speed once that turns upward, when the next state starts, and the pose. 1 brakes the
+; plunge, 2 hovers; from 3 he swims.
+DATA_0AEAC2:
+	db $C0,$04 : dw $014E
+	db $FF,$00 : dw $014F
 
 DATA_0AEACA:
 	dw $0094,$009E,$0095,$00A1,$0096,$00A1,$0097,$00A2
@@ -8840,141 +8848,42 @@ DATA_0AEBE2:
 	db $E4,$00,$FD,$00,$E3,$00,$FE,$00,$E2,$00,$FF,$00,$E1,$00,$00,$01
 	db $00,$00,$00,$00,$1F,$0F,$07,$03,$03
 
-; DATA_0AEC2B -- SMWC: first 4 bytes ($0300,$FD00) are Yoshi's max-speed
-; cap for acceleration in the right/left directions respectively. The rest
-; of the block is the rest of the per-state cap table used by Yoshi physics
-; (see "Player Physics" entry in SMWC memory map at $0AEC2B-$0AEC2E).
+; Yoshi's movement on the ground, by ground type and slope (docs/yi/yoshi-movement.md).
 DATA_0AEC2B:
-DATA_yoshi_max_run_speed_table:
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0180,$FE80,$0180,$FE80,$0180,$FE80,$0180,$FE80
-	dw $0180,$FE80,$0180,$FE80,$0180,$FE80,$0180,$FE80
-	dw $0180,$FE80,$0180,$FE80,$0180,$FE80,$0180,$FE80
-	dw $0180,$FE80,$0180,$FE80,$0180,$FE80,$0180,$FE80
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0300,$FD00,$0300,$FD00,$0300,$FD00,$0300,$FD00
-	dw $0290,$FD70,$0290,$FD70,$0290,$FD70,$0290,$FD70
-	dw $0290,$FD70,$0290,$FD70,$0290,$FD70,$0290,$FD70
-	dw $0290,$FD70,$0290,$FD70,$0290,$FD70,$0290,$FD70
-	dw $0290,$FD70,$0290,$FD70,$0290,$FD70,$0290,$FD70
-	dw $0100,$FF00,$0100,$FF00,$0080,$FD00,$0100,$FF00
-	dw $0100,$FF00,$0100,$FF00,$0100,$FF00,$0100,$FF00
-	dw $0100,$FF00,$0100,$FF00,$0100,$FF00,$0100,$FF00
-	dw $0100,$FF00,$0100,$FF00,$0300,$FF80,$0100,$FF00
+	incsrc "Tables/Yoshi/MaxSpeed.asm"
+
+; Past the six ground types: read by nothing.
+DATA_0AEDAB:
 	dw $0800,$F800
 
+; Car's top speed while $D8 is not 0, right, then left (CODE_0BC4AC).
 DATA_0AEDAF:
 	dw $0800,$F800
 
 DATA_0AEDB3:
-	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
-	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
-	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
-	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
-	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
-	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
-	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
-	dw $0010,$0038,$FFF0,$FFC8,$0010,$0038,$FFF0,$FFC8
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
-	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
-	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
-	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
-	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
-	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
-	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
-	dw $0002,$0003,$FFFE,$FFFD,$0002,$0003,$FFFE,$FFFD
-	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
-	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
-	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
-	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
-	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
-	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
-	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
-	dw $0004,$0008,$FFFC,$FFF8,$0004,$0008,$FFFC,$FFF8
-	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
-	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
-	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
-	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
-	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
-	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
-	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
-	dw $0008,$0038,$FFF8,$FFC8,$0008,$0038,$FFF8,$FFC8
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$0004,$FFFA,$FFF6
-	dw $0002,$0004,$FFF8,$FFF0,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0006,$000A,$FFFA,$FFF6,$0006,$000A,$FFFA,$FFF6
-	dw $0008,$0010,$FFFE,$FFFC,$0006,$000A,$FFFA,$FFF6
+	incsrc "Tables/Yoshi/Acceleration.asm"
 
 DATA_0AF0B3:
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$FF00,$0000,$0000,$0000,$0000,$0000
-	dw $0000,$0000,$0000,$0000,$0000,$0000,$0100,$0000
-	dw $0380,$0340,$0300,$0300,$0480,$0480,$0480,$0480
-	dw $0480,$0480,$0480,$0480,$0480,$0480,$0480,$0400
+	incsrc "Tables/Yoshi/CoastSpeed.asm"
 
 DATA_0AF193:
-	dw $FFE0,$0020,$FFE0,$0020,$FFE0,$0020,$FFE0,$0020
-	dw $FFE0,$0020,$FFE0,$0020,$FFE0,$0020,$FFE0,$0020
-	dw $FFE0,$0020,$FFE0,$0020,$FFE0,$0020,$FFE0,$0020
-	dw $FFE0,$0020,$FFE0,$0020,$FFE0,$0020,$FFE0,$0020
-	dw $FFFD,$0003,$FFFD,$0003,$FFFD,$0003,$FFFD,$0003
-	dw $FFFD,$0003,$FFFD,$0003,$FFFD,$0003,$FFFD,$0003
-	dw $FFFD,$0003,$FFFD,$0003,$FFFD,$0003,$FFFD,$0003
-	dw $FFFD,$0003,$FFFD,$0003,$FFFD,$0003,$FFFD,$0003
-	dw $FFFF,$0001,$FFFF,$0001,$FFFF,$0001,$FFFF,$0001
-	dw $FFFF,$0001,$FFFF,$0001,$FFFF,$0001,$FFFF,$0001
-	dw $FFFF,$0001,$FFFF,$0001,$FFFF,$0001,$FFFF,$0001
-	dw $FFFF,$0001,$FFFF,$0001,$FFFF,$0001,$FFFF,$0001
-	dw $FFFC,$0004,$FFFC,$0004,$FFFC,$0004,$FFFC,$0004
-	dw $FFFC,$0004,$FFFC,$0004,$FFFC,$0004,$FFFC,$0004
-	dw $FFFC,$0004,$FFFC,$0004,$FFFC,$0004,$FFFC,$0004
-	dw $FFFC,$0004,$FFFC,$0004,$FFFC,$0004,$FFFC,$0004
-	dw $FFD0,$0030,$FFD0,$0030,$FFD0,$0030,$FFD0,$0030
-	dw $FFD0,$0030,$FFD0,$0030,$FFD0,$0030,$FFD0,$0030
-	dw $FFD0,$0030,$FFD0,$0030,$FFD0,$0030,$FFD0,$0030
-	dw $FFD0,$0030,$FFD0,$0030,$FFD0,$0030,$FFD0,$0030
-	dw $FFF8,$0008,$FFF8,$0008,$FFD0,$0008,$FFF8,$0008
-	dw $FFF8,$0008,$FFF8,$0008,$FFF8,$0008,$FFF8,$0008
-	dw $FFF8,$0008,$FFF8,$0008,$FFF8,$0008,$FFF8,$0008
-	dw $FFF8,$0008,$FFF8,$0008,$FFF8,$0030,$FFF8,$0008
-	dw $FFFC,$0004,$FFFC,$0004,$FFF8,$0008,$FFF8,$0008
-	dw $FFE0,$0020,$FFE0,$0020,$FFE0,$0020,$FFE0,$0020
-	dw $FFE0,$0020,$FFE0,$0020,$FFE0,$0020,$FFE0,$0020
-	dw $FFF8,$0008,$FFF8,$0008,$FFF8,$0008,$FFFC,$0004
+	incsrc "Tables/Yoshi/Friction.asm"
 
+; Where a sprite the tongue catches starts, X and Y from Yoshi: facing right and left, then up, the same two.
 DATA_0AF353:
-	dw $FE0C,$FEF4,$FA00,$FA00,$0008,$2038,$00F8,$E0C8
-	dw $00F8,$3900,$0008,$C700,$F800,$E0C8,$F800,$E0C8
-	dw $0800,$C700,$0800,$C700
+	db $0C,$FE,$F4,$FE,$00,$FA,$00,$FA
+
+; The tongue's motion by the low byte of !EXRAM_YI_Player_MouthStateLo, 1 out, 2 back, 3 out upward, 4 back
+; from there, facing right and left (CODE_0BE7A3, which reaches it from DATA_0AF353): X and Y a frame, the
+; length it ends at, and the one from which a released button ends it. The end is a test for equality, so
+; both speeds must meet it: the reach is a multiple of the speed out, which is one of the speed back. The
+; other test, on length and limit of one sign, stops at the limit to the right and only past it to the left
+; and up. Back it never holds, a limit past the reach.
+DATA_0AF35B:
+	db $08,$00,$38,$20,$F8,$00,$C8,$E0
+	db $F8,$00,$00,$39,$08,$00,$00,$C7
+	db $00,$F8,$C8,$E0,$00,$F8,$C8,$E0
+	db $00,$08,$00,$C7,$00,$08,$00,$C7
 
 DATA_0AF37B:
 	dw $0055,$0062,$005B,$0068

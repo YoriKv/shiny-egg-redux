@@ -81,7 +81,7 @@ CODE_CustomAudio_StreamData:
 ;
 ; INPUTS:   M 8-bit, X and Y 16-bit; $00-$02 = the stream's pointer.
 ; OUTPUTS:  M 16-bit; A = the word, with N and Z set by it.
-; MODIFIES: A.
+; MODIFIES: A, X.
 ;---------------------------------------------------------------------------
 CODE_CustomAudio_StreamSize:
 	REP.b #$20
@@ -95,7 +95,7 @@ CODE_CustomAudio_StreamSize:
 ;
 ; INPUTS:   M 16-bit, X and Y 16-bit; $00-$02 = the stream's pointer.
 ; OUTPUTS:  Y = 0; A = the word.
-; MODIFIES: A, Y.
+; MODIFIES: A, X, Y.
 ;---------------------------------------------------------------------------
 CODE_CustomAudio_StreamNext:
 	LDY.w #$0000
@@ -124,7 +124,7 @@ CODE_CustomAudio_StreamAddress:
 ;
 ; INPUTS:   M, X and Y 16-bit; $00-$02 = the stream's pointer.
 ; OUTPUTS:  A = the word, with N and Z set by it.
-; MODIFIES: A.
+; MODIFIES: A; X on a seek, which the uploader sets next.
 ;---------------------------------------------------------------------------
 CODE_CustomAudio_StreamWord:
 	BIT.b $01
@@ -135,13 +135,11 @@ CODE_CustomAudio_StreamWord:
 .File:
 	CPY.w #$0000
 	BNE.b .Read
-	PHX
 	LDA.b $02
 	AND.w #(!CustomAudio_FileRow>>16)-1
 	TAX
 	LDA.b $00
 	JSL.l CODE_MSU1_Seek
-	PLX
 .Read:
 	SEP.b #$20
 	LDA.w !REGISTER_MSU1_Read_DataReadPort

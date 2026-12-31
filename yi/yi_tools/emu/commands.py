@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from yi_tools.build import output_path, symbol_files
+from yi_tools.build_outputs import output_path, symbol_files
 from yi_tools.emu import ram
 from yi_tools.emu.frame import Frame
 from yi_tools.emu.machine_args import (

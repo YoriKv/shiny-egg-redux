@@ -75,12 +75,18 @@
 !EXRAM_YI_Player_FacingDirectionHi = !EXRAM_YI_Player_FacingDirectionLo+$01
 !EXRAM_YI_Player_CurrentSwimStateLo #= $0000C6|!SRAMBankBaseAddress
 !EXRAM_YI_Player_CurrentSwimStateHi = !EXRAM_YI_Player_CurrentSwimStateLo+$01
+;-- $0001 while Yoshi wades, on the ground in water too shallow to swim in (CODE_0BCB33).
+!EXRAM_YI_Player_WadingFlagLo #= $0000C8|!SRAMBankBaseAddress
+!EXRAM_YI_Player_WadingFlagHi = !EXRAM_YI_Player_WadingFlagLo+$01
 
 ;-- Last input-driven acceleration direction ($00=none, $01=right, $02=left).
 !EXRAM_YI_Player_LastAccelDirection #= $0000CC|!SRAMBankBaseAddress
 ;-- $004C while holding Up on ground, else $0000.
 !EXRAM_YI_Player_HoldingUpFlagLo #= $0000CE|!SRAMBankBaseAddress
 !EXRAM_YI_Player_HoldingUpFlagHi = !EXRAM_YI_Player_HoldingUpFlagLo+$01
+;-- How far Yoshi has tucked in to swim down: up to $0009 while Down is held, back to $0000 (CODE_0BCA09).
+!EXRAM_YI_Player_SwimDownCounterLo #= $0000D0|!SRAMBankBaseAddress
+!EXRAM_YI_Player_SwimDownCounterHi = !EXRAM_YI_Player_SwimDownCounterLo+$01
 
 !EXRAM_YI_Player_CurrentFlutterState #= $0000D2|!SRAMBankBaseAddress
 !EXRAM_YI_Player_ExtendedFlutterFlag #= $0000D3|!SRAMBankBaseAddress
@@ -337,6 +343,14 @@
 !EXRAM_YI_Player_MouthAnimTimerHi = !EXRAM_YI_Player_MouthAnimTimerLo+$01
 !EXRAM_YI_Player_EggThrowStateTimerLo #= $0001E2|!SRAMBankBaseAddress
 !EXRAM_YI_Player_EggThrowStateTimerHi = !EXRAM_YI_Player_EggThrowStateTimerLo+$01
+
+;-- Frames until Yoshi may flutter again, from the last flutter's end (CODE_0BCDFA). A press of jump counts
+;-- from under $08 on (CODE_0BCD52).
+!EXRAM_YI_Player_ReflutterDelayTimerLo #= $0001E6|!SRAMBankBaseAddress
+!EXRAM_YI_Player_ReflutterDelayTimerHi = !EXRAM_YI_Player_ReflutterDelayTimerLo+$01
+;-- Frames until entering or leaving water splashes again, from $10 (CODE_0BCBC2).
+!EXRAM_YI_Player_SplashTimerLo #= $0001E8|!SRAMBankBaseAddress
+!EXRAM_YI_Player_SplashTimerHi = !EXRAM_YI_Player_SplashTimerLo+$01
 
 ;-- Mud/snow particle-spawn timer (initial $08, $00 = spawn if conditions met).
 !EXRAM_YI_Level_MudSnowParticleTimerLo #= $0001EA|!SRAMBankBaseAddress

@@ -34,6 +34,7 @@ from shiny_egg.findings import (
 from shiny_egg.level_budget import Budget, budget, read_level_data
 from shiny_egg.level_settings import (
     LevelSettingsError,
+    every_loaded_doors,
     every_loaded_graphics,
     every_loaded_music,
 )
@@ -53,6 +54,7 @@ from shiny_egg.level_stats import (
 from shiny_egg.levels import blank_level, level_ids, read_objects, read_sprites
 from shiny_egg.preview import MIDWAY_INDEXES, MIDWAYS, patched
 from shiny_egg.project_audio import music_names
+from shiny_egg.sprite_regions import shown_rows
 from shiny_egg.stages import (
     DOOR_WARPS,
     DOOR_WARPS_END,
@@ -62,12 +64,12 @@ from shiny_egg.stages import (
     PROPERTIES_END,
     Stage,
     StageMap,
-    door_warps,
     exits_of,
-    holds_doors,
+    leads_to,
     midway_levels,
 )
 from shiny_egg.workspace import WorkspaceView
+from shiny_egg.yoshi_modes import missing_modes
 from yi_tools.rom_map import labels_beside, table
 
 #: What a reading needs from the built ROM.
@@ -388,7 +390,8 @@ def read(
     names = labels_beside(rom, LABELS)
     properties = table(image, names, PROPERTIES, PROPERTIES_END)
     bits = table(image, names, HEADER_BITS, HEADER_BITS_END)
-    doors = door_warps(table(image, names, DOOR_WARPS, DOOR_WARPS_END))
+    doors = table(image, names, DOOR_WARPS, DOOR_WARPS_END)
+    own_doors = every_loaded_doors(view)
     indexes = table(image, names, *MIDWAY_INDEXES.symbols)
     records = table(image, names, *MIDWAYS.symbols)
     files: dict[int, tuple[bytes, bytes]] = {}
@@ -402,9 +405,7 @@ def read(
         return files[wanted]
 
     def exits(wanted: int) -> tuple[int, ...]:
-        stream, sprite_stream = files_of(wanted)
-        found = exits_of(stream, properties)
-        return found + doors if holds_doors(sprite_stream) else found
+        return leads_to(*files_of(wanted), properties, own_doors.get(wanted, doors))
 
     played = []
     for stage in stage_map.stages_of(level):
@@ -427,9 +428,11 @@ def read(
     try:
         settings = every_loaded_graphics(view)
         music = every_loaded_music(view)
+        missing = missing_modes(view)
     except LevelSettingsError:
         # Laid over no level: the level pane's gather says why.
-        settings, music = {}, {}
+        settings, music, missing = {}, {}, {}
+    changers = shown_rows(view)
     unpriced = False
     try:
         found = budget(read_level_data(project), view.changes, level)
@@ -450,6 +453,8 @@ def read(
                 blank,
                 graphics=settings.get(each),
                 music=music.get(each),
+                missing_mode=missing.get(each),
+                changers=changers,
             )
             for each in sorted(counted)
         },

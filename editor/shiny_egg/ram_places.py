@@ -13,8 +13,9 @@ from dataclasses import dataclass
 from yi_tools.emu import ram
 from yi_tools.symbols_memory import GSU_RAM_BANK, WRAM_BANK, canonical
 
-#: The bytes a memory holds, by the name a pump reads it by.
-SIZES = {"wram": 0x20000, "gsuram": 0x10000}
+#: The bytes a memory's banks span, by the name a pump reads it by. A cartridge
+#: with less SuperFX RAM mirrors it over them.
+SIZES = {"wram": 0x20000, "gsuram": 0x20000}
 #: Bytes a viewer row shows, and the rows it shows.
 ROW_BYTES = 16
 ROWS = 16
@@ -68,8 +69,8 @@ def place(text: str) -> Place:
     bank = address >> 16
     if bank in (WRAM_BANK, WRAM_BANK + 1):
         return Place("wram", address - (WRAM_BANK << 16))
-    if bank == GSU_RAM_BANK:
-        return Place("gsuram", address & 0xFFFF)
+    if bank in (GSU_RAM_BANK, GSU_RAM_BANK + 1):
+        return Place("gsuram", address - (GSU_RAM_BANK << 16))
     raise NotAPlace(f"${address:06X} is not in work RAM or the SuperFX RAM")
 
 

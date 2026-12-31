@@ -11260,8 +11260,10 @@ CODE_07D9CF:
 CODE_07D9E7:
 	JMP.w CODE_07DA7A
 
+; BUG_double_shell_stomp: kicks a shell that is standing still, without checking whether Yoshi's landing
+; has only just stopped it, so landing on a moving shell can kick it again on the next frame. (unverified)
 CODE_07D9EA:
-	JSL.l CODE_07FC2F
+	JSL.l CODE_07FC2F						; BUG_double_shell_stomp
 	BCC.b CODE_07D9F9
 	JSL.l CODE_03B20B
 	LDA.w #!Define_YI_SoundID1C_StompEnemy

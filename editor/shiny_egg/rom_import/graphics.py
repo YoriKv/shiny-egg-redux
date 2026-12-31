@@ -31,13 +31,12 @@ Expandable graphics, as the feature tells
 (:func:`yi_tools.added_graphics.identify`), at the rows tables it names
 (:func:`read_added`); with MSU-1 data an added graphics file's row may name
 a part of the image's data file instead (:attr:`yi_tools.foreign.Rom.data`).
-An image built before the added tilemaps holds none. The plan makes the
-project's set the image's (:func:`shiny_egg.graphics_added.replacing`, one
-records file for every kind), keeping a file of the project's the image
-does not hold only while a level's setting names it. An
-image holding part of the feature (a hack's own hook at its site) skips the
-added files as one and leaves the project's as they are; the cartridge's
-files import all the same.
+The plan makes the project's set the image's
+(:func:`shiny_egg.graphics_added.replacing`, one records file for every
+kind), keeping a file of the project's the image does not hold only while a
+level's setting names it. An image holding part of the feature, or another
+version of the editor's, skips the added files as one and leaves the
+project's as they are; the cartridge's files import all the same.
 
 **The plan** makes every file of the kind the image's: one equal to the
 stock cartridge's, one the image's data does not decode for and a dead
@@ -58,7 +57,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path, PurePosixPath
@@ -67,8 +66,10 @@ from shiny_egg import graphics, tilemap_added, tilemap_rows
 from shiny_egg.added_files import declared_in
 from shiny_egg.asset_preview import incbin_labels
 from shiny_egg.graphics_added import (
+    changers_naming,
     naming,
     replacing,
+    said_changers,
     said_sprites,
     sprites_naming,
 )
@@ -100,11 +101,10 @@ from yi_tools.added_graphics import (
     TILEMAP,
     AddedFile,
     AddedKind,
-    carries_added_tilemaps,
     in_file,
     in_part,
 )
-from yi_tools.assets import read_state
+from yi_tools.assets import Sizes, read_state
 from yi_tools.features import EXPANDABLE_GRAPHICS, MSU1, REMOVE_UNUSED_ASSETS, checked
 from yi_tools.foreign import CannotLocate, Holding, Range, Rom, Site
 from yi_tools.level_layout import AfterGraphics
@@ -114,7 +114,9 @@ from yi_tools.packed import (
     RUN_END,
     Format,
     Packed,
+    RawFile,
     Room,
+    compiled_sizes,
     expandable,
     removal,
     run_free_bytes,
@@ -384,7 +386,7 @@ def added_lz2(rom: Rom, address: int, kind: AddedKind) -> tuple[bytes, Range] | 
     try:
         at, data = rom.stream(address)
         raw, end = lz2.decode(data, LZ2_LIMIT)
-    except (CannotLocate, ValueError):
+    except CannotLocate, ValueError:
         return None
     if not kind.legal_length(len(raw)):
         return None
@@ -422,24 +424,21 @@ def read_added(
     of the feature.
 
     A row of an image that holds MSU-1 data may be a file row, naming its
-    file's part of :attr:`Rom.data` (:func:`added_part`): an LZ16 file row
-    whose part cannot be read is refused by name, and an LZ2 one ends the
-    LZ2 rows as a stream that does not decode does. A file row claims its
-    row alone: the file is not in the image.
+    file's part of :attr:`Rom.data` (:func:`added_part`): one whose part
+    cannot be read is refused by name. A file row claims its row alone: the
+    file is not in the image.
 
     ``DATA_added_lz2_gfx_ptrs`` is where the feature's code names it
     (:meth:`~shiny_egg.rom_import.identify.Identity.address`). The LZ16 rows
     run from the LZ16
     table's last row to it, from ``$BB``: a whole number of rows within
     :data:`~yi_tools.added_graphics.ROWS_ROOM`, else
-    :class:`CannotLocate`. An image that carries the added tilemaps
-    (:func:`~yi_tools.added_graphics.carries_added_tilemaps`) names
-    ``DATA_added_tilemap_ptrs`` too, so the LZ2 rows run from ``$BE`` to it,
-    likewise a whole number within the room, and one whose stream does not
-    decode to an added LZ2 file's length is that file's reason. The image
-    holds no count of the last kind's rows, the LZ2 rows or the tilemaps':
-    they are read from the kind's first number while a row's stream decodes
-    to a length the kind has and the rows of every kind stay within the
+    :class:`CannotLocate`. The LZ2 rows run from ``$BE`` to
+    ``DATA_added_tilemap_ptrs``, which its code names too, likewise a whole
+    number within the room, and one whose stream does not decode to an added
+    LZ2 file's length is that file's reason. The image holds no count of the
+    tilemaps' rows: they are read from the first number while a row's stream
+    decodes to a length they have and the rows of every kind stay within the
     room. In a build the rows are followed by the patch freespace's ``$FF``
     fill, or by a patch's own code or data, whose bytes lead to no such
     stream. A row naming its table's row ``$00``'s stream is a gap, no
@@ -481,9 +480,6 @@ def read_added(
         claims.append(reached)
     gap = _pointer(rom.image, at[LZ2_TABLE])
     room = ROWS_ROOM - count
-    if not carries_added_tilemaps(rom):
-        _read_rows(rom, LZ2, lz2_rows, min(room, len(LZ2.numbers)), gap, files, claims)
-        return files, tuple(claims)
     tilemap_rows = rom.offset(
         identity(rom, EXPANDABLE_GRAPHICS).place(TILEMAP.rows_table)
     )
@@ -529,8 +525,6 @@ def _read_rows(
             try:
                 files[key] = added_part(rom, kind, address)
             except ValueError as error:
-                if not every:
-                    break
                 files[key] = str(error)
         elif address != gap:
             found = added_lz2(rom, address, kind)
@@ -1010,9 +1004,10 @@ class Graphics(_Kind):
         :func:`shiny_egg.graphics_added.replacing`: each of the image's that
         the project does not hold as it is lands, keeping the description
         the project gives its number; each of the project's the image does
-        not hold is deleted, unless a level's graphics setting or a custom
-        sprite names it, and then kept. Added files that cannot be located
-        are skipped as one, and the project's are left as they are."""
+        not hold is deleted, unless a level's graphics setting, a custom
+        sprite or a Sprite Graphics Changer names it, and then kept. Added
+        files that cannot be located are skipped as one, and the project's are
+        left as they are."""
         if theirs.added_failure:
             item = Item("Added files", f"cannot be located: {theirs.added_failure}")
             return _AddedPlan((), (item,), (), {}, None, None)
@@ -1056,7 +1051,12 @@ class Graphics(_Kind):
                 problems.append(str(error))
                 continue
             sprites = () if tilemap else sprites_naming(view.project, added_file(mine))
-            if not levels and not sprites:
+            try:
+                changers = () if tilemap else changers_naming(view, added_file(mine))
+            except GraphicsError as error:
+                problems.append(str(error))
+                continue
+            if not (levels or sprites or changers):
                 lands.append(Item(mine.name, "deleted: the original game has none"))
                 replaces += _added_held(view, mine)
                 continue
@@ -1074,7 +1074,10 @@ class Graphics(_Kind):
                 holders.append(
                     f"{plural(len(sprites), 'custom sprite')} {said_sprites(sprites)}"
                 )
-            verb = "names" if len(levels) + len(sprites) == 1 else "name"
+            if changers:
+                holders.append(said_changers(changers))
+            held_by = len(levels) + len(sprites) + len(changers)
+            verb = "names" if held_by == 1 else "name"
             skipped.append(
                 Item(
                     mine.name,
@@ -1236,7 +1239,7 @@ def _after(
 
 
 #: Stream sizes already measured, by the file, its bytes' SHA-1 and whether
-#: the smallest stream was asked for.
+#: it is edited.
 _MEASURED: dict[tuple[PurePosixPath, str, bool], int] = {}
 
 
@@ -1246,58 +1249,91 @@ def room(project: Project, raws: Mapping[Packed, bytes], expandable: bool) -> Ro
     (:meth:`yi_tools.packed.Packed.stream`): an edited file at its smallest
     stream, an unedited one at the cartridge's, or with ``expandable`` at
     its smallest too. Those are measured only when the cartridge's would not
-    fit, as each costs an encoding. A file the project added (among ``raws``
+    fit, as each costs an encoding; what is measured is measured together
+    (:func:`_measured`). A file the project added (among ``raws``
     with no extraction record) counts only with ``expandable``, at its
     smallest: a build without Expandable graphics refuses it rather than
     pricing it, and one with MSU-1 data too keeps it in its data file
     (:func:`yi_tools.added_graphics.in_file`)."""
     state = read_state(project.assets).compressed
-    added = {one: data for one, data in raws.items() if one.relative not in state}
-    raws = {one: data for one, data in raws.items() if one not in added}
-    grown = (
-        sum(_measure(one, data, None, True) for one, data in added.items())
-        if expandable and not MSU1.on(project.feature_state)
-        else 0
-    )
     features = project.feature_state
+    held = [
+        _raw_file(project, one, data, state[one.relative])
+        for one, data in raws.items()
+        if one.relative in state
+    ]
+    edited = {file.packed: file for file in held if _edited(file)}
+    streams = expandable and not MSU1.on(features)
+    streamed = [
+        _raw_file(project, one, data, None)
+        for one, data in raws.items()
+        if streams and one.relative not in state
+    ]
     gone = removal(project.source, features).streams
     packed = [one.packed for one in slots() if one.packed.relative not in gone]
     shipped = sum(state[one.relative].shipped for one in packed)
     free = run_free_bytes(project.source, project.assets, features)
-    edited = {
-        one: data
-        for one, data in raws.items()
-        if hashlib.sha1(data).hexdigest() != state[one.relative].sha1
-    }
-    used = grown + sum(
-        _measure(one, edited[one], None, True)
-        if one in edited
-        else state[one.relative].shipped
-        for one in packed
+    changed = [edited[one] for one in packed if one in edited]
+    unedited = [one for one in packed if one not in edited]
+    used = sum(_measured([*streamed, *changed]))
+    found = Room(
+        used + sum(state[one.relative].shipped for one in unedited),
+        shipped,
+        free,
+        expandable,
     )
-    found = Room(used, shipped, free, expandable)
     if not expandable or found.over <= 0:
         return found
-    used = grown
-    for one in packed:
-        if one in edited:
-            used += _measure(one, edited[one], None, True)
-            continue
-        raw = (project.assets / one.raw_relative).read_bytes()
-        cartridge = (
-            (project.assets / one.shipped_relative).read_bytes()
-            if one.format.keeps_shipped
-            else None
+    used += sum(
+        _measured(
+            [
+                _raw_file(
+                    project,
+                    one,
+                    (project.assets / one.raw_relative).read_bytes(),
+                    state[one.relative],
+                )
+                for one in unedited
+            ]
         )
-        used += _measure(one, raw, cartridge, False)
+    )
     return Room(used, shipped, free, expandable)
 
 
-def _measure(one: Packed, raw: bytes, shipped: bytes | None, edited: bool) -> int:
-    key = (one.relative, hashlib.sha1(raw).hexdigest(), edited)
-    if key not in _MEASURED:
-        _MEASURED[key] = len(one.compile(raw, shipped, edited, smallest=True))
-    return _MEASURED[key]
+def _raw_file(
+    project: Project, one: Packed, raw: bytes, record: Sizes | None
+) -> RawFile:
+    """``raw`` as the compile step encodes it in ``one``'s place at its
+    smallest stream, whose extraction recorded ``record``; ``None`` for an
+    added file."""
+    if record is None:
+        return RawFile(one, raw, None, "", True)
+    shipped = (
+        (project.assets / one.shipped_relative).read_bytes()
+        if one.format.keeps_shipped
+        else None
+    )
+    return RawFile(one, raw, shipped, record.sha1, True)
+
+
+def _edited(file: RawFile) -> bool:
+    return hashlib.sha1(file.raw).hexdigest() != file.sha1
+
+
+def _measured(files: Sequence[RawFile]) -> list[int]:
+    """The length of each of ``files``' streams, those not measured before
+    encoded together (:func:`yi_tools.packed.compiled_sizes`). Each is asked
+    at its smallest stream: an edited file has no other."""
+    keys = [
+        (file.packed.relative, hashlib.sha1(file.raw).hexdigest(), _edited(file))
+        for file in files
+    ]
+    missing = {
+        key: file for key, file in zip(keys, files, strict=True) if key not in _MEASURED
+    }
+    sizes = compiled_sizes(list(missing.values()))
+    _MEASURED.update(zip(missing, sizes, strict=True))
+    return [_MEASURED[key] for key in keys]
 
 
 def after_graphics(view: WorkspaceView) -> AfterGraphics:
@@ -1314,28 +1350,23 @@ def after_graphics(view: WorkspaceView) -> AfterGraphics:
     compiled, end = graphics.compiled_with(project, features, fill_cold=True)
     streamed = not in_file(features)
     state = read_state(project.assets).compressed
-    sizes = {}
+    held: list[RawFile] = []
     # The added files as ``view`` declares them, in place of those the
     # project as saved does.
-    grown = 0
+    grown: list[RawFile] = []
     for one, raw in _after(view, lambda _: False, {}, {}).items():
+        file = _raw_file(project, one, raw, state.get(one.relative))
         if one.relative not in state:
             if streamed:
-                grown += _measure(one, raw, None, True)
-            continue
-        if one.relative not in compiled.sizes:
-            continue
-        if hashlib.sha1(raw).hexdigest() != state[one.relative].sha1:
-            sizes[one.relative] = _measure(one, raw, None, True)
-            continue
-        shipped = (
-            (project.assets / one.shipped_relative).read_bytes()
-            if one.format.keeps_shipped
-            else None
-        )
-        sizes[one.relative] = _measure(one, raw, shipped, False)
+                grown.append(file)
+        elif one.relative in compiled.sizes:
+            held.append(file)
+    lengths = _measured([*held, *grown])
+    sizes = {
+        file.packed.relative: size for file, size in zip(held, lengths, strict=False)
+    }
     resized = compiled.resized(sizes)
-    used = grown + sum(
+    used = sum(lengths[len(held) :]) + sum(
         size
         for relative, (size, _) in resized.sizes.items()
         if relative not in compiled.added

@@ -60,18 +60,21 @@ def _listed(names: list[str]) -> str:
 
 
 def built_with(plan: ImportPlan) -> str:
-    """The features of this editor the image was built with, in a line:
-    ``""`` for an image with none."""
+    """The features of this editor the image was built with, in a line, those
+    whose data cannot be read apart; ``""`` for an image with none."""
     held, partly = (
         [one.feature.name for one in plan.identified if one.state is state]
         for state in (Holding.HELD, Holding.PARTLY)
     )
-    if not (held or partly):
-        return ""
-    said = f"Built with {_listed(held)}" if held else "Built with"
+    said = []
+    if held:
+        said.append(f"Built with {_listed(held)}.")
     if partly:
-        said += f"{',' if held else ''} part of {_listed(partly)}"
-    return f"{said}."
+        said.append(
+            "Not imported, as another version of the editor built it or only part "
+            f"of it is there: {_listed(partly)}."
+        )
+    return " ".join(said)
 
 
 def tracks_left(plan: ImportPlan) -> str:

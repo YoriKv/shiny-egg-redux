@@ -170,6 +170,8 @@ def catalogue_rows(
         if family.title in NOT_ROWS:
             continue
         for entry in family.entries:
+            if not entry.is_row:
+                continue
             for number, offsets in enumerate(entry.rows):
                 colors = [
                     palettes.rgb(palette_map.word(blob, offset)) for offset in offsets

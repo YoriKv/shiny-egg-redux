@@ -10,17 +10,19 @@ to another run or a tail. The sizes and the totals are
 :mod:`shiny_egg.level_budget`'s, which a level's budget reads too.
 
 **Deleting a level stages its two files as no bytes**, a blank level
-(:func:`shiny_egg.levels.blank_level`), which only a build with Expandable
-levels places, so with the feature off :func:`delete` raises
-:class:`LevelsLocked`. **Reverting one stages its stock files back** and
-takes away its added music ID and its own pause menu items setting
-(:data:`~shiny_egg.level_settings.HEADER_FIELDS`), its header's music and
-that music ID's rule applying again, and Level > Revert Level
-(:func:`revert`) is that for one level, with the feature on or off, but a
-stock file of no bytes. **Duplicating one** (:func:`duplicate`)
-stages another level's two files, graphics setting, music and pause menu items
-over a target's, as far as the next build reads the target's files. Each is
-one step of the project's history (``Workspace.history``).
+(:func:`shiny_egg.levels.blank_level`), and takes away the exits of its
+Rotating Doors, which nothing would show; only a build with Expandable levels
+places a blank level, so with the feature off :func:`delete` raises
+:class:`LevelsLocked`. **Reverting one stages its stock files back** and takes
+away its added music ID, its own pause menu items setting, its Yoshi mode and
+the exits of its Rotating Doors (:data:`~shiny_egg.level_settings.FILE_FIELDS`),
+its header's music, that music ID's rule, the default mode and the game's exits
+applying again, and Level > Revert Level (:func:`revert`) is that for one
+level, with the feature on or off, but a stock file of no bytes. **Duplicating
+one** (:func:`duplicate`) stages another level's two files, graphics setting,
+music, pause menu items, Yoshi mode and Rotating Doors' exits over a target's,
+as far as the next build reads the target's files. Each is one step of the
+project's history (``Workspace.history``).
 ``docs/editor/levels-window.md`` is the design.
 
 Qt-free.
@@ -36,9 +38,10 @@ from pathlib import Path, PurePosixPath
 from shiny_egg.level_budget import TEXT_DOCUMENTS, read_level_data, totals
 from shiny_egg.level_settings import (
     RECORDS,
-    holds_header_settings,
+    holds_file_settings,
     with_duplicated,
-    without_header_settings,
+    without_doors,
+    without_file_settings,
 )
 from shiny_egg.levels import (
     LEVEL_FOLDER,
@@ -201,10 +204,10 @@ def moved_to(plan: Plan) -> dict[str, tuple[str, ...]]:
 def has_edits(workspace: Workspace, level: int) -> bool:
     """Whether ``level``, as Save would leave it, holds edits of the
     person's own: a file that differs from its stock file and is not blank,
-    or a setting Level > Level Header gave it beside the header
-    (:data:`~shiny_egg.level_settings.HEADER_FIELDS`)."""
+    or a setting that goes with its files
+    (:data:`~shiny_egg.level_settings.FILE_FIELDS`)."""
     project = workspace.project
-    return holds_header_settings(workspace, level) or any(
+    return holds_file_settings(workspace, level) or any(
         (data := workspace.read_file(path)) and data != stock(project, path)
         for path in level_files(level)
     )
@@ -213,16 +216,17 @@ def has_edits(workspace: Workspace, level: int) -> bool:
 def differs_from_stock(workspace: Workspace, level: int) -> bool:
     """Whether a file of ``level``, as Save would leave it, is other than its
     stock file, a blank one included, or it has one of
-    :data:`~shiny_egg.level_settings.HEADER_FIELDS`: what :func:`revert`
+    :data:`~shiny_egg.level_settings.FILE_FIELDS`: what :func:`revert`
     puts back."""
     project = workspace.project
-    return holds_header_settings(workspace, level) or any(
+    return holds_file_settings(workspace, level) or any(
         workspace.read_file(path) != stock(project, path) for path in level_files(level)
     )
 
 
 def delete(workspace: Workspace, levels: Iterable[int]) -> None:
-    """Stage each of ``levels`` blank, both its files as no bytes, one step
+    """Stage each of ``levels`` blank, both its files as no bytes, with none
+    of its Rotating Doors' exits in the level settings, one step
     called "Delete Level" or "Delete Levels". With Expandable levels off it
     raises :class:`LevelsLocked`, and nothing is staged."""
     if not expandable(workspace.project):
@@ -235,13 +239,18 @@ def delete(workspace: Workspace, levels: Iterable[int]) -> None:
     changed = [lv for lv in levels if any(before[path] for path in level_files(lv))]
     for path in before:
         workspace.put(path, b"")
+    settled = [lv for lv in levels if holds_file_settings(workspace, lv, ("doors",))]
+    if settled:
+        before[RECORDS] = workspace.read_file(RECORDS)
+    for level in settled:
+        workspace.put(RECORDS, without_doors(workspace, level))
     _record(workspace, levels, changed, before, "Delete")
 
 
 def restore(workspace: Workspace, levels: Iterable[int]) -> None:
     """Stage each of ``levels`` back to the cartridge's: both its files as
     their stock files, and none of
-    :data:`~shiny_egg.level_settings.HEADER_FIELDS`, one step called "Revert
+    :data:`~shiny_egg.level_settings.FILE_FIELDS`, one step called "Revert
     Level" or "Revert Levels"."""
     _put_back(workspace, tuple(levels), "Revert")
 
@@ -282,7 +291,8 @@ def duplicate_refusal(workspace: Workspace, source: int, target: int | None) -> 
 def duplicate(workspace: Workspace, source: int, target: int) -> None:
     """Stage ``source`` over ``target``, one step called
     :data:`DUPLICATE_LABEL`: its two files as Save would leave them, and its
-    graphics setting, music and pause menu items, or none when it has none
+    graphics setting, music, pause menu items and Rotating Doors' exits, or
+    none when it has none
     (:func:`~shiny_egg.level_settings.with_duplicated`). What
     :func:`duplicate_refusal` refuses raises :class:`DuplicateRefused`, and
     nothing is staged."""
@@ -304,7 +314,7 @@ def duplicate(workspace: Workspace, source: int, target: int) -> None:
 def _put_back(workspace: Workspace, levels: tuple[int, ...], verb: str) -> None:
     """Stage both files of each of ``levels`` as their stock files, and the
     level settings without their
-    :data:`~shiny_egg.level_settings.HEADER_FIELDS`, one step called ``verb``. A
+    :data:`~shiny_egg.level_settings.FILE_FIELDS`, one step called ``verb``. A
     stock file of no bytes, as the empty slots' are, raises
     :class:`LevelsLocked` with Expandable levels off: only that feature's
     build places one. A level with no stock file is one the editor never
@@ -327,8 +337,8 @@ def _put_back(workspace: Workspace, levels: tuple[int, ...], verb: str) -> None:
     for path, data in stocks.items():
         workspace.put(path, data)
     for level in changed:
-        if holds_header_settings(workspace, level):
-            workspace.put(RECORDS, without_header_settings(workspace, level))
+        if holds_file_settings(workspace, level):
+            workspace.put(RECORDS, without_file_settings(workspace, level))
     _record(workspace, levels, changed, before, verb)
 
 

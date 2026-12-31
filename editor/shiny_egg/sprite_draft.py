@@ -3,11 +3,14 @@ until Apply writes it, and Apply itself.
 
 A :class:`Draft` is overrides over what the project holds for one sprite ID
 (:class:`Held`): field values, the custom sprite (a new or changed one,
-``None`` to make the ID stock, or :data:`AS_IS`) and the nickname. What the
-window shows is the project's state with the overrides laid over it. An
-override equal to what the project holds is dropped (:meth:`Draft.prune`),
-so a change taken back leaves nothing pending, and the window prunes on
-every reading, so an Undo or an edit made elsewhere keeps the rest.
+``None`` to make the ID stock, or :data:`AS_IS`), a changer's row
+(:func:`~shiny_egg.changer_kinds.changers_of`: its files and palette,
+``None`` to make a Sprite Graphics Changer's ID empty, or :data:`AS_IS`) and
+the nickname. What the window shows is the project's state with the overrides
+laid over it. An override equal to what the project holds is dropped
+(:meth:`Draft.prune`), so a change taken back leaves nothing pending, and the
+window prunes on every reading, so an Undo or an edit made elsewhere keeps the
+rest.
 
 A draft keeps a history of its own changes (:meth:`Draft.step`,
 :meth:`Draft.undo`, :meth:`Draft.redo`): each step is the whole draft
@@ -15,9 +18,10 @@ before and after it, so an undo puts back the custom sprite and the field
 overrides together. A new draft starts with none.
 
 :func:`apply` writes them in order: the sprite file, then (after the catalog
-reads it again) the nickname, then every field in one step of the project's
-history. Patches are no part of a draft: the window writes them as they are
-asked for. ``docs/editor/sprites-window.md`` is the design. Qt-free.
+reads it again) the nickname, then every field, or the changer's row, in one
+step of the project's history. Patches are no part of a draft: the window
+writes them as they are asked for. ``docs/editor/sprites-window.md`` is the
+design. Qt-free.
 """
 
 from __future__ import annotations
@@ -27,7 +31,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from shiny_egg import custom_sprites, patches, sprite_catalog, sprite_properties
+from shiny_egg import (
+    custom_sprites,
+    patches,
+    sprite_catalog,
+    sprite_properties,
+)
+from shiny_egg.changer_kinds import changers_of
 from shiny_egg.custom_sprite_choices import OFF
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.project import ProjectError
@@ -41,8 +51,8 @@ from shiny_egg.sprite_properties import (
 )
 from yi_tools.custom_sprites import STOCK, CustomSprite, CustomSpriteError, spelled
 from yi_tools.custom_sprites import slot as slot_of
-from yi_tools.features import CUSTOM_SPRITES
 from yi_tools.patches import PatchError
+from yi_tools.sprite_graphics_changer import ChangerError, Row
 
 if TYPE_CHECKING:
     from shiny_egg.workspace import Workspace
@@ -54,16 +64,31 @@ TYPE_STEP = "Change Type"
 KIND_STEP = "Change Kind"
 CLONE_STEP = "Change Clone of"
 GRAPHICS_STEP = "Change Graphics file"
+#: A changer's slot or palette, by its name, its slots from a tileset, and a
+#: clone made of another.
+SLOT_STEP = "Change {slot}"
+TILESET_STEP = "Change {slots} to tileset {number}"
+CLONED_STEP = "Clone {id}"
 NICKNAME_STEP = "Change Nickname"
 NAME_STEP = "Rename"
 DESCRIPTION_STEP = "Change Description"
 
 #: What a write may be refused with, said by name.
-REFUSALS = (CustomSpriteError, GraphicsError, PatchError, ProjectError, OSError)
+REFUSALS = (
+    CustomSpriteError,
+    ChangerError,
+    GraphicsError,
+    PatchError,
+    ProjectError,
+    OSError,
+)
+#: Why a command sprite with a sprite patch may be no changer.
+HAS_PATCH = "it has a sprite patch, which gives it its code"
 
 
 class _AsIs:
-    """The custom sprite as the project holds it: no override."""
+    """The custom sprite, or the changer's row, as the project holds it: no
+    override."""
 
     def __repr__(self) -> str:
         return "AS_IS"
@@ -83,6 +108,8 @@ class Held:
     nickname: str
     #: The property tables' words; ``None`` for files that cannot be read.
     words: Properties | None
+    #: Its row as a changer; ``None`` for no changer.
+    changer: Row = None
 
     @property
     def custom(self) -> CustomSprite | None:
@@ -106,6 +133,7 @@ class Snapshot:
     fields: dict[Field, int]
     custom: CustomSprite | None | _AsIs
     nickname: str | None
+    changer: Row | _AsIs
 
 
 @dataclass
@@ -131,6 +159,9 @@ class Draft:
         self.custom: CustomSprite | None | _AsIs = AS_IS
         #: The nickname as typed; ``None`` for as it is.
         self.nickname: str | None = None
+        #: The changer's row: a new or changed one, ``None`` for none, or
+        #: :data:`AS_IS`.
+        self.changer: Row | _AsIs = AS_IS
         self._undo: list[Step] = []
         self._redo: list[Step] = []
         #: Whether the last step takes the next change of its ``merge``.
@@ -140,13 +171,16 @@ class Draft:
     def pending(self) -> bool:
         """Whether anything waits for Apply."""
         return (
-            bool(self.fields) or self.custom is not AS_IS or self.nickname is not None
+            bool(self.fields)
+            or self.custom is not AS_IS
+            or self.nickname is not None
+            or self.changer is not AS_IS
         )
 
     @property
     def builds(self) -> bool:
-        """Whether Apply writes what a build reads: the sprite file or the
-        words. A nickname alone is not."""
+        """Whether Apply writes what a normal sprite's picture is built from:
+        the sprite file or the words. A nickname alone is not."""
         return bool(self.fields) or self.custom is not AS_IS
 
     # -- what is shown ---------------------------------------------------------
@@ -164,6 +198,14 @@ class Draft:
     def going_stock(self, held: Held) -> bool:
         """Whether Apply deletes the ID's file."""
         return self.custom is None and held.found is not None
+
+    def shown_changer(self, held: Held) -> Row:
+        """The changer's row shown: the pending one, else the held one."""
+        return held.changer if self.changer is AS_IS else self.changer
+
+    def going_empty(self, held: Held) -> bool:
+        """Whether Apply makes a changer an empty ID."""
+        return self.changer is None and held.changer is not None
 
     def shown_nickname(self, held: Held) -> str:
         return held.nickname if self.nickname is None else self.nickname
@@ -201,6 +243,10 @@ class Draft:
         self.custom = custom
         self.prune(held)
 
+    def set_changer(self, held: Held, row: Row) -> None:
+        self.changer = row
+        self.prune(held)
+
     def set_nickname(self, held: Held, text: str) -> None:
         self.nickname = text
         self.prune(held)
@@ -226,6 +272,8 @@ class Draft:
             self.custom = AS_IS
         if self.nickname is not None and trimmed(self.nickname) == held.nickname:
             self.nickname = None
+        if self.changer is not AS_IS and self.changer == held.changer:
+            self.changer = AS_IS
         if held.words is None:
             return
         self.fields = {
@@ -238,11 +286,12 @@ class Draft:
     # -- the history -----------------------------------------------------------
 
     def _snapshot(self) -> Snapshot:
-        return Snapshot(dict(self.fields), self.custom, self.nickname)
+        return Snapshot(dict(self.fields), self.custom, self.nickname, self.changer)
 
     def _restore(self, held: Held, snapshot: Snapshot) -> None:
         self.fields = dict(snapshot.fields)
         self.custom, self.nickname = snapshot.custom, snapshot.nickname
+        self.changer = snapshot.changer
         self.prune(held)
 
     @contextmanager
@@ -307,11 +356,11 @@ class Draft:
 
 @dataclass
 class Applied:
-    """What an :func:`apply` wrote."""
+    """What an :func:`apply` wrote that a sprite's picture is built from."""
 
     #: The sprite file, or a patch it switched off.
     file: bool = False
-    nickname: bool = False
+    #: A property table's words.
     words: bool = False
 
 
@@ -335,9 +384,11 @@ def apply(
     """Write ``draft``, ``held`` and ``listed`` the project's state it was
     made over: the sprite file (new, saved, or deleted with its enabled
     sprite patches switched off), then ``changed`` so the catalog reads it,
-    the nickname and ``changed`` again, then the fields, in one step. A new
-    file is refused with Custom sprites off. A refusal raises
-    :class:`Refused`; what was written before it stays."""
+    the nickname and ``changed`` again, then the fields, or the changer's row
+    and ``changed`` again, in one step. A new file is refused with Custom
+    sprites off, and so is a changer's row, and one that takes the ID from a
+    sprite patch. A refusal raises :class:`Refused`; what was written before
+    it stays."""
     project = workspace.project
     id = draft.sprite
     done = Applied()
@@ -355,7 +406,7 @@ def apply(
             elif held.found is None:
                 message = f"{spelled(id)} could not be made custom."
                 # A draft made custom before the feature was switched off.
-                if not CUSTOM_SPRITES.on(project.feature_state):
+                if not custom_sprites.is_on(project):
                     raise CustomSpriteError(OFF)
                 custom_sprites.new(project, custom)
             else:
@@ -372,7 +423,6 @@ def apply(
             raise Refused(
                 f"{spelled(id)}'s nickname could not be saved.", error, done
             ) from error
-        done.nickname = True
         changed()
     if draft.fields:
         try:
@@ -392,6 +442,24 @@ def apply(
                 f"{name}'s properties could not be changed.", error, done
             ) from error
         done.words = True
+    if draft.changer is not AS_IS:
+        model = changers_of(id)
+        try:
+            # A draft made before the feature was switched off.
+            if not custom_sprites.is_on(project):
+                raise ChangerError(OFF)
+            if custom_sprites.sprite_patches(listed, id) and not model.leaves_patch(
+                id, draft.changer
+            ):
+                raise ChangerError(HAS_PATCH)
+            model.edit(workspace, id, draft.changer)
+        except ChangerError as error:
+            raise Refused(
+                f"{model.NAME} {spelled(id)} could not be changed.",
+                error,
+                done,
+            ) from error
+        changed()
     return done
 
 

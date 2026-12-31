@@ -1,8 +1,10 @@
 """A long job on a thread, with what it is doing on screen.
 
 What the build and the extraction have in common: many seconds of blocking
-work that says what it is doing, not how far along it is, and can fail with
-something the person has to read. The job runs on a :class:`QThread`; the
+work that says what it is doing and can fail with something the person has to
+read. A job whose lines carry their share of it
+(:class:`yi_tools.progress.Progress`) moves the bar to that share, never back;
+one whose lines do not leaves the bar busy. The job runs on a :class:`QThread`; the
 dialog repaints, shows its last progress line, and **cannot be dismissed while
 it runs**: nothing stops either job part-way with anything usable left behind,
 and a dialog gone with its thread still running would read as "cancelled"
@@ -26,20 +28,24 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import APP_NAME
 from shiny_egg.ui.messages import failure_text
+from yi_tools.progress import Say
 
 #: The dialog's least width, in average characters of its font.
 STATUS_COLUMNS = 72
+#: The bar's steps, for a job that says how far along it is.
+STEPS = 1000
 
 
 class _Worker(QObject):
     """Runs the job off the UI thread and reports by signal. Every exception
     is reported: a thread has no caller to raise to."""
 
-    progress = Signal(str)
+    #: The line as the job said it: a ``str`` signal would drop its share.
+    progress = Signal(object)
     done = Signal(object)
     failed = Signal(object)
 
-    def __init__(self, work: Callable[[Callable[[str], None]], object]) -> None:
+    def __init__(self, work: Callable[[Say], object]) -> None:
         super().__init__()
         self._work = work
 
@@ -86,19 +92,21 @@ class JobDialog(QDialog):
         # almost no width, and the dialog would be sized by its title.
         self.setMinimumWidth(self.fontMetrics().averageCharWidth() * STATUS_COLUMNS)
         self._progress = QProgressBar()
-        self._progress.setRange(0, 0)  # the job says what, not how far
+        # The bar is beside its line, which says what the share is of.
+        self._progress.setTextVisible(False)
         self._buttons = QDialogButtonBox(buttons)
         self._buttons.rejected.connect(self.reject)
         if lead is not None:
             self._status.setText("Starting...")
             self._lead = QLabel(lead)
+            self._lead.setWordWrap(True)
             layout = QVBoxLayout(self)
             layout.addWidget(self._lead)
             layout.addWidget(self._status)
             layout.addWidget(self._progress)
             layout.addWidget(self._buttons)
 
-    def work(self, on_progress: Callable[[str], None]) -> object:
+    def work(self, on_progress: Say) -> object:
         """The job. Runs on the thread, so it touches no widget."""
         raise NotImplementedError
 
@@ -116,9 +124,10 @@ class JobDialog(QDialog):
         self._thread = QThread(self)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
-        self._worker.progress.connect(self._say)
+        self._worker.progress.connect(self._hear)
         self._worker.done.connect(self._done)
         self._worker.failed.connect(self._failed)
+        self._progress.setRange(0, 0)  # busy, until the job says how far
         self._busy(True)
         self._thread.start()
 
@@ -128,6 +137,16 @@ class JobDialog(QDialog):
         self.start()
         accepted = self.exec() == QDialog.DialogCode.Accepted
         return self.outcome if accepted else None
+
+    def _hear(self, line: str) -> None:
+        """Show a line of the job's, and the share of the job it carries. A
+        line without one leaves the bar as it is."""
+        done = getattr(line, "done", None)
+        if done is not None:
+            reached = max(self._progress.value(), round(done * STEPS))
+            self._progress.setRange(0, STEPS)
+            self._progress.setValue(reached)
+        self._say(line)
 
     def _say(self, text: str) -> None:
         """Show ``text`` as the status, growing to fit it. The dialog never

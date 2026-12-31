@@ -234,6 +234,7 @@ macro ADDED_GRAPHICS_CODE()
 CODE_AddedGraphics_LZ2Source:
 	CPX.w #!AddedGraphics_LZ2First*3
 	BCS.b .Added
+.Stock:							; CODE_AddedGraphics_TilemapSource's too
 	LDA.l DATA_lz2_compressed_gfx_ptrs,x
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
 	LDA.l DATA_lz2_compressed_gfx_ptrs+$02,x
@@ -265,15 +266,7 @@ CODE_AddedGraphics_LZ2Source:
 ;---------------------------------------------------------------------------
 CODE_AddedGraphics_TilemapSource:
 	CPX.w #!AddedGraphics_TilemapFirst*3
-	BCS.b .Added
-	LDA.l DATA_lz2_compressed_gfx_ptrs,x
-	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
-	LDA.l DATA_lz2_compressed_gfx_ptrs+$02,x
-	AND.w #$00FF
-	STA.w !REGISTER_SuperFX_R4_LMULTResultLo
-	RTL
-
-.Added:
+	BCC.b CODE_AddedGraphics_LZ2Source_Stock
 	LDA.l DATA_added_tilemap_ptrs-(!AddedGraphics_TilemapFirst*3),x
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
 	LDA.l DATA_added_tilemap_ptrs-(!AddedGraphics_TilemapFirst*3)+$02,x
@@ -290,12 +283,12 @@ macro ADDED_GRAPHICS_FILE_CODE()
 	%patchcode()
 
 ;---------------------------------------------------------------------------
-; CODE_AddedGraphics_FileRow -- an added file whose row is a file row goes
+; CODE_AddedGraphics_FileRow -- an added file, whose row is a file row, goes
 ; from the MSU-1 data file straight to VRAM, where the stock path decodes it
 ; to the cartridge RAM's buffer and sends that. JMLed to from
 ; CODE_decompress_gfx_file in place of the six instructions it opens with,
-; which it runs. A ROM row, and every stock number, goes on with the stock
-; path at CODE_decompress_gfx_file_format. For a file row it seeks to the
+; which it runs. A stock number goes on with the stock path at
+; CODE_decompress_gfx_file_format. For an added one it seeks to the
 ; file's part (its length, a word, then its bytes), sends to the slot's VRAM
 ; address what the stock DMA would -- an LZ2 file's length, which the
 ; decoder returns; for an LZ16 file the scene program's size, past the
@@ -303,18 +296,19 @@ macro ADDED_GRAPHICS_FILE_CODE()
 ; RTS, CODE_decompress_gfx_file_return, with Y as the stock path leaves it:
 ; past an LZ16 entry's size word.
 ;
-; An added number reaches it only from a level's graphics setting, through
-; CODE_load_level_gfx, which runs in forced blank with the NMI, the IRQ and
-; HDMA off, as CODE_MSU1_DmaToVram needs (docs/yi/added-graphics.md).
+; An added number reaches it from a level's graphics setting, through
+; CODE_load_level_gfx, and from the title's tile slots, through
+; CODE_AdvancedTitle_LoadGraphics. Both run in forced blank with the NMI, the
+; IRQ and HDMA off, as CODE_MSU1_DmaToVram needs (docs/yi/added-graphics.md).
 ;
 ; INPUTS:   M 8-bit, X 16-bit; A = the file number; $0E = the VRAM word
 ;           address, bit 15 set for an LZ16 file; Y = the entry of
 ;           DATA_scene_gfx_layout; DBR $00.
-; OUTPUTS:  a ROM row: at CODE_decompress_gfx_file_format, M 16-bit,
+; OUTPUTS:  a stock number: at CODE_decompress_gfx_file_format, M 16-bit,
 ;           $0C = the number, X = the number times three, as the displaced
-;           instructions leave them. A file row: returns from
+;           instructions leave them. An added one: returns from
 ;           CODE_decompress_gfx_file, M 8-bit.
-; MODIFIES: A; $0C-$0D; for a file row, $0A-$0B (LZ16), X, DMA channel 0
+; MODIFIES: A; $0C-$0D; for an added number, $0A-$0B (LZ16), X, DMA channel 0
 ;           and the VRAM address.
 ;---------------------------------------------------------------------------
 CODE_AddedGraphics_FileRow:
@@ -329,14 +323,12 @@ CODE_AddedGraphics_FileRow:
 	CPX.w #!AddedGraphics_LZ2First*3
 	BCC.b .Rom
 	LDA.l DATA_added_lz2_gfx_ptrs-(!AddedGraphics_LZ2First*3)+$01,x
-	BPL.b .Rom					; bit 23 clear: a ROM row
-	AND.w #$7F00
+	AND.w #$7F00					; bit 23, the file row's, off
 	XBA
 	PHA
 	LDA.l DATA_added_lz2_gfx_ptrs-(!AddedGraphics_LZ2First*3),x
 	PLX
 	JSL.l CODE_MSU1_Seek
-	SEP.b #$20
 	LDA.w !REGISTER_MSU1_Read_DataReadPort
 	XBA
 	LDA.w !REGISTER_MSU1_Read_DataReadPort
@@ -351,14 +343,12 @@ CODE_AddedGraphics_FileRow:
 	CPX.w #!AddedGraphics_LZ16First*3
 	BCC.b .Rom
 	LDA.l DATA_lz16_compressed_gfx_ptrs+$01,x
-	BPL.b .Rom					; bit 23 clear: a ROM row
-	AND.w #$7F00
+	AND.w #$7F00					; bit 23, the file row's, off
 	XBA
 	PHA
 	LDA.l DATA_lz16_compressed_gfx_ptrs,x
 	PLX
 	JSL.l CODE_MSU1_Seek
-	SEP.b #$20
 	LDA.w !REGISTER_MSU1_Read_DataReadPort
 	LDA.w !REGISTER_MSU1_Read_DataReadPort		; past the part's length
 	REP.b #$20
@@ -369,7 +359,6 @@ CODE_AddedGraphics_FileRow:
 .Send:
 	LDX.b $0E
 	JSL.l CODE_MSU1_DmaToVram
-	SEP.b #$20
 	JML.l CODE_decompress_gfx_file_return
 
 	%endpatchcode()

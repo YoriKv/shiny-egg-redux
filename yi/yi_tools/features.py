@@ -10,7 +10,8 @@ an asset is compiled.
 
 **A feature is a declaration**: its id, the words a person reads, a technical
 paragraph for whoever asks, the defines that switch it on, and the features
-it is built on or cannot be combined with. :attr:`Feature.described` is the
+it is built on or cannot be combined with, and the cartridge RAM it needs.
+:attr:`Feature.described` is the
 plain words in reading order, which every surface renders rather than
 assembling its own; :attr:`Feature.technical` is offered apart. What
 switching one costs a project is the editor's (``shiny_egg.features``);
@@ -30,6 +31,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from importlib import import_module
 from typing import TYPE_CHECKING
+
+from yi_tools.cartridge_ram import RAM_SIZES, STOCK_RAM, ram_name
 
 if TYPE_CHECKING:
     from yi_tools.foreign import Identified, Rom
@@ -65,6 +68,11 @@ class Feature:
     #: How it works and what it costs, for whoever asks: empty, or prose
     #: ending in a period. Not part of :attr:`described`.
     technical: str = ""
+    #: The least cartridge RAM it needs, in KB, one of
+    #: :data:`~yi_tools.cartridge_ram.RAM_SIZES`. A build with less is
+    #: refused (:func:`checked_ram`), and a project that has the feature on
+    #: has at least this.
+    cartridge_ram: int = STOCK_RAM
 
     def __post_init__(self) -> None:
         """Refuse a declaration that would not render."""
@@ -89,6 +97,11 @@ class Feature:
             raise FeatureError(f"{self.id}'s detail is prose and ends in a period")
         if self.technical and not self.technical.endswith("."):
             raise FeatureError(f"{self.id}'s technical is prose and ends in a period")
+        if self.cartridge_ram not in RAM_SIZES:
+            raise FeatureError(
+                f"{self.id} needs {self.cartridge_ram} KB of cartridge RAM, which "
+                f"is not a size a build has"
+            )
 
     def on(self, features: Iterable[str]) -> bool:
         """Whether ``features``, the ids a build has on, holds this one."""
@@ -103,9 +116,9 @@ class Feature:
     def described(self) -> tuple[str, ...]:
         """This feature as a reader is shown it, a paragraph each, under a
         title the surface gives it: the detail, what it enables
-        as one paragraph of ``- `` lines, then what it is built on and what
-        it cannot be combined with. :attr:`technical` is the surface's to
-        offer apart."""
+        as one paragraph of ``- `` lines, then what it is built on, what it
+        cannot be combined with and the cartridge RAM it needs past the
+        original's. :attr:`technical` is the surface's to offer apart."""
         paragraphs = [self.detail]
         if self.enables:
             paragraphs.append("\n".join(f"- {text}" for text in self.enables))
@@ -113,6 +126,8 @@ class Feature:
             paragraphs.append(f"Built on: {_names(self.requires)}")
         if against := conflicting(self.id):
             paragraphs.append(f"Conflicts with: {_names(against)}")
+        if self.cartridge_ram > STOCK_RAM:
+            paragraphs.append(f"Needs cartridge RAM: {ram_name(self.cartridge_ram)}")
         return tuple(paragraphs)
 
 
@@ -198,7 +213,7 @@ ADVANCED_TITLE_SCREEN_SETTINGS = Feature(
         "In the original game the title screen shows the day island for Worlds 1-5 "
         "and the night island, with its own sky, colors, objects and song, for World "
         "6. The two added graphics files hold 2bpp tiles. Until a choice is changed "
-        "the game looks the same. It uses 76 free bytes of bank $0F and 8 of bank "
+        "the game looks the same. It uses 74 free bytes of bank $0F and 8 of bank "
         "$00, which leaves patches less room there."
     ),
     defines=(("Define_YI_Feature_AdvancedTitleScreenSettings", "1"),),
@@ -229,6 +244,7 @@ ADVANCED_LEVEL_SETTINGS = Feature(
         "Give each middle ring its own checkpoint instead of item memory checkpoints",
         "Give a level a music ID its header has no room for, with Custom audio on",
         "Lock or unlock the pause menu's items in a level",
+        "Choose where each of a level's four Rotating Doors leads",
     ),
     technical=(
         "Normally a level's tilesets and sprite set decide which graphics it loads, "
@@ -238,6 +254,26 @@ ADVANCED_LEVEL_SETTINGS = Feature(
         "uses free bytes of bank $0F."
     ),
     defines=(("Define_YI_Feature_AdvancedLevelSettings", "1"),),
+)
+
+ADVANCED_LEVEL_YOSHI_SETTINGS = Feature(
+    id="advanced-level-yoshi-settings",
+    name="Advanced level Yoshi settings",
+    detail="Lets each level choose how Yoshi moves in it, from modes you make.",
+    enables=(
+        "Make more Yoshi modes in Project > Yoshi",
+        "Choose the Yoshi mode a level is played in, in Level > Level Header",
+    ),
+    technical=(
+        "A Yoshi mode is a set of the numbers for his jump, gravity, flutter, water "
+        "movement and ground pound. Changing the default mode needs no feature. The "
+        "level's mode is kept in the added cartridge RAM. It uses free bytes of banks "
+        "$0F and $0B, which leaves patches less room in both. A project that adds no "
+        "mode plays as the original game does."
+    ),
+    defines=(("Define_YI_Feature_AdvancedLevelYoshiSettings", "1"),),
+    requires=(ADVANCED_LEVEL_SETTINGS.id,),
+    cartridge_ram=64,
 )
 
 CUSTOM_TILES = Feature(
@@ -266,13 +302,18 @@ CUSTOM_SPRITES = Feature(
         "Copy another sprite to a new ID",
         "Keep a stock sprite under a new name with a graphics file of its own",
         "Give a new sprite custom code using a sprite patch",
+        "Change a level's sprite graphics files and sprite palette partway through "
+        "it: place command sprite $1F5, choose what it loads in Project > Sprites, "
+        "and clone it there to load something else",
+        "Choose the Layer 1 graphics files and palette each Graphic/Palette Changer "
+        "loads",
     ),
     technical=(
         "Each custom sprite ID has its own code, properties and graphics file. "
         "Editing a sprite's properties, graphics file or nickname needs no feature, "
-        "and neither does a sprite patch. It uses free bytes of bank $0F, which "
-        "leaves patches less room there. A project with no custom sprites plays as "
-        "the original game does."
+        "and neither does a sprite patch. It uses about 1,300 bytes of bank $0F and 32 "
+        "of bank $03, which leaves patches less room there. A project with no "
+        "custom sprites plays as the original game does."
     ),
     defines=(("Define_YI_Feature_CustomSprites", "1"),),
 )
@@ -335,6 +376,7 @@ FEATURES: dict[str, Feature] = {
         REMOVE_UNUSED_ASSETS,
         ADVANCED_TITLE_SCREEN_SETTINGS,
         ADVANCED_LEVEL_SETTINGS,
+        ADVANCED_LEVEL_YOSHI_SETTINGS,
         CUSTOM_TILES,
         CUSTOM_SPRITES,
         CUSTOM_AUDIO,
@@ -350,6 +392,7 @@ IDENTIFIED_BY: dict[str, str] = {
     ADDITIONAL_LEVEL_IDS.id: "yi_tools.level_data",
     EXPANDABLE_GRAPHICS.id: "yi_tools.added_graphics",
     ADVANCED_LEVEL_SETTINGS.id: "yi_tools.advanced_level_settings",
+    ADVANCED_LEVEL_YOSHI_SETTINGS.id: "yi_tools.advanced_level_yoshi_settings",
     CUSTOM_TILES.id: "yi_tools.custom_tiles",
     CUSTOM_SPRITES.id: "yi_tools.custom_sprites",
     MSU1.id: "yi_tools.msu",
@@ -431,6 +474,28 @@ def checked(ids: Iterable[str]) -> tuple[str, ...]:
             if other in asked:
                 raise FeatureError(f"{feature_id} cannot be combined with {other}")
     return ordered
+
+
+def needed_ram(ids: Iterable[str]) -> int:
+    """The least cartridge RAM a build with ``ids`` on may have, in KB."""
+    return max((feature(held).cartridge_ram for held in ids), default=STOCK_RAM)
+
+
+def checked_ram(size: int, ids: Iterable[str]) -> None:
+    """Refuses ``size``, in KB, as the cartridge RAM of a build with ``ids``
+    on: when no build has that size, and by feature and size when one of
+    ``ids`` needs more."""
+    if size not in RAM_SIZES:
+        raise FeatureError(
+            f"no build has {size} KB of cartridge RAM: the sizes are "
+            f"{', '.join(map(ram_name, RAM_SIZES))}"
+        )
+    for held in map(feature, ids):
+        if held.cartridge_ram > size:
+            raise FeatureError(
+                f"{held.id} needs {ram_name(held.cartridge_ram)} of cartridge "
+                f"RAM, and the build has {ram_name(size)}"
+            )
 
 
 def build_defines(ids: Iterable[str]) -> tuple[tuple[str, str], ...]:

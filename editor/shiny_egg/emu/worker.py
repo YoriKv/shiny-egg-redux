@@ -133,6 +133,8 @@ class _Held:
             return {}, []
         if isinstance(request, protocol.DrawPlayer):
             return protocol.encode_drawn_player(session.draw_player())
+        if isinstance(request, protocol.CheckIntro):
+            return protocol.encode_intro(session.check_intro(request.numbers))
         if isinstance(request, protocol.DrawSprites):
             return protocol.encode_arts(
                 session.sprite_art(
@@ -142,6 +144,7 @@ class _Held:
                     request.seed,
                     request.sprites,
                     request.wanted,
+                    dict(request.changed),
                 )
             )
         return protocol.encode_snapshot(
@@ -150,8 +153,9 @@ class _Held:
                 request.world,
                 request.stream,
                 request.seed,
-                request.tilesets,
+                request.files,
                 request.palettes,
+                request.tilesets,
             )
         )
 

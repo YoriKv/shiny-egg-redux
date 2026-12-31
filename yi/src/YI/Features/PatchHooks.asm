@@ -9,38 +9,14 @@
 ;# owns the site, so with every switch off nothing here is assembled and the cartridge is the stock one.
 ;#
 ;# Assembled by %YI_InsertFeatureCode() (Features_YI.asm) into the default patch freespace, before the
-;# patches. Each routine saves what its site needs, then calls each declared entry point whose target is the
-;# level kept in !RAM_YI_Level_KeptLevelID or the game mode, by JSL with A, X and Y 8-bit, the data bank
-;# the entry point's own and D = $0000; an entry point returns by RTL, keeping D and the stack.
+;# patches. Each routine calls each declared entry point whose target is the level kept in
+;# !RAM_YI_Level_KeptLevelID or the game mode, by JSL with A, X and Y 8-bit, the data bank the entry point's
+;# own and D = $0000; an entry point returns by RTL, keeping D and the stack. Every site has A, X and Y 8-bit
+;# and D = $0000, and needs back its data bank and those widths alone.
 ;#############################################################################################################
 
 ; The most targets a %PATCH_HOOK chain branches to its call over (below).
 !PatchHooks_ShortChain = 32
-
-; Pushes every register and the flags, then sets A, X and Y 8-bit and D = $0000.
-macro PATCH_HOOKS_SAVE()
-	PHP
-	REP.b #$30
-	PHA
-	PHX
-	PHY
-	PHB
-	PHD
-	LDA.w #$0000
-	TCD
-	SEP.b #$30
-endmacro
-
-; Pulls what %PATCH_HOOKS_SAVE() pushed.
-macro PATCH_HOOKS_RESTORE()
-	REP.b #$30
-	PLD
-	PLB
-	PLY
-	PLX
-	PLA
-	PLP
-endmacro
 
 ; Calls <Entry> when the byte at <Key> is one of the targets after it. The derived fragment writes one a
 ; patch and entry point, in apply order. A compare chain over the declared targets alone: a project names few
@@ -79,13 +55,13 @@ if !PatchHooks_LevelInit == !TRUE
 ; CODE_PatchHooks_LevelInit -- the level patches' init:, once at the end of
 ; each load of the level: JSLed from CODE_01B243, the common tail of game
 ; mode $0C's loads, in place of its JSL.l CODE_01B25E, which it calls first.
-; Every register is kept.
+; M, X, DBR and D are the site's on return.
 ;---------------------------------------------------------------------------
 CODE_PatchHooks_LevelInit:
 	JSL.l CODE_01B25E
-	%PATCH_HOOKS_SAVE()
+	PHB
 	%PatchHooks_LevelInitCalls(!RAM_YI_Level_KeptLevelID)
-	%PATCH_HOOKS_RESTORE()
+	PLB
 	RTL
 endif
 
@@ -95,13 +71,13 @@ if !PatchHooks_LevelMain == !TRUE
 ; in-level pipeline: JSLed from CODE_main_gamemode_0F in place of its first
 ; instruction, JSL.l CODE_init_oam_buffer, which it calls first, so it runs
 ; with the OAM buffer cleared and before the player and the sprites act.
-; Every register is kept.
+; M, X, DBR and D are the site's on return.
 ;---------------------------------------------------------------------------
 CODE_PatchHooks_LevelMain:
 	JSL.l CODE_init_oam_buffer
-	%PATCH_HOOKS_SAVE()
+	PHB
 	%PatchHooks_LevelMainCalls(!RAM_YI_Level_KeptLevelID)
-	%PATCH_HOOKS_RESTORE()
+	PLB
 	RTL
 endif
 
@@ -112,12 +88,12 @@ if !PatchHooks_GameMode == !TRUE
 ; the first dispatch of a mode, the one whose mode differs from the last
 ; recorded, its init:; then its main:, both before the game's own handler;
 ; then the handler, and after it the end: of the mode it was dispatched as,
-; which the handler may have changed. Every register is kept around init:
-; and main:; the handler's return is end:'s.
+; which the handler may have changed. The handler is entered with the site's
+; M, X, DBR and D, and leaves M and X 8-bit, as the game loop needs.
 ;---------------------------------------------------------------------------
 CODE_PatchHooks_GameMode:
 	if !PatchHooks_GameModeInit == !TRUE || !PatchHooks_GameModeMain == !TRUE
-		%PATCH_HOOKS_SAVE()
+		PHB
 		if !PatchHooks_GameModeInit == !TRUE
 			LDA.l !RAM_YI_Global_CurrentGameMode
 			EOR.b #$FF
@@ -130,15 +106,15 @@ CODE_PatchHooks_GameMode:
 .Main:
 		endif
 		%PatchHooks_GameModeMainCalls(!RAM_YI_Global_CurrentGameMode)
-		%PATCH_HOOKS_RESTORE()
+		PLB
 	endif
 	if !PatchHooks_GameModeEnd == !TRUE
 		LDA.l !RAM_YI_Global_CurrentGameMode		; A is 8-bit here: CODE_008130's SEP.b #$20
 		STA.l !RAM_YI_Global_PatchHooksDispatchedGameMode
 		JSL.l CODE_run_current_gamemode
-		%PATCH_HOOKS_SAVE()
+		PHB
 		%PatchHooks_GameModeEndCalls(!RAM_YI_Global_PatchHooksDispatchedGameMode)
-		%PATCH_HOOKS_RESTORE()
+		PLB
 		RTL
 	else
 		JML.l CODE_run_current_gamemode

@@ -81,7 +81,7 @@ Example_BurstOffsets:							; each burst's X from Yoshi's feet
 ; goes in the hook's bank's freespace, %patchfx_in(<bank>).
 
 arch superfx
-org CODE_0BCDA4								; INC R3 / FROM R3 / OR R8 / SMS: the flutter starts
+org CODE_0BCDA4							; INC R3 / FROM R3 / OR R8 / SMS: the flutter starts
 	IWT R15, #Example_FlutterStartFx : NOP
 	NOP
 	NOP

@@ -29,11 +29,13 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from yi_tools import yoshi_modes
 from yi_tools.added_graphics import LZ2, LZ16, TILEMAP, AddedFile, AddedKind
 from yi_tools.custom_songs import ADDED_SETTINGS
 from yi_tools.features import (
     ADDITIONAL_LEVEL_IDS,
     ADVANCED_LEVEL_SETTINGS,
+    ADVANCED_LEVEL_YOSHI_SETTINGS,
     CUSTOM_AUDIO,
     EXPANDABLE_GRAPHICS,
 )
@@ -52,6 +54,7 @@ from yi_tools.sites import (
     agreed,
     hook_ranges,
     hooked,
+    listed,
 )
 
 if TYPE_CHECKING:
@@ -74,7 +77,8 @@ ARRIVALS = range(0x00, 0x0A)
 #: ``DATA_lz2_compressed_gfx_ptrs``, which ``CODE_lz2_decompress_to_sram``
 #: reads a 16-bit number from, and the added tilemaps' numbers, which
 #: continue them (:data:`yi_tools.added_graphics.TILEMAP`); ``$FFFF`` in the
-#: list is "the tileset's".
+#: list is "the tileset's". Layer 3's is never file 0, which its loader takes
+#: for no file (:func:`tilemap_files`).
 TILEMAP_FILES = range(0x0000, TILEMAP.last + 1)
 #: The tilemaps setting's layers: Layer 2's file, then Layer 3's.
 TILEMAP_LAYERS = 2
@@ -88,6 +92,11 @@ ROWS = range(0x00, 0x80)
 #: entries, Raphael's room's ``$0A`` among them, since the restart enters as
 #: a screen exit does.
 CHECKPOINT_ARRIVALS = range(0x00, 0x0B)
+#: The Rotating Doors a doors setting has a warp for, in
+#: ``DATA_rotating_door_warps``' order.
+DOORS = 4
+#: The Yoshi modes a level may name: the added ones' numbers.
+YOSHI_MODES = yoshi_modes.ADDED
 
 #: Where a build writes the fragment, under its output directory: the root
 #: the include path gets.
@@ -96,6 +105,11 @@ SETTINGS_DIR = ".advanced-level-settings"
 RECORDS = PurePosixPath("AdvancedLevelSettings/Records.asm")
 #: The source's fragment, relative to the source root.
 SOURCE_RECORDS = PurePosixPath(GAME_FOLDER, DEFAULTS) / RECORDS
+
+
+def tilemap_files(layer: int) -> range:
+    """The file numbers the tilemaps setting may name for ``layer``, 2 or 3."""
+    return TILEMAP_FILES[1:] if layer == 3 else TILEMAP_FILES
 
 
 class SettingsError(ValueError):
@@ -123,6 +137,21 @@ class Checkpoint:
 
 
 @dataclass(frozen=True)
+class DoorWarp:
+    """Where one of a level's Rotating Doors leads, a screen exit's four
+    bytes: the level-data ID, the cell and the arrival state."""
+
+    level: int
+    x: int
+    y: int
+    arrival: int
+
+    def payload(self) -> bytes:
+        """Its four bytes in the list."""
+        return bytes((self.level, self.x, self.y, self.arrival))
+
+
+@dataclass(frozen=True)
 class LevelSettings:
     """One level's settings, each ``None`` where the level has none.
 
@@ -136,7 +165,11 @@ class LevelSettings:
     (:data:`~yi_tools.custom_songs.ADDED_SETTINGS`) the level loads in place
     of its header's. ``pause_items_locked`` is whether the pause menu's items
     are locked in the level, in place of its music ID's rule
-    (:mod:`yi_tools.item_locks`).
+    (:mod:`yi_tools.item_locks`). ``doors`` is where each of its four Rotating
+    Doors leads, in place of ``DATA_rotating_door_warps``. ``yoshi_mode`` is
+    the number of the added Yoshi mode (:mod:`yi_tools.yoshi_modes`) it is
+    played in, in place of the default, which only a build with
+    :data:`~yi_tools.features.ADVANCED_LEVEL_YOSHI_SETTINGS` carries.
     """
 
     level: int
@@ -146,6 +179,8 @@ class LevelSettings:
     checkpoints: tuple[Checkpoint, ...] | None = None
     music: int | None = None
     pause_items_locked: bool | None = None
+    doors: tuple[DoorWarp, ...] | None = None
+    yoshi_mode: int | None = None
 
 
 def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
@@ -153,11 +188,14 @@ def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
     level of any build (:data:`SETTABLE`), one given twice or given no
     setting, a graphics setting that is not thirteen files, a file number
     outside ``$00``-``$FE``, a map arrival outside ``$00``-``$09``, tilemaps
-    that are not two files of :data:`TILEMAP_FILES`, checkpoints of no
+    that are not two files of :func:`tilemap_files`, checkpoints of no
     ring or more than :data:`MAX_RINGS`, of two rings on one cell, or naming
     a level, a cell or an arrival out of range, music that is no added
-    music ID, and pause items neither unlocked nor locked. Whether a build
-    has the levels named is :func:`check_built`'s."""
+    music ID, pause items neither unlocked nor locked, doors that are not
+    :data:`DOORS` warps or name a level, a cell or an arrival out of range,
+    and a Yoshi mode that is no added one's number. Whether a build has the
+    levels named is :func:`check_built`'s, and the mode
+    :func:`check_yoshi_modes`'."""
     seen: dict[int, LevelSettings] = {}
     for one in settings:
         if one.level not in SETTABLE:
@@ -190,6 +228,13 @@ def checked(settings: Iterable[LevelSettings]) -> tuple[LevelSettings, ...]:
                 f"{name}'s pause items are {one.pause_items_locked:#x}; they are "
                 f"$00, unlocked, or $01, locked"
             )
+        if one.doors is not None:
+            _check_doors(name, one.doors)
+        if one.yoshi_mode is not None and one.yoshi_mode not in YOSHI_MODES:
+            raise SettingsError(
+                f"{name}'s Yoshi mode is {one.yoshi_mode:#x}; an added Yoshi mode "
+                f"is ${YOSHI_MODES[0]:02X}-${YOSHI_MODES[-1]:02X}"
+            )
         seen[one.level] = one
     return tuple(seen[level] for level in sorted(seen))
 
@@ -215,10 +260,11 @@ def _check_tilemaps(name: str, tilemaps: tuple[int | None, ...]) -> None:
             f"are {TILEMAP_LAYERS} layers"
         )
     for layer, file in zip((2, 3), tilemaps, strict=True):
-        if file is not None and file not in TILEMAP_FILES:
+        allowed = tilemap_files(layer)
+        if file is not None and file not in allowed:
             raise SettingsError(
                 f"{name}'s Layer {layer} tilemap names file {file:#x}; a tilemap "
-                f"file is ${TILEMAP_FILES[0]:04X}-${TILEMAP_FILES[-1]:04X}"
+                f"file is ${allowed[0]:04X}-${allowed[-1]:04X}"
             )
 
 
@@ -257,6 +303,28 @@ def _check_checkpoints(name: str, checkpoints: tuple[Checkpoint, ...]) -> None:
             )
 
 
+def _check_doors(name: str, doors: tuple[DoorWarp, ...]) -> None:
+    if len(doors) != DOORS:
+        raise SettingsError(f"{name}'s doors are {len(doors)} warps; there are {DOORS}")
+    for number, one in enumerate(doors, 1):
+        door = f"{name}'s door {number}"
+        if one.level not in ANY_LEVEL:
+            raise SettingsError(
+                f"{door} leads to level {one.level:#x}; a level is a "
+                f"level-data ID, {_spelled(ANY_LEVEL)}"
+            )
+        for what, value, allowed in (
+            ("X cell", one.x, COLUMNS),
+            ("Y cell", one.y, ROWS),
+            ("arrival", one.arrival, CHECKPOINT_ARRIVALS),
+        ):
+            if value not in allowed:
+                raise SettingsError(
+                    f"{door} names {what} {value:#x}; it is "
+                    f"${allowed[0]:02X}-${allowed[-1]:02X}"
+                )
+
+
 def _spelled(levels: tuple[int, ...]) -> str:
     """``levels``, the cartridge's and those Additional level IDs adds, as a
     refusal names them."""
@@ -267,16 +335,15 @@ def _spelled(levels: tuple[int, ...]) -> str:
 
 
 def check_built(settings: Iterable[LevelSettings], features: Iterable[str]) -> None:
-    """Refuses, by level, a setting of a level, or a checkpoint restarting in
-    one, that a build with ``features`` on does not have
+    """Refuses, by level, a setting of a level, or one leading to a level
+    (:func:`levels_named`), that a build with ``features`` on does not have
     (:func:`yi_tools.level_data.built_levels`), a tilemap naming an added
     tilemap without Expandable graphics, and music without Custom audio."""
     features = tuple(features)
     have = built_levels(features)
     tilemaps = EXPANDABLE_GRAPHICS.on(features)
     for one in settings:
-        restarts = {ring.level for ring in one.checkpoints or ()}
-        if missing := sorted(({one.level} | restarts) - set(have)):
+        if missing := sorted(levels_named(one) - set(have)):
             raise SettingsError(
                 f"level ${one.level:02X}'s settings name levels "
                 f"{', '.join(f'${level:02X}' for level in missing)}, which only a "
@@ -297,6 +364,16 @@ def check_built(settings: Iterable[LevelSettings], features: Iterable[str]) -> N
             )
 
 
+def levels_named(one: LevelSettings) -> set[int]:
+    """The levels ``one`` names: its own, those its checkpoints restart in and
+    those its doors lead to."""
+    return {
+        one.level,
+        *(ring.level for ring in one.checkpoints or ()),
+        *(door.level for door in one.doors or ()),
+    }
+
+
 def check_declared(
     settings: Iterable[LevelSettings], declared: Iterable[AddedFile]
 ) -> None:
@@ -312,6 +389,27 @@ def check_declared(
                     f"level ${one.level:02X}'s {where} names "
                     f"{kind.file_name(file)}, which the project does not declare"
                 )
+
+
+def check_yoshi_modes(settings: Iterable[LevelSettings], count: int | None) -> None:
+    """Refuses, by level and mode, a Yoshi mode a build with ``count`` added
+    ones does not have: the game would load a mode from past their table.
+    With ``None``, for a build without Advanced level Yoshi settings, any."""
+    settings = tuple(settings)
+    if count is None:
+        if named := [one.level for one in settings if one.yoshi_mode is not None]:
+            raise SettingsError(
+                f"levels {', '.join(f'${level:02X}' for level in named)} name a "
+                f"Yoshi mode, which only a build with "
+                f"{ADVANCED_LEVEL_YOSHI_SETTINGS.name} on carries"
+            )
+        return
+    for one in settings:
+        if one.yoshi_mode is not None and one.yoshi_mode > count:
+            raise SettingsError(
+                f"level ${one.level:02X}'s Yoshi mode is ${one.yoshi_mode:02X}, "
+                f"which the project does not have"
+            )
 
 
 def added_named(one: LevelSettings) -> list[tuple[str, AddedKind, int]]:
@@ -341,8 +439,14 @@ CHECKPOINTS_TAG = 0x04
 MUSIC_TAG = 0x05
 #: The pause items setting's tag.
 PAUSE_ITEMS_TAG = 0x06
+#: The doors setting's tag.
+DOORS_TAG = 0x07
+#: The Yoshi mode setting's tag, Advanced level Yoshi settings'.
+YOSHI_MODE_TAG = 0x08
 #: A checkpoint's bytes in the list.
 CHECKPOINT_LENGTH = 6
+#: A door's bytes in the list.
+DOOR_LENGTH = 4
 #: What ends the list, in an entry's level byte; also a graphics slot's
 #: "the header's file".
 END = 0xFF
@@ -361,6 +465,8 @@ _MACROS = {
     CHECKPOINTS_TAG: "LEVEL_CHECKPOINTS",
     MUSIC_TAG: "LEVEL_MUSIC",
     PAUSE_ITEMS_TAG: "LEVEL_PAUSE_ITEMS",
+    DOORS_TAG: "LEVEL_DOORS",
+    YOSHI_MODE_TAG: "LEVEL_YOSHI_MODE",
 }
 
 _GRAPHICS_LINE = re.compile(
@@ -380,6 +486,12 @@ _MUSIC_LINE = re.compile(r"^%LEVEL_MUSIC\(\$([0-9A-F]{2}), \$([0-9A-F]{2})\)$")
 _PAUSE_ITEMS_LINE = re.compile(
     r"^%LEVEL_PAUSE_ITEMS\(\$([0-9A-F]{2}), \$([0-9A-F]{2})\)$"
 )
+_DOORS_LINE = re.compile(
+    r"^%LEVEL_DOORS\(\$([0-9A-F]{2}), ((?:\$[0-9A-F]{2}, ){15}\$[0-9A-F]{2})\)$"
+)
+_YOSHI_MODE_LINE = re.compile(
+    r"^%LEVEL_YOSHI_MODE\(\$([0-9A-F]{2}), \$([0-9A-F]{2})\)$"
+)
 
 
 def _words(payload: bytes) -> list[int]:
@@ -393,10 +505,19 @@ def _tilemaps(words: Iterable[int]) -> tuple[int | None, ...]:
     return tuple(None if word == TILESET_FILE else word for word in words)
 
 
-def _checkpoints(payload: bytes) -> tuple[Checkpoint, ...]:
+def checkpoints_of(payload: bytes) -> tuple[Checkpoint, ...]:
+    """The rings of a checkpoints payload, whole ones."""
     return tuple(
         Checkpoint(*payload[at : at + CHECKPOINT_LENGTH])
         for at in range(0, len(payload), CHECKPOINT_LENGTH)
+    )
+
+
+def doors_of(payload: bytes) -> tuple[DoorWarp, ...]:
+    """The warps of a doors payload, or of the game's own table, whole ones."""
+    return tuple(
+        DoorWarp(*payload[at : at + DOOR_LENGTH])
+        for at in range(0, len(payload), DOOR_LENGTH)
     )
 
 
@@ -430,6 +551,11 @@ def _entries(settings: Iterable[LevelSettings]) -> list[tuple[int, int, bytes]]:
         if one.pause_items_locked is not None:
             locked = bytes((one.pause_items_locked,))
             entries.append((one.level, PAUSE_ITEMS_TAG, locked))
+        if one.doors is not None:
+            warps = b"".join(door.payload() for door in one.doors)
+            entries.append((one.level, DOORS_TAG, warps))
+        if one.yoshi_mode is not None:
+            entries.append((one.level, YOSHI_MODE_TAG, bytes((one.yoshi_mode,))))
     return sorted(entries)
 
 
@@ -462,8 +588,9 @@ def encode(settings: Iterable[LevelSettings]) -> bytes:
 def decode(data: bytes) -> tuple[LevelSettings, ...]:
     """The settings of the list :func:`encode` makes, read from ``data``'s
     first entry up to its ``$FF``; what follows it is not read. Checked; an
-    entry of another tag, a map arrival, tilemaps, checkpoints, music or
-    pause items of another length and a setting given twice are refused."""
+    entry of another tag, a map arrival, tilemaps, checkpoints, music,
+    pause items, doors or a Yoshi mode of another length and a setting given
+    twice are refused."""
     found: dict[int, dict[str, object]] = {}
     at = 0
     while at < len(data) and data[at] != END:
@@ -482,7 +609,7 @@ def decode(data: bytes) -> tuple[LevelSettings, ...]:
         elif tag == TILEMAPS_TAG:
             raise SettingsError(f"{name}'s tilemaps are {length} bytes")
         elif tag == CHECKPOINTS_TAG and length % CHECKPOINT_LENGTH == 0:
-            field, value = "checkpoints", _checkpoints(payload)
+            field, value = "checkpoints", checkpoints_of(payload)
         elif tag == CHECKPOINTS_TAG:
             raise SettingsError(f"{name}'s checkpoints are {length} bytes")
         elif tag == MUSIC_TAG and length == 1:
@@ -493,6 +620,14 @@ def decode(data: bytes) -> tuple[LevelSettings, ...]:
             field, value = "pause_items_locked", _pause_items(payload[0])
         elif tag == PAUSE_ITEMS_TAG:
             raise SettingsError(f"{name}'s pause items are {length} bytes")
+        elif tag == DOORS_TAG and length == DOORS * DOOR_LENGTH:
+            field, value = "doors", doors_of(payload)
+        elif tag == DOORS_TAG:
+            raise SettingsError(f"{name}'s doors are {length} bytes")
+        elif tag == YOSHI_MODE_TAG and length == 1:
+            field, value = "yoshi_mode", payload[0]
+        elif tag == YOSHI_MODE_TAG:
+            raise SettingsError(f"{name}'s Yoshi mode is {length} bytes")
         else:
             raise SettingsError(f"{name}'s entry has tag {tag:#04x}")
         fields = found.setdefault(level, {})
@@ -528,13 +663,19 @@ def parse(text: str) -> tuple[LevelSettings, ...]:
             "$"
         ) % CHECKPOINT_LENGTH == 0:
             field, what = "checkpoints", "checkpoints"
-            value = _checkpoints(bytes(int(b[1:], 16) for b in given[2].split(", ")))
+            value = checkpoints_of(bytes(int(b[1:], 16) for b in given[2].split(", ")))
         elif given := _MUSIC_LINE.match(line):
             field, what = "music", "music"
             value = int(given[2], 16)
         elif given := _PAUSE_ITEMS_LINE.match(line):
             field, what = "pause_items_locked", "pause items"
             value = _pause_items(int(given[2], 16))
+        elif given := _DOORS_LINE.match(line):
+            field, what = "doors", "doors"
+            value = doors_of(bytes(int(b[1:], 16) for b in given[2].split(", ")))
+        elif given := _YOSHI_MODE_LINE.match(line):
+            field, what = "yoshi_mode", "Yoshi mode"
+            value = int(given[2], 16)
         else:
             raise SettingsError(
                 f"line {number} is not a line of Advanced level settings' "
@@ -604,29 +745,26 @@ CHECKPOINT = Hook(Site("CODE_01E652", 0x2E), 4)
 MUSIC = Hook(Site("CODE_01B0DA", 0x00), 4)  # JSL.l CODE_upload_music_data
 # LDA.w !RAM_YI_Level_LevelHeaderLevelModeLo : CMP.b #$09
 PAUSE_ITEMS = Hook(Site("CODE_01B0DA", 0x04), 5)
+# STA.l !RAM_YI_Level_ScreenExitTable+$02,x
+ROTATING_DOORS = Hook(Site("CODE_0F892F", 0x2B), 4)
 HOOKS: tuple[tuple[Hook, Routine], ...] = (
     (KEEP_LEVEL, Routine("CODE_KeepLevelID", 9)),
     (LOAD_GRAPHICS, Routine("CODE_AdvancedLevelSettings_LoadGraphics", 50)),
-    (BG2_TILEMAP, Routine("CODE_AdvancedLevelSettings_BG2Tilemap", 27)),
-    (BG3_TILEMAP, Routine("CODE_AdvancedLevelSettings_BG3Tilemap", 31)),
+    (BG2_TILEMAP, Routine("CODE_AdvancedLevelSettings_BG2Tilemap", 25)),
+    (BG3_TILEMAP, Routine("CODE_AdvancedLevelSettings_BG3Tilemap", 26)),
     (ARRIVAL_HOLD, Routine("CODE_AdvancedLevelSettings_MapArrivalHold", 34)),
-    (ARRIVAL, Routine("CODE_AdvancedLevelSettings_MapArrival", 41)),
-    (ARRIVAL_KEEP, Routine("CODE_AdvancedLevelSettings_MapArrivalKeep", 22)),
-    (MIDDLE_RING, Routine("CODE_AdvancedLevelSettings_MiddleRing", 62)),
+    (ARRIVAL, Routine("CODE_AdvancedLevelSettings_MapArrival", 39)),
+    (
+        ARRIVAL_KEEP,
+        Routine("CODE_AdvancedLevelSettings_MapArrivalKeep", 20),
+    ),
+    (MIDDLE_RING, Routine("CODE_AdvancedLevelSettings_MiddleRing", 57)),
     (CHECKPOINT, Routine("CODE_AdvancedLevelSettings_Checkpoint", 33)),
     (MUSIC, Routine("CODE_AdvancedLevelSettings_Music", 26)),
     (PAUSE_ITEMS, Routine("CODE_AdvancedLevelSettings_PauseItems", 28)),
+    (ROTATING_DOORS, Routine("CODE_AdvancedLevelSettings_Doors", 44)),
 )
-#: The tilemap setting's hooks, the checkpoints', the music's and the pause
-#: items', each added after the feature's first build: an image built before
-#: one has none of its hooks and still holds the feature, its list read
-#: without that setting.
-TILEMAP_HOOKS = (BG2_TILEMAP, BG3_TILEMAP)
-CHECKPOINT_HOOKS = (MIDDLE_RING, CHECKPOINT)
-MUSIC_HOOKS = (MUSIC,)
-PAUSE_ITEM_HOOKS = (PAUSE_ITEMS,)
-LATER_HOOKS = (TILEMAP_HOOKS, CHECKPOINT_HOOKS, MUSIC_HOOKS, PAUSE_ITEM_HOOKS)
-FIND = Routine("CODE_AdvancedLevelSettings_Find", 62)
+FIND = Routine("CODE_AdvancedLevelSettings_Find", 59)
 #: The hooks whose routine looks a setting up, and the step into that routine
 #: to its ``JSL.l CODE_AdvancedLevelSettings_Find``.
 FINDERS: tuple[tuple[Hook, Step], ...] = (
@@ -638,66 +776,41 @@ FINDERS: tuple[tuple[Hook, Step], ...] = (
     (BG3_TILEMAP, Step("CODE_AdvancedLevelSettings_BG3Tilemap", 0x05, JSL)),
     # LDA.w #!AdvancedLevelSettings_Tag_MapArrival : JSL.l <Find>
     (ARRIVAL_HOLD, Step("CODE_AdvancedLevelSettings_MapArrivalHold", 0x03, JSL)),
-    # PHP : LDA.w #!AdvancedLevelSettings_Tag_MapArrival : JSL.l <Find>
-    (ARRIVAL, Step("CODE_AdvancedLevelSettings_MapArrival", 0x04, JSL)),
-    # INC.w <game mode> : PHP : REP.b #$20
     # LDA.w #!AdvancedLevelSettings_Tag_MapArrival : JSL.l <Find>
-    (ARRIVAL_KEEP, Step("CODE_AdvancedLevelSettings_MapArrivalKeep", 0x09, JSL)),
+    (ARRIVAL, Step("CODE_AdvancedLevelSettings_MapArrival", 0x03, JSL)),
+    # INC.w <game mode> : REP.b #$20
+    # LDA.w #!AdvancedLevelSettings_Tag_MapArrival : JSL.l <Find>
+    (
+        ARRIVAL_KEEP,
+        Step("CODE_AdvancedLevelSettings_MapArrivalKeep", 0x08, JSL),
+    ),
     # The ring's cell, LDA.w #!AdvancedLevelSettings_Tag_Checkpoints : JSL.l <Find>
     (MIDDLE_RING, Step("CODE_AdvancedLevelSettings_MiddleRing", 0x17, JSL)),
     # REP.b #$20 : LDA.w #!AdvancedLevelSettings_Tag_Music : JSL.l <Find>
     (MUSIC, Step("CODE_AdvancedLevelSettings_Music", 0x05, JSL)),
     # REP.b #$20 : LDA.w #!AdvancedLevelSettings_Tag_PauseItems : JSL.l <Find>
     (PAUSE_ITEMS, Step("CODE_AdvancedLevelSettings_PauseItems", 0x05, JSL)),
+    # The displaced STA.l, TXY : LDA.w #!AdvancedLevelSettings_Tag_Doors : JSL.l <Find>
+    (ROTATING_DOORS, Step("CODE_AdvancedLevelSettings_Doors", 0x08, JSL)),
 )
 #: Find's reads of the list, and the byte of an entry each names:
 #: ``.Entry``'s ``LDA.l YI_AdvancedLevelSettings_Records,x`` and the
 #: ``LDA.l YI_AdvancedLevelSettings_Records+$02,x`` of the entry's length.
 LIST_READS: tuple[tuple[Step, int], ...] = (
-    (Step(FIND.name, 0x12, LDA_LONG_X), 0),
-    (Step(FIND.name, 0x22, LDA_LONG_X), 2),
+    (Step(FIND.name, 0x0F, LDA_LONG_X), 0),
+    (Step(FIND.name, 0x1F, LDA_LONG_X), 2),
 )
 
 _NAME = ADVANCED_LEVEL_SETTINGS.name
-
-
-def carries_tilemaps(rom: Rom) -> bool:
-    """Whether both of :data:`TILEMAP_HOOKS` hold a ``JSL`` in ``rom``: an
-    image :func:`identify` finds holding the feature without them was built
-    before the tilemap setting, and its code reads no tilemaps entry."""
-    return hooked(rom, TILEMAP_HOOKS, _NAME) is None
-
-
-def carries_checkpoints(rom: Rom) -> bool:
-    """Whether both of :data:`CHECKPOINT_HOOKS` hold a ``JSL`` in ``rom``, as
-    :func:`carries_tilemaps` for the checkpoints setting."""
-    return hooked(rom, CHECKPOINT_HOOKS, _NAME) is None
-
-
-def carries_music(rom: Rom) -> bool:
-    """Whether :data:`MUSIC_HOOKS`' site holds its ``JSL`` in ``rom``, as
-    :func:`carries_tilemaps` for the music setting."""
-    return hooked(rom, MUSIC_HOOKS, _NAME) is None
-
-
-def carries_pause_items(rom: Rom) -> bool:
-    """Whether :data:`PAUSE_ITEM_HOOKS`' site holds its ``JSL`` in ``rom``,
-    as :func:`carries_tilemaps` for the pause items setting."""
-    return hooked(rom, PAUSE_ITEM_HOOKS, _NAME) is None
 
 
 def identify(rom: Rom) -> Identified:
     """Whether ``rom`` holds the feature: every hook a ``JSL`` to its
     routine, the finders' ``JSL`` to Find agreeing, and Find's reads of the
     list agreeing, each instruction holding the build's opcode. Its own:
-    the hooks and the routines. Its place: :data:`LIST`, whose bytes the
-    reader of the list claims.
+    the hooks and the routines. Its places: :data:`LIST`, whose bytes its
+    reader claims, and :data:`FIND`'s routine, by name.
 
-    A build made before a setting of :data:`LATER_HOOKS` holds every hook
-    but that setting's, each site stock's: it holds the feature, those
-    hooks left out (:func:`carries_tilemaps`, :func:`carries_checkpoints`,
-    :func:`carries_music`, :func:`carries_pause_items`). One of a pair
-    without the other is part of it.
     :data:`KEEP_LEVEL` alone is a build's with level patches
     (:mod:`yi_tools.patch_hooks`), which plant it too: not the feature."""
     every = tuple(hook for hook, _ in HOOKS)
@@ -710,39 +823,26 @@ def identify(rom: Rom) -> Identified:
             hooks=hook_ranges(rom, every),
         )
     found = hooked(rom, every, _NAME)
-    left_out = tuple(
-        hook
-        for later in LATER_HOOKS
-        if (stock := hooked(rom, later, _NAME)) is not None
-        and stock.state is Holding.NONE
-        for hook in later
-    )
-    older = (
-        found is not None
-        and bool(left_out)
-        and hooked(rom, (one for one in every if one not in left_out), _NAME) is None
-    )
-    if found is not None and not older:
+    if found is not None:
         return found
     sites = hook_ranges(rom, every)
-    held = tuple((hook, routine) for hook, routine in HOOKS if hook not in left_out)
+    places: dict[str, int] = {}
+    ranges = list(sites)
     try:
-        ranges = list(hook_ranges(rom, (hook for hook, _ in held)))
-        for hook, routine in held:
+        for hook, routine in HOOKS:
             start = rom.offset(rom.hook(hook.site, hook.opcode))
             ranges.append((start, start + routine.length))
-        finds: dict[int, list[str]] = {}
-        for hook, step in FINDERS:
-            if hook in left_out:
-                continue
-            routine = rom.hook(hook.site, hook.opcode)
-            finds.setdefault(rom.step_operand(routine, step), []).append(str(step))
-        find = agreed(finds, FIND.name)
+        finds = listed(
+            (rom.step_operand(rom.hook(hook.site, hook.opcode), step), str(step))
+            for hook, step in FINDERS
+        )
+        find = places[FIND.name] = agreed(finds, FIND.name)
         ranges.append((rom.offset(find), rom.offset(find) + FIND.length))
-        lists: dict[int, list[str]] = {}
-        for step, byte in LIST_READS:
-            lists.setdefault(rom.step_operand(find, step) - byte, []).append(str(step))
-        listed = agreed(lists, LIST)
+        lists = listed(
+            (rom.step_operand(find, step) - byte, str(step))
+            for step, byte in LIST_READS
+        )
+        places[LIST] = agreed(lists, LIST)
     except CannotLocate as error:
         return Identified(Holding.PARTLY, str(error), sites, sites)
-    return Identified(Holding.HELD, "", sites, tuple(ranges), {LIST: listed})
+    return Identified(Holding.HELD, "", sites, tuple(ranges), places)

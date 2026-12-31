@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import Any, BinaryIO
 
 from shiny_egg.crash import CrashReport, SuperFX
+from shiny_egg.level_intro import Miss, Missed
 from shiny_egg.level_snapshot import LevelSnapshot, LevelTables
 from shiny_egg.play_request import (
     NO_ITEMS,
@@ -30,6 +31,7 @@ from shiny_egg.play_request import (
 )
 from shiny_egg.raster import Raster
 from shiny_egg.sprite_art import (
+    InEffect,
     SpriteArt,
     color_mask,
     mask_colors,
@@ -123,15 +125,18 @@ class LoadLevel:
     """Level-data ID ``level`` as a snapshot, entered in ``world`` (1 to 6),
     its decorations drawn from ``seed``, from ``stream``: the whole object
     stream, header, records and exits, loaded in place of the ROM's. With
-    the BG1 variants of ``tilesets`` and ``palettes`` the header does not
-    name (:attr:`LevelSnapshot.tileset_vrams`)."""
+    what its Graphic/Palette Changers name
+    (:class:`shiny_egg.bg1_regions.Wanted`): the LZ2 files ``files``, the BG1
+    palettes ``palettes``, and the BG1 tilesets ``tilesets`` for the tile
+    animation (:attr:`LevelSnapshot.layer1_files`)."""
 
     level: int
     world: int
     seed: int
     stream: bytes
-    tilesets: tuple[int, ...] = ()
+    files: tuple[int, ...] = ()
     palettes: tuple[int, ...] = ()
+    tilesets: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -139,7 +144,10 @@ class DrawSprites:
     """What the game draws for each record of the sprite stream ``sprites``
     (with its terminator) that ``wanted`` names by index, in that order,
     spawned alone in level-data ID ``level`` as the object stream ``stream``
-    stamps it, entered in ``world``, decorations drawn from ``seed``."""
+    stamps it, entered in ``world``, decorations drawn from ``seed``.
+    ``changed`` has what is in effect at each record of the stream, wanted or
+    not, where a Sprite Graphics Changer makes it other than the level's own,
+    by index in order."""
 
     level: int
     world: int
@@ -147,6 +155,7 @@ class DrawSprites:
     stream: bytes
     sprites: bytes
     wanted: tuple[int, ...]
+    changed: tuple[tuple[int, InEffect], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -154,6 +163,14 @@ class DrawPlayer:
     """The player standing at a level's start as a build with the set shown
     would draw him, or a part of drawing him: answered ``None`` until a part
     finishes him (``Session.draw_player``)."""
+
+
+@dataclass(frozen=True)
+class CheckIntro:
+    """Whether Yoshi lands at the entrance of 1-1 entered from the map on
+    ``numbers`` for :data:`shiny_egg.level_intro.NUMBERS`."""
+
+    numbers: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -337,6 +354,7 @@ Request = (
     | LoadLevel
     | DrawSprites
     | DrawPlayer
+    | CheckIntro
     | ShowPatches
     | KeepLevels
     | EnterLevel
@@ -486,6 +504,8 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         return {"op": "superfx_trace", "on": request.on}, []
     if isinstance(request, DrawPlayer):
         return {"op": "player"}, []
+    if isinstance(request, CheckIntro):
+        return {"op": "intro", "numbers": list(request.numbers)}, []
     if isinstance(request, Audition):
         return {"op": "audition", "spc": request.spc}, []
     if isinstance(request, Silence):
@@ -504,6 +524,9 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
             "world": request.world,
             "seed": request.seed,
             "wanted": list(request.wanted),
+            "changed": [
+                [at, one.files.hex(), one.palette] for at, one in request.changed
+            ],
         }
         return header, [request.stream, request.sprites]
     header = {
@@ -511,8 +534,9 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         "level": request.level,
         "world": request.world,
         "seed": request.seed,
-        "tilesets": list(request.tilesets),
+        "files": list(request.files),
         "palettes": list(request.palettes),
+        "tilesets": list(request.tilesets),
     }
     return header, [request.stream]
 
@@ -581,6 +605,8 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
         return SetSuperFXTrace(header["on"])
     if header["op"] == "player":
         return DrawPlayer()
+    if header["op"] == "intro":
+        return CheckIntro(tuple(header["numbers"]))
     if header["op"] == "audition":
         return Audition(header["spc"])
     if header["op"] == "silence":
@@ -596,8 +622,9 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             header["world"],
             header["seed"],
             stream,
-            tuple(header["tilesets"]),
+            tuple(header["files"]),
             tuple(header["palettes"]),
+            tuple(header["tilesets"]),
         )
     if header["op"] == "sprites":
         stream, sprites = blobs
@@ -608,6 +635,10 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             stream,
             sprites,
             tuple(header["wanted"]),
+            tuple(
+                (at, InEffect(bytes.fromhex(files), palette))
+                for at, files, palette in header["changed"]
+            ),
         )
     raise ProtocolError(f"no request is called {header['op']!r}")
 
@@ -698,6 +729,8 @@ def describe(request: Request) -> str:
         return f"turning the SuperFX trace {'on' if request.on else 'off'}"
     if isinstance(request, DrawPlayer):
         return "drawing the player under the patch set"
+    if isinstance(request, CheckIntro):
+        return "checking the level intro"
     if isinstance(request, Audition):
         return f"playing {request.spc}"
     if isinstance(request, Silence):
@@ -713,7 +746,7 @@ def describe(request: Request) -> str:
             f"drawing {len(request.wanted)} of the {count} sprites of level "
             f"${request.level:02X} (world {request.world}, seed {request.seed})"
         )
-    variants = len(request.tilesets) + len(request.palettes)
+    variants = len(request.files) + len(request.palettes)
     return (
         f"loading level ${request.level:02X} (world {request.world}, "
         f"seed {request.seed}, {len(request.stream)}-byte stream"
@@ -730,14 +763,16 @@ def encode_snapshot(snapshot: LevelSnapshot) -> tuple[dict[str, Any], list[bytes
         "bg3_tilemap_loaded": snapshot.bg3_tilemap_loaded,
         "footprints": [len(record) for record in snapshot.footprints],
         "entrance": list(snapshot.entrance),
-        "tilesets": list(snapshot.tileset_vrams),
+        "files": list(snapshot.layer1_files),
         "palettes": list(snapshot.palette_cgrams),
+        "tilesets": list(snapshot.tileset_vrams),
     }
     blobs = [getattr(snapshot, name) for name in _FIELDS]
     return header, [
         *blobs,
-        *snapshot.tileset_vrams.values(),
+        *snapshot.layer1_files.values(),
         *snapshot.palette_cgrams.values(),
+        *snapshot.tileset_vrams.values(),
         struct.pack(f"<{len(cells)}H", *cells),
     ]
 
@@ -745,8 +780,11 @@ def encode_snapshot(snapshot: LevelSnapshot) -> tuple[dict[str, Any], list[bytes
 def decode_snapshot(header: dict[str, Any], blobs: list[bytes]) -> LevelSnapshot:
     *rest, packed = blobs
     fields, rest = rest[: len(_FIELDS)], rest[len(_FIELDS) :]
-    tilesets, palettes = header["tilesets"], header["palettes"]
-    vrams, cgrams = rest[: len(tilesets)], rest[len(tilesets) :]
+    parts = iter(rest)
+    files, cgrams, vrams = (
+        {number: next(parts) for number in header[name]}
+        for name in ("files", "palettes", "tilesets")
+    )
     cells = struct.unpack(f"<{len(packed) // 2}H", packed)
     footprints = []
     at = 0
@@ -761,8 +799,9 @@ def decode_snapshot(header: dict[str, Any], blobs: list[bytes]) -> LevelSnapshot
         entrance=tuple(header["entrance"]),
         off_grid=header["off_grid"],
         pages_spent=header["pages_spent"],
-        tileset_vrams=dict(zip(tilesets, vrams, strict=True)),
-        palette_cgrams=dict(zip(palettes, cgrams, strict=True)),
+        layer1_files=files,
+        palette_cgrams=cgrams,
+        tileset_vrams=vrams,
     )
 
 
@@ -889,6 +928,18 @@ def encode_drawn_player(
 
 def decode_drawn_player(header: dict[str, Any], blobs: list[bytes]) -> SpriteArt | None:
     return None if header["player"] is None else decode_player(header, blobs)
+
+
+def encode_intro(found: Missed | None) -> tuple[dict[str, Any], list[bytes]]:
+    """A :class:`CheckIntro` reply: how he missed, or ``None``."""
+    return {"missed": None if found is None else [found.how.value, found.right]}, []
+
+
+def decode_intro(header: dict[str, Any], blobs: list[bytes]) -> Missed | None:
+    if header["missed"] is None:
+        return None
+    how, right = header["missed"]
+    return Missed(Miss(how), right)
 
 
 def encode_entry(entry: Entry) -> tuple[dict[str, Any], list[bytes]]:

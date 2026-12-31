@@ -39,7 +39,6 @@
 ;#   chip/Gdefchr.asm                             -- global character defs
 ;#
 ;# Cross-references:
-;#   yi/src/YI/SuperFX/RoutinePointers.asm                  -- pointer-table entries (DATA_4D*)
 ;#   docs/yi/superfx.md                          -- standalone SuperFX reference
 ;#############################################################################################################
 

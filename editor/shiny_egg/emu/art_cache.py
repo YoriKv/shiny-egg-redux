@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import struct
 import zlib
+from collections.abc import Mapping
 from pathlib import Path
 
 from shiny_egg import keyed_file
@@ -25,7 +26,7 @@ from shiny_egg.sprite_art import (
     unpack_characters,
     unpack_placed,
 )
-from yi_tools import rom_map
+from yi_tools import layer1_changer, rom_map, sprite_graphics_changer
 from yi_tools.level_data import LEVEL_POINTERS, POINTER_ROW
 from yi_tools.symbols import SymbolFile
 
@@ -50,6 +51,26 @@ _CHARACTERS = struct.Struct("<H")
 #: The cartridge header's checksum and its complement, which a build rewrites
 #: whenever any byte moves: image offsets the LoROM mapping fixes.
 HEADER_CHECKSUM = (0x7FDC, 0x7FE0)
+#: Each kind of changer's table, by its label, with no row that loads anything.
+_CHANGERS_REST = {
+    sprite_graphics_changer.TABLE: sprite_graphics_changer.data(
+        sprite_graphics_changer.STOCK
+    ),
+    layer1_changer.TABLE: layer1_changer.data(
+        [(layer1_changer.KEEP,) * layer1_changer.WORDS] * len(layer1_changer.IDS)
+    ),
+}
+
+
+def rested_changers(names: Mapping[str, int]) -> dict[int, bytes]:
+    """The patches, by image offset, that leave the ROM of labels ``names``
+    with no changer that loads a file or a palette: what every capture runs
+    over, so no picture depends on the tables. None for a ROM without them."""
+    return {
+        rom_map.rom_offset(names[table]): data
+        for table, data in _CHANGERS_REST.items()
+        if table in names
+    }
 
 
 def without_level_data(

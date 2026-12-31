@@ -13,6 +13,9 @@ A copy from before bases were recorded has none. For a file of
 none shipped, kept among the resources; any other takes the stock file as it
 stands.
 
+A file of :data:`WRITTEN_WHOLE` shares no line with the stock file: it is left
+as it is, and takes the new stock file as its base.
+
 A file both changed in the same lines is left as it is and reported: no
 conflict markers are written, since a copy with them would not assemble and
 would read as the project's own edit.
@@ -30,6 +33,7 @@ from pathlib import Path
 
 from shiny_egg import resources
 from shiny_egg.project import SOURCE_ROOTS, Project, write_atomic
+from yi_tools.yoshi_modes import MODES
 
 #: The last release that recorded no base, and the source files changed since
 #: it that its editor copied into an overlay, each kept as that release
@@ -41,6 +45,10 @@ RELEASED = frozenset(
         Path("YI/SuperFX/Banks/Bank09.asm"),
     }
 )
+#: The source files whose copy an edit writes whole, the stock file's comment
+#: not in it (:func:`yi_tools.yoshi_modes.fragment`): nothing of a changed
+#: stock file is the copy's to take.
+WRITTEN_WHOLE = frozenset({Path(MODES)})
 
 
 def released(relative: Path) -> bytes | None:
@@ -169,8 +177,9 @@ def update(project: Project) -> Updated:
         stock = stock_path.read_bytes()
         recorded = base.is_file()
         was = base.read_bytes() if recorded else released(relative)
-        if was is None or was == stock:
-            if not recorded:
+        whole = relative in WRITTEN_WHOLE
+        if was is None or was == stock or whole:
+            if not recorded or was != stock:
                 base.parent.mkdir(parents=True, exist_ok=True)
                 write_atomic(base, stock)
             continue

@@ -21,15 +21,23 @@ import struct
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from shiny_egg.emu import boot_cache, player, rom_copy, tile_animation, warm_cache
+from shiny_egg.emu import (
+    boot_cache,
+    changed_files,
+    player,
+    rom_copy,
+    tile_animation,
+    warm_cache,
+)
 from shiny_egg.emu.art_cache import (
     ART_CACHE_SUFFIX,
     ArtCache,
+    rested_changers,
     without_level_data,
 )
 from shiny_egg.emu.art_session import (
@@ -42,8 +50,8 @@ from shiny_egg.emu.crash_reading import read_report
 from shiny_egg.emu.guards import superfx_guards
 from shiny_egg.emu.warm_cache import WARM_CACHE_SUFFIX, WARM_VERSION, Warm
 from shiny_egg.header import (
+    ANIMATION_TILESET,
     BACKGROUND_COLOR,
-    BG1_PALETTE,
     BG1_TILESET,
     BG3_TILESET,
     GRADIENT_COLORS,
@@ -51,6 +59,7 @@ from shiny_egg.header import (
     fields,
 )
 from shiny_egg.keyed_file import key
+from shiny_egg.level_intro import WATCHED_FRAMES, Missed, Place, missed, written
 from shiny_egg.level_snapshot import (
     SCREEN_CELLS,
     LevelSnapshot,
@@ -73,12 +82,13 @@ from shiny_egg.run_layout import (
     stream_pointers,
     streams,
 )
-from shiny_egg.sprite_art import SpriteArt
+from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
 from shiny_egg.stages import (
     PROPERTIES,
     PROPERTIES_END,
 )
 from yi_tools import rom_map
+from yi_tools.build_outputs import symbol_files
 from yi_tools.custom_tiles import (
     BG_TYPES_END_LABEL,
     BG_TYPES_LABEL,
@@ -97,7 +107,14 @@ from yi_tools.symbols import SymbolTable, load_symbol_file
 #: The version of what :meth:`Session.open` does to reach the base level.
 #: Raise it with any change to that, here or in ``yi_tools.emu``: a boot cache
 #: or a player file made by another version is then not used.
-OPEN_VERSION = 1
+OPEN_VERSION = 2
+#: What the player does in the air, 0 on the ground, and his state.
+JUMP_STATE = ram.gsuram("EXRAM_YI_Player_CurrentJumpStateLo")
+PLAYER_STATE = ram.gsuram("EXRAM_YI_Player_CurrentStateLo")
+#: The states a death is played in: ``CODE_player_state_0E_touched_spike``,
+#: which a level's side edge puts him in too, ``_1A_disable_input`` once he
+#: fell out of the level, and ``_28_touched_lava``.
+DYING = (0x0E, 0x1A, 0x28)
 #: Frames run after the level is loaded, before the capture: the colors
 #: reach CGRAM on the second.
 SETTLE_FRAMES = 2
@@ -128,26 +145,12 @@ GRADIENT_LENGTH = 0x522
 #: ``DATA_bg3_tilemap_table``'s row of a BG3 tileset: its tilemap file, a
 #: word, then its special action. Tileset N has row N - 1.
 BG3_TILEMAP_ROW = 3
-#: What a Graphic/Palette Changer's swap is captured through
-#: (``docs/editor/emulator-worker.md``, the BG1 variants): the BG1 tileset
-#: field, each tileset's three graphics files and the VRAM word of each part,
-#: the routine that decodes one to :data:`DECODED` in the SuperFX RAM.
+#: What the tile animation of :data:`FOLLOWS_TILESET`, an Animation Tileset,
+#: reads besides its own field: ``CODE_tile_animation_07`` has other strips
+#: under BG1 tileset :data:`OTHER_STRIPS`. A Graphic/Palette Changer writes it.
 BG1_TILESET_FIELD = ram.wram("RAM_YI_Level_LevelHeaderBG1TilesetLo")
-TILESET_FILES = "DATA_bg1_tileset_files"
-TILESET_PARTS = 3
-PART_WORDS = "DATA_03D60F"
-DECODE = "CODE_lz2_decompress_to_sram_6800"
-DECODED = 0x6800
-#: The changers' Init, a word of the special-sprite table it runs for (the
-#: changer's index + 1, and 8 bytes on, its record's spawn flag), and the
-#: record's column it reads at ``$7960``, odd for a palette swap.
-PALETTE_INIT = "CODE_init_palette_spr"
-SPECIAL_SLOT = ram.wram("RAM_YI_Level_NorSpr_ActiveSpecialSpritesTable")
-SPAWN_FLAG = 8
-SPAWN_COLUMN = 0x1960
-#: The colors the Init rewrites, a copy of CGRAM's 512 bytes.
-PALETTE_MIRROR = ram.gsuram("EXRAM_YI_Global_PaletteMirror")
-CGRAM_LENGTH = 0x200
+FOLLOWS_TILESET = (0x07, 0x0D)
+OTHER_STRIPS = 0x0A
 
 
 class LoaderHangs(Refused):
@@ -191,10 +194,13 @@ class Session:
         #: Where each level is entered, under the set asked for.
         self._entries: dict[int, tuple[int, int, int]] = {}
         self._warm: dict[int, Warm] = {}
-        #: Each level's BG1 variants captured from its warm state, VRAM by
-        #: tileset and CGRAM by palette: dropped with that state, and kept
+        #: Each level's BG1 variants captured from its warm state, CGRAM by
+        #: palette and VRAM by tileset: dropped with that state, and kept
         #: in no file.
         self._variants: dict[int, tuple[dict[int, bytes], dict[int, bytes]]] = {}
+        #: The LZ2 files changers named, under the set shown, as a Layer 1
+        #: slot takes them.
+        self._layer1_files: dict[int, bytes] = {}
         #: Each warm state's file and key, ``None`` for one entered with its
         #: stream, which is kept in no file.
         self._kept: dict[int, tuple[Path, bytes] | None] = {}
@@ -224,6 +230,7 @@ class Session:
         art cache held, and the player standing (:mod:`shiny_egg.emu.player`)."""
         path = Path(rom)
         boot = self._open_rom(path, MesenCore)
+        self._rest_changers()
         # The mapped image less its level data, as both the art cache and
         # the warm states are keyed by it.
         image = without_level_data(
@@ -248,6 +255,7 @@ class Session:
             stamp=self._stamp,
             play_file=self._play_file,
             bases=built_bases(path),
+            rom=self._core_rom,
         )
         drawn = self._player(path)
         #: The player drawn under each patch set, by its :func:`patch_digest`.
@@ -273,6 +281,7 @@ class Session:
         self._show()
         self._warm.clear()
         self._variants.clear()
+        self._layer1_files.clear()
         self._kept.clear()
         self._art.show(patch_digest(patches))
 
@@ -401,10 +410,10 @@ class Session:
         MSU-1 track files beside the copy: :func:`rom_copy.hold`), read its
         tables, install the seeded decorations and reach the base level.
         Returns how the base level was reached."""
-        for needed in (path, *rom_map.symbol_files(path)):
+        for needed in (path, *symbol_files(path)):
             if not needed.is_file():
                 raise Refused(f"{needed} does not exist: build the project first")
-        self._passes = tuple(map(load_symbol_file, rom_map.symbol_files(path)))
+        self._passes = tuple(map(load_symbol_file, symbol_files(path)))
         self._symbols = SymbolTable(*self._passes)
         self._library = hashlib.sha256(library_path().read_bytes()).digest()
         self._copy = rom_copy.hold(path, tracks)
@@ -420,6 +429,7 @@ class Session:
         #: from.
         self._power_on = core.snapshot()
         self._image = core.dump("rom")
+        self._give_original_numbers()
         self._read_tables(self._image)
         self._pointers = stream_pointers(self._image, self._symbols.names)
         self._enter_under(self._patches)
@@ -438,6 +448,71 @@ class Session:
                 f"and its longest level needs {longest}: no room to place a level"
             )
         return self._boot(path)
+
+    def _give_original_numbers(self) -> None:
+        """The mapped ROM, and :attr:`_image` with it, given the original
+        game's numbers for what the level intro runs on
+        (:mod:`shiny_egg.level_intro`), whatever the project's are: the way
+        to the base level goes through it. Every key made of the image is of
+        the ROM with them."""
+        self._original = written(self._image, self._symbols.names)
+        #: The built ROM's own bytes there.
+        self._own_numbers = {
+            at: self._image[at : at + len(data)] for at, data in self._original.items()
+        }
+        self._write(self._original)
+        self._image = patched(self._image, 0, self._original)
+
+    def _rest_changers(self) -> None:
+        """The mapped ROM, :attr:`_image` and :attr:`_opened` with it, with
+        no changer that loads a file or a palette: one the entrance spawns
+        would change what every record of the level is captured with, and
+        the level's own Layer 1, and the editor asks for those in effect past
+        each. So the caches made of the image outlive a build that changes
+        only the changers. Nothing in a ROM built without them."""
+        rested = rested_changers(self._symbols.names)
+        if not rested:
+            return
+        self._write(rested)
+        self._image = patched(self._image, 0, rested)
+        self._opened = patched(self._opened, 0, rested)
+
+    def check_intro(self, numbers: Sequence[int]) -> Missed | None:
+        """How Yoshi misses the entrance of 1-1 entered from the map on
+        ``numbers`` for what the intro runs on
+        (:data:`shiny_egg.level_intro.NUMBERS`), or ``None``: the built ROM's
+        level, no set shown. The mapped ROM is put back, and no state is kept,
+        so what the session draws does not change."""
+        core = self._core
+        placed = core.dump("rom")
+        core.write("rom", 0, self._opened)
+        self._write(written(self._image, self._symbols.names, numbers))
+        try:
+            core.restore(self._base)
+            game.run_out(game.taking(core, game.entry_route(game.BASE_SLOT)))
+            found = self._arrived()
+        finally:
+            core.write("rom", 0, placed)
+        # The base level was reached on the original's.
+        core.restore(self._base)
+        return missed(found, self._arrived())
+
+    def _arrived(self) -> Place:
+        """The player where he is, watched from here."""
+        core = self._core
+
+        def word(at: int) -> int:
+            return int.from_bytes(core.read("gsuram", at, 2), "little", signed=True)
+
+        x, y = word(game.PLAYER_X), word(game.PLAYER_Y)
+        airborne = word(JUMP_STATE) != 0
+        core.run_frames(WATCHED_FRAMES)
+        return Place(x, y, airborne, word(PLAYER_STATE) in DYING)
+
+    def _write(self, patches: dict[int, bytes]) -> None:
+        """``patches`` into the mapped ROM."""
+        for offset, data in patches.items():
+            self._core.write("rom", offset, data)
 
     def _digest(self, version: int, image: bytes) -> bytes:
         """What a cache beside the ROM is keyed by: ``version``, ``image``
@@ -468,6 +543,7 @@ class Session:
             # level: start again from power-on.
             why = "the core did not load the cached state"
             core.load_rom(self._core_rom)
+            self._write(self._original)
             game.seed_random(core, self._symbols, 0)
         game.enter_level(core, game.BASE_SLOT)
         self._base = core.snapshot()
@@ -552,7 +628,7 @@ class Session:
                     f"loading level ${level:02X}, run again watched after: {refusal}"
                 ),
             ) from None
-        except (TimeoutError, objects.LoaderStopped):
+        except TimeoutError, objects.LoaderStopped:
             pass
         finally:
             for cause in guards:
@@ -589,14 +665,16 @@ class Session:
         world: int,
         stream: bytes,
         seed: int,
-        tilesets: Sequence[int] = (),
+        files: Sequence[int] = (),
         palettes: Sequence[int] = (),
+        tilesets: Sequence[int] = (),
     ) -> LevelSnapshot:
-        """``level`` loaded from ``stream``, with the BG1 variants of
-        ``tilesets`` and ``palettes`` (:meth:`_capture_variants`)."""
+        """``level`` loaded from ``stream``, with what its Graphic/Palette
+        Changers name (:class:`~shiny_egg.emu.protocol.LoadLevel`)."""
         warm, records, terminator = self._prepare(level, world, stream, seed)
-        tileset_vrams, palette_cgrams = self._capture_variants(
-            level, warm, tilesets, palettes
+        layer1_files = {file: self._layer1_file(file) for file in files}
+        palette_cgrams, tileset_vrams = self._capture_variants(
+            level, warm, palettes, tilesets
         )
         self._core.restore(warm.state)
         try:
@@ -638,73 +716,64 @@ class Session:
             pages_spent=(
                 stopped.record if isinstance(stopped, objects.PagesSpent) else None
             ),
-            tileset_vrams=tileset_vrams,
+            layer1_files=layer1_files,
             palette_cgrams=palette_cgrams,
+            tileset_vrams=tileset_vrams,
         )
+
+    def _layer1_file(self, file: int) -> bytes:
+        """LZ2 file ``file`` as a Layer 1 slot takes it, of the set shown."""
+        held = self._layer1_files.get(file)
+        if held is None:
+            held = self._layer1_files[file] = changed_files.layer1_file(
+                self._core, self._symbols.names, self._core_rom, file
+            )
+        return held
 
     def _capture_variants(
         self,
         level: int,
         warm: Warm,
-        tilesets: Sequence[int],
         palettes: Sequence[int],
+        tilesets: Sequence[int],
     ) -> tuple[dict[int, bytes], dict[int, bytes]]:
-        """The VRAM of each of ``tilesets`` and the CGRAM of each of
-        ``palettes`` that ``warm``'s header does not name, as a
-        Graphic/Palette Changer's swap leaves them; each captured from the
-        warm state once and kept with it. The machine is left changed."""
-        vrams, cgrams = self._variants.setdefault(level, ({}, {}))
+        """CGRAM with each of ``palettes`` written over ``warm``'s by a
+        Graphic/Palette Changer, and VRAM as the tile animation leaves it
+        under each of ``tilesets`` where it is another than under the
+        header's; each made from the warm state once and kept with it. The
+        machine is left changed."""
+        core = self._core
+        cgrams, vrams = self._variants.setdefault(level, ({}, {}))
         header = fields(warm.header, self._header_bits)
-        for index in tilesets:
-            if index != header[BG1_TILESET] and index not in vrams:
-                vrams[index] = self._tileset_vram(warm, index)
-        for index in palettes:
-            if index != header[BG1_PALETTE] and index not in cgrams:
-                cgrams[index] = self._palette_cgram(warm, index)
+        if missing := [index for index in palettes if index not in cgrams]:
+            core.restore(warm.state)
+            for index in missing:
+                cgrams[index] = changed_files.bg1_colors(
+                    core, self._symbols.names, warm.cgram, index
+                )
+        others = [
+            index
+            for index in tilesets
+            if header[ANIMATION_TILESET] in FOLLOWS_TILESET
+            and (index == OTHER_STRIPS) != (header[BG1_TILESET] == OTHER_STRIPS)
+        ]
+        for index in others:
+            # The strips are one of two sets, so others' are all the same.
+            if index not in vrams:
+                alike = next(iter(vrams.values()), None)
+                vrams[index] = alike or self._animated_vram(warm, index)
         return (
-            {index: vrams[index] for index in tilesets if index in vrams},
-            {index: cgrams[index] for index in palettes if index in cgrams},
+            {index: cgrams[index] for index in palettes},
+            {index: vrams[index] for index in others},
         )
 
-    def _tileset_vram(self, warm: Warm, index: int) -> bytes:
-        """VRAM as a changer's swap to BG1 tileset ``index`` leaves it,
-        its animation pinned: what ``CODE_main_palette_spr`` sends over
-        frames, sent at once from ``warm``'s state."""
-        core, names = self._core, self._symbols.names
-        core.restore(warm.state)
-        core.silence_interrupts()
-        core.write_word("wram", BG1_TILESET_FIELD, index)
-        for part in range(TILESET_PARTS):
-            number = core.read_byte(
-                "bus", names[TILESET_FILES] + index * TILESET_PARTS + part
-            )
-            size = core.call(names[DECODE], a=number, p=0x00, dbr=0x00).a
-            (word,) = struct.unpack(
-                "<H", core.read("bus", names[PART_WORDS] + 2 * part, 2)
-            )
-            core.write("vram", word * 2, core.read("gsuram", DECODED, size))
-        return tile_animation.first_frames(core, self._symbols)
-
-    def _palette_cgram(self, warm: Warm, index: int) -> bytes:
-        """CGRAM as a changer's swap to BG1 palette ``index`` leaves it:
-        ``warm``'s, with the colors the changers' Init rewrites in the
-        palette mirror."""
+    def _animated_vram(self, warm: Warm, tileset: int) -> bytes:
+        """``warm``'s VRAM, its animation pinned as the game animates it with
+        the header's BG1 Tileset ``tileset``."""
         core = self._core
         core.restore(warm.state)
-        core.silence_interrupts()
-        before = core.read("gsuram", PALETTE_MIRROR, CGRAM_LENGTH)
-        core.write_word("gsuram", SPAWN_COLUMN, 1)
-        core.write_word("wram", SPECIAL_SLOT, index + 1)
-        core.write_word("wram", SPECIAL_SLOT + SPAWN_FLAG, 0)
-        core.call(
-            self._symbols.names[PALETTE_INIT], y=0, p=0x00, dbr=0x03, returns="rts"
-        )
-        after = core.read("gsuram", PALETTE_MIRROR, CGRAM_LENGTH)
-        cgram = bytearray(warm.cgram)
-        for at, (old, new) in enumerate(zip(before, after, strict=True)):
-            if old != new:
-                cgram[at] = new
-        return bytes(cgram)
+        core.write_word("wram", BG1_TILESET_FIELD, tileset)
+        return tile_animation.first_frames(core, self._symbols)
 
     def _prepare(
         self, level: int, world: int, stream: bytes, seed: int
@@ -796,10 +865,13 @@ class Session:
         seed: int,
         sprites: bytes,
         wanted: Sequence[int],
+        changed: Mapping[int, InEffect] = NO_CHANGES,
     ) -> tuple[SpriteArt | None, ...]:
         """The records of ``sprites`` that ``wanted`` names as art
         (:meth:`ArtCapture.sprite_art`)."""
-        return self._art.sprite_art(level, world, stream, seed, sprites, wanted)
+        return self._art.sprite_art(
+            level, world, stream, seed, sprites, wanted, changed
+        )
 
     def _place(self, stream: bytes) -> int:
         """Write a stream and :data:`PAD` into the free room of the mapped

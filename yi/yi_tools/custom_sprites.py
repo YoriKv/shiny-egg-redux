@@ -50,7 +50,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from yi_tools import asm_lex
+from yi_tools import asm_lex, layer1_changer, sprite_graphics_changer
+from yi_tools.changer_tables import patched_ids, spelled
 from yi_tools.features import CUSTOM_SPRITES
 from yi_tools.level_data import (
     FIRST_SPECIAL_SPRITE,
@@ -73,6 +74,7 @@ from yi_tools.patches import (
 from yi_tools.paths import GAME_FOLDER, write_overlay
 from yi_tools.sites import (
     JSL,
+    LDA_LONG_X,
     CannotLocate,
     Holding,
     Hook,
@@ -293,11 +295,6 @@ def slot(id: int) -> Slot:
 def file_name(id: int) -> str:
     """The file of the custom sprite in ID ``id``: ``04D.json``."""
     return f"{id:03X}{SUFFIX}"
-
-
-def spelled(id: int) -> str:
-    """An ID as the files and messages write it: ``$04D``."""
-    return f"${id:03X}"
 
 
 def sprite_id(path: Path) -> int:
@@ -529,16 +526,20 @@ def with_stand_ins(
 
 
 def check_command_sprites(
-    assets_dir: Path, levels: Iterable[int], patches: Iterable[Patch]
+    assets_dir: Path,
+    levels: Iterable[int],
+    patches: Iterable[Patch],
+    changers: Iterable[int] | None,
 ) -> None:
     """Refuse by name a level of ``levels`` whose sprite file in
     ``assets_dir`` places a new command sprite
     (:data:`~yi_tools.patches.NEW_SPECIAL_SPRITE_IDS`) no sprite patch of
     ``patches`` targets: with no code its dispatch reads past the stock
-    tables and the level's load never ends (``docs/yi/custom-sprites.md``)."""
-    coded = {
-        patch.header.targets[0] for patch in patches if patch.header.kind == SPRITE
-    }
+    tables and the level's load never ends (``docs/yi/custom-sprites.md``).
+    ``changers`` are the IDs a build with Custom sprites on makes Sprite
+    Graphics Changers (:func:`yi_tools.sprite_graphics_changer.changers`);
+    ``None`` is a build without."""
+    coded = patched_ids(patches) | set(changers or ())
     found = []
     for level in levels:
         data = (assets_dir / level_file(level_label(level, "spr"))).read_bytes()
@@ -556,6 +557,7 @@ def check_command_sprites(
     if found:
         raise PatchError(
             f"{', '.join(found)}, which no enabled sprite patch gives code"
+            + ("" if changers is None else " and is no Sprite Graphics Changer")
         )
 
 
@@ -638,11 +640,13 @@ def fragment(
     sprites: Sequence[CustomSprite],
     src_dir: Path,
     patches: Sequence[Patch],
+    feature_on: bool,
 ) -> str:
     """The derived ``CustomSprites/Rows.asm`` for ``sprites``, the stand-ins
     among them (:func:`with_stand_ins`), the rows read from ``src_dir`` and
     the sprite patches among ``patches``: an :data:`INIT_SWITCH` define per
-    normal sprite, then the tables' macros."""
+    normal sprite, then the tables' macros. ``feature_on`` is a build with
+    Custom sprites on, which carries both kinds of changer."""
     tables = read_tables(src_dir)
     entries = patch_entries(sprites, patches)
     made = {sprite.id: rows(sprite, tables, entries) for sprite in sprites}
@@ -671,7 +675,7 @@ def fragment(
                 f"{made[sprite.id][table.label]})\t; {sprite.name}, {source}"
             )
         lines.append("endmacro")
-    lines += ["", *special_block(sprites, entries)]
+    lines += ["", *special_block(sprites, entries, feature_on)]
     return "\n".join([*lines, ""])
 
 
@@ -689,6 +693,18 @@ _BRIDGES = {
     "main": "CustomSprites_SpecialMainBridge",
 }
 _NONE = "CustomSprites_SpecialNone"
+#: The entry points a build with Custom sprites on gives each new ID no
+#: sprite patch targets (``Features/SpriteGraphicsChanger.asm``).
+CHANGER_ENTRIES = {
+    "init": "CODE_SpriteGraphicsChanger_Init",
+    "main": "CODE_SpriteGraphicsChanger_Main",
+}
+#: The entry points it gives each Graphic/Palette Changer no sprite patch
+#: targets (``Features/Layer1Changer.asm``).
+LAYER1_ENTRIES = {
+    "init": "CODE_Layer1Changer_Init",
+    "main": "CODE_Layer1Changer_Main",
+}
 #: The special block's two runs, each from its label to its end's.
 SPECIAL_RUNS = (
     ("CustomSprites_SpecialTables", "CustomSprites_SpecialTablesEnd"),
@@ -697,44 +713,56 @@ SPECIAL_RUNS = (
 
 
 def special_rows(
-    sprites: Sequence[CustomSprite], entries: Mapping[tuple[int, str], Patch]
+    sprites: Sequence[CustomSprite],
+    entries: Mapping[tuple[int, str], Patch],
+    feature_on: bool,
 ) -> dict[str, list[str]]:
     """The build's special tables' rows, by entry point, one for each of
     :data:`~yi_tools.patches.SPECIAL_SPRITE_IDS`: the label of the patch
     that gives the ID that entry point, else ``$0000`` for a stock sprite,
     which the bridge sends to its stock row, else the lone ``RTL`` for a new
-    ID."""
+    ID. With ``feature_on`` one no patch gives anything has
+    :data:`CHANGER_ENTRIES` if it is a new ID, and :data:`LAYER1_ENTRIES` if it
+    is a Graphic/Palette Changer."""
     given = {sprite.id: sprite.entries for sprite in sprites if sprite.special}
-    found: dict[str, list[str]] = {}
-    for entry in SPECIAL_ENTRIES:
-        found[entry] = [
-            f"{entry_label(entries[id, entry].id, entry)}&$FFFF"
-            if entry in given.get(id, ())
-            else _NONE
-            if id in NEW_SPECIAL_SPRITE_IDS
-            else "$0000"
-            for id in SPECIAL_SPRITE_IDS
-        ]
-    return found
+
+    def row(id: int, entry: str) -> str:
+        if entry in given.get(id, ()):
+            return f"{entry_label(entries[id, entry].id, entry)}&$FFFF"
+        new = id in NEW_SPECIAL_SPRITE_IDS
+        if feature_on and id not in given:
+            if new:
+                return f"{CHANGER_ENTRIES[entry]}&$FFFF"
+            if id in layer1_changer.IDS:
+                return f"{LAYER1_ENTRIES[entry]}&$FFFF"
+        return _NONE if new else "$0000"
+
+    return {
+        entry: [row(id, entry) for id in SPECIAL_SPRITE_IDS]
+        for entry in SPECIAL_ENTRIES
+    }
 
 
 def special_block(
-    sprites: Sequence[CustomSprite], entries: Mapping[tuple[int, str], Patch]
+    sprites: Sequence[CustomSprite],
+    entries: Mapping[tuple[int, str], Patch],
+    feature_on: bool,
 ) -> list[str]:
     """``CustomSpriteSpecial``, which ``YI_InsertFeatureCode`` runs, empty
-    unless ``sprites`` hold a special sprite's stand-in. Else, in the default
+    unless ``sprites`` hold a special sprite's stand-in or ``feature_on`` says
+    the build has Custom sprites on. Else, in the default
     patch freespace, a table of 16-bit rows per entry point
     (:func:`special_rows`), a dispatcher per entry point, ``JMP.w
     (table-2,x)``, and the lone ``RTL``; in bank ``$03``'s, a bridge per
     entry point that reads the ID's row and, where it is zero, jumps through
     the stock table with A as the stock dispatch left it, else calls the
     dispatcher far; and the three dispatches rewritten as ``JSR.w`` to the
-    bridges. A patch's entry point must be in the tables' bank: an assert
-    names it otherwise."""
+    bridges. A patch's entry point, or a changer's, must be in the
+    tables' bank: an assert names it otherwise."""
     lines = ["macro CustomSpriteSpecial()"]
-    if not any(sprite.special for sprite in sprites):
+    if not feature_on and not any(sprite.special for sprite in sprites):
         return [*lines, "endmacro"]
-    rows = special_rows(sprites, entries)
+    rows = special_rows(sprites, entries, feature_on)
     lines += ["\t%patchcode()", f"{SPECIAL_RUNS[0][0]}:"]
     for entry in SPECIAL_ENTRIES:
         lines.append(f"{SPECIAL_LABELS[entry]}:")
@@ -743,13 +771,19 @@ def special_block(
     for entry in SPECIAL_ENTRIES:
         lines += [f"{_CALLS[entry]}:", f"\tJMP.w ({SPECIAL_LABELS[entry]}-$02,x)"]
     lines += [f"{_NONE}:", "\tRTL", f"{SPECIAL_RUNS[0][1]}:"]
-    for (id, entry), patch in sorted(entries.items()):
-        if id in SPECIAL_SPRITE_IDS:
-            label = entry_label(patch.id, entry)
-            lines.append(
-                f"\tassert {label}>>16 == {SPECIAL_LABELS[entry]}>>16, "
-                f'"{label} is not in the bank of the special sprite tables."'
-            )
+    placed = [
+        (entry_label(patch.id, entry), entry)
+        for (id, entry), patch in sorted(entries.items())
+        if id in SPECIAL_SPRITE_IDS
+    ]
+    if feature_on:
+        for entries_given in (CHANGER_ENTRIES, LAYER1_ENTRIES):
+            placed += [(label, entry) for entry, label in entries_given.items()]
+    for label, entry in placed:
+        lines.append(
+            f"\tassert {label}>>16 == {SPECIAL_LABELS[entry]}>>16, "
+            f'"{label} is not in the bank of the special sprite tables."'
+        )
     lines += [
         "\t%endpatchcode()",
         f"\t%patchcode_in(${BRIDGE_BANK:02X})",
@@ -779,12 +813,17 @@ def write_rows(
     sprites: Sequence[CustomSprite],
     src_dir: Path,
     patches: Sequence[Patch],
+    feature_on: bool,
 ) -> Path | None:
     """Write the fragment for ``sprites``, the stand-ins among them
     (:func:`with_stand_ins`), into ``output_dir``/:data:`ROWS_DIR` and return
-    that root for the include path; with none, clear it and return ``None``,
-    so the source's own, with no rows, is read."""
-    text = fragment(sprites, src_dir, patches) if sprites else None
+    that root for the include path; with none and no ``feature_on``, clear it
+    and return ``None``, so the source's own, with no rows, is read."""
+    text = (
+        fragment(sprites, src_dir, patches, feature_on)
+        if sprites or feature_on
+        else None
+    )
     return write_overlay(output_dir, ROWS_DIR, FRAGMENT, text)
 
 
@@ -799,14 +838,17 @@ def writer(id: int) -> str:
     return f"sprite {spelled(id)}"
 
 
-def written(sprites: Iterable[CustomSprite], resolve) -> dict[str, list[int]]:
+def written(
+    sprites: Iterable[CustomSprite], resolve, feature_on: bool
+) -> dict[str, list[int]]:
     """The bus addresses of the rows each of ``sprites`` writes, by
-    :func:`writer`, and, where a special sprite's stand-in is among them,
-    the special block's (:func:`special_block`) under
+    :func:`writer`, and, where a special sprite's stand-in is among them
+    or the build has Custom sprites on (``feature_on``), the special
+    block's (:func:`special_block`) under
     :data:`SPECIAL_WRITER`; ``resolve`` gives a label's address (a
     :class:`~yi_tools.symbols.SymbolTable`'s ``resolve``)."""
     found: dict[str, list[int]] = {}
-    special = False
+    special = feature_on
     for sprite in sprites:
         if sprite.special:
             special = True
@@ -845,9 +887,18 @@ THEN_MAIN_SITE = Hook(Site("main_nipper_spore", 0x18), 4)
 #: ``Features/CustomSpriteInit.asm``: its bytes, and where
 #: ``CustomSprites_InitRowThenMain`` is in it, whose first instruction is a
 #: ``JSL CustomSprites_InitRow``.
-WRAPPER_BYTES = 75
+WRAPPER_BYTES = 58
 THEN_MAIN_STEP = Step("CustomSprites_InitRowThenMain", 0, JSL)
-THEN_MAIN_OFFSET = 0x3D
+THEN_MAIN_OFFSET = 0x30
+#: The special sprite tables' and bridges' bytes (:func:`special_block`), and a
+#: bridge's, whose first instruction reads its table.
+SPECIAL_BYTES = 2 * len(SPECIAL_SPRITE_IDS) * 2 + 2 * 3 + 1
+BRIDGE_BYTES = 16
+JSR = 0x20
+#: The two kinds of changer the feature carries, each with its hook, its table
+#: and its reader of an image.
+CHANGERS = (sprite_graphics_changer, layer1_changer)
+CHANGER_HOOKS = tuple(kind.HOOK for kind in CHANGERS)
 
 
 def identify(rom: Rom) -> Identified:
@@ -855,12 +906,16 @@ def identify(rom: Rom) -> Identified:
     a ``JSL`` to one wrapper, and :data:`THEN_MAIN_SITE` a ``JSL`` to its
     ``_THEN_MAIN`` form, which calls the wrapper. Some sites and not others
     is part of it, as a build with a stock sprite's patch and the feature off
-    has. Its own: the sites and the wrapper."""
-    every = (*INIT_SITES, THEN_MAIN_SITE)
+    has. With them the hook, code and table of the Sprite Graphics Changers and
+    of the Graphic/Palette Changers, and the special sprites' dispatches a
+    ``JSR`` to the bridge, with its tables, which sprite patches for command
+    sprites share. All of it is its own; the two tables are its places."""
+    every = (*INIT_SITES, THEN_MAIN_SITE, *CHANGER_HOOKS)
     found = hooked(rom, every, CUSTOM_SPRITES.name)
     if found is not None:
         return found
     sites = hook_ranges(rom, every)
+    places: dict[str, int] = {}
     try:
         wrapper = agreed(
             listed((rom.hook(hook.site, JSL), str(hook.site)) for hook in INIT_SITES),
@@ -868,7 +923,7 @@ def identify(rom: Rom) -> Identified:
         )
         then_main = rom.hook(THEN_MAIN_SITE.site, JSL)
         if (
-            then_main != wrapper + THEN_MAIN_OFFSET
+            then_main - wrapper != THEN_MAIN_OFFSET
             or rom.step_operand(then_main, THEN_MAIN_STEP) != wrapper
         ):
             raise CannotLocate(
@@ -876,6 +931,35 @@ def identify(rom: Rom) -> Identified:
                 f"the _THEN_MAIN form of the wrapper at ${wrapper:06X}"
             )
         start = rom.offset(wrapper)
+        ranges = [*sites, (start, start + WRAPPER_BYTES)]
+        for kind in CHANGERS:
+            places[kind.TABLE], block = kind.located(rom)
+            ranges.append(block)
+        ranges += special_ranges(rom)
     except CannotLocate as error:
         return Identified(Holding.PARTLY, str(error), sites, sites)
-    return Identified(Holding.HELD, "", sites, (*sites, (start, start + WRAPPER_BYTES)))
+    return Identified(Holding.HELD, "", sites, tuple(ranges), places)
+
+
+def special_ranges(rom: Rom) -> list[tuple[int, int]]:
+    """The ranges of the special sprites' dispatches, of the two bridges they
+    call and of the tables those read; :class:`CannotLocate` naming a dispatch
+    that is not a ``JSR`` to one."""
+    ranges = []
+    bridges = {}
+    for label, entry in SPECIAL_DISPATCHES.items():
+        at = rom.address(label)
+        code = rom.read(at, DISPATCH_BYTES)
+        if code[0] != JSR:
+            raise CannotLocate(
+                f"{label} does not call the bridge {SPECIAL_RUNS[1][0]} starts: its "
+                f"opcode is ${code[0]:02X}"
+            )
+        bridges[entry] = BRIDGE_BANK << 16 | int.from_bytes(code[1:], "little")
+        ranges.append((rom.offset(at), rom.offset(at) + DISPATCH_BYTES))
+    for bridge in bridges.values():
+        start = rom.offset(bridge)
+        ranges.append((start, start + BRIDGE_BYTES))
+    tables = rom.step_operand(bridges["init"], Step("the Init bridge", 0, LDA_LONG_X))
+    start = rom.offset(tables + 2)  # read as the table less 2
+    return [*ranges, (start, start + SPECIAL_BYTES)]

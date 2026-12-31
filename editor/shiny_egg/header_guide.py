@@ -15,7 +15,7 @@ Qt-free.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from shiny_egg import catalog
 from shiny_egg.header import (
@@ -93,17 +93,35 @@ def matching_palettes(
     levels ascending: most levels first, then by value. For BG1 only the
     levels on ``level``'s side of World 6 count, where both values select
     others."""
+    return paired_palettes(
+        {other: header for other, header in headers.items() if other != level},
+        bits,
+        tileset,
+        (fields(headers[level], bits)[tileset],),
+        stage_map.world_of(level) == DARK_WORLD,
+        stage_map,
+    )
+
+
+def paired_palettes(
+    headers: Mapping[int, bytes],
+    bits: bytes,
+    tileset: int,
+    held: Collection[int],
+    dark: bool,
+    stage_map: StageMap,
+) -> tuple[tuple[int, tuple[int, ...]], ...]:
+    """Each value of the palette paired with field ``tileset`` that the
+    levels of ``headers`` holding one of the tilesets ``held`` hold, as
+    :func:`matching_palettes` orders them. For BG1 only the levels of World 6
+    count with ``dark``, and only the others without."""
     paired = PAIRED_PALETTES[tileset]
-    held = fields(headers[level], bits)[tileset]
-    dark = stage_map.world_of(level) == DARK_WORLD
     found: dict[int, list[int]] = {}
     for other in sorted(headers):
-        if other == level or (
-            tileset == BG1_TILESET and (stage_map.world_of(other) == DARK_WORLD) != dark
-        ):
+        if tileset == BG1_TILESET and (stage_map.world_of(other) == DARK_WORLD) != dark:
             continue
         values = fields(headers[other], bits)
-        if values[tileset] == held:
+        if values[tileset] in held:
             found.setdefault(values[paired], []).append(other)
     return tuple(
         sorted(

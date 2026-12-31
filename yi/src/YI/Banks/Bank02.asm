@@ -8247,9 +8247,9 @@ CODE_02CAEF:
 
 DATA_02CAF0:
 DATA_prince_froggy_state_ptr:                          ; 3-entry $18,x sub-state dispatch
-	dw CODE_prince_froggy_state_00_pre_swallow                                ;  0: pre-swallow -- shoot mouth-projectiles
-	dw CODE_prince_froggy_state_01_inside_stomach                                ;  1: post-swallow -- inside Froggy's stomach
-	dw CODE_prince_froggy_state_02_defeat_stub                                ;  2: defeat / post-uvula-hit
+	dw CODE_prince_froggy_state_00_pre_swallow                                ;  0: the fight, inside his stomach; a hit fades it toward its beaten colors
+	dw CODE_prince_froggy_state_01_inside_stomach                                ;  1: beaten: the stomach shrinks and flashes through four palettes
+	dw CODE_prince_froggy_state_02_defeat_stub                                ;  2: nothing
 
 CODE_02CAF6:
 CODE_prince_froggy_state_00_pre_swallow:
@@ -8611,7 +8611,7 @@ CODE_02CDF3:
 	RTS
 
 CODE_02CDF4:
-CODE_prince_froggy_state_02_defeat_stub:               ; defeat path takes over outer Main; this is a stub
+CODE_prince_froggy_state_02_defeat_stub:
 	TYX
 	RTS
 

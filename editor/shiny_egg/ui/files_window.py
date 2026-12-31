@@ -80,12 +80,10 @@ from shiny_egg.ui.messages import (
     FEATURES,
     answered,
     choose,
-    confirm,
     failure_text,
     filter_line,
     note,
     show_folder,
-    warn,
 )
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.theme import follow_theme, paint_error
@@ -784,10 +782,6 @@ class FilesWindow(ProjectWindow):
         method so a test can answer."""
         return answered(dialog, answer)
 
-    def _confirm(self, message: str, detail: str, action: str) -> bool:
-        """Ask before losing work; a method so a test can answer."""
-        return confirm(self, message, detail, action)
-
     def _choose(self, message: str, detail: str, actions: Sequence[str]) -> int | None:
         """Which of ``actions`` was taken, ``None`` for Cancel; a method so a
         test can answer."""
@@ -845,10 +839,6 @@ class FilesWindow(ProjectWindow):
         self._warn(
             f"{file.name} could not be {verb}.", failure_text(error, self.REFUSALS)
         )
-
-    def _warn(self, message: str, detail: str) -> None:
-        """Say a refusal; a method so a test can hear it."""
-        warn(self, message, detail)
 
     # -- what a window supplies ------------------------------------------------------
 

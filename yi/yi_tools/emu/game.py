@@ -233,9 +233,14 @@ def level_route(slot: int) -> Route:
     as selecting the level on the map does, in the slot's world. A slot is
     not a level ID: the slot indexes ``DATA_level_entrance_indexes``, whose
     record names the level."""
+    return (*BOOTING, *_map_route(slot), *entry_route(slot))
+
+
+def entry_route(slot: int) -> Route:
+    """From the running world map or a running level into the level at
+    world-map ``slot`` as selecting it on the map does, the level intro
+    included, until the player has control."""
     return (
-        *BOOTING,
-        *_map_route(slot),
         Write(LEVEL_FROM_MAP, bytes((slot, 0))),
         Write(ENTRANCE_TYPE, bytes(4)),
         Write(GAME_MODE, bytes((MODE_LEVEL_FADE_IN,))),

@@ -13,7 +13,9 @@ which edit that exit, or a landmark's: the world map's slot and record, its
 cell and a checkpoint's arrival, which edit that record, and an entrance's
 map arrival, a level setting; or an autoscroll checkpoint's, and an
 autoscroller's track under its sprite's
-(:mod:`shiny_egg.ui.autoscroll_page`). A field edit is the gesture's own
+(:mod:`shiny_egg.ui.autoscroll_page`), as the Rotating Doors' exits are
+(:mod:`shiny_egg.ui.doors_rows`) and what a changer loads
+(:mod:`shiny_egg.ui.changer_rows`). A field edit is the gesture's own
 operation on the tab's
 :class:`~shiny_egg.ui.level_editing.LevelEditor`, so it is bounded as the
 gesture is and is one undo step: a cell is a move, a size a pull of its far
@@ -51,6 +53,7 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import (
     catalog,
+    layer1_changers,
     object_families,
     sprite_caps,
     sprite_catalog,
@@ -58,7 +61,7 @@ from shiny_egg import (
     sprite_spawns,
 )
 from shiny_egg.edit import Item, Level, reach
-from shiny_egg.exits import ARRIVALS, arrival_name, battle_name
+from shiny_egg.exits import battle_name
 from shiny_egg.header import ITEM_MEMORY
 from shiny_egg.landmarks import CELL_MAX, Landmark
 from shiny_egg.level_settings import INTRO, MAP_ARRIVALS
@@ -81,16 +84,21 @@ from shiny_egg.sprite_facts import (
 )
 from shiny_egg.sprite_variants import variant
 from shiny_egg.sprites import LevelSprite
-from shiny_egg.stages import FONT_TABLE
+from shiny_egg.stages import FONT_TABLE, ROTATING_DOORS
 from shiny_egg.strings import DOCUMENT as TEXT_DOCUMENT
 from shiny_egg.ui.autoscroll_page import CheckpointPage, TrackRows
+from shiny_egg.ui.changer_rows import ChangerRows
+from shiny_egg.ui.doors_rows import DoorsRows
 from shiny_egg.ui.editing_kinds import Editors
 from shiny_egg.ui.level_autoscroll import is_autoscroller
 from shiny_egg.ui.messages import disclosure
 from shiny_egg.ui.panel_rows import (
+    HexBox,
+    LevelBox,
     NarrowCombo,
     WrappedLabel,
     column,
+    fill_arrivals,
     form_layout,
     pair,
     show_value,
@@ -118,41 +126,8 @@ def _pull(size: int | None, wanted: int) -> int:
     return 0 if size is None else reach(wanted) - reach(size)
 
 
-class HexBox(QSpinBox):
-    """A number as the editor writes an ID: ``$`` and ``digits`` upper-case
-    hex digits."""
-
-    def __init__(self, digits: int) -> None:
-        super().__init__()
-        self._digits = digits
-        self.setDisplayIntegerBase(16)
-        self.setPrefix("$")
-
-    def textFromValue(self, value: int) -> str:  # noqa: N802 - Qt override
-        return f"{value:0{self._digits}X}"
-
-
-#: A sprite ID as the catalog writes it, and a level-data ID as a tab names it.
+#: A sprite ID as the catalog writes it.
 SPRITE_ID_DIGITS = 3
-LEVEL_DIGITS = 2
-
-
-class LevelBox(HexBox):
-    """A level-data ID. A step passes over the mini-battles' IDs, which are
-    no level, between the cartridge's levels and those Additional level IDs
-    adds; a typed one is refused where it is committed."""
-
-    def __init__(self) -> None:
-        super().__init__(LEVEL_DIGITS)
-
-    def stepBy(self, steps: int) -> None:  # noqa: N802 - Qt override
-        way = 1 if steps > 0 else -1
-        value = self.value()
-        for _ in range(abs(steps)):
-            value += way
-            while value in MINI_BATTLES:
-                value += way
-        self.setValue(max(self.minimum(), min(value, self.maximum())))
 
 
 #: A cell word, as the direct tile's Tile row writes it.
@@ -495,10 +470,16 @@ class PropertiesPanel(QScrollArea):
         self._sprite_id = 0
         #: An autoscroller's track.
         self.track_rows = TrackRows(self._editors)
+        #: Where the Rotating Doors lead.
+        self.doors_rows = DoorsRows(self._editors)
+        #: What a changer of either kind loads.
+        self.changer_rows = ChangerRows(self._editors)
         self.sprite.setLayout(
             column(
                 form,
                 self.track_rows,
+                self.doors_rows,
+                self.changer_rows,
                 self.sprite_facts,
                 self.message_buttons,
                 self.show_in_sprites,
@@ -687,6 +668,8 @@ class PropertiesPanel(QScrollArea):
             self.landmark_page,
             self.checkpoint_page,
             self.track_rows,
+            self.doors_rows,
+            self.changer_rows,
         )
         widest = max(page.layout().minimumSize().width() for page in pages)
         margins = self.widget().layout().contentsMargins()
@@ -805,6 +788,14 @@ class PropertiesPanel(QScrollArea):
         self.sprite_form.setRowVisible(self.sprite_variant, found is not None)
         track = placed and is_autoscroller(sprite.id) and editor.autoscroll is not None
         self.track_rows.setVisible(track)
+        doors = placed and sprite.id == ROTATING_DOORS
+        self.doors_rows.setVisible(doors)
+        changer = (
+            sprite.id in sprite_catalog.changers() or sprite.id in layer1_changers.IDS
+        )
+        self.changer_rows.setVisible(changer)
+        if changer:
+            self.changer_rows.show_changer(sprite, document.level if placed else None)
         if not placed:
             for part in (
                 self.sprite_facts,
@@ -828,11 +819,13 @@ class PropertiesPanel(QScrollArea):
         self.sprite_needs.setVisible(bool(needs))
         if track:
             self.track_rows.show_track(sprite.id, document.level)
+        if doors:
+            self.doors_rows.show_doors(document)
 
     def _show_facts(self, document: Level, sprite: LevelSprite) -> None:
         """A Message Box's messages, with Edit Msg Slot on the first stage's
-        slot and Edit Message on its message, or what a Chomp Rock does
-        in this level's stages."""
+        slot and Edit Message on its message, or what a Chomp Rock does in
+        this level's stages."""
         words, slot, message = "", None, False
         if sprite.id == MESSAGE_BOX:
             shown = hints(sprite, document.level, self._editors.stage_map)
@@ -898,7 +891,7 @@ class PropertiesPanel(QScrollArea):
         self.destination_name.setText(names.short(item.destination))
         show_value(self.landing_x, x, 0, EXIT_CELL)
         show_value(self.landing_y, y, 0, EXIT_CELL)
-        _fill_arrivals(self.arrival, item.arrival)
+        fill_arrivals(self.arrival, item.arrival)
 
     def _show_arrival(self, warp: Warp) -> None:
         item = warp.exit
@@ -907,7 +900,7 @@ class PropertiesPanel(QScrollArea):
         x, y = item.landing
         show_value(self.arrival_x, x, 0, EXIT_CELL)
         show_value(self.arrival_y, y, 0, EXIT_CELL)
-        _fill_arrivals(self.arrival_state, item.arrival)
+        fill_arrivals(self.arrival_state, item.arrival)
 
     def _show_landmark(self, mark: Landmark) -> None:
         ring = mark.is_ring
@@ -941,7 +934,7 @@ class PropertiesPanel(QScrollArea):
                 " to choose how the player arrives from the world map."
             )
         else:
-            _fill_arrivals(self.landmark_state, mark.state)
+            fill_arrivals(self.landmark_state, mark.state)
             self.landmark_state.setToolTip(
                 "How the player arrives at the ring's checkpoint: an Advanced"
                 " level setting."
@@ -1180,14 +1173,3 @@ def _fill_map_arrivals(box: QComboBox, arrival: int | None) -> None:
     for value, name in MAP_ARRIVALS.items():
         box.addItem(name, value)
     box.setCurrentIndex(box.findData(_INTRO if arrival is None else arrival))
-
-
-def _fill_arrivals(box: QComboBox, arrival: int) -> None:
-    """Offer every arrival state in ``box``, ``arrival`` chosen: one no
-    shipped exit holds is offered by its byte."""
-    box.clear()
-    for value, name in ARRIVALS.items():
-        box.addItem(name, value)
-    if arrival not in ARRIVALS:
-        box.addItem(arrival_name(arrival), arrival)
-    box.setCurrentIndex(box.findData(arrival))

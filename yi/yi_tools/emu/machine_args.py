@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from yi_tools.build import output_path, symbol_files
+from yi_tools.build_outputs import output_path, symbol_files
 from yi_tools.paths import SRC_DIR, relative_or_absolute
 from yi_tools.rom_versions import DEFAULT_VERSION
 from yi_tools.symbols import SymbolTable, load_symbol_file, parse_target

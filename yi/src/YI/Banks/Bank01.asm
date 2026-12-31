@@ -6292,7 +6292,13 @@ CODE_01B0EA:
 	BRA.b CODE_01B118
 
 CODE_01B0F8:
+%HOOK_START(4)
+if !Define_YI_Feature_CustomSprites == !TRUE
+	JSL.l CODE_Layer1Changer_LoadGraphics		; CODE_load_level_gfx, then the files it put in Layer 1's slots, kept
+else
 	JSL.l CODE_load_level_gfx
+endif
+%HOOK_END()
 	JSL.l CODE_init_tileset_animation
 	LDA.w !RAM_YI_Level_LevelHeaderBG1TilesetLo
 	CMP.b #$03
@@ -6304,7 +6310,13 @@ CODE_01B10A:
 	LDX.w DATA_levelmode_index,y
 	JSL.l CODE_init_scene_regs
 CODE_01B118:
+%HOOK_START(4)
+if !Define_YI_Feature_CustomSprites == !TRUE
+	JSL.l CODE_Changers_KeepLoaded			; what the load gave the sprite slots, their palette and Layer 1, kept for the changers; then CODE_hdma_and_gradient_init
+else
 	JSL.l CODE_hdma_and_gradient_init
+endif
+%HOOK_END()
 	LDA.w !RAM_YI_Level_LevelHeaderLevelModeLo
 	CMP.b #$09
 	BEQ.b CODE_01B12D
@@ -6313,7 +6325,13 @@ CODE_01B118:
 	JSR.w CODE_load_bg2_tilemap
 	JSR.w CODE_load_bg3_tilemap
 CODE_01B12D:
+%HOOK_START(4)
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	JSL.l CODE_YoshiModes_EnterLevel	; the level's Yoshi mode, on a screen exit or a restart; then CODE_copy_division_lookup_to_sram
+else
 	JSL.l CODE_copy_division_lookup_to_sram
+endif
+%HOOK_END()
 	LDA.w !RAM_YI_Level_EntranceTypeLo
 	BEQ.b CODE_01B139
 	JMP.w CODE_01B1F3
@@ -7046,7 +7064,7 @@ CODE_victory_state_re_enable_hdma:           ; victory state $03: snapshot HDMAE
 ;---------------------------------------------------------------------------
 
 CODE_01B5E4:
-CODE_victory_init_score_tilemap:             ; victory state $06: blank-fill BG3 tilemap rows ($7E:5DA6-$7E:6126) with empty-tile $017F, then DMA score-bar templates from DATA_score_screen_sep_tiles/01B689 into staging
+CODE_victory_init_score_tilemap:             ; victory state $06: blank-fill BG3 tilemap rows ($7E:5DA6-$7E:6126) with empty-tile $017F, then copy the two lines (DATA_score_screen_sep_tiles, DATA_points_separator_tiles) into it
 	REP.b #$20
 	PHB
 	LDX.b #$7E5DA6>>16
@@ -7084,29 +7102,17 @@ CODE_01B606:
 
 ;---------------------------------------------------------------------------
 
+; The score screen's board. A table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_01B62D:
-	dw $6800,$40BF,$18EE
-	dw $68A0,$447F,$1A11
-	dw $6860,$C029,$18EE
-	dw $6861,$C029,$18EE
-	dw $687E,$C029,$18EE
-	dw $687F,$C029,$18EE
-	dw $6B00,$413F,$18EE
-	dw $FFFF
+	incsrc "Tables/ScoreScreen/Board.asm"
 
 ;---------------------------------------------------------------------------
 
+; A table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_01B659:
-DATA_score_screen_sep_tiles:
-	dw $0145,$0146,$8145,$C146,$4145,$4146,$0145,$0146
-	dw $8145,$8146,$4145,$0146,$0145,$8146,$0145,$0146
-	dw $0145,$0146,$8145,$C146,$0145,$0146,$8145,$0146
-
-DATA_01B689:
-DATA_points_separator_tiles:
-	dw $0145,$0146,$8145,$8146,$0145,$0146,$0145,$0146
-	dw $8145,$8146,$0145,$8146,$0145,$8146,$8145,$0146
-	dw $4145,$0146,$8145,$0146,$0145,$8146,$0145,$0146
+	incsrc "Tables/ScoreScreen/Separators.asm"
 
 ;---------------------------------------------------------------------------
 
@@ -7336,19 +7342,10 @@ CODE_01B95B:
 
 ;---------------------------------------------------------------------------
 
+; The score screen's frame. A table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_01B976:
-	dw $6862,$0001,$1A02
-	dw $6863,$4033,$1A03
-	dw $687D,$0001,$1A04
-	dw $6882,$C025,$1A05
-	dw $6883,$0001,$1A00
-	dw $6884,$4031,$1A01
-	dw $689D,$C025,$1A15
-	dw $68A3,$C023,$1A10
-	dw $6AE2,$0001,$1A12
-	dw $6AE3,$4033,$1A13
-	dw $6AFD,$0001,$1A14
-	dw $FFFF
+	incsrc "Tables/ScoreScreen/BoardFrame.asm"
 
 CODE_01B9BA:
 	REP.b #$30

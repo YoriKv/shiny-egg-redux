@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from enum import Enum
 
 from shiny_egg import sprite_catalog
-from shiny_egg.bg1_regions import CHANGERS
 from shiny_egg.sprites import LevelSprite
+from yi_tools.layer1_changer import IDS as LAYER_1_CHANGERS
 
 
 class Selector(Enum):
@@ -343,12 +343,12 @@ VARIANTS: dict[int, Entry] = {
     0x0E7: _entry(X, ("two Burts", "2"), ("one Burt", "1")),
     0x0E0: _entry(X, ("rises 3 flaps a cycle", "3"), ("rises 6 flaps a cycle", "6")),
     0x0E2: _entry(X, ("on the floor", "0"), ("on the ceiling, upside down", "1")),
-    # What a Graphic/Palette Changer changes to its index.
+    # Which part of Layer 1 a Graphic/Palette Changer changes.
     **{
         id: _entry(
             X, ("changes the BG1 tileset", "T"), ("changes the BG1 palette", "P")
         )
-        for id in CHANGERS
+        for id in LAYER_1_CHANGERS
     },
     0x01C: _entry(
         XY,

@@ -5,9 +5,8 @@ normal sprite ID, as :mod:`shiny_egg.sprite_properties` holds them, by
 **Found as the game finds them**, each table through the operands of the
 65816 ``LDA.l`` instructions that read it (:data:`READERS`), less the byte
 of a word each names; they must agree. The SuperFX's spawn code reads the
-tables too, through ``IWT`` immediates in the bank its ROM bank register
-holds, which a :class:`~yi_tools.foreign.Site` does not express: they are
-not sites, and every table has 65816 readers. A table that cannot be
+tables too, through ``IWT`` immediates: they are not sites, as every table
+has 65816 readers. A table that cannot be
 located is skipped by name and is the cartridge's; the others proceed.
 
 **A table's content is its words**, one per sprite, as many as the model

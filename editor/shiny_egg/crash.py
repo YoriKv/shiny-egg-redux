@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from yi_tools import rom_map
+from yi_tools.build_outputs import symbol_files
 from yi_tools.patches import GENERATED_DIR, SUFFIX
 from yi_tools.symbols import SymbolTable, names_a_place
 
@@ -666,7 +667,7 @@ def superfx_named_from(superfx: SuperFX, rom: Path) -> SuperFX:
 
 
 def _symbols_beside(rom: Path) -> SymbolTable:
-    files = rom_map.symbol_files(rom)
+    files = symbol_files(rom)
     return _symbols(rom, tuple(f.stat().st_mtime_ns for f in files))
 
 

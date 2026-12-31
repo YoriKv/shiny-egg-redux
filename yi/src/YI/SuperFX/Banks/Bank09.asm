@@ -3,8 +3,7 @@
 ;#
 ;# This bank holds further SuperFX program code -- the overflow from the rasteriser /
 ;# transform routines in Bank08 that didn't fit, PLUS some per-effect rasterisers. Most
-;# entries here are dispatched via the routine pointer table at the head of
-;# SuperFXCode_YI.bin (RoutinePointers.asm).
+;# entries here are launched by the 65816, by their FXCODE_xxxxxx labels.
 ;#
 ;# Per Raidenthequick's docs/gsu_routines.txt, Bank09 has ~15 callable entry points
 ;# including $098000 / $098084 / $0982DB / $098336 / $09884C / $098925 / $098CB1 /
@@ -17,8 +16,7 @@
 ;#                                    pixel-space to tile-space (preamble for enemy-data
 ;#                                    lookups that index by tile coordinate).
 ;#   $09:8084..$09:FFFF             -- Mix of per-enemy bitmap/transform routines and the
-;#                                    push-table family. Many short routines; see
-;#                                    RoutinePointers.asm for the full list.
+;#                                    push-table family. Many short routines.
 ;#
 ;# See also:
 ;#   chip/ys_chip1.asm through chip/ys_chip3.asm  -- continuation program files most
@@ -29,7 +27,6 @@
 ;# Cross-references:
 ;#   Raidenthequick bank09.asm                        -- parallel disassembly, anonymous
 ;#                                                       labels with cart-address comments
-;#   yi/src/YI/SuperFX/RoutinePointers.asm                   -- entry points exported to 65816
 ;#   docs/yi/superfx.md                           -- standalone SuperFX reference
 ;#############################################################################################################
 
@@ -2701,7 +2698,9 @@ CODE_098F9C:
 	SUB R6
 	SUB R6
 	BPL CODE_098FFF : NOP
-	STOP : NOP
+	STOP
+CODE_098FFE:							; the 65816 enters here
+	NOP
 
 CODE_098FFF:
 	DEC R8
@@ -2785,7 +2784,9 @@ CODE_099011:
 	ADD R7
 	CMP R10
 	BCS CODE_09906C : NOP
-	STOP : NOP
+	STOP
+CODE_09906B:							; the 65816 enters here
+	NOP
 
 CODE_09906C:
 	DEC R8
@@ -2803,7 +2804,9 @@ CODE_099070:
 	WITH R14
 	SUB R2
 	LOOP : FROM R14
-	STOP : NOP
+	STOP
+CODE_09907B:							; the 65816 enters here
+	NOP
 
 ;-------------------------------------------------------------------------
 ; CODE_09907C (FXCODE_09907C to the 65816): the autoscroll's velocities, for

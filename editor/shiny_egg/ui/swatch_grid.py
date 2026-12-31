@@ -54,7 +54,7 @@ class SwatchGrid(QWidget):
     ) -> None:
         super().__init__(parent)
         self._columns = columns
-        #: A swatch's side, :data:`CELL` unless a smaller one is asked for.
+        #: A swatch's side, :data:`CELL` unless another is asked for.
         self._cell = cell
         self._swatches: tuple[Swatch, ...] = ()
         #: Each swatch's row and column.
@@ -87,6 +87,11 @@ class SwatchGrid(QWidget):
         )
         self.updateGeometry()
         self.update()
+
+    def set_columns(self, columns: int) -> None:
+        """Show nothing, in ``columns`` columns, until :meth:`set_rows`."""
+        self._columns = columns
+        self.set_rows(())
 
     @property
     def swatches(self) -> tuple[Swatch, ...]:

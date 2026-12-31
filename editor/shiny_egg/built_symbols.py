@@ -33,6 +33,7 @@ from shiny_egg import (
     settings_preview,
     stage_stats,
     stages,
+    yoshi_preview,
 )
 from shiny_egg.build import built_features
 from shiny_egg.preview import labels, tables
@@ -41,7 +42,11 @@ from shiny_egg.stage_names import NAME_LABELS
 from yi_tools import packed
 from yi_tools.audio import TABLE_LABELS
 from yi_tools.emu.game import DEBUG_SWITCH
-from yi_tools.features import ADVANCED_LEVEL_SETTINGS, CUSTOM_TILES
+from yi_tools.features import (
+    ADVANCED_LEVEL_SETTINGS,
+    ADVANCED_LEVEL_YOSHI_SETTINGS,
+    CUSTOM_TILES,
+)
 from yi_tools.rom_map import labels_beside
 
 
@@ -64,7 +69,7 @@ MAIN_LABELS = (
     *packed.POINTER_TABLES,
     DEBUG_SWITCH,
 )
-SUPERFX_LABELS = NAME_LABELS
+SUPERFX_LABELS = (*NAME_LABELS, *yoshi_preview.OPERANDS)
 #: What a ROM built with a feature is asked for besides, by its id: main
 #: pass's labels, then the SuperFX pass's.
 BY_FEATURE: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -73,7 +78,11 @@ BY_FEATURE: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         custom_tiles_preview.SUPERFX_LABELS,
     ),
     ADVANCED_LEVEL_SETTINGS.id: (
-        (settings_preview.LIST, settings_preview.ROOM_END),
+        settings_preview.LABELS,
+        (),
+    ),
+    ADVANCED_LEVEL_YOSHI_SETTINGS.id: (
+        yoshi_preview.MODE_LABELS,
         (),
     ),
 }
@@ -86,6 +95,8 @@ def asked(features: Iterable[str]) -> Asked:
     held = tables(features)
     main = {*MAIN_LABELS, *labels(table for table in held if not table.superfx)}
     superfx = {*SUPERFX_LABELS, *labels(table for table in held if table.superfx)}
+    if ADVANCED_LEVEL_YOSHI_SETTINGS.id not in features:
+        superfx |= yoshi_preview.MODE_OPERANDS
     for feature in features:
         more_main, more_superfx = BY_FEATURE.get(feature, ((), ()))
         main.update(more_main)

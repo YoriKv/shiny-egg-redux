@@ -774,7 +774,13 @@ CODE_clear_basic_states:                           ; Raidenthequick: CODE_clear_
 	LDX.b #$702604>>16
 	STX.b $22
 	LDA.w #$51FC
+%HOOK_START(4)
+if !Define_YI_Feature_AdvancedLevelYoshiSettings == !TRUE
+	JML.l CODE_YoshiModes_LoadDefault		; the call below, then the default Yoshi mode, for scenes that are no level
+else
 	JSL.l CODE_dma_init_gen_purpose
+endif
+%HOOK_END()
 	SEP.b #$20
 	RTL
 
@@ -5683,6 +5689,7 @@ else
 	STA.w !REGISTER_SuperFX_R4_LMULTResultLo
 endif
 %HOOK_END()
+CODE_lz2_decompress_to_sram_run:			; R9, R4, R10 and $6000 are set: decodes, and returns the length
 	SEP.b #$10
 	LDX.b #FXCODE_08A980>>16
 	LDA.w #FXCODE_08A980
@@ -10660,8 +10667,8 @@ CODE_prepare_tilemap_dma_queue_l:                  ; Raidenthequick: CODE_prepar
 ;   $03 = DATA_008275       -- empty / placeholder
 ;   $06 = DATA_178008       -- Island cutscene init
 ;   $09 = DATA_01E8F2       -- BG3 tilemap init
-;   $0C = DATA_01B62D       -- Score-screen BG1 init
-;   $0F = DATA_01B976       -- Score-screen BG3 data
+;   $0C = DATA_01B62D       -- Score screen: the board, on BG1
+;   $0F = DATA_01B976       -- Score screen: the board's frame, on BG1
 ;   $12 = DATA_178000       -- Island graphics init
 ;   $15 = DATA_0FBC9E       -- map/story/title init
 ;   $18 = DATA_01B6C1       -- Score-screen BG3 init

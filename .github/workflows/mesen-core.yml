@@ -81,7 +81,7 @@ jobs:
       # only, so the runner's Python is enough: no uv, no project sync.
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.15'
 
       # Relative paths: a run step starts in the workspace, and bash on
       # Windows would eat the backslashes of an absolute one.

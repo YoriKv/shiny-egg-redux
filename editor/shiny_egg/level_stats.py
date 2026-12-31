@@ -37,12 +37,16 @@ from shiny_egg.level_snapshot import (
 from shiny_egg.levels import level_files
 from shiny_egg.list_filters import in_spriteset, spriteset_row
 from shiny_egg.objects import ScreenExit
+from shiny_egg.sprite_art import InEffect
 from shiny_egg.sprite_catalog import info as sprite_info
 from shiny_egg.sprite_neighbors import Need, Surroundings, needs
+from shiny_egg.sprite_regions import NO_ROWS, Changer, SpriteRegions
+from shiny_egg.sprite_regions import changers as changers_among
 from shiny_egg.sprites import LevelSprite
 from shiny_egg.stages import holds_doors
 from shiny_egg.stat_roles import Kind, Role
 from shiny_egg.workspace import Reads
+from yi_tools.sprite_graphics_changer import Rows
 
 RED_COINS_NEEDED = 20
 FLOWERS_NEEDED = 5
@@ -95,8 +99,9 @@ class Measure:
     off_grid: int | None = None
     pages_spent: int | None = None
     #: Each sprite ID placed on a screen with a page whose graphics the
-    #: spriteset does not load (:func:`~shiny_egg.list_filters.in_spriteset`),
-    #: with the indexes of its records in the sprite stream.
+    #: spriteset, or a Sprite Graphics Changer before it, does not load there
+    #: (:func:`~shiny_egg.list_filters.in_spriteset`), with the
+    #: indexes of its records in the sprite stream.
     unloaded: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     #: Each sprite record's required need the level does not meet, by its
     #: index in the sprite stream.
@@ -115,13 +120,14 @@ def measure(
     *,
     mode: int,
     graphics: Sequence[int | None] | None,
+    changers: Sequence[Changer] = (),
 ) -> Measure:
     """The coin cells, screens and pages of a loaded level, and what its
     sprite records ``placed`` miss of it: their graphics in its
     ``spriteset`` under its graphics setting ``graphics`` in level ``mode``
-    (:func:`~shiny_egg.list_filters.spriteset_row`), their needs in its
-    terrain. The stamps have run, so a coin
-    a later record covered is not counted."""
+    (:func:`~shiny_egg.list_filters.spriteset_row`), as its Sprite Graphics
+    Changers ``changers`` have it at each, their needs in its terrain. The
+    stamps have run, so a coin a later record covered is not counted."""
     # Each page's tag, read once: a page past the collision table raises.
     tags: dict[int, int] = {}
     coins = switch = 0
@@ -152,12 +158,17 @@ def measure(
             held = on.setdefault(slot, [])
             if not held or held[-1] != screen:
                 held.append(screen)
-    files = spriteset_row(snapshot.spriteset_files, spriteset, mode, graphics)
+    regions = SpriteRegions(
+        changers,
+        # The files alone are measured, so the palette is any.
+        InEffect(spriteset_row(snapshot.spriteset_files, spriteset, mode, graphics), 0),
+        snapshot.entrance,
+    )
     unloaded: dict[int, list[int]] = {}
     for index, record in enumerate(placed):
         # A record on a screen with no page is off the level: never seen.
         if pages[screen_of(record.x, record.y)] and not in_spriteset(
-            snapshot.sprite_files, files, record.id
+            snapshot.sprite_files, regions.at(record.x, record.y).files, record.id
         ):
             unloaded.setdefault(record.id, []).append(index)
     around = Surroundings(snapshot, dict(enumerate(placed)))
@@ -238,6 +249,10 @@ class LevelStats:
     #: The graphics setting a load lays over its header's files
     #: (:func:`shiny_egg.level_settings.loaded_graphics`).
     graphics: tuple[int | None, ...] | None = None
+    #: Its Sprite Graphics Changers, in stream order.
+    changers: tuple[Changer, ...] = ()
+    #: The number of its Yoshi mode, where the project has no such mode.
+    missing_mode: int | None = None
     placed: tuple[LevelSprite, ...] = ()
     #: Its warps to a level with no data (``stats_of``'s ``blank``).
     empty_warps: tuple[ScreenExit, ...] = ()
@@ -298,13 +313,17 @@ def stats_of(
     *,
     graphics: Sequence[int | None] | None,
     music: int | None = None,
+    missing_mode: int | None = None,
+    changers: Rows = NO_ROWS,
 ) -> LevelStats:
     """``level``'s counts from its object and sprite streams, its files
     being ``sizes`` bytes long (:func:`file_bytes`), ``blank`` the levels
     with no data a warp may lead to, ``graphics`` its graphics setting as a
     load lays it, ``music`` the added music ID it loads in place of its
-    header's. A stream that does not parse raises:
-    every file is the cartridge's or the editor's."""
+    header's, ``missing_mode`` its Yoshi mode the project does not have,
+    ``changers`` the project's Sprite Graphics Changers.
+    A stream that does not parse raises: every file is the cartridge's or the
+    editor's."""
     parsed = objects.parse(stream, properties)
     placed = sprites.parse(sprite_stream).sprites
     fields = header.fields(parsed.header, bits)
@@ -383,6 +402,8 @@ def stats_of(
         doors=holds_doors(sprite_stream),
         spriteset=fields[header.SPRITE_TILESET],
         graphics=None if graphics is None else tuple(graphics),
+        changers=changers_among(changers, placed),
+        missing_mode=missing_mode,
         placed=placed,
         empty_warps=tuple(
             item

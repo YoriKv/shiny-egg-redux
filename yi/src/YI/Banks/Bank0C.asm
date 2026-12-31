@@ -11846,15 +11846,20 @@ DATA_0CDAB2:
 	dw $3E00,$3E00,$3E00,$3E00,$3600,$3600,$3E00,$3600
 	dw $3E00,$3600,$3600,$3600
 
-; DATA_kamek_spell_color1_per_boss -- SMWC: BGR15 color of Kamek's first magic spell, 2 bytes
-; per boss battle (12 entries).
+; The two colors Kamek (sprite $048) casts over each boss before the fight, a
+; BGR555 word a boss battle in each table. The battles: 0 Burt, 1 Salvo,
+; 2 Bigger Boo, 3 Roger, 4 Prince Froggy, 5 Naval Piranha, 6 Milde,
+; 7 Hookbill, 8 Sluggy, 9 Raphael, 10 Tap-Tap (by the order alone,
+; unverified), 11 Baby Bowser. The index is
+; !RAM_YI_Level_CurrentWorldLo (0, 2 ... 10) with bit 4 of Kamek's spawn X as
+; its low bit. CODE_0CDDA5 fades the first spell in from black to its color,
+; CODE_0CDF4B the second; the boss explosion (CODE_02E1A8) reads both.
 DATA_0CDACA:
 DATA_kamek_spell_color1_per_boss:
 	dw $611F,$22DF,$7F00,$23EC,$611F,$22DF,$7F00,$5C13
 	dw $611F,$22DF,$7F00,$23EC
 
-; DATA_kamek_spell_color2_per_boss -- SMWC: BGR15 color of Kamek's second magic spell, 2 bytes
-; per boss battle (12 entries).
+; The second spell's.
 DATA_0CDAE2:
 DATA_kamek_spell_color2_per_boss:
 	dw $22DF,$7F00,$23EC,$7F00,$7F00,$23EC,$611F,$5D20

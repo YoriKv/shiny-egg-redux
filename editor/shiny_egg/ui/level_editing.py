@@ -82,7 +82,7 @@ from shiny_egg.nicknames import LevelNames
 from shiny_egg.objects import SCREENS, LevelObject, ScreenExit
 from shiny_egg.play_start import arrival_point
 from shiny_egg.record_wording import HIDDEN, describe, named, noun
-from shiny_egg.sprite_art import SpriteArt
+from shiny_egg.sprite_art import InEffect, SpriteArt
 from shiny_egg.sprite_neighbors import Need, Surroundings
 from shiny_egg.sprite_neighbors import needs as judged
 from shiny_egg.sprite_plane import Drawn, Piece, covers, under
@@ -126,7 +126,7 @@ from shiny_egg.ui.neighbor_marks import need_marks
 from shiny_egg.ui.walk_marks import box_mark
 from shiny_egg.variant_badges import badges
 from shiny_egg.warps import Warp, WarpKey, moved_landing
-from yi_tools.advanced_level_settings import LevelSettings
+from yi_tools.advanced_level_settings import DoorWarp, LevelSettings
 
 Cell = tuple[int, int]
 
@@ -667,14 +667,17 @@ class LevelEditor(QObject):
         wanted: Sequence[int],
         art: Sequence[SpriteArt | None],
         basis: Basis,
+        changed: Mapping[int, InEffect],
     ) -> None:
-        """Take what the game drew over ``basis`` for the sprite records of
+        """Take what the game drew over ``basis``, with ``changed`` in effect
+        at the records it names by index, for the sprite records of
         ``document`` at the first indexes of ``wanted``, one an entry of
         ``art``: a record still in the document is drawn by its art from
         here on, or by its glyph where it drew nothing. A part that brings
         back the art already shown redraws nothing."""
         sent = [document.sprites[index] for index in wanted]
-        if self.art_plan.took(sent, art, basis):
+        by_uid = {document.sprites[index].uid: one for index, one in changed.items()}
+        if self.art_plan.took(sent, art, basis, by_uid):
             self._resting = None
             self._redraw()
             self.sprites_changed.emit()
@@ -1259,6 +1262,13 @@ class LevelEditor(QObject):
         (:meth:`~shiny_egg.edit.Level.with_pause_items`)."""
         self._commit(self.document.with_pause_items(locked), "Change Pause Menu Items")
 
+    def set_doors(self, doors: tuple[DoorWarp, ...] | None, verb: str) -> None:
+        """Have the level's Rotating Doors lead to ``doors`` by its own
+        settings, or with ``None`` where the game's do
+        (:meth:`~shiny_egg.edit.Level.with_doors`), as a step called
+        ``verb``."""
+        self._commit(self.document.with_doors(doors), verb)
+
     def select(self, uids: Iterable[int]) -> None:
         """Select ``uids``: records, or one screen exit alone. A marker
         selected is let go."""
@@ -1486,6 +1496,11 @@ class LevelEditor(QObject):
         if item.is_battle:
             return
         self.follow_asked.emit(item.destination, arrival_point(item.landing))
+
+    def follow_door(self, door: DoorWarp) -> None:
+        """Go where the Rotating Door of warp ``door`` leads, as
+        :meth:`follow` does."""
+        self.follow_asked.emit(door.level, arrival_point((door.x, door.y)))
 
     def _exit_labels(self) -> list[Label]:
         """A label beside each marker's badge, right of it where it reaches

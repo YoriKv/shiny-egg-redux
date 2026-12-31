@@ -10,7 +10,7 @@ from __future__ import annotations
 import struct
 from collections.abc import Sequence
 
-from shiny_egg.bg1_regions import Pair, Regions
+from shiny_egg.bg1_regions import SLOTS_AT, Effect, Regions
 from shiny_egg.level_snapshot import (
     CELLS_TALL,
     CELLS_WIDE,
@@ -22,6 +22,7 @@ from shiny_egg.level_snapshot import (
 )
 from shiny_egg.raster import Raster, lay_cells
 from shiny_egg.tiles import Tiles
+from yi_tools.layer1_changer import OWN, SLOT_LENGTH
 
 #: A cell's side in pixels, a screen's, and a character's.
 CELL_SIDE = 16
@@ -104,12 +105,12 @@ def cell_row(snapshot: LevelSnapshot, y: int) -> bytes:
 
 
 class Layer1:
-    """One snapshot's Layer 1. Each cell word is decoded once per BG1
-    tileset and palette it is drawn under, on first use.
+    """One snapshot's Layer 1. Each cell word is decoded once per characters
+    and colors it is drawn with, on first use.
 
     With :class:`~shiny_egg.bg1_regions.Regions` that are not uniform, each
-    cell is drawn under the pair in effect there, from the snapshot's
-    variants of VRAM and CGRAM for it."""
+    cell is drawn with the files and the palette in effect there, from what
+    the snapshot has of them."""
 
     def __init__(self, snapshot: LevelSnapshot, regions: Regions | None = None) -> None:
         self._snapshot = snapshot
@@ -118,12 +119,18 @@ class Layer1:
             self._look = _Look(snapshot, layer_1_tiles(snapshot))
             return
         self._regions = regions
-        looks = {
-            pair: _Look(snapshot, _tiles_under(snapshot, regions, pair))
-            for pair in regions.pairs
-        }
+        # What names other files or colors may have the same bytes.
+        looks: dict[tuple[bytes, bytes], _Look] = {}
+        #: The look of what is in effect, for each that is somewhere.
+        self._shown: dict[Effect, _Look] = {}
+        for held in regions.found:
+            vram, cgram = memory = memory_under(snapshot, held)
+            if memory not in looks:
+                tiles = Tiles(vram, cgram, CHARACTER_BASE, 4)
+                looks[memory] = _Look(snapshot, tiles)
+            self._shown[held] = looks[memory]
         #: The look of each band: a row's (vertical) or a column's.
-        self._bands = [looks[pair] for pair in regions.bands]
+        self._bands = [self._shown[held] for held in regions.bands]
 
     def render(self) -> Raster:
         """The whole level, 4096 by 2048 pixels. Color 0 is transparent.
@@ -157,14 +164,13 @@ class Layer1:
         if self._regions is None:
             look = self._look
         else:
-            x, y = cell_of(cell)
-            look = self._bands[y if self._regions.vertical else x]
+            look = self._shown[self._regions.at(*cell_of(cell))]
         cells = look.cells
         return (cells[word] if word in cells else look.cell(word)) is not None
 
 
 class _Look:
-    """Layer 1's cells under one BG1 tileset and palette."""
+    """Layer 1's cells with one set of characters and colors."""
 
     def __init__(self, snapshot: LevelSnapshot, tiles: Tiles) -> None:
         self._snapshot = snapshot
@@ -182,19 +188,18 @@ class _Look:
         return drawn
 
 
-def _tiles_under(snapshot: LevelSnapshot, regions: Regions, pair: Pair) -> Tiles:
-    """Layer 1's characters and colors under ``pair``: the snapshot's own
-    for the header's tileset or palette, else its variant."""
-    tileset, palette = pair
-    vram = (
-        snapshot.vram if tileset == regions.tileset else snapshot.tileset_vrams[tileset]
-    )
-    cgram = (
-        snapshot.cgram
-        if palette == regions.palette
-        else snapshot.palette_cgrams[palette]
-    )
-    return Tiles(vram, cgram, CHARACTER_BASE, 4)
+def memory_under(snapshot: LevelSnapshot, held: Effect) -> tuple[bytes, bytes]:
+    """VRAM and CGRAM with ``held`` in effect: the snapshot's own but for
+    what is not the level's. No strip of the tile animation is in a slot."""
+    vram = snapshot.tileset_vrams.get(held.tileset, snapshot.vram)
+    if any(file != OWN for file in held.files):
+        changed = bytearray(vram)
+        for at, file in zip(SLOTS_AT, held.files, strict=True):
+            if file != OWN:
+                changed[at : at + SLOT_LENGTH] = snapshot.layer1_files[file]
+        vram = bytes(changed)
+    own = held.palette == OWN
+    return vram, snapshot.cgram if own else snapshot.palette_cgrams[held.palette]
 
 
 def cell_rows(tiles: Tiles, words: Sequence[int]) -> tuple[bytes, ...]:

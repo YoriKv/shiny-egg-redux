@@ -3,7 +3,9 @@ the windows beside the canvas read it: what Project > Graphics and
 Project > Tilemaps draw a file's colors from and filter their lists by.
 
 :class:`WorkspaceColors` is the palette source files as the workspace reads
-them, the edits staged included, read again only when one changed.
+them, the edits staged included, read again only when one changed;
+:class:`EditedColors` is them beside the stock colors, for the windows that
+edit them.
 :class:`LevelCurrent` is the current tab's level: its number, its header's
 fields as its document holds them (unsaved edits included), its world, its
 graphics and tilemaps settings as the workspace holds them, and its CGRAM,
@@ -16,11 +18,13 @@ Qt-free.
 from __future__ import annotations
 
 import struct
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from shiny_egg import palette_map, palettes
 from shiny_egg.graphics_png import Color
 from shiny_egg.palette_map import SOURCES, PaletteTables
+from shiny_egg.palettes import DOCUMENT
 from shiny_egg.workspace import Workspace
 
 #: Said over a window's drawing when the palette sources cannot be read.
@@ -37,6 +41,9 @@ class WorkspaceColors:
 
     def __init__(self) -> None:
         self._sources: tuple[bytes, ...] | None = None
+        #: What the tables and families were read from: the sources besides
+        #: the blob's, and the blob's labels.
+        self._layout: tuple[object, ...] | None = None
         self.tables: PaletteTables | None = None
         self.blob = b""
         self.families: tuple[palettes.Family, ...] = ()
@@ -45,31 +52,71 @@ class WorkspaceColors:
     def forget(self) -> None:
         """Read the sources again at the next :meth:`read`, whatever they
         hold: for another workspace."""
-        self._sources = None
+        self._sources = self._layout = None
 
-    def read(self, workspace: Workspace) -> None:
+    def read(self, workspace: Workspace) -> bool:
         """Read the sources from ``workspace``, again only where one
-        changed."""
+        changed, and the tables only where more than a color did; whether
+        one had."""
         read_file = workspace.read_file
         sources = tuple(read_file(path) for path in SOURCES)
         if sources == self._sources:
-            return
+            return False
         self._sources = sources
         try:
-            self.tables = palette_map.read_tables(read_file)
-            self.blob = palettes.blob(sources[-1].decode("utf-8"))
-            self.families = palettes.catalogue(self.tables)
+            run = palettes.blob_run(sources[-1].decode("utf-8"))
+            layout = (*sources[:-1], run.labels)
+            if layout != self._layout:
+                self.tables = palette_map.read_tables(read_file)
+                self.families = palettes.catalogue(self.tables)
+                self._layout = layout
+            self._take(run.data)
         except ValueError as error:
             self.tables, self.blob, self.families = None, b"", ()
+            self._layout = None
             self.problem = str(error)
         else:
             self.problem = ""
+        return True
+
+    def _take(self, blob: bytes) -> None:
+        """Hold ``blob``, the one read."""
+        self.blob = blob
 
     @property
     def note(self) -> str:
         """The line a window shows about :attr:`problem`; empty without
         one."""
         return UNCOLORED.format(reason=self.problem) if self.problem else ""
+
+
+class EditedColors(WorkspaceColors):
+    """:class:`WorkspaceColors` beside the stock blob, and what the project
+    changed of it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stock = b""
+        self.edited: dict[int, int] = {}
+
+    def enter(self, workspace: Workspace) -> None:
+        """Hold ``workspace``'s stock colors, and read its own at the next
+        :meth:`read`."""
+        self.forget()
+        self.stock = palettes.blob(workspace.project.stock(DOCUMENT).decode("utf-8"))
+
+    def _take(self, blob: bytes) -> None:
+        self.edited = palettes.changed(blob, self.stock)
+        super()._take(blob)
+
+    def reverted(self, offsets: Iterable[int]) -> dict[int, int]:
+        """The edits that put the colors at ``offsets`` back to stock, those
+        changed alone."""
+        return {
+            offset: palette_map.word(self.stock, offset)
+            for offset in offsets
+            if offset in self.edited
+        }
 
 
 @dataclass(frozen=True)

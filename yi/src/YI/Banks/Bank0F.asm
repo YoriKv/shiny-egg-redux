@@ -1102,11 +1102,15 @@ CODE_0F87EF:
 	TYX
 	JMP.w (DATA_rotating_door_state_ptr,x)
 
-; Rotating-doors state pointer table, indexed by spr_misc_state ($79,x).
-;   0 -> CODE_0F87FD  idle / waiting on player approach
-;   1 -> CODE_0F8825  begin rotation
-;   2 -> CODE_0F8856  mid-rotation
-;   3 -> CODE_0F8870  finish / commit room transition
+; A door's state pointers, indexed by its state, $79,x.
+;   0 -> CODE_0F87FD  circles the center; an egg that hits it breaks it loose
+;                     (CODE_rotating_door_check_hit), and once another door is
+;                     hit it goes to state 6
+;   2 -> CODE_0F8825  hit: falls until it lands, then spawns a Door ($093) there
+;   4 -> CODE_0F8856  behind the Door, gone once Yoshi touches it ($7D36,x
+;                     negative) with Up pressed ($0036), as he enters the Door
+;   6 -> CODE_0F8870  another door was hit: gone in a puff once its timer,
+;                     $7A96,x, runs out
 DATA_0F87F5:
 DATA_rotating_door_state_ptr:                        ; Raiden alias
 	dw CODE_0F87FD
@@ -1126,7 +1130,7 @@ CODE_0F87FD:
 	RTL
 
 CODE_0F8813:
-	JSR.w CODE_0F88DE
+	JSR.w CODE_rotating_door_check_hit
 	JSR.w CODE_0F88A4
 	SEP.b #$20
 	LDA.b $78,x
@@ -1226,7 +1230,18 @@ CODE_0F88A4:
 CODE_0F88DD:
 	RTS
 
+;---------------------------------------------------------------------------
+; CODE_rotating_door_check_hit -- a circling door's test for an egg. For a
+; thrown sprite touching the door it breaks the egg, keeps the door's number
+; in $105C, which sends the other three away, writes the door's warp to the
+; screen exit table and sends the door up and down in state 2. It then pulls
+; its return address, so the caller's frame ends here.
+;
+; INPUTS:   M 16-bit, X 8-bit, X = the door's slot. The door's number, 2, 4,
+;           6 or 8, is in !EXRAM_YI_Level_NorSpr_GenericTable701900.
+;---------------------------------------------------------------------------
 CODE_0F88DE:
+CODE_rotating_door_check_hit:
 	LDY.w $7D36,x
 	DEY
 	BMI.b CODE_0F88DD
@@ -1242,7 +1257,7 @@ CODE_0F88DE:
 	LDY.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
 	TYA
 	STA.w $105C
-	JSR.w CODE_0F892F
+	JSR.w CODE_rotating_door_set_exit
 	LDA.w #$FC00
 	STA.w !EXRAM_YI_Level_NorSpr_YSpeedLo|!EXRAMBankMirror,x
 	LDA.w #$0040
@@ -1255,15 +1270,33 @@ CODE_0F88DE:
 	PLA
 	RTL
 
+;---------------------------------------------------------------------------
+; DATA_rotating_door_warps -- where the doors numbered 2, 4, 6 and 8 lead: a
+; screen exit's four bytes each, the level-data ID, the X and Y cell and the
+; arrival. Every level's doors lead here but, with Advanced level settings on,
+; one's with doors of its own.
+;---------------------------------------------------------------------------
 DATA_0F891F:
+DATA_rotating_door_warps:
 	dw $05B8,$0077,$07C6,$007A,$05CD,$005B,$00D3,$0677
 
+;---------------------------------------------------------------------------
+; CODE_rotating_door_set_exit -- write the hit door's warp to the record of
+; !RAM_YI_Level_ScreenExitTable for the screen the center is on. The Door the
+; hit one becomes takes the exit of the screen Yoshi is on, so it must land on
+; the center's.
+;
+; INPUTS:   M 16-bit, X 8-bit, A = $105C = the door's number, 2, 4, 6 or 8,
+;           X = its slot; the center's position is in $7A36,x and $7A38,x.
+; MODIFIES: A, Y, direct page $00 and $02.
+;---------------------------------------------------------------------------
 CODE_0F892F:
+CODE_rotating_door_set_exit:
 	DEC
 	DEC
 	ASL
 	CLC
-	ADC.w #DATA_0F891F
+	ADC.w #DATA_rotating_door_warps
 	STA.b $00
 	LDY.w $7A37,x
 	TYA
@@ -1279,11 +1312,17 @@ CODE_0F892F:
 	REP.b #$10
 	TAX
 	LDA.b ($00)
-	STA.l $7F7E00,x
+	STA.l !RAM_YI_Level_ScreenExitTable,x
 	INC.b $00
 	INC.b $00
 	LDA.b ($00)
-	STA.l $7F7E02,x
+%HOOK_START(4)
+if !Define_YI_Feature_AdvancedLevelSettings == !TRUE
+	JSL.l CODE_AdvancedLevelSettings_Doors		; the STA below, then the level's own warp for the door over the one written
+else
+	STA.l !RAM_YI_Level_ScreenExitTable+$02,x
+endif
+%HOOK_END()
 	SEP.b #$10
 	PLX
 	RTS

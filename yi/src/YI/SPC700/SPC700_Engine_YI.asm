@@ -68,7 +68,6 @@ CODE_spc_clear_shadow_table_0300_loop:
 	BNE CODE_spc_clear_shadow_table_0300_loop
 if !Define_YI_Feature_CustomAudio == !TRUE
 	MOV !ARAM_SPC_CustomEchoEndPage, #!ARAM_SPC_StockEchoEnd
-	MOV !ARAM_SPC_CustomKeyOffTick, #$02
 endif
 	INC A
 	CALL CODE_music_dsp_echo_commit
@@ -1270,8 +1269,8 @@ if !Define_YI_Feature_CustomAudio == !TRUE
 ;---------------------------------------------------------------------------
 
 ; $FB kind value. Kind 0 sets the echo buffer's end page to value, for the $F7 after it; kinds 1-3 toggle,
-; their value 0: legato on this voice, light staccato on every voice, echo on this voice. Any other kind
-; does nothing.
+; their value 0: legato on this voice, light staccato on every voice, echo on this voice. The compiler
+; writes no other kind.
 CODE_custom_option:
 	PUSH A
 	CALL CODE_seq_voice_fetch_byte
@@ -1282,9 +1281,7 @@ CODE_custom_option:
 	BEQ CODE_custom_option_legato
 	CMP Y, #$02
 	BEQ CODE_custom_option_light_staccato
-	CMP Y, #$03
-	BNE CODE_custom_option_done
-; The song's echo voices ($03C3, which a sound effect's end restores from) and, when no sound effect holds
+; Kind 3: the song's echo voices ($03C3, which a sound effect's end restores from) and, when no sound effect holds
 ; the voice, EON's shadow.
 	MOV A, $03C3
 	EOR A, $47

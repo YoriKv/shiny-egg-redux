@@ -30,7 +30,8 @@ copy reads its pixels so (:meth:`TilemapSession.pixels_of`).
 **A tilemap in code** (:mod:`shiny_egg.code_tilemaps`) is held as a file
 keyed by its :attr:`~shiny_egg.code_tilemaps.InCode.key`, its bytes its box
 laid as a tilemap (:func:`~shiny_egg.tilemaps.tilemap_data`): a commit
-:func:`~shiny_egg.code_tilemaps.unlaid` refuses is said and not made, and
+changes every cell of a tile word (:func:`~shiny_egg.code_tilemaps.spread`),
+one :func:`~shiny_egg.code_tilemaps.unlaid` refuses is said and not made, and
 Save stages its words in its table file
 (:func:`~shiny_egg.code_tilemaps.set_words`, one step of the project's
 history), which is what the window's save writes.
@@ -804,9 +805,15 @@ class TilemapSession:
 
     def _commit(self, path: Path, data: bytes, label: str) -> bool:
         """Make ``data`` the document's file at ``path``, a step of the
-        window's own called ``label``; every layer of the file drawn so. A
-        tilemap in code's words it cannot hold are said, and nothing is
-        made."""
+        window's own called ``label``; every layer of the file drawn so. In
+        a tilemap in code, a tile that covers several cells changes in all of
+        them (:func:`~shiny_egg.code_tilemaps.spread`); words it cannot hold
+        are said, and nothing is made."""
+        code = self._files[path].code
+        if code is not None:
+            data = code_tilemaps.spread(
+                code.declared, self._tilemap(path), self.document.read(path), data
+            )
         if self._refused(path, data):
             return False
         self._make(path, data, label)
@@ -814,7 +821,7 @@ class TilemapSession:
 
     def _refused(self, path: Path, data: bytes) -> bool:
         """Whether the file at ``path`` cannot hold ``data``: a tilemap in
-        code whose records cannot hold those words, said."""
+        code that cannot hold those words, said."""
         code = self._files[path].code
         if code is None:
             return False
@@ -944,7 +951,7 @@ class TilemapSession:
 
     def _tilemap(self, path: Path) -> code_tilemaps.Tilemap:
         """The tilemap in code at ``path`` as the workspace reads its
-        document: its records, which a commit and a save keep."""
+        document: its layout, which a commit and a save keep."""
         code = self._files[path].code
         found = code_tilemaps.read(code.declared, self._window.workspace)
         return code_tilemaps.by_label(found)[code.entry.label]

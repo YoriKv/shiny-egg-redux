@@ -50,6 +50,7 @@ from shiny_egg.asset_loading import (
     Loading,
     ProgramEntry,
     Reading,
+    SliceEntry,
     direct_byte,
     file_loaders,
     level_direct_page,
@@ -124,6 +125,7 @@ class Group(enum.Enum):
     WORLD_MAP = "World map"
     BONUS = "Bonus games"
     MINI_BATTLES = "Mini-battles"
+    SCORE_AND_PAUSE = "Score and pause screens"
     TITLE = "Title screen"
     CUTSCENES = "Cutscenes"
     CREDITS = "Credits"
@@ -143,7 +145,9 @@ class Scene:
     #: In a person's words: "World 3's map".
     screen: str
     group: Group
-    program: int
+    #: ``None`` for a screen that runs none: it loads its :attr:`slices` and
+    #: :attr:`extra` over the level's graphics.
+    program: int | None
     direct_page: tuple[tuple[int, int], ...]
     row: int
     placements: tuple[tuple[str, int], ...] = ()
@@ -171,6 +175,10 @@ class Scene:
     #: the palette catalogue's entry of its whole CGRAM, which its layers
     #: are drawn under.
     screen_colors: str = ""
+    #: For a screen that copies its colors in a loop of its own and has no
+    #: palette catalog entry, the copies' key in
+    #: :attr:`~shiny_egg.palette_map.PaletteTables.copies`.
+    color_copies: str = ""
     #: What the screen's own code writes over its register row once it is
     #: loaded, each register with its value (:class:`Ending`).
     registers: tuple[tuple[int, int], ...] = ()
@@ -191,6 +199,9 @@ class Scene:
     #: with its VRAM word, in order (:func:`scene_loads`): the title's tile
     #: slots (:mod:`shiny_egg.title_tiles`).
     extra: tuple[tuple[int, int], ...] = ()
+    #: The pieces of uncompressed graphics files its code writes, each the
+    #: file's name, its first byte and length, and its VRAM word.
+    slices: tuple[tuple[str, int, int, int], ...] = ()
     #: The VRAM kept for files loaded later than its program, each run's
     #: word with its byte length: a resident scene's picker offers its
     #: characters, whatever is there (the title's tile slots).
@@ -250,6 +261,11 @@ class SceneSpec:
     layers: tuple[tuple[str, int], ...] = ()
     #: :attr:`Scene.resident`.
     resident: bool = False
+    #: :attr:`Scene.shows`, one a variant; empty for none.
+    shows: tuple[tuple[str, ...], ...] = ()
+    #: :attr:`Scene.screen_colors`, one a variant; empty for one entry for
+    #: all.
+    variant_colors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -334,6 +350,107 @@ TITLE_LOGO = "DATA_0FFC80"
 #: The title's two scenes, the day island's and the night one's.
 TITLE_SCENE = "the title screen"
 TITLE_FINAL_SCENE = "the title screen with World 6's sky"
+#: The tilemaps in code each world's map shows: the tabs and its own top edge
+#: on every one, World 3's and World 4's fort top on theirs, and what every
+#: world shares on World 1's.
+MAP_SHOWS = tuple(
+    ("DATA_map_panel_world_tabs", f"DATA_map_panel_top_world_{world}", *own)
+    for world, own in enumerate(
+        (
+            (
+                "DATA_map_panel_middle_row",
+                "DATA_map_closed_level_box_top",
+                "DATA_map_closed_castle_box_top",
+                "DATA_map_controls_tab_1",
+                "DATA_mini_battle_menu_tab",
+            ),
+            (),
+            ("DATA_map_panel_fort_top_world_3",),
+            ("DATA_map_panel_fort_top_world_4",),
+            (),
+            (),
+        ),
+        1,
+    )
+)
+
+#: The bonus games by ``CurrentBonusGame``, halved: the palette catalog's
+#: entry of each, and the tilemaps in code it shows.
+BONUS_COLORS = tuple(
+    f"Bonus game: {name}"
+    for name in (
+        "Flip Cards",
+        "Scratch And Match",
+        "Drawing Lots",
+        "Match Cards",
+        "Roulette",
+        "Slot Machine",
+    )
+)
+BONUS_SHOWS = (
+    (),
+    (
+        "DATA_scratch_and_match_card_1",
+        "DATA_scratch_and_match_card_2",
+        "DATA_scratch_and_match_score_1",
+        "DATA_scratch_and_match_score_2",
+        "DATA_scratch_and_match_score_3",
+    ),
+    *((),) * 4,
+)
+
+#: The registers the score and pause screens' code sets over the level's: mode
+#: 1 with BG3 on top, BG1's tilemap at ``$6800`` and BG3's at ``$3400``,
+#: BG1's characters at ``$7000`` and BG3's at ``$2000``. They say every one
+#: their tilemaps are drawn by, so the row under them does not matter.
+_OVER_A_LEVEL = (
+    (0x2105, 0x09),
+    (0x2107, 0x69),
+    (0x2109, 0x34),
+    (0x210B, 0x77),
+    (0x210C, 0x02),
+)
+#: ``GFX_568000``'s piece both screens write BG3's characters from.
+_SCORE_LETTERS = ("GFX_568000", 0x5000, 0x0800, 0x2800)
+#: The screens that load over a level and place no tilemap file, only
+#: tilemaps in code: the stage clear score screen, whose graphics
+#: ``CODE_01B728`` queues and whose colors ``CODE_01B9BA`` copies, and the
+#: pause screen (``CODE_pause_load_gfx``).
+SCREENS: tuple[Scene, ...] = (
+    Scene(
+        "the score screen",
+        Group.SCORE_AND_PAUSE,
+        None,
+        (),
+        0,
+        registers=_OVER_A_LEVEL,
+        color_copies="score",
+        slices=(
+            _SCORE_LETTERS,
+            ("GFX_520000", 0x1E00, 0x0100, 0x1000),
+            ("GFX_520000", 0x1EC0, 0x0100, 0x1100),
+        ),
+        shows=(
+            "DATA_score_screen_board",
+            "DATA_score_screen_board_frame",
+            "DATA_score_screen_sep_tiles",
+            "DATA_points_separator_tiles",
+        ),
+    ),
+    Scene(
+        "the pause screen",
+        Group.SCORE_AND_PAUSE,
+        None,
+        (),
+        0,
+        registers=_OVER_A_LEVEL,
+        screen_colors=palettes.PAUSE_SCREEN,
+        slices=(_SCORE_LETTERS,),
+        extra=((0x4F, 0x2C00),),
+        shows=("DATA_points_separator_tiles",),
+    ),
+)
+
 #: The screens other than levels whose loads place tilemaps.
 SCENES: tuple[SceneSpec, ...] = (
     SceneSpec(
@@ -398,6 +515,7 @@ SCENES: tuple[SceneSpec, ...] = (
         # HDMA channel 7 (DATA_17A42E) writes BG1SC and BG2SC: the level
         # panel reads the row's, the map below it each world's two files.
         bands=(("DATA_17A433", "DATA_17A43A", 0x2107, 2),),
+        shows=MAP_SHOWS,
     ),
     SceneSpec(
         "bonus game {}",
@@ -411,6 +529,8 @@ SCENES: tuple[SceneSpec, ...] = (
             ("DATA_109AC4", "DATA_109AD0", 0x12, 2),
             ("DATA_109AD0", "DATA_109ADC", 0x14, 2),
         ),
+        variant_colors=BONUS_COLORS,
+        shows=BONUS_SHOWS,
     ),
     SceneSpec(
         "the mini-battle {}",
@@ -876,9 +996,14 @@ def scenes(texts: Mapping[PurePosixPath, str], read: Loading) -> tuple[Scene, ..
                 tuple(sorted({**base, **variant}.items())),
                 () if slots is None else slots[number],
                 tuple(number in ending.variants for ending in spec.endings),
+                spec.shows[number] if spec.shows else (),
+                spec.variant_colors[number]
+                if spec.variant_colors
+                else spec.screen_colors,
             )
             alike.setdefault(loads, []).append(number)
-        for (direct_page, palette_slots, ends), numbers in alike.items():
+        for loads, numbers in alike.items():
+            direct_page, palette_slots, ends, shows, screen_colors = loads
             if spec.group is Group.MINI_BATTLES:
                 words = ", ".join(f"${number:02X}" for number in numbers)
             else:
@@ -897,9 +1022,10 @@ def scenes(texts: Mapping[PurePosixPath, str], read: Loading) -> tuple[Scene, ..
                 bands=bands,
                 palette_slots=palette_slots,
                 colors=spec.colors,
-                screen_colors=spec.screen_colors,
+                screen_colors=screen_colors,
                 layers=spec.layers,
                 resident=spec.resident,
+                shows=shows,
             )
             found.append(loaded)
             found += [
@@ -919,23 +1045,34 @@ def scenes(texts: Mapping[PurePosixPath, str], read: Loading) -> tuple[Scene, ..
 
 def scene_loads(
     scene: Scene, files: Sequence[GraphicsFile], read: Loading
-) -> list[tuple[ProgramEntry, tuple[GraphicsFile | None, ...]]]:
+) -> list[tuple[ProgramEntry | SliceEntry, tuple[GraphicsFile | None, ...]]]:
     """Every file ``scene``'s load writes in order, as
     :func:`~shiny_egg.graphics_catalog.scene_entries` gives its program's,
-    each direct-page byte the one number the scene puts there, then each of
-    its :attr:`~Scene.extra` files, of ``files``, the graphics catalog, as
-    an LZ2 entry of its own. The one walk of a scene's load: its drawing, its
+    each direct-page byte the one number the scene puts there, then its
+    :attr:`~Scene.slices`, each a :class:`~shiny_egg.asset_loading.SliceEntry`,
+    and each of its :attr:`~Scene.extra` files as an LZ2 entry of its own. A
+    slice's or extra file that ``files``, the graphics catalog, lacks raises
+    :class:`GraphicsError`. The one walk of a scene's load: its drawing, its
     VRAM's files and its picker read it."""
     placed = {byte: [number] for byte, number in scene.direct_page}
-    found = scene_entries(files, read, scene.program, placed)
-    known = by_slot(files)
-    for number, word in scene.extra:
-        file = known.get((LZ2_TABLE, number))
+    found: list[tuple[ProgramEntry | SliceEntry, tuple[GraphicsFile | None, ...]]] = []
+    if scene.program is not None:
+        found += scene_entries(files, read, scene.program, placed)
+
+    def held(file: GraphicsFile | None, name: str) -> GraphicsFile:
         if file is None:
             raise GraphicsError(
-                f"{scene.screen} loads {file_name(LZ2_TABLE, number)}, which is "
-                f"not in the graphics catalog"
+                f"{scene.screen} loads {name}, which is not in the graphics catalog"
             )
+        return file
+
+    named = {one.path.stem: one for one in files} if scene.slices else {}
+    for name, offset, length, word in scene.slices:
+        file = held(named.get(name), name)
+        found.append((SliceEntry(word, length, offset), (file,)))
+    known = by_slot(files)
+    for number, word in scene.extra:
+        file = held(known.get((LZ2_TABLE, number)), file_name(LZ2_TABLE, number))
         found.append((ProgramEntry(number, False, word, None), (file,)))
     return found
 
@@ -976,6 +1113,8 @@ def program_tilemaps(
 ) -> list[tuple[int, int]]:
     """Each tilemap ``scene``'s program writes, by file number, with its VRAM
     word address."""
+    if scene.program is None:
+        return []
     return [
         (scene.byte(entry.number), entry.destination)
         for entry in read.programs[scene.program]
@@ -995,7 +1134,7 @@ def level_tilemap_files(
     ``CODE_load_bg3_tilemap`` decompress for a level whose header holds
     ``fields`` under its tilemaps setting ``tilemaps`` (Layer 2's file, then
     Layer 3's; ``None`` for the tileset's), ``None`` for a layer that loads
-    none: BG3 tileset ``$00``, a Layer 3 file of 0, and both layers in the
+    none: BG3 tileset ``$00``, a tileset's Layer 3 file of 0, and both layers in the
     level modes with their own scene programs
     (:data:`~shiny_egg.asset_loading.MODE_PROGRAMS`), which ``CODE_01B118``
     skips them for (``docs/yi/advanced-level-settings.md``)."""
@@ -1007,7 +1146,7 @@ def level_tilemap_files(
     tileset = fields[BG3_TILESET]
     if bg3 is None:
         bg3 = levels.bg3[tileset]
-    # Tileset $00 loads no file, setting or not; a file of 0 loads nothing.
+    # Tileset $00 loads no file, setting or not; its row's file 0 is none.
     return bg2, (bg3 if tileset and bg3 else None)
 
 

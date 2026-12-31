@@ -2,14 +2,16 @@
 every picture is loaded with, and the set each level's picture was loaded
 with.
 
-Four gathers make it: the ASM data edited since the build
-(:class:`~shiny_egg.preview.Gather`), the level settings
+Five gathers make it: the ASM data edited since the build
+(:class:`~shiny_egg.preview.Gather`), Yoshi's settings
+(:class:`~shiny_egg.yoshi_preview.YoshiGather`), the level settings
 (:class:`~shiny_egg.settings_preview.SettingsGather`) and the custom tiles
 (:class:`~shiny_egg.custom_tiles_preview.TilesGather`), gathered on the UI
 thread as what is pending changes, and the graphics and tilemap files
 (:class:`~shiny_egg.asset_preview.AssetGather`), gathered off it as the
 inputs or the staged assets change. :attr:`PreviewSet.patches` lays the ASM
-data's over the custom tiles', over the settings', over the assets'. A set
+data's over Yoshi's, over the custom tiles', over the level settings', over the
+assets'. A set
 that cannot be gathered is said on :attr:`PreviewSet.warned`; a set that
 changes from what is pending or an asset gather landing is said on
 :attr:`PreviewSet.patches_changed`, and on :attr:`PreviewSet.changed` when
@@ -40,6 +42,8 @@ from shiny_egg.settings_preview import SettingsGather, SettingsPreviewError
 from shiny_egg.ui.messages import failure_text
 from shiny_egg.ui.reader import Reader
 from shiny_egg.workspace import Workspace
+from shiny_egg.yoshi_preview import YoshiGather
+from yi_tools.yoshi_modes import YoshiModesError
 
 
 class PreviewSet(QObject):
@@ -64,6 +68,8 @@ class PreviewSet(QObject):
         self._settings = SettingsGather()
         #: The custom tiles edited since the build.
         self._tiles = TilesGather()
+        #: The numbers of Yoshi's movement edited since the build.
+        self._yoshi = YoshiGather()
         #: The graphics and tilemap files edited since the build, saved or
         #: staged, gathered off the UI thread.
         self._asset_reader = Reader(self)
@@ -87,7 +93,8 @@ class PreviewSet(QObject):
     @property
     def drawn_set(self) -> dict[int, bytes]:
         """The set a picture is a function of: :attr:`patches` less the
-        tables no picture depends on (``preview.UNDRAWN``), and with the
+        tables no picture depends on (``preview.UNDRAWN``) and Yoshi's
+        settings, and with the
         level settings as they were when one a picture depends on last moved
         (:attr:`~shiny_egg.settings_preview.SettingsGather.drawn`). A load
         over either shows the same, and every picture is loaded over this
@@ -125,6 +132,7 @@ class PreviewSet(QObject):
         self._gather = self._tables_gather()
         self._settings = SettingsGather()
         self._tiles = TilesGather()
+        self._yoshi = YoshiGather()
         self._asset_reader.forget()
         self._assets = None if workspace is None else AssetGather(workspace.project)
         self._asset_patches = {}
@@ -141,6 +149,7 @@ class PreviewSet(QObject):
         self._gather = self._tables_gather()
         self._settings.forget()
         self._tiles.forget()
+        self._yoshi.forget()
         if rebuilt:
             self._asset_patches = {}
         shown = self.regather()
@@ -171,6 +180,10 @@ class PreviewSet(QObject):
             self._tiles.gather(self._workspace.read_file, rom)
         except TilesPreviewError as error:
             self.warned.emit(f"The edited custom tiles are not shown: {error}")
+        try:
+            self._yoshi.gather(self._workspace.read_file, rom)
+        except YoshiModesError as error:
+            self.warned.emit(f"The edited Yoshi settings do not play: {error}")
         self._combine()
         return self._drawn_set != before
 
@@ -245,7 +258,9 @@ class PreviewSet(QObject):
             below = layer(layer(self._asset_patches, settings), self._tiles.patches)
             return layer(below, tables)
 
-        self._patches = laid(self._settings.patches, self._gather.patches)
+        self._patches = laid(
+            self._settings.patches, layer(self._yoshi.patches, self._gather.patches)
+        )
         self._drawn_set = laid(self._settings.drawn, self._gather.drawn)
         self._code_patches = layer(self._tiles.patches, self._gather.drawn)
 

@@ -29,7 +29,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 
-from shiny_egg.asset_loading import Loading, ProgramEntry
+from shiny_egg.asset_loading import Loading, ProgramEntry, SliceEntry
 from shiny_egg.background import Layer, shown_layers
 from shiny_egg.edit import Item, Level, PlacedSprite
 from shiny_egg.graphics_catalog import GraphicsFile, level_entries
@@ -79,7 +79,9 @@ class VramFiles:
     header fills (:meth:`of_level`); any other screen's is its
     :class:`~shiny_egg.tilemap_catalog.Scene`'s (:meth:`of_scene`).
 
-    An LZ16 entry writes the bytes it says; an LZ2 entry the whole file, so
+    An LZ16 entry and a piece of an uncompressed file
+    (:class:`~shiny_egg.asset_loading.SliceEntry`) write the bytes they say;
+    an LZ2 entry the whole file, so
     one whose number names no graphics file (a tilemap, whose length the
     catalogue does not know), or one that may be several, is left out. A
     Mode 7 file is unpacked into the high byte of each word from its
@@ -89,14 +91,19 @@ class VramFiles:
     compares the bytes."""
 
     def __init__(
-        self, entries: Iterable[tuple[ProgramEntry, tuple[GraphicsFile | None, ...]]]
+        self,
+        entries: Iterable[
+            tuple[ProgramEntry | SliceEntry, tuple[GraphicsFile | None, ...]]
+        ],
     ) -> None:
         #: Index into :attr:`_owners` of each byte; 0 for one no file holds.
         self._held = bytearray(VRAM_BYTES)
         self._owners: list[tuple[GraphicsFile | None, int]] = [(None, 0)]
         for entry, loaded in entries:
             file = loaded[0] if len(loaded) == 1 else None
-            size = entry.size if entry.lz16 else None if file is None else file.size
+            size = entry.size
+            if size is None and file is not None:
+                size = file.size
             if size is None:
                 continue
             start = entry.destination * WORD
@@ -106,7 +113,7 @@ class VramFiles:
                 held = range(start, start + 2 * WORD * size, WORD)
             else:
                 held = range(start, start + size)
-            self._owners.append((file, start))
+            self._owners.append((file, start - entry.offset))
             owner = len(self._owners) - 1
             for at in held:
                 self._held[at % VRAM_BYTES] = owner
@@ -308,16 +315,21 @@ def source(
     characters: Collection[Character],
     vram: VramFiles,
     file_bytes: Callable[[GraphicsFile], bytes],
+    changed: Collection[VramFiles] = (),
 ) -> Source:
     """Where ``characters`` come from in ``vram``: the file at each one's
     address, when the file's characters are its length
     (:data:`CHARACTER_BYTES`) and its bytes are ``file_bytes``' of that file
-    there."""
+    there; else the file one of ``changed`` has there so, VRAM past the
+    level's Sprite Graphics Changers."""
     by_file: dict[GraphicsFile, set[int]] = {}
     rows: dict[GraphicsFile, Counter[int]] = {}
     file_bytes = cache(file_bytes)
     for address, row, data in characters:
-        held = character_file(vram, address, data, file_bytes)
+        for held_by in (vram, *changed):
+            held = character_file(held_by, address, data, file_bytes)
+            if held is not None:
+                break
         if held is None:
             continue
         file = held[0]
@@ -384,10 +396,11 @@ def usage(
     characters: Collection[Character],
     vram: VramFiles,
     file_bytes: Callable[[GraphicsFile], bytes],
+    changed: Collection[VramFiles] = (),
 ) -> Usage:
     """How many of ``characters`` each palette draws of each file, as
     :func:`source` finds their files: :func:`level_usage` past the
     characters, which reads no widget or document and so runs on a
     thread."""
-    found = source(characters, vram, file_bytes)
+    found = source(characters, vram, file_bytes, changed)
     return {one.file: one.rows for one in found.files}

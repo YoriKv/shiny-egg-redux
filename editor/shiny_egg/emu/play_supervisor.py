@@ -201,7 +201,7 @@ class PlaySupervisor(Supervisor):
         try:
             with child.write_lock:
                 protocol.write_message(child.process.stdin, header, blobs)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return False
         return True
 

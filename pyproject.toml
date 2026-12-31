@@ -6,7 +6,7 @@ name = "shiny-egg-redux"
 dynamic = ["version"]
 description = "Yoshi's Island disassembly, its tooling, and the Shiny Egg editor"
 authors = [{ name = "Epi" }]
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 # GPL-3.0-only, not "or later": the version is pinned deliberately, so a future
 # GPL revision cannot change this project's terms without a decision here.
 license = "GPL-3.0-only"
@@ -58,7 +58,7 @@ link-mode = "copy"
 
 [tool.ruff]
 line-length = 88
-target-version = "py312"
+target-version = "py315"
 # The two package roots. Without them ruff's import sorter cannot tell
 # `yi_tools`/`shiny_egg` from a third-party package.
 src = ["yi", "editor"]

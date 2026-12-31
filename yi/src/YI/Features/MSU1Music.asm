@@ -22,7 +22,7 @@
 ;# - CODE_handle_sound (a JMP.w to CODE_MSU1Music_Frame): once a frame, the track's load, fade and duck.
 ;# - CODE_00C067, the port 3 write (a JMP.w to CODE_MSU1Music_Sound): pause, unpause and the transform's duck.
 ;# - CODE_upload_music_data's port clear (a JSL.l to CODE_MSU1Music_Upload, which runs from the ROM, in the
-;#   main thread): a new setting stops the track and clears the state.
+;#   main thread): a new setting stops the track.
 ;#
 ;# The state is bytes of this block in its work RAM copy: CODE_0082D0 clears below $7E:C000 only, so they keep
 ;# their value across its clears, and the copy at reset starts them at 0. Nothing else writes the block's copy.
@@ -31,10 +31,9 @@
 incsrc "../../Global/HardwareRegisters/MSU1.asm"
 
 ; The settings the table has a column for, $00-$3F: a level header's, the game's own, which have no track, and
-; the added music IDs (yi_tools.msu_music.COLUMNS). At most $40: CODE_MSU1Music_Play doubles an index into
-; MSU1Music_Levels, two columns of them, in 8 bits.
+; the added music IDs (yi_tools.msu_music.COLUMNS). At most $80: CODE_MSU1Music_Play doubles one in 8 bits.
 !MSU1Music_Settings = $40
-assert !MSU1Music_Settings <= $40, "MSU-1 music's columns are over the 64 its 8-bit indexes reach."
+assert !MSU1Music_Settings <= $80, "MSU-1 music's columns are over the 128 its 8-bit indexes reach."
 
 ; What a block address adds to be its work RAM copy's.
 !MSU1Music_WRAM = $7E0000-(YI_MainRAMCodeBlock&$FF0000)
@@ -45,16 +44,13 @@ assert !MSU1Music_Settings <= $40, "MSU-1 music's columns are over the 64 its 8-
 !MSU1Music_Playing = $02
 !MSU1Music_Fading = $03
 
-; The transform's sound (!Define_YI_SoundID70_Transforming, !Define_YI_SoundID71_TransformingCh1) ducks the
-; chip's music for the sound's length; a track is ducked for as many frames, to the share of its volume the
+; The transform's sound (!Define_YI_SoundID70_Transforming) ducks the chip's
+; music for the sound's length; a track is ducked for as many frames, to the share of its volume the
 ; table gives (yi_tools.msu_music.DUCK_LEVEL). A fade's steps take yi_tools.msu_music.FADE_FRAMES frames.
 !MSU1Music_DuckFrames = 208
 
 ; The state, in work RAM.
 !RAM_MSU1Music_Phase = MSU1Music_Phase+!MSU1Music_WRAM
-!RAM_MSU1Music_Paused = MSU1Music_Paused+!MSU1Music_WRAM
-!RAM_MSU1Music_Request = MSU1Music_Request+!MSU1Music_WRAM
-!RAM_MSU1Music_Sent = MSU1Music_Sent+!MSU1Music_WRAM
 !RAM_MSU1Music_Setting = MSU1Music_Setting+!MSU1Music_WRAM
 !RAM_MSU1Music_DuckTimer = MSU1Music_DuckTimer+!MSU1Music_WRAM
 !RAM_MSU1Music_Volume = MSU1Music_Volume+!MSU1Music_WRAM
@@ -63,7 +59,7 @@ assert !MSU1Music_Settings <= $40, "MSU-1 music's columns are over the 64 its 8-
 MSU1Music_Block:
 
 ;---------------------------------------------------------------------------
-; CODE_MSU1Music_Upload -- stops the track and clears the state: JSLed from
+; CODE_MSU1Music_Upload -- stops the track: JSLed from
 ; CODE_upload_music_data where it clears the ports for a new setting, in place
 ; of its REP #$20 : STZ.w !RAM_YI_Global_PlayMusicLo, which it runs. Runs
 ; from the ROM, in the main thread, the reset's before the block is copied
@@ -77,10 +73,6 @@ CODE_MSU1Music_Upload:
 	LDA.b #$00
 	STA.l !REGISTER_MSU1_Write_AudioFlags
 	STA.l !RAM_MSU1Music_Phase
-	STA.l !RAM_MSU1Music_Paused
-	STA.l !RAM_MSU1Music_Request
-	STA.l !RAM_MSU1Music_Sent
-	STA.l !RAM_MSU1Music_DuckTimer
 	REP.b #$20
 	STZ.w !RAM_YI_Global_PlayMusicLo
 	RTL
@@ -90,14 +82,13 @@ CODE_MSU1Music_Upload:
 ; CODE_play_music_track in the NMI's tail, in place of its stores, which it
 ; ends with before it jumps on to CODE_handle_sound.
 ;
-; Acts on a new value only, as the sound engine does: the value held over
-; frames is the one request, and 0 between two counts them as two. A song
-; the table maps for the setting writes its track, and the chip is sent
+; Each value but 0 is a request: the game writes one for a single frame,
+; except in Baby Bowser's room, whose template takes no track. A song the
+; table maps for the setting writes its track, and the chip is sent
 ; $F0 in its place, which stops its music and leaves its sound effects;
 ; the track starts once loaded (CODE_MSU1Music_Frame). The same song asked
-; again restarts it. $F1 fades a playing track; any other value stops the
-; track. Every value but a mapped song goes to the chip as it is. What was
-; sent for a request is kept, so the request held sends it again.
+; again restarts it. $F1 fades the track; any other value stops it. Every
+; value but a mapped song goes to the chip as it is.
 ;
 ; INPUTS:   A = the value: !RAM_YI_Global_PlayMusicLo, or 0 once the engine
 ;           echoes the last; M, X 8-bit; D $0000.
@@ -106,20 +97,8 @@ CODE_MSU1Music_Upload:
 ; MODIFIES: A, X, Y.
 ;---------------------------------------------------------------------------
 CODE_MSU1Music_Play:
-	CMP.b #$00
-	BEQ.b .Zero
-	CMP.l !RAM_MSU1Music_Request
-	BNE.b .New
-	LDA.l !RAM_MSU1Music_Sent			; the request held: what was sent for it
-	BRA.b .Send
-
-.Zero:
-	STA.l !RAM_MSU1Music_Request
-	BRA.b .Pass
-
-.New:
-	STA.l !RAM_MSU1Music_Request
 	TAY
+	BEQ.b .Send
 	LDX.w !RAM_YI_Global_MusicHeaderMirrorLo
 	DEX						; the setting; 0 in the mirror, none
 	CPX.b #!MSU1Music_Settings
@@ -128,23 +107,14 @@ CODE_MSU1Music_Play:
 	BEQ.b .Track
 .Other:
 	LDA.l !RAM_MSU1Music_Phase
-	BEQ.b .PassY
+	BEQ.b .Pass
 	CPY.b #!Define_YI_MusicID_FadeMusicCommand
-	BNE.b .Stop
-	CMP.b #!MSU1Music_Fading
-	BEQ.b .PassY					; already fading
-	CMP.b #!MSU1Music_Playing
 	BEQ.b .Fade
-.Stop:
 	LDA.b #$00
 	STA.l !REGISTER_MSU1_Write_AudioFlags
 	STA.l !RAM_MSU1Music_Phase
-	STA.l !RAM_MSU1Music_Paused
-	STA.l !RAM_MSU1Music_DuckTimer
-.PassY:
-	TYA
 .Pass:
-	STA.l !RAM_MSU1Music_Sent
+	TYA
 .Send:
 	STA.w !REGISTER_APUPort0
 	STA.b !RAM_YI_Global_PreviousMusicLo
@@ -158,26 +128,15 @@ CODE_MSU1Music_Play:
 	STA.l !REGISTER_MSU1_Write_AudioTrackLo
 	LDA.b #$00
 	STA.l !REGISTER_MSU1_Write_AudioTrackHi		; loads it; a playing track stops, the same one restarts
-	STA.l !RAM_MSU1Music_Paused
-	STA.l !RAM_MSU1Music_DuckTimer
 	LDA.b #!MSU1Music_Loading
 	STA.l !RAM_MSU1Music_Phase
 	LDA.b #!Define_YI_MusicID_StopMusicCommand
-	BRA.b .Pass
+	BRA.b .Send
 
-; A fade from the volume heard, ducked or not, over yi_tools.msu_music.FADE_FRAMES frames.
+; A fade from the track's volume, over yi_tools.msu_music.FADE_FRAMES frames.
 .Fade:
 	LDA.l !RAM_MSU1Music_Setting
 	TAX
-	LDA.l !RAM_MSU1Music_DuckTimer
-	BEQ.b .Full
-	TXA
-	CLC
-	ADC.b #!MSU1Music_Settings			; the ducked column
-	TAX
-	LDA.b #$00
-	STA.l !RAM_MSU1Music_DuckTimer
-.Full:
 	LDA.l MSU1Music_Levels+!MSU1Music_WRAM,x
 	XBA
 	LDA.b #$00
@@ -191,7 +150,7 @@ CODE_MSU1Music_Play:
 	SEP.b #$20
 	LDA.b #!MSU1Music_Fading
 	STA.l !RAM_MSU1Music_Phase
-	BRA.b .PassY
+	BRA.b .Pass
 
 ;---------------------------------------------------------------------------
 ; CODE_MSU1Music_Frame -- once a frame: JMPed from CODE_handle_sound in the
@@ -202,7 +161,7 @@ CODE_MSU1Music_Play:
 ; Loading: once audio busy is clear, a missing track has the chip sent the
 ; song after all (the set has it), and a present one its volume and control
 ; written. Fading: the volume steps down, and at 0 the track stops. Ducked:
-; the volume is restored when the timer runs out. A paused track waits.
+; the volume is restored when the timer runs out.
 ;
 ; INPUTS:   M, X 8-bit; D $0000.
 ; OUTPUTS:  port 1 the voice-7 preset; $51 cleared.
@@ -220,11 +179,6 @@ CODE_MSU1Music_Frame:
 .Work:
 	CMP.b #!MSU1Music_Loading
 	BEQ.b .Loading
-	LDA.l !RAM_MSU1Music_Paused
-	BNE.b .Done
-	LDA.l !RAM_MSU1Music_Setting
-	TAX
-	LDA.l !RAM_MSU1Music_Phase
 	CMP.b #!MSU1Music_Fading
 	BEQ.b .Fading
 	LDA.l !RAM_MSU1Music_DuckTimer
@@ -232,6 +186,8 @@ CODE_MSU1Music_Frame:
 	DEC
 	STA.l !RAM_MSU1Music_DuckTimer
 	BNE.b .Done
+	LDA.l !RAM_MSU1Music_Setting
+	TAX
 	LDA.l MSU1Music_Levels+!MSU1Music_WRAM,x	; the duck's end
 	STA.l !REGISTER_MSU1_Write_AudioVolume
 	BRA.b .Done
@@ -258,7 +214,6 @@ CODE_MSU1Music_Frame:
 	LDA.l MSU1Music_Songs+!MSU1Music_WRAM,x		; the song after all
 	STA.w !REGISTER_APUPort0
 	STA.b !RAM_YI_Global_PreviousMusicLo
-	STA.l !RAM_MSU1Music_Sent
 	LDA.b #!MSU1Music_Idle
 	STA.l !RAM_MSU1Music_Phase
 	BRA.b .Done
@@ -286,10 +241,9 @@ CODE_MSU1Music_Frame:
 ;---------------------------------------------------------------------------
 ; CODE_MSU1Music_Sound -- the sound engine's port 3: JMPed from
 ; CODE_00C067 in the NMI's tail, in place of its stores, which it ends with
-; before it jumps on to CODE_00C06C. A new sound while a track plays or
-; fades: pause writes control 0, unpause the control it had, and the
-; transform's sounds duck it to the chip's share for !MSU1Music_DuckFrames
-; (not while it fades: the fade wins).
+; before it jumps on to CODE_00C06C. A new sound while a track plays: pause
+; writes control 0, unpause the control it had, and the transform's sound
+; ducks it to the chip's share for !MSU1Music_DuckFrames.
 ;
 ; INPUTS:   Y = the sound, or 0; M, X 8-bit; D $0000.
 ; OUTPUTS:  port 3 and !RAM_YI_Global_PreviousHighPrioritySoundLo the sound.
@@ -299,8 +253,7 @@ CODE_MSU1Music_Sound:
 	CPY.b !RAM_YI_Global_PreviousHighPrioritySoundLo
 	BEQ.b .Store					; the one sent last
 	LDA.l !RAM_MSU1Music_Phase
-	CMP.b #!MSU1Music_Playing
-	BCC.b .Store					; none playing, or loading
+	BEQ.b .Store
 	LDA.l !RAM_MSU1Music_Setting
 	TAX
 	CPY.b #!Define_YI_SoundID02_Pause
@@ -308,12 +261,6 @@ CODE_MSU1Music_Sound:
 	CPY.b #!Define_YI_SoundID01_Unpause
 	BEQ.b .Unpause
 	CPY.b #!Define_YI_SoundID70_Transforming
-	BEQ.b .Duck
-	CPY.b #!Define_YI_SoundID71_TransformingCh1
-	BNE.b .Store
-.Duck:
-	LDA.l !RAM_MSU1Music_Phase
-	CMP.b #!MSU1Music_Playing
 	BNE.b .Store
 	LDA.l MSU1Music_Levels+!MSU1Music_Settings+!MSU1Music_WRAM,x
 	STA.l !REGISTER_MSU1_Write_AudioVolume
@@ -324,17 +271,11 @@ CODE_MSU1Music_Sound:
 .Pause:
 	LDA.b #$00
 	STA.l !REGISTER_MSU1_Write_AudioFlags		; holds its place
-	INC
-	STA.l !RAM_MSU1Music_Paused
 	BRA.b .Store
 
 .Unpause:
-	LDA.l !RAM_MSU1Music_Paused
-	BEQ.b .Store
 	LDA.l MSU1Music_Controls+!MSU1Music_WRAM,x	; on from there
 	STA.l !REGISTER_MSU1_Write_AudioFlags
-	LDA.b #$00
-	STA.l !RAM_MSU1Music_Paused
 .Store:
 	STY.w !REGISTER_APUPort3
 	STY.b !RAM_YI_Global_PreviousHighPrioritySoundLo
@@ -345,27 +286,24 @@ CODE_MSU1Music_Sound:
 ; MSU1Music_Songs, the song ID its track plays in place of, 0 for none; MSU1Music_Tracks,
 ; its track number; MSU1Music_Controls, play with or without repeat;
 ; MSU1Music_Levels, its volume, then the ducked volume; MSU1Music_Steps, a
-; fade's step a frame from each, 8.8.
+; fade's step a frame from the volume, 8.8.
 ;---------------------------------------------------------------------------
 	incsrc "MSU1Music/Tracks.asm"
 assert MSU1Music_Tracks-MSU1Music_Songs == !MSU1Music_Settings, "MSU1Music/Tracks.asm's songs are not a column per setting."
 assert MSU1Music_Controls-MSU1Music_Tracks == !MSU1Music_Settings, "MSU1Music/Tracks.asm's tracks are not a column per setting."
 assert MSU1Music_Levels-MSU1Music_Controls == !MSU1Music_Settings, "MSU1Music/Tracks.asm's controls are not a column per setting."
 assert MSU1Music_Steps-MSU1Music_Levels == 2*!MSU1Music_Settings, "MSU1Music/Tracks.asm's levels are not two columns."
-assert pc()-MSU1Music_Steps == 4*!MSU1Music_Settings, "MSU1Music/Tracks.asm's steps are not two columns of words."
+assert pc()-MSU1Music_Steps == 2*!MSU1Music_Settings, "MSU1Music/Tracks.asm's steps are not a column of words."
 
 ;---------------------------------------------------------------------------
 ; The state, its bytes in the work RAM copy (!RAM_MSU1Music_*): the block's
 ; last !MSU1Music_StateBytes, after the bytes the code and the table leave of
 ; !MSU1Music_ReservedBytes.
 ;---------------------------------------------------------------------------
-!MSU1Music_StateBytes = 10
+!MSU1Music_StateBytes = 7
 assert pc()-MSU1Music_Block+!MSU1Music_StateBytes <= !MSU1Music_ReservedBytes, "MSU-1 music's code, table and state are over !MSU1Music_ReservedBytes bytes (Features/Features_YI.asm)."
 	fillbyte $FF : fill !MSU1Music_ReservedBytes-!MSU1Music_StateBytes-(pc()-MSU1Music_Block)
 MSU1Music_Phase:	db $00				; !MSU1Music_Idle, _Loading, _Playing or _Fading
-MSU1Music_Paused:	db $00				; set by the pause while a track plays
-MSU1Music_Request:	db $00				; the last value asked of port 0, 0 after a 0
-MSU1Music_Sent:		db $00				; what was sent to port 0 for it
 MSU1Music_Setting:	db $00				; the playing track's setting, its column
 MSU1Music_DuckTimer:	db $00				; the frames the duck has left, 0 for none
 MSU1Music_Volume:	dw $0000			; a fade's volume, 8.8

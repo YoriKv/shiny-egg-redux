@@ -45,6 +45,7 @@ from yi_tools.custom_sprites import (
     write,
 )
 from yi_tools.custom_sprites import slot as slot_of
+from yi_tools.features import CUSTOM_SPRITES
 from yi_tools.patches import ENTRIES, SPRITE
 
 if TYPE_CHECKING:
@@ -81,21 +82,42 @@ def readable(project: Project) -> tuple[CustomSprite, ...]:
     return tuple(row.sprite for row in listed(project) if row.sprite is not None)
 
 
-def refresh_catalog(project: Project | None) -> None:
+def is_on(project: Project) -> bool:
+    """Whether ``project`` has the feature, which carries both kinds of
+    changer too, on."""
+    return CUSTOM_SPRITES.on(project.feature_state)
+
+
+def refresh_catalog(
+    project: Project | None,
+    changers: Iterable[int] = (),
+    unpatched: Iterable[int] = (),
+) -> None:
     """Make ``project``'s custom sprites, sprite nicknames and coded new
-    command sprites the catalog's; none for ``None``."""
+    command sprites the catalog's; none for ``None``. ``changers`` are its
+    Sprite Graphics Changers and ``unpatched`` the IDs either kind of changer's
+    table keeps a sprite patch from (:func:`shiny_egg.sprite_graphics_changers.ids`,
+    :func:`shiny_egg.changer_kinds.unpatched`), which the caller reads from the
+    workspace: a table is an edited file, pending until Save, where the others
+    are on disk."""
     sprite_catalog.use_custom(() if project is None else readable(project))
     sprite_catalog.use_nicknames({} if project is None else project.sprite_nicknames)
     sprite_catalog.use_coded(() if project is None else coded(project))
+    sprite_catalog.use_changers(changers, unpatched)
+
+
+def enabled_patches(project: Project) -> tuple[project_patches.ProjectPatch, ...]:
+    """The patches the next build of ``project`` applies."""
+    # Imported here: the patches read the custom sprites.
+    from shiny_egg import patches as project_patches
+
+    return project_patches.enabled(project)
 
 
 def coded(project: Project) -> frozenset[int]:
     """The new command sprites (:data:`shiny_egg.sprite_catalog.NEW_COMMANDS`)
     an enabled sprite patch of ``project`` gives code."""
-    # Imported here: the patches read the custom sprites.
-    from shiny_egg import patches as project_patches
-
-    rows = project_patches.listed(project)
+    rows = enabled_patches(project)
     return frozenset(id for id in sprite_catalog.NEW_COMMANDS if supplied(rows, id))
 
 

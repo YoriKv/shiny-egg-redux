@@ -6,7 +6,8 @@ the project's inputs change, and a stock file is read once an extraction,
 all at once. An object stream is parsed by ``DATA_object_property_table``
 from the project's built ROM, read again when the ROM changes; until there
 is one, it cannot be. The Rotating Doors' warps are read from the same ROM,
-only once a level places the doors. :class:`~shiny_egg.uses.UseIndex` and
+only once a level places the doors, and from the level settings for a level
+whose doors have their own. :class:`~shiny_egg.uses.UseIndex` and
 :mod:`shiny_egg.warps` read through this. ``docs/editor/search.md`` is the
 design.
 
@@ -19,6 +20,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from shiny_egg.level_settings import every_loaded_doors
 from shiny_egg.levels import (
     LEVEL_FOLDER,
     level_ids,
@@ -91,6 +93,12 @@ class ProjectLevels:
         if self._door_warps is None or self._door_warps[0] != stamp:
             self._door_warps = stamp, rom_door_warps(self._workspace.project)
         return self._door_warps[1]
+
+    def own_door_warps(self) -> dict[int, bytes]:
+        """The warps, as :meth:`door_warps` has them, of each level whose
+        Rotating Doors have their own
+        (:func:`~shiny_egg.level_settings.every_loaded_doors`), by level."""
+        return every_loaded_doors(self._workspace)
 
     def _rom_stamp(self) -> int | None:
         rom = self._workspace.project.rom

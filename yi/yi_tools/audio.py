@@ -21,7 +21,7 @@ is every upload along the route, the later over the earlier
 
 **Songs and sound effects** are read as ``SPC700_Engine_YI.asm``'s code reads
 them, at the ARAM addresses of its labels, from the sound engine pass's symbol
-file (:func:`yi_tools.build.engine_symbols_path`, :class:`EngineAddresses`); a
+file (:func:`yi_tools.build_outputs.engine_symbols_path`, :class:`EngineAddresses`); a
 label missing there raises by name. A song (:func:`walk_song`) is a phrase list of
 pattern pointers and loops; a pattern is eight track pointers; a track is
 durations, notes and the voice commands ``$E0-$FA``, whose operand counts are

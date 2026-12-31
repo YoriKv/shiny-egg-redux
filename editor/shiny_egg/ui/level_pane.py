@@ -68,11 +68,14 @@ from shiny_egg import (
     autoscroll,
     bg1_regions,
     custom_sprites,
+    layer1_changers,
     level_settings,
     parallax,
     ring_population,
     sprite_catalog,
+    sprite_graphics_changers,
     sprite_home,
+    sprite_regions,
     world_map,
 )
 from shiny_egg import patches as project_patches
@@ -125,7 +128,7 @@ from shiny_egg.project_history import (
 )
 from shiny_egg.project_levels import ProjectLevels
 from shiny_egg.record_wording import counted, page_text
-from shiny_egg.sprite_art import SpriteArt
+from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
 from shiny_egg.sprite_catalog import SPECIAL
 from shiny_egg.sprite_pictures import FactsMeasure
 from shiny_egg.sprite_spawns import pictured
@@ -175,6 +178,10 @@ from shiny_egg.uses import UseIndex
 from shiny_egg.warps import Warp, WarpIndex, index_warps, relanded
 from shiny_egg.workspace import Workspace
 from yi_tools.advanced_level_settings import LevelSettings
+from yi_tools.changer_tables import patched_ids
+from yi_tools.layer1_changer import STOCK as LAYER_1_STOCK
+from yi_tools.layer1_changer import Rows as Layer1Rows
+from yi_tools.sprite_graphics_changer import Rows
 
 #: Whether each of a level's groups shows, which grid does, and the canvas's
 #: and the grid's colors: the person's, whatever the project.
@@ -195,11 +202,6 @@ CANVAS_COLOR = QColor(Qt.GlobalColor.black)
 #: What a gesture refused while Render Only or Camera Preview is on says.
 RENDER_ONLY_SAID = f"Render Only is on: press {RENDER_ONLY_KEY} to edit"
 CAMERA_PREVIEW_SAID = f"Camera Preview is on: press {CAMERA_PREVIEW_KEY} to edit"
-
-
-def _changers(document: Level) -> tuple[bg1_regions.Changer, ...]:
-    """The Graphic/Palette Changers among ``document``'s sprites."""
-    return bg1_regions.changers(placed.sprite for placed in document.sprites)
 
 
 def shown_key(group: Group) -> str:
@@ -387,6 +389,22 @@ class LevelPane(QTabWidget):
         #: landmarks' map arrivals need: read when a project opens and when
         #: its features change, not on every staged edit.
         self._arrivals_on = False
+        #: The project's Sprite Graphics Changers, as Save would leave them
+        #: (:mod:`shiny_egg.sprite_regions`), none while the table cannot be
+        #: read; and whether the project has the feature on, read when
+        #: :attr:`_arrivals_on` is.
+        self.sprite_changers: Rows = sprite_regions.NO_ROWS
+        self._changers_on = False
+        #: Its Graphic/Palette Changers (:mod:`shiny_egg.bg1_regions`), the
+        #: same way: the source's while the table cannot be read, and
+        #: ``None`` with the feature off; and the command sprites the
+        #: project's enabled sprite patches have, read when it opens, when
+        #: its features change and when its inputs do.
+        self.layer_1_changers: Layer1Rows | None = None
+        self._patched: frozenset[int] = frozenset()
+        #: Why each kind's table could not be read, by what the kind is
+        #: called.
+        self._changers_unread: dict[str, str] = {}
         #: The autoscroll tracks as Save would leave them, which every tab
         #: draws; ``None`` while they cannot be read. The bytes they were
         #: read from, or why they could not be; and a read after the moment's
@@ -680,6 +698,7 @@ class LevelPane(QTabWidget):
                 self.nicknames = {}
                 self._files = None
                 self.use_index = None
+                self._changers_on = False
                 self._index_autoscroll()
             else:
                 self.nicknames = workspace.project.nicknames
@@ -692,6 +711,7 @@ class LevelPane(QTabWidget):
                 self.use_index = UseIndex(self._files)
                 self._index_warps()
                 self._arrivals_on = level_settings.feature_on(workspace)
+                self._follow_features()
                 self._index_landmarks()
                 self._expandable = expandable(workspace.project)
                 self._index_autoscroll()
@@ -702,6 +722,7 @@ class LevelPane(QTabWidget):
                 self._reopen(workspace.project)
         finally:
             self._arranging = False
+        self._index_changers()
         self._keep()
         self._followed()
         self._arrived()
@@ -882,7 +903,9 @@ class LevelPane(QTabWidget):
         self._index_warps()
         was = self._arrivals_on
         self._arrivals_on = level_settings.feature_on(self._workspace)
+        self._follow_features()
         self._index_landmarks()
+        self._index_changers()
         self._expandable = expandable(self._project)
         self._index_autoscroll()
         if self._arrivals_on != was:
@@ -1146,7 +1169,7 @@ class LevelPane(QTabWidget):
         if document.carries_settings:
             self._stage_settings(document)
         self._title(tab)
-        changers = _changers(document)
+        changers = self._swaps(document)
         if (
             tab.snapshot is not None
             and tab.drawn_stream is not None
@@ -1205,8 +1228,8 @@ class LevelPane(QTabWidget):
             level_settings.stage_tab_part(self._workspace, document.stored_settings())
         except level_settings.LevelSettingsError as error:
             self.warned.emit(
-                "The level's middle ring checkpoints, added music ID and pause "
-                f"menu items were not updated: {error}"
+                "The level's middle ring checkpoints, added music ID, pause menu "
+                f"items and Rotating Doors' exits were not updated: {error}"
             )
 
     def _ask(
@@ -1248,6 +1271,7 @@ class LevelPane(QTabWidget):
         preview: bool = False,
         art: bool = False,
         wanted: tuple[int, ...] = (),
+        changed: Mapping[int, InEffect] = NO_CHANGES,
     ) -> Request:
         """A request for ``level`` of the project, with its seed and its
         world, and for a picture the changers of ``document``, else of
@@ -1256,9 +1280,9 @@ class LevelPane(QTabWidget):
         if art:
             changers = ()
         elif document is not None:
-            changers = _changers(document)
+            changers = self._swaps(document)
         else:
-            changers = bg1_regions.stream_changers(sprites)
+            changers = bg1_regions.stream_swaps(self.layer_1_changers, sprites)
         return Request(
             self._project,
             level,
@@ -1271,6 +1295,7 @@ class LevelPane(QTabWidget):
             sprites=sprites,
             art=art,
             wanted=wanted,
+            changed=changed,
             patches=self.picture_patches,
             collision=self.shown(Group.COLLISION),
             changers=changers,
@@ -1297,7 +1322,10 @@ class LevelPane(QTabWidget):
             return
         document = tab.editor.document
         centre = None if tab.look is None else tab.view.centre
-        wanted = tab.editor.art_plan.part(document.sprites, self._basis(tab), centre)
+        changed = self.past_changers(tab)
+        wanted = tab.editor.art_plan.part(
+            document.sprites, self._basis(tab), centre, changed
+        )
         if not wanted:
             self._loader.forget_art(tab.level)
             self._art_done(tab)
@@ -1312,6 +1340,11 @@ class LevelPane(QTabWidget):
                 sprites=document.sprite_stream,
                 art=True,
                 wanted=wanted,
+                changed={
+                    index: changed[placed.uid]
+                    for index, placed in enumerate(document.sprites)
+                    if placed.uid in changed
+                },
             )
         )
 
@@ -1496,6 +1529,7 @@ class LevelPane(QTabWidget):
             self._reread_stages(self._stages_saved, self._stages_saved_unread)
         self._index_warps()
         self._index_landmarks()
+        self._index_changers()
         self._autoscroll_later.start()
         self._previews.sources_changed()
         self.sprite_portraits.follow()
@@ -1563,6 +1597,103 @@ class LevelPane(QTabWidget):
         self.landmarks = found
         for tab in self._tabs.values():
             tab.editor.set_landmarks(into(found, tab.level))
+
+    def _follow_features(self) -> None:
+        """Read whether the project has the changers, and which of their IDs
+        its sprite patches have."""
+        self._changers_on = custom_sprites.is_on(self._workspace.project)
+        self._patched = (
+            patched_ids(project_patches.enabled(self._project))
+            if self._changers_on
+            else frozenset()
+        )
+
+    def _index_changers(self) -> None:
+        """Read both kinds of changer again. Where the Sprite Graphics
+        Changers differ, the current tab asks the art of the records whose
+        files or palette in effect did, and what follows the editor follows
+        them; another tab asks when it is shown. Where the Graphic/Palette
+        Changers do, the levels that place one that changed are drawn again
+        (:meth:`_redraw_changed`). A table that cannot be read is said by
+        name, once, and changes nothing."""
+        rows = sprite_regions.NO_ROWS
+        layer_1 = None
+        if self._changers_on:
+            rows = self._changers_read(
+                f"{sprite_graphics_changers.NAME}s", sprite_regions.read_rows, rows
+            )
+            layer_1 = self._changers_read(
+                f"{layer1_changers.NAME}s",
+                lambda reads: bg1_regions.read_rows(reads, self._patched),
+                LAYER_1_STOCK,
+            )
+        if layer_1 != self.layer_1_changers:
+            self.layer_1_changers = layer_1
+            self._redraw_changed()
+        if rows == self.sprite_changers:
+            return
+        self.sprite_changers = rows
+        if self.tab is not None:
+            self._pump(self.tab)
+            self.changed.emit()
+
+    def _changers_read[T](
+        self, called: str, read: Callable[[Workspace], T], unreadable: T
+    ) -> T:
+        """What ``read`` makes of a kind of changer's table, or
+        ``unreadable``, the reason said when it is a new one."""
+        try:
+            rows = read(self._workspace)
+        except (OSError, ValueError) as error:
+            reason = failure_text(error, ValueError)
+            if self._changers_unread.get(called) != reason:
+                self._changers_unread[called] = reason
+                self.warned.emit(f"The {called} cannot be read: {reason}")
+            return unreadable
+        self._changers_unread.pop(called, None)
+        return rows
+
+    def _swaps(self, document: Level) -> tuple[bg1_regions.Swap, ...]:
+        """What ``document``'s Graphic/Palette Changers change, as the
+        project has them."""
+        return bg1_regions.swaps(
+            self.layer_1_changers, (placed.sprite for placed in document.sprites)
+        )
+
+    def _redraw_changed(self) -> None:
+        """The Graphic/Palette Changers' table changed: the current tab is
+        drawn again where what its level's change did, and another such tab
+        when it is next current. The sprites' art stays: it is captured with
+        Layer 1 as the level's load leaves it."""
+        for level, tab in self._tabs.items():
+            if tab.drawn_stream is None:
+                continue
+            changers = bg1_regions.stream_swaps(
+                self.layer_1_changers, self.held(level).sprites
+            )
+            if changers == tab.drawn_changers:
+                continue
+            self._loader.forget(level)
+            tab.previewed = None
+            if tab is not self.tab:
+                tab.outdated = tab.snapshot is not None
+            elif tab.editor.document is None or tab.outdated:
+                self._request(tab)
+            else:
+                self._redraw(tab.editor.document)
+
+    def past_changers(self, tab: LevelTab) -> Mapping[int, InEffect]:
+        """What is in effect at each sprite record of ``tab``'s document
+        where a changer makes it other than the level's own, by uid; none
+        before the level has a picture, which says where it is entered."""
+        if tab.snapshot is None:
+            return NO_CHANGES
+        return sprite_regions.past_changers(
+            self.sprite_changers,
+            self._workspace,
+            tab.editor.document,
+            tab.snapshot.entrance,
+        )
 
     def _stored_settings(self, level: int) -> LevelSettings | None:
         """``level``'s settings, as Save would leave them, for its tab's
@@ -1874,6 +2005,8 @@ class LevelPane(QTabWidget):
         for tab in self._tabs.values():
             self._title(tab)
         self._follow_settings()
+        self._follow_features()
+        self._index_changers()
         self._withhold()
         self._previews.gather_assets()
         self.sprite_portraits.follow()
@@ -2246,7 +2379,11 @@ class LevelPane(QTabWidget):
         records: laid on the canvas, and the next part asked."""
         tab = self._tabs[request.level]
         tab.editor.show_art(
-            request.document, request.wanted, art, (request.stream, request.seed)
+            request.document,
+            request.wanted,
+            art,
+            (request.stream, request.seed),
+            request.changed,
         )
         # The properties panel says whether a selected sprite is hidden until
         # woken; a part without one leaves the panel be.
@@ -2264,7 +2401,9 @@ class LevelPane(QTabWidget):
         tab = self._tabs[request.level]
         tab.art_started = None
         if tab.drawn_stream is not None:
-            tab.editor.art_plan.give_up(tab.editor.document.sprites, self._basis(tab))
+            tab.editor.art_plan.give_up(
+                tab.editor.document.sprites, self._basis(tab), self.past_changers(tab)
+            )
         self.warned.emit(
             f"Level {label(request.level)}: some sprites could not be drawn and"
             f" are shown by their numbers. {message}"

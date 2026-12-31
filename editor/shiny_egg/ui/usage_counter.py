@@ -15,6 +15,9 @@ from shiny_egg.graphics import GraphicsError, GraphicsFile
 from shiny_egg.graphics_rows import NO_USAGE
 from shiny_egg.graphics_source import Usage, VramFiles
 from shiny_egg.level_colors import LevelCurrent
+from shiny_egg.level_settings import Graphics
+from shiny_egg.sprite_art import InEffect
+from shiny_egg.sprite_regions import as_setting
 from shiny_egg.ui.level_tab import LevelTab
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
@@ -90,19 +93,30 @@ def usage_job(
     files: Sequence[GraphicsFile],
     read: Loading,
     view: WorkspaceView,
+    changed: Mapping[int, InEffect],
 ) -> Callable[[], Usage]:
     """The count of the current level's usage for a reader's thread: its
     characters gathered here, from ``tab``'s picture of ``current``, and their
-    files found there in ``files`` as ``view`` reads them."""
+    files found there in ``files`` as ``view`` reads them, those of a sprite
+    past a Sprite Graphics Changer in its files too, ``changed``
+    (:meth:`~shiny_egg.ui.level_pane.LevelPane.past_changers`)."""
     characters = graphics_source.level_characters(
         tab.snapshot, tab.editor.document, tab.editor.art_plan.art
     )
+
+    def vram(graphics: Graphics | None) -> VramFiles:
+        return VramFiles.of_level(
+            files, read, current.fields, current.world, graphics=graphics
+        )
+
     return lambda: graphics_source.usage(
         characters,
-        VramFiles.of_level(
-            files, read, current.fields, current.world, graphics=current.graphics
-        ),
+        vram(current.graphics),
         lambda file: _raw_or_nothing(view, file),
+        [
+            vram(as_setting(current.graphics, six))
+            for six in sorted({one.files for one in changed.values()})
+        ],
     )
 
 

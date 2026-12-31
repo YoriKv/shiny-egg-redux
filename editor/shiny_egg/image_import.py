@@ -53,6 +53,7 @@ from shiny_egg.image_import_pack import (
     oriented,
     pack,
 )
+from shiny_egg.stoppable import checked, checkpoint
 from shiny_egg.tiles import H_FLIP, PALETTE_SHIFT, PRIORITY, V_FLIP
 
 #: A cell's pixels, one color index a byte, row-major.
@@ -92,6 +93,9 @@ EDGE_SWAPS = 2
 EDGE_CANDIDATES = 6
 #: The most Lloyd passes moving a row's other colors after a trade.
 EDGE_REFIT_PASSES = 4
+#: How many of a picture's colors a loop over them takes between two
+#: checkpoints (:mod:`shiny_egg.stoppable`).
+_COLORS_CHECKED = 1024
 
 
 @dataclass(frozen=True)
@@ -302,14 +306,16 @@ def scaled(picture: Picture, width: int, height: int) -> Picture:
             ]
             for c in range(4)
         ]
-        for start in range(0, len(data), source_width * 4)
+        for start in checked(range(0, len(data), source_width * 4))
     ]
     across = _spans(source_width, width)
     down = _spans(picture.height, height)
-    narrowed = [[_averaged(channel, across) for channel in line] for line in lines]
+    narrowed = [
+        [_averaged(channel, across) for channel in line] for line in checked(lines)
+    ]
     out = bytearray(width * height * 4)
     at = 0
-    for start, end in down:
+    for start, end in checked(down):
         block = narrowed[start:end]
         count = end - start
         sums = (
@@ -467,7 +473,7 @@ def _read(canvas: Picture, side: int) -> list[_Read]:
     if sys.byteorder == "big":
         values.byteswap()
     cells = []
-    for top in range(0, canvas.height, side):
+    for top in checked(range(0, canvas.height, side)):
         for left in range(0, width, side):
             pixels = [
                 values[at]
@@ -484,7 +490,7 @@ def _matched(read: Sequence[_Read], rows: Sequence[Row], dither: Dither) -> list
     order = sorted(rows, key=_value)
     nearest = [_Nearest(row) for row in order]
     cells = []
-    for side, left, top, pixels, keys, counts in read:
+    for side, left, top, pixels, keys, counts in checked(read):
         if not counts:
             cells.append(Cell(order[0].value, bytes(side * side), 0))
             continue
@@ -704,14 +710,14 @@ def _made(
     made = order
     for _ in range(MAKE_ROUNDS):
         merged: list[Counter[int]] = [Counter() for _ in order]
-        for counts, at in zip(drawn, assignment, strict=True):
+        for counts, at in zip(checked(drawn), assignment, strict=True):
             merged[at].update(counts)
         made = [
             _fitted(counts, row, spec.colors) if counts else row
             for counts, row in zip(merged, order, strict=True)
         ]
         nearest = [_Nearest(row) for row in made]
-        again = [_best(counts, nearest) for counts in drawn]
+        again = [_best(counts, nearest) for counts in checked(drawn)]
         if again == assignment:
             break
         assignment = again
@@ -726,7 +732,7 @@ def _split(drawn: Sequence[Counter[int]], count: int) -> list[int]:
     spread widest split at the weighted median of that channel, the lower
     half first, until there are ``count`` groups or none can be split."""
     means = []
-    for counts in drawn:
+    for counts in checked(drawn):
         total = sum(counts.values())
         means.append(
             (
@@ -815,6 +821,7 @@ def _reduced(counts: Counter[int], colors: int) -> list[Color]:
     items = sorted((*_color(key), count) for key, count in counts.items())
     boxes = [items]
     while len(boxes) < colors:
+        checkpoint()
         widest = None
         for at, box in enumerate(boxes):
             if len(box) < 2:
@@ -834,7 +841,7 @@ def _reduced(counts: Counter[int], colors: int) -> list[Color]:
     centers = [_mean(box) for box in boxes]
     for _ in range(REFINE_PASSES):
         sums = [[0, 0, 0, 0] for _ in centers]
-        for red, green, blue, count in items:
+        for red, green, blue, count in checked(items, _COLORS_CHECKED):
             best, least = 0, -1
             for at, (r, g, b) in enumerate(centers):
                 # graphics_png.redmean, inlined for speed.
@@ -895,7 +902,7 @@ class _Edging:
         self.weight = weight
         self.colors = {key: _color(key) for key in sorted(set().union(*drawn))}
         self.where: dict[int, list[tuple[int, int]]] = {key: [] for key in self.colors}
-        for cell, counts in enumerate(drawn):
+        for cell, counts in enumerate(checked(drawn)):
             for key, count in counts.items():
                 self.where[key].append((cell, count))
 
@@ -913,7 +920,7 @@ class _EdgeRow:
         self.weights: dict[int, int] = {}
         self._lost: dict[int, list[int]] = {n: [] for n in range(1, len(colors))}
         weight = edging.weight
-        for key, color in edging.colors.items():
+        for key, color in checked(edging.colors.items(), _COLORS_CHECKED):
             (first, near), (second, _) = sorted(
                 (redmean(color, colors[n]), n) for n in range(1, len(colors))
             )[:2]
@@ -924,11 +931,11 @@ class _EdgeRow:
             self._lost[near].append(key)
         self.plain = [
             sum(self.first[key] * count for key, count in counts.items())
-            for counts in edging.drawn
+            for counts in checked(edging.drawn)
         ]
         self.weighed = [
             sum(self.weights[key] * count for key, count in counts.items())
-            for counts in edging.drawn
+            for counts in checked(edging.drawn)
         ]
         self._removed: dict[int, dict[int, list[int]]] = {}
 
@@ -940,7 +947,7 @@ class _EdgeRow:
         if found is None:
             found = self._removed[out] = {}
             weight = edging.weight
-            for key in self._lost[out]:
+            for key in checked(self._lost[out], _COLORS_CHECKED):
                 plain = self.second[key] - self.first[key]
                 weighed = weight(self.second[key]) - self.weights[key]
                 for cell, count in edging.where[key]:
@@ -1039,7 +1046,7 @@ def _edge_candidates(
     most summed weight in it, the lowest color among equals, none of no
     weight."""
     weighed: Counter[int] = Counter()
-    for counts, row in zip(edging.drawn, assignment, strict=True):
+    for counts, row in zip(checked(edging.drawn), assignment, strict=True):
         if row == at:
             for key, count in counts.items():
                 weighed[key] += state.weights[key] * count
@@ -1070,7 +1077,7 @@ def _edge_trials(
     weight = edging.weight
     common: dict[int, list[int]] = {}
     fixes: dict[int, dict[int, list[int]]] = {}
-    for key, drawn in edging.colors.items():
+    for key, drawn in checked(edging.colors.items(), _COLORS_CHECKED):
         distance = redmean(drawn, color)
         first, second = state.first[key], state.second[key]
         if distance < first:
@@ -1087,7 +1094,7 @@ def _edge_trials(
                 _add(fixed, cell, plain * count, weighed * count)
     trials = []
     none: dict[int, list[int]] = {}
-    for out in range(1, len(state.colors)):
+    for out in checked(range(1, len(state.colors))):
         if out in traded:
             continue
         removed = state.removed(out, edging)
@@ -1124,14 +1131,14 @@ def _refitted(
     color not in ``traded`` that draws a pixel moved to the 15-bit color
     nearest their mean."""
     counts: Counter[int] = Counter()
-    for held, row in zip(edging.drawn, assignment, strict=True):
+    for held, row in zip(checked(edging.drawn), assignment, strict=True):
         if row == at:
             counts.update(held)
     colors = list(colors)
     indexes = range(1, len(colors))
     for _ in range(EDGE_REFIT_PASSES):
         sums: dict[int, list[int]] = {}
-        for key, count in counts.items():
+        for key, count in checked(counts.items(), _COLORS_CHECKED):
             drawn = edging.colors[key]
             near = min(indexes, key=lambda n: redmean(drawn, colors[n]))
             held = sums.setdefault(near, [0, 0, 0, 0])
@@ -1160,7 +1167,7 @@ def cut(cells: Sequence[Cell]) -> tuple[list[CellPixels], list[Word]]:
     distinct: list[CellPixels] = []
     held: dict[CellPixels, int] = {}
     words: list[Word] = []
-    for cell in cells:
+    for cell in checked(cells):
         pixels = cell.pixels
         for h_flip, v_flip in ORIENTATIONS:
             stored = oriented(pixels, h_flip, v_flip)
@@ -1325,7 +1332,7 @@ class _Attempts:
         by that one as its word flips it, its error from the picture."""
         out = []
         for at, (cell, (number, h_flip, v_flip, value)) in enumerate(
-            zip(self.cells, self.words, strict=True)
+            zip(checked(self.cells), self.words, strict=True)
         ):
             by, turn = drawn[number]
             if by == number:
@@ -1406,7 +1413,7 @@ def rendered(result: Result) -> Picture:
     width, side = spec.width, spec.cell
     canvas = result.canvas
     lines = []
-    for y in range(spec.height):
+    for y in checked(range(spec.height)):
         start = y * width
         cell_row = y // side * spec.cells_wide
         line = []
@@ -1420,7 +1427,7 @@ def rendered(result: Result) -> Picture:
 
 #: What runs the engine for the dialog: :func:`convert`'s arguments in, the
 #: result and its layer drawn out. :func:`convert_drawn` runs it here,
-#: :class:`shiny_egg.image_import_child.Converter` in a child process.
+#: :class:`shiny_egg.image_import_converter.Converter` in an interpreter.
 type Engine = Callable[
     [Picture, LayerSpec, Sequence[Row], Settings, Collection[int]],
     tuple[Result, Picture],

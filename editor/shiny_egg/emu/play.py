@@ -42,6 +42,7 @@ from shiny_egg.play_request import (
     Pumped,
     Read,
 )
+from shiny_egg.preview import patched
 from shiny_egg.run_layout import (
     differing_runs,
     placements,
@@ -160,6 +161,10 @@ class PlaySession(Session):
             Path(rom), lambda: MesenCore(video=True, audio=self._audio), tracks=True
         )
         core = self._core
+        # The base level is reached: a run plays the project's own numbers.
+        self._write(self._own_numbers)
+        self._image = patched(self._image, 0, self._own_numbers)
+        self._opened = patched(self._opened, 0, self._own_numbers)
         # The seeded decorations' sites, so a run is played on the
         # cartridge's own code (:meth:`_unseed`).
         self._seeded = differing_runs(self._image, self._opened)
@@ -677,13 +682,23 @@ class PlaySession(Session):
         fresh = latest is not None and latest[0] != seen
         if not (fresh or self._paused):
             return Pumped(seen if latest is None else latest[0], *status, lag=lag)
-        read = tuple(self._core.read(*where) for where in reads)
+        read = tuple(self._ram(*where) for where in reads)
         registers = self._superfx() if superfx else None
         if not fresh:
             return Pumped(seen, *status, lag=lag, reads=read, superfx=registers)
         return Pumped(
             latest[0], *status, *latest[1:], lag=lag, reads=read, superfx=registers
         )
+
+    def _ram(self, memory: str, offset: int, length: int) -> bytes:
+        """``length`` bytes of ``memory`` from ``offset``, as the bus has
+        them: past the SuperFX RAM's size the RAM again."""
+        size = self._core.memory_size(memory)
+        found = b""
+        while len(found) < length:
+            at = (offset + len(found)) % size
+            found += self._core.read(memory, at, min(length - len(found), size - at))
+        return found
 
     def _superfx(self) -> SuperFX:
         """The SuperFX as the machine stands when paused, else as the last

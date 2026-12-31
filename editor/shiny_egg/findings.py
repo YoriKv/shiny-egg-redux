@@ -10,8 +10,8 @@ A level's checks reuse what the editor says elsewhere: the placement caps
 (:mod:`shiny_egg.sprite_caps`), the required needs
 (:mod:`shiny_egg.sprite_neighbors`), the spriteset
 (:func:`shiny_egg.list_filters.in_spriteset`) and the budget
-(:mod:`shiny_egg.level_budget`). ``docs/editor/statistics.md`` is the
-design.
+(:mod:`shiny_egg.level_budget`). The Rotating Doors' reach is its own.
+``docs/editor/statistics.md`` is the design.
 
 Qt-free.
 """
@@ -37,6 +37,7 @@ from shiny_egg.level_stats import (
 from shiny_egg.levels import label
 from shiny_egg.sprite_catalog import info as sprite_info
 from shiny_egg.sprite_neighbors import STOPS
+from shiny_egg.stages import ROTATING_DOORS
 
 
 class Severity(IntEnum):
@@ -105,6 +106,31 @@ def tally(found: Iterable[Finding]) -> dict[Severity, int]:
     return counts
 
 
+#: The columns of a screen, and the rows, the Rotating Doors' center may be on
+#: for every door to land on its screen: they circle it two cells away, and
+#: fall. The door Yoshi enters takes the exit of the screen he is on, and its
+#: warp is in the center's (``CODE_rotating_door_set_exit``).
+DOORS_COLUMNS = range(3, 14)
+DOORS_ROWS = range(0, 14)
+
+
+def _doors_findings(stats: LevelStats, subject: str) -> list[Finding]:
+    """Each Rotating Doors sprite too near an edge of its screen."""
+    return [
+        Finding(
+            Severity.WARNING,
+            subject,
+            f"{sprite_info(item.id).name} at cell {item.x}, {item.y}: too close to"
+            f" the edge of screen ${screen_of(item.x, item.y):02X}, so a door may"
+            f" land on the next screen and take that screen's exit",
+            (Place(stats.level, sprites=(index,)),),
+        )
+        for index, item in enumerate(stats.placed)
+        if item.id == ROTATING_DOORS
+        and (item.x % 16 not in DOORS_COLUMNS or item.y % 16 not in DOORS_ROWS)
+    ]
+
+
 def listed(parts: list[str]) -> str:
     """``parts`` as prose: ``A``, ``A and B``, ``A, B and C``."""
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
@@ -168,6 +194,7 @@ def level_findings(
             )
         )
     said += _cap_findings(stats, subject)
+    said += _doors_findings(stats, subject)
     for item in stats.empty_warps:
         said.append(
             Finding(
@@ -176,6 +203,17 @@ def level_findings(
                 f"the exit on screen ${item.screen:02X} leads to"
                 f" {label(item.destination)}, an empty level",
                 (Place(level, exit=item.screen),),
+            )
+        )
+    if stats.missing_mode is not None:
+        said.append(
+            Finding(
+                Severity.ERROR,
+                subject,
+                f"its Yoshi mode is ${stats.missing_mode:02X}, which the project"
+                f" does not have, so the ROM cannot be built: choose another in"
+                f" Level > Level Header",
+                (Place(level),),
             )
         )
     measured = stats.measured
@@ -202,13 +240,19 @@ def level_findings(
         file is not None for file in stats.graphics[SPRITE_SLOTS]
     ):
         spriteset += " as its Level Graphics change it"
+    unloaded = f"its graphics are not in {spriteset}"
+    if any(changer.loads_file for changer in stats.changers):
+        unloaded = (
+            f"its graphics are not loaded where it is, by {spriteset} or by a"
+            f" Sprite Graphics Changer"
+        )
     for id, indexes in sorted(measured.unloaded.items()):
         said.append(
             Finding(
                 Severity.WARNING,
                 subject,
-                f"{_placed(id, len(indexes))}: its graphics are not in"
-                f" {spriteset}, so it may show the wrong graphics",
+                f"{_placed(id, len(indexes))}: {unloaded}, so it may show the"
+                f" wrong graphics",
                 (Place(level, sprites=indexes),),
             )
         )

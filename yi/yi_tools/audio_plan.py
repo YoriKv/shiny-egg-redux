@@ -58,7 +58,7 @@ from pathlib import Path
 
 from yi_tools import audio
 from yi_tools.audio import Tables
-from yi_tools.build import engine_symbol_file, symbol_files
+from yi_tools.build_outputs import engine_symbol_file, symbol_files
 from yi_tools.custom_songs import INTRO, TO_MAP
 from yi_tools.msu import msu_path
 from yi_tools.symbols import SymbolTable, load_symbol_file

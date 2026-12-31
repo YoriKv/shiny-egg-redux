@@ -61,9 +61,10 @@ APP_NAME = "shiny-egg"
 # the same way: a POSIX absolute path means nothing to uv.exe.
 ENTRY_POINT = "editor/shiny_egg/__main__.py"
 # The yi_tools modules the build reads as source at run time, to key its cache
-# of compiled streams (`yi_tools.packed.CODEC_SOURCES`). PyInstaller keeps a
-# module compiled in its archive, so these ship as files as well.
-CODEC_SOURCES = ("lz2", "lz16", "packed")
+# of compiled streams (`yi_tools.packed.CODEC_SOURCES`). PyInstaller ships a
+# module compiled, so the sources of these are added beside their .pyc, and
+# Python imports the source of the two.
+CODEC_SOURCES = ("lz2", "lz16", "stream_codec")
 VERSION_FILE = REPO_ROOT / "editor" / "shiny_egg" / "__init__.py"
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 
@@ -382,6 +383,11 @@ def pyinstaller_command(
     """The freeze.
 
     ``--windowed``: no console window on Windows and macOS (a no-op on Linux).
+    ``--debug noarchive``: every module ships as a file and none in the
+    executable's archive. The archive's importer exists in the main interpreter
+    only, and a build compresses graphics in others (`yi_tools.packed.price`),
+    which would find no module, the standard library's included. It turns no
+    debug output on.
     PySide6's bundled PyInstaller hooks pull in the Qt plugins.
     ``--collect-data``: PyInstaller follows imports only, so the package's data
     files (shiny_egg/resources) must be collected explicitly or the frozen app
@@ -420,6 +426,8 @@ def pyinstaller_command(
         "--name",
         APP_NAME,
         "--windowed",
+        "--debug",
+        "noarchive",
         "--noconfirm",
     ]
     if clean:

@@ -10,6 +10,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from shiny_egg import APP_NAME, __version__
+from shiny_egg.build import share_compressed
 from shiny_egg.project import projects, projects_root
 from shiny_egg.ui.icon_font import app_pixmap
 from shiny_egg.ui.main_window import MainWindow
@@ -72,6 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # --help and --version are answered here, before Qt starts, so they work
     # with no display. Known args only: a Qt option beside them is not ours.
     parser.parse_known_args(raw[1:])
+    share_compressed()
     app = create_app(raw)
     # Qt has taken its own options, and a value of one, out by now: parsed
     # before, `-platform offscreen` would read as a project called

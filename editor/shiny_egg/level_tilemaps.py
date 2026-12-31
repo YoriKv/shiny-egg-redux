@@ -51,7 +51,7 @@ from shiny_egg.tilemaps import (
 )
 from shiny_egg.tilemaps import level as level_scene
 from shiny_egg.workspace import Reads
-from yi_tools.advanced_level_settings import TILEMAP_FILES, TILEMAP_LAYERS
+from yi_tools.advanced_level_settings import TILEMAP_LAYERS, tilemap_files
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ LAYERS = (
     TilemapLayer(1, 3, "Layer 3 tilemap", BG3_TILESET, BG3_TILEMAP),
 )
 assert len(LAYERS) == TILEMAP_LAYERS
-#: The file a Layer 3 tilemap of which loads nothing.
+#: The file a tileset's row names for a Layer 3 that loads none.
 NO_FILE = 0
 #: Why a setting's file number is no tilemap to offer or open.
 NO_SUCH_TILEMAP = "the project has no such tilemap"
@@ -95,8 +95,7 @@ class TilemapFit:
         something of it, and it is of the kind and length."""
         return (
             file.id is not None
-            and file.id in TILEMAP_FILES
-            and not (self.layer.layer == 3 and file.id == NO_FILE)
+            and file.id in tilemap_files(self.layer.layer)
             and file.kind in self.kinds
             and file.size in self.sizes
         )

@@ -44,7 +44,7 @@ current level. ``docs/editor/level-graphics.md`` is the design.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, Signal
@@ -109,9 +109,12 @@ from shiny_egg.level_settings import (
     read_settings,
     set_graphics,
     set_tilemaps,
+    shown_graphics,
 )
 from shiny_egg.level_settings import level_tilemaps as level_tilemaps_of
 from shiny_egg.level_tilemaps import LAYERS, TilemapLayer, edit_slot, tilemap_file
+from shiny_egg.list_filters import spriteset
+from shiny_egg.sprite_regions import unchanged
 from shiny_egg.tilemap_layers import EditRequest, Slot
 from shiny_egg.tilemaps import STAGED_INPUTS, Sources, sources_in
 from shiny_egg.ui.file_list import GRAPHICS_READING, GRAPHICS_UNREAD, ROW_SAMPLE
@@ -1184,7 +1187,9 @@ class LevelGraphicsWindow(LevelWindow):
         """Mark the characters the current tab's selection draws
         (:func:`~shiny_egg.graphics_source.selection_characters`) on the
         column the last reading drew for its level; none while it shows
-        another level or the tab has no picture. A selection changed to one
+        another level or the tab has no picture. A sprite past a Sprite
+        Graphics Changer marks none in a slot that holds another file there
+        than the column draws. A selection changed to one
         with marks, none of them in view, is scrolled to."""
         self._marking.cancel()
         tab = self._pane.tab
@@ -1204,10 +1209,25 @@ class LevelGraphicsWindow(LevelWindow):
             self.marks = NO_MARKS
         else:
             editor = tab.editor
-            drawn = graphics_source.selection_characters(
-                tab.snapshot, editor.document, selection, editor.art_plan.art
-            )
-            self.marks = marks(found.column, (address for address, _, _ in drawn))
+            changed = self._pane.past_changers(tab)
+            past = selection & changed.keys()
+
+            def drawn(uids: Collection[int]) -> set[int]:
+                return {
+                    address
+                    for address, _, _ in graphics_source.selection_characters(
+                        tab.snapshot, editor.document, uids, editor.art_plan.art
+                    )
+                }
+
+            own = drawn(selection - past)
+            if past:
+                files = spriteset(
+                    editor.document, shown_graphics(self._workspace, tab.level)
+                )
+                for uid in past:
+                    own |= unchanged(drawn({uid}), files, changed[uid].files)
+            self.marks = marks(found.column, own)
         held = self.marks
         for index, sheet in self._band_sheets.items():
             sheet.set_marked(held.cells.get(index, frozenset()))
@@ -1281,7 +1301,14 @@ class LevelGraphicsWindow(LevelWindow):
             return
         self._counting.count(
             current.level,
-            usage_job(tab, current, found.files, found.loading, self._workspace.view()),
+            usage_job(
+                tab,
+                current,
+                found.files,
+                found.loading,
+                self._workspace.view(),
+                self._pane.past_changers(tab),
+            ),
         )
 
     def _counted(self, moved: bool) -> None:

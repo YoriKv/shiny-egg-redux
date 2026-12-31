@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.3.0 - 2026-12-31
+
+- Added Project > Yoshi: edit Yoshi physics and with Advanced level settings assign different settings per level
+- Project > Features: added 64 KB or 128 KB cartridge RAM options
+- Advanced level settings: edit Rotating Doors exits per level
+- Custom sprites: added the Sprite Graphics Changer, a command sprite that changes the level's sprite graphics files and sprite palette partway through a level
+- Custom sprites: edit Sprite Graphics and Tile Graphics changers
+- Project > Palettes: added more bosses' palettes
+- Project > Palettes: added an improved gradient editor
+- Project > Palettes: copy and paste colors with Ctrl+C and Ctrl+V, and export or import a level's palette as a .pal file
+- Project > Tilemaps: score screen, pause screen, and some more mini battle tilemaps added
+- Building: much faster first builds and better progress bar
+- File > Import ROM: faster
+- Lots of other small fixes
+
 ## v0.2.9 - 2026-12-27
 
 - Advanced level settings: lock or unlock the pause menu items per level instead of per music ID

@@ -1,42 +1,18 @@
-; YI-local SNES-side macros (restored from v1.2 framework).
-; v1.4 replaced %InsertNextPreCompiledCodeBlock with %ReadPreCompiledFilePointers
-; (different file format & semantics), and changed %SetNextPreCompiledCodePointer
-; from an auto-counter to an explicit-index protocol. YI's .bin files use the
-; v1.2 linked-list pointer format, so we keep the v1.2 macros locally.
-;
-; %YI_SetNextPreCompiledCodePointer is prefixed to avoid colliding with the
-; v1.4 framework's same-named macro in Global_Macros.asm.
+; YI's own SNES-side macros.
 
 ;---------------------------------------------------------------------------
 
-macro YI_SetNextPreCompiledCodePointer(Label, Define, File)
-if !FileType != !FileType_InitializeROM
-	if getfilestatus("<File>") == $00
-		if filesize("<File>") != $00
-			if defined("<Define>Pointers") == !FALSE
-				!Max<Define>Pointers #= readfile3("<File>", $000000)
-				!<Define>Pointers #= $03
-				!<Define>BlockIndex #= readfile3("<File>", $000000)
-			endif
-			if !<Define>Pointers < !Max<Define>Pointers
-				<Label> = readfile3("<File>", !<Define>Pointers)
-			else
-				error "The Pre-compiled data pointer table for <File> is smaller than the number of labels you're trying to set!"
-			endif
-			!<Define>Pointers #= !<Define>Pointers+$03
-		endif
-	else
-		error "<File> can't be found or is being used by another program."
-	endif
-endif
-endmacro
-
-;---------------------------------------------------------------------------
+; The next entry's bytes of the pre-compiled <File>, at <Address>. The entries are a linked list
+; (SuperFX/SuperFX_Macros_YI.asm has the layout): !<Define>BlockIndex is the offset of the next one, 0 to
+; start with, and moves on by an entry a call.
 
 macro InsertNextPreCompiledCodeBlock(Address, Define, File)
 %InsertMacroAtXPosition(<Address>)
 if getfilestatus("<File>") == $00
 	if filesize("<File>") != $00
+		if defined("<Define>BlockIndex") == !FALSE
+			!<Define>BlockIndex = $00
+		endif
 		!TEMP1 #= readfile3("<File>", !<Define>BlockIndex+$03)
 		!TEMP2 #= readfile3("<File>", !<Define>BlockIndex+$06)
 		incbin "<File>":(!TEMP1)-(!TEMP2)
@@ -123,46 +99,6 @@ macro MOVED_TEXT(File)
 		%FEATURE_USA_V10_ONLY("Expandable strings")
 		incsrc "ExpandableStrings/<File>.asm"
 	endif
-endmacro
-
-;---------------------------------------------------------------------------
-
-; A hook site: stock instructions a feature replaces in place with a call to its own code, padded with NOPs to
-; the same bytes, so nothing after it moves. <Bytes> is the stock arm's size, stated once:
-;
-;	%HOOK_START(<Bytes>)
-;	if !Define_YI_Feature_<Name> == !TRUE
-;		JSL.l <the feature's routine>
-;		%HOOK_PAD()
-;	else
-;		<the stock instructions>
-;	endif
-;	%HOOK_END()
-;
-; %HOOK_START() emits nothing; %HOOK_PAD() emits NOPs up to the site's end and refuses an arm already past it;
-; %HOOK_END() refuses a site whose arm is not <Bytes>. Every build runs %HOOK_END(), the stock one included,
-; so the byte gate checks the stated size against the stock arm. One site is open at a time.
-
-macro HOOK_START(Bytes)
-	assert not(defined("HookSiteEnd")), "A hook site is open; close it with %HOOK_END() first."
-	!HookSiteBytes #= <Bytes>
-	!HookSiteEnd #= pc()+<Bytes>
-endmacro
-
-macro HOOK_PAD()
-	assert defined("HookSiteEnd"), "%HOOK_PAD() has no %HOOK_START() before it."
-	assert pc() <= !HookSiteEnd, "The hook at $", hex(!HookSiteEnd-!HookSiteBytes, 6), " runs ", dec(pc()-!HookSiteEnd), " bytes past the ", dec(!HookSiteBytes), " its site states."
-	!HookSitePad #= !HookSiteEnd-pc()
-	if !HookSitePad > 0
-		rep !HookSitePad : NOP
-	endif
-endmacro
-
-macro HOOK_END()
-	assert defined("HookSiteEnd"), "%HOOK_END() has no %HOOK_START() before it."
-	assert pc() == !HookSiteEnd, "The hook site at $", hex(!HookSiteEnd-!HookSiteBytes, 6), " is ", dec(pc()-(!HookSiteEnd-!HookSiteBytes)), " bytes where %HOOK_START() states ", dec(!HookSiteBytes), "."
-	undef "HookSiteEnd"
-	undef "HookSiteBytes"
 endmacro
 
 ;---------------------------------------------------------------------------

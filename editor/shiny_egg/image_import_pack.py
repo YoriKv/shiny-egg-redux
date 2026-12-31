@@ -34,6 +34,7 @@ from math import isqrt
 from typing import TYPE_CHECKING
 
 from shiny_egg.graphics_layouts import CHARACTER_SIDE, COLUMNS
+from shiny_egg.stoppable import checked, checkpoint
 
 if TYPE_CHECKING:
     from shiny_egg.image_import import LayerSpec
@@ -212,7 +213,7 @@ def _shapes(
     numbers: dict[bytes, int] = {}
     characters: list[bytes] = []
     shapes = []
-    for pixels in distinct:
+    for pixels in checked(distinct):
         ways: list[tuple[int, _Quad]] = []
         for choice, (h_flip, v_flip) in enumerate(ORIENTATIONS):
             turned = oriented(pixels, h_flip, v_flip)
@@ -295,6 +296,7 @@ def _laid(
         return found
 
     while heap:
+        checkpoint()
         spent, _, cell = heapq.heappop(heap)
         if at[cell] is not None:
             continue
@@ -455,6 +457,7 @@ class _Sheet:
             pending = sorted({*gone, *(c for c in range(count) if self.at[c] is None)})
             noise.shuffle(pending)
             while pending:
+                checkpoint()
                 options = [
                     (found, at)
                     for at, cell in enumerate(pending)

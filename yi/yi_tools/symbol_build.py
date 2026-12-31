@@ -20,14 +20,14 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from yi_tools.asar import AsarError
-from yi_tools.build import (
-    build_rom,
+from yi_tools.build import build_rom
+from yi_tools.build_lock import build_lock
+from yi_tools.build_outputs import (
     engine_symbols_path,
     superfx_symbols_path,
     symbols_path,
 )
-from yi_tools.build_lock import build_lock
-from yi_tools.features import checked
+from yi_tools.features import checked, needed_ram
 from yi_tools.paths import ASSETS_DIR, BUILD_DIR, SRC_DIR
 from yi_tools.rom_versions import version as rom_version
 from yi_tools.symbols import SymbolTable, load_symbol_file
@@ -154,6 +154,7 @@ def ensure_symbols(
                 on_progress,
                 symbols=True,
                 features=held,
+                cartridge_ram=needed_ram(held),
             )
         except AsarError as error:
             if error.log_path is None:

@@ -9,12 +9,14 @@ data directive of numbers, ``$`` hex or decimal, or ``!Name`` defines the
 caller gives the values of (:func:`defines` reads a constants file); anything
 else -- a label expression, an ``incbin``, a conditional, a macro call, two
 statements on a line -- is not bytes on its own, and raises naming the line.
-:func:`rewritten` changes numbers and nothing else of the text. A line is
-read by :mod:`yi_tools.asm_lex`.
+:func:`rewritten` changes numbers and nothing else of the text, and
+:func:`with_define` a constants file's. A line is read by
+:mod:`yi_tools.asm_lex`.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -211,6 +213,30 @@ def defines(text: str, name: str = "the text") -> dict[str, int]:
             )
         found[assignment[0]] = value
     return found
+
+
+def with_define(
+    text: str, define: str, number: int, digits: int, name: str = "the text"
+) -> str:
+    """``text`` with the line of ``define``, named without its ``!``, giving it
+    ``number``: in ``$`` hex of ``digits`` digits, a negative one in two's
+    complement, or in decimal where the line has a decimal number. Every other
+    character stays. A ``text`` that does not define it on one line alone
+    raises, naming both."""
+    found = list(
+        re.finditer(
+            rf"^[ \t]*!{re.escape(define)}[ \t]*=[ \t]*([^\s;]+)", text, re.MULTILINE
+        )
+    )
+    if len(found) != 1:
+        raise AsmDataError(f"{name} does not define !{define} once")
+    (line,) = found
+    written = (
+        str(number)
+        if line[1].isdecimal()
+        else f"${number & (1 << 4 * digits) - 1:0{digits}X}"
+    )
+    return text[: line.start(1)] + written + text[line.end(1) :]
 
 
 def _after_label(text: str, label: str, name: str) -> tuple[int, int]:

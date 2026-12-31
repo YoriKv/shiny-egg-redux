@@ -15,11 +15,16 @@ endmacro
 
 macro YI_LoadGameSpecificMainSNESFiles()
 	incsrc ../SNES_Macros_YI.asm
-	incsrc ../SuperFX/SuperFXPtrs_YI.asm
+	if !FileType == !FileType_SNESROM
+		incsrc "SuperFXLinks_YI.asm"					; the SuperFX program's labels, written by yi_tools/superfx_exports.py
+	endif
 	incsrc ../Misc_Defines_YI.asm
 	incsrc ../RAM_Map_YI.asm
 	incsrc ../Routine_Macros_YI.asm
 	%LoadExtraRAMFile("ExRAM_Map_YI.asm", !GameID, YI)
+	if !FileType == !FileType_InitializeROM
+		%DisplaySettingMessages()						; refuses cartridge settings that do not go together
+	endif
 endmacro
 
 macro YI_LoadGameSpecificMainSPC700Files()
@@ -62,7 +67,18 @@ macro YI_GlobalAssemblySettings()
 	!Define_Global_GameCode = "YI  "
 	!Define_Global_ReservedSpace = $00,$00,$00,$00,$00,$00
 	!Define_Global_ExpansionFlashSize = !ExpansionMemorySize_0KB
-	!Define_Global_ExpansionRAMSize = !ExpansionMemorySize_32KB
+	if defined("Define_YI_CartridgeRAM") == !FALSE		; in KB; yi_tools.cartridge_ram gives another size on the command line
+		!Define_YI_CartridgeRAM = 32
+	endif
+	if !Define_YI_CartridgeRAM == 32
+		!Define_Global_ExpansionRAMSize = !ExpansionMemorySize_32KB
+	elseif !Define_YI_CartridgeRAM == 64
+		!Define_Global_ExpansionRAMSize = !ExpansionMemorySize_64KB
+	elseif !Define_YI_CartridgeRAM == 128
+		!Define_Global_ExpansionRAMSize = !ExpansionMemorySize_128KB
+	else
+		error "!Define_YI_CartridgeRAM is the cartridge's SuperFX RAM in KB: 32, 64 or 128."
+	endif
 	!Define_Global_IsSpecialVersion = $00
 	!Define_Global_InternalName = "YOSHI'S ISLAND        "
 	!Define_Global_ROMLayout = !ROMLayout_SuperFXROM

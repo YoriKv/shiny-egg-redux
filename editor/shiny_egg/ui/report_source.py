@@ -38,8 +38,9 @@ UNREAD = "Could not read the level: {reason}"
 
 #: What a count is of: a level, its object stream, its sprite records and
 #: spriteset, ``LevelPane.picture_patches``, seed, header mode and graphics,
-#: and how many builds had replaced the ROM (``LevelPane.builds``).
-type CountKey = tuple[int, bytes, tuple, int, tuple, int, int, object, int]
+#: how many builds had replaced the ROM (``LevelPane.builds``), and its Sprite
+#: Graphics Changers.
+type CountKey = tuple[int, bytes, tuple, int, tuple, int, int, object, int, tuple]
 
 
 class ReportSource(QObject):
@@ -185,6 +186,7 @@ class ReportSource(QObject):
                 reading.levels[level].mode,
                 reading.levels[level].graphics,
                 pane.builds,
+                reading.levels[level].changers,
             )
             for level, stream in reading.streams.items()
         }
@@ -202,6 +204,7 @@ class ReportSource(QObject):
                     spriteset=key[3],
                     mode=key[6],
                     graphics=key[7],
+                    changers=key[9],
                 )
                 pane.ask_count(level, key[1], measured, key)
         self._compose()

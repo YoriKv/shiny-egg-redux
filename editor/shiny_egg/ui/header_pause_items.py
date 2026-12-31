@@ -21,6 +21,7 @@ from shiny_egg.header import MUSIC, position
 from shiny_egg.level_settings import feature_on
 from shiny_egg.ui.header_fields import COMBO_SAMPLE
 from shiny_egg.ui.messages import note
+from shiny_egg.ui.panel_rows import settings_locked
 from shiny_egg.ui.searchable_combo import StillComboBox
 from shiny_egg.workspace import Workspace
 from yi_tools.custom_songs import CustomSongError
@@ -45,14 +46,12 @@ FROM_MUSIC_VALUE = FROM_MUSIC + " ({value})"
 INHERIT_TIP = "A music ID set to Inherit leaves the items unlocked as a level loads."
 #: Under the combo when the music ID's cannot be read.
 UNREAD = "Could not read the music IDs' pause menu items: {reason}"
-#: The disabled combo's tooltip: with the feature off, and with it on over a
-#: level settings file that cannot be read.
+#: The disabled combo's tooltip with the feature off.
 OFF_TIP = (
     f"Turn on {ADVANCED_LEVEL_SETTINGS.name} in Project > Features to set this "
     "per level. Until then, it is set per music ID, on the Music IDs tab of "
     "Project > Audio."
 )
-NO_SETTINGS_TIP = "The project's level settings could not be read."
 
 
 class PauseItemsRow:
@@ -94,8 +93,7 @@ class PauseItemsRow:
     def show(self, document: Level, music: int) -> None:
         """Show ``document``'s own setting, or that it follows ``music``, the
         ID its level loads."""
-        on = feature_on(self._workspace)
-        own = document.pause_items_locked if on else None
+        own = document.pause_items_locked if feature_on(self._workspace) else None
         given = self._locked_by(music)
         # As the Music row above spells it.
         digits = -(-position(MUSIC, document.header_bits)[1] // 4)
@@ -107,11 +105,8 @@ class PauseItemsRow:
         detail = ""
         if own is None and given is None:
             detail = UNREAD.format(reason=self._unread)
-        self.combo.setEnabled(on and document.carries_settings)
-        if not on:
-            tip = OFF_TIP
-        else:
-            tip = "" if document.carries_settings else NO_SETTINGS_TIP
+        tip = settings_locked(self._workspace, document, OFF_TIP)
+        self.combo.setEnabled(not tip)
         self.combo.setToolTip(tip)
         self.detail.setText(detail)
         self.detail.setVisible(bool(detail))

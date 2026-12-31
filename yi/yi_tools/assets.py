@@ -140,7 +140,7 @@ def upgrade(root: Path) -> None:
     refuse by name."""
     try:
         record = json.loads((root / STATE_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return
     held = record.get("layout") if isinstance(record, dict) else None
     if type(held) is not int or held < LAYOUT_STEPS[0].version - 1:

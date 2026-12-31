@@ -442,6 +442,7 @@ def build(window: MainWindow) -> Actions:
     world_map = _action(project_menu, "&World Map...", None, window.view_world_map)
     levels = _action(project_menu, "&Levels...", None, window.view_levels)
     project_menu.addSeparator()
+    yoshi = _action(project_menu, "&Yoshi...", None, window.view_yoshi)
     sprites = _action(project_menu, "Sp&rites...", None, window.view_sprites)
     project_menu.addSeparator()
     graphics = _action(project_menu, "&Graphics...", None, window.view_graphics)
@@ -738,6 +739,7 @@ def build(window: MainWindow) -> Actions:
             world_map,
             title_screen,
             sprites,
+            yoshi,
             audio,
             strings,
             open_level,

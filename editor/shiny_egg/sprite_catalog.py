@@ -15,8 +15,9 @@ once the project has none in that ID: a custom sprite in a stock sprite's ID
 hides that sprite's entry while the project has it. **Its nicknames**
 (:func:`use_nicknames`) rename the bundled entries :func:`info` gives; a
 custom sprite's own name wins, and :func:`bundled` is always the stock
-name. **Which new command sprites have code** (:func:`use_coded`) decides
-whether :func:`offered` lists them. **Every table the editor
+name. **Which new command sprites have code** (:func:`use_coded`) or are
+Sprite Graphics Changers (:func:`use_changers`), which :func:`bundled` names
+so, decides whether :func:`offered` lists them. **Every table the editor
 keys by a sprite's ID reads it through** :func:`stock`, the one resolver: a
 clone is its base, a custom sprite that keeps its own rows is itself, one
 with no base is no stock sprite (``None``), and any other ID is itself.
@@ -98,6 +99,16 @@ class SpriteInfo:
     picture: SpritePicture | None = None
 
 
+#: What a Sprite Graphics Changer is (:mod:`shiny_egg.sprite_graphics_changers`),
+#: the first or a clone.
+CHANGER = SpriteInfo(
+    "Sprite Graphics Changer",
+    "Loads other graphics files into the level's sprite slots, for the sprites "
+    "that appear after it, and another sprite palette, when the camera reaches it.",
+    SpriteKind.COMMAND,
+)
+
+
 @cache
 def _catalog() -> dict[int, SpriteInfo]:
     stored = json.loads(resources.read_bytes("sprite-metadata.json"))
@@ -118,6 +129,11 @@ _custom: Mapping[int, CustomSprite] = MappingProxyType({})
 _nicknames: Mapping[int, str] = MappingProxyType({})
 #: The new command sprites an enabled sprite patch gives code (:func:`use_coded`).
 _coded: frozenset[int] = frozenset()
+#: The new command sprites that are Sprite Graphics Changers
+#: (:func:`use_changers`).
+_changers: frozenset[int] = frozenset()
+#: The IDs a sprite patch may not have (:func:`use_changers`).
+_unpatched: frozenset[int] = frozenset()
 
 
 def use_custom(sprites: Iterable[CustomSprite]) -> None:
@@ -160,6 +176,32 @@ def use_coded(ids: Iterable[int]) -> None:
     :func:`use_custom` swaps, and by the same callers."""
     global _coded
     _coded = frozenset(ids)
+
+
+def use_changers(ids: Iterable[int], unpatched: Iterable[int]) -> None:
+    """Make ``ids`` the Sprite Graphics Changers, and ``unpatched`` the IDs
+    whose row in either changers' table keeps a sprite patch from them: the open
+    project's, or none once it closes. Swapped as :func:`use_custom` swaps, and
+    by the same callers."""
+    global _changers, _unpatched
+    _changers, _unpatched = frozenset(ids), frozenset(unpatched)
+
+
+def changers() -> frozenset[int]:
+    """The new command sprites that are Sprite Graphics Changers."""
+    return _changers
+
+
+def unpatched() -> frozenset[int]:
+    """The command sprites a sprite patch may not have."""
+    return _unpatched
+
+
+def takes_patch(id: int) -> bool:
+    """Whether a sprite patch may give command sprite ``id`` code: its row does
+    not make it a Sprite Graphics Changer that loads files or a palette, or a
+    clone, nor a Graphic/Palette Changer with files or a palette of its own."""
+    return id not in _unpatched
 
 
 def coded() -> frozenset[int]:
@@ -222,7 +264,10 @@ def bundled(id: int) -> SpriteInfo:
     """The bundled entry of sprite ``id``, whatever custom sprite the
     project has there: the stock sprite a level places in that ID without
     one. The metadata holds every stock ID; a new command sprite
-    (:data:`NEW_COMMANDS`) is named by its ID."""
+    (:data:`NEW_COMMANDS`) is a Sprite Graphics Changer (:data:`CHANGER`) or
+    named by its ID."""
+    if id in _changers:
+        return CHANGER
     if id in NEW_COMMANDS:
         return SpriteInfo(
             NEW_COMMAND_NAME.format(f"${id:03X}"),
@@ -235,8 +280,8 @@ def bundled(id: int) -> SpriteInfo:
 def offered() -> tuple[int, ...]:
     """Every sprite that may be added, ascending: the bundled ones, the
     open project's custom sprites, and the new command sprites it gives
-    code."""
-    return tuple(sorted({*_catalog(), *_custom, *_coded}))
+    code or makes Sprite Graphics Changers."""
+    return tuple(sorted({*_catalog(), *_custom, *_coded, *_changers}))
 
 
 def named(id: int) -> str:

@@ -28,7 +28,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QListWidgetItem, QWidget
 
-from shiny_egg import exit_triggers, sprite_catalog, sprite_neighbors
+from shiny_egg import exit_triggers, sprite_catalog, sprite_neighbors, sprite_regions
 from shiny_egg.edit import Item
 from shiny_egg.level_settings import shown_graphics
 from shiny_egg.list_filters import in_spriteset, spriteset, used_sprites
@@ -63,7 +63,8 @@ class SpritePanel(CatalogPanel):
     def __init__(self, editors: Editors, parent: QWidget | None = None) -> None:
         in_spriteset = remembered_switch(
             "In this spriteset",
-            "Only the sprites whose graphics the level's spriteset loads",
+            "Only the sprites whose graphics the level's spriteset loads"
+            " or a Sprite Graphics Changer placed in it",
             IN_SPRITESET_KEY,
         )
         used = remembered_switch(
@@ -79,6 +80,8 @@ class SpritePanel(CatalogPanel):
         #: The graphics setting the list was last narrowed under, while In
         #: this spriteset is on.
         self._graphics: tuple[int | None, ...] | None = None
+        #: The Sprite Graphics Changers it was last narrowed under.
+        self._changers = sprite_regions.NO_ROWS
         self._fill()
         self._listen()
 
@@ -131,9 +134,15 @@ class SpritePanel(CatalogPanel):
             if document is not None and self.in_spriteset.isChecked()
             else None
         )
-        if document is not self._document or graphics != self._graphics:
+        changers = self._editors.sprite_changers
+        if (
+            document is not self._document
+            or graphics != self._graphics
+            or changers != self._changers
+        ):
             self._document = document
             self._graphics = graphics
+            self._changers = changers
             self._narrow()
         self.setEnabled(editor is not None and editor.has_picture)
         self._unpick()
@@ -151,6 +160,10 @@ class SpritePanel(CatalogPanel):
         files = spriteset(
             document, shown_graphics(self._editors.workspace, self._editors.level)
         )
+        placed = sprite_regions.changers(
+            self._changers, (placed.sprite for placed in document.sprites)
+        )
+        files = sprite_regions.loaded(files, placed)
         return lambda id: in_spriteset(document.sprite_files, files, id)
 
     def _sift(self) -> None:

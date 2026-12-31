@@ -8635,11 +8635,11 @@ CODE_17C946:
 	LDA.w #$0380
 	STA.b $08
 CODE_17C962:
-	LDA.w #DATA_17C9C6
+	LDA.w #DATA_map_closed_level_box_top
 	STA.b $00
-	LDA.w #DATA_17C9CC
+	LDA.w #DATA_map_closed_level_box_middle
 	STA.b $02
-	LDA.w #DATA_17C9D2
+	LDA.w #DATA_map_closed_level_box_bottom
 	STA.b $04
 	LDA.w DATA_17DCEF,x
 	CLC
@@ -8660,11 +8660,11 @@ CODE_17C962:
 	CPX.w #$0010
 	BNE.b CODE_17C9A5
 CODE_17C996:
-	LDA.w #DATA_17C9D8
+	LDA.w #DATA_map_closed_castle_box_top
 	STA.b $00
-	LDA.w #DATA_17C9DE
+	LDA.w #DATA_map_closed_castle_box_middle
 	STA.b $02
-	LDA.w #DATA_17C9E4
+	LDA.w #DATA_map_closed_castle_box_bottom
 	STA.b $04
 CODE_17C9A5:
 	LDY.w #$0000
@@ -8688,23 +8688,10 @@ CODE_17C9C3:
 	SEP.b #$30
 	RTS
 
+; The level panel's empty boxes. A table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_17C9C6:
-	dw $2187,$218F,$6187
-
-DATA_17C9CC:
-	dw $2198,$218E,$6198
-
-DATA_17C9D2:
-	dw $A187,$A18F,$E187
-
-DATA_17C9D8:
-	dw $21F5,$21F5,$21F5
-
-DATA_17C9DE:
-	dw $21F7,$21F7,$21F7
-
-DATA_17C9E4:
-	dw $21F7,$21F6,$21F7
+	incsrc "Tables/WorldMap/ClosedLevelBoxes.asm"
 
 DATA_17C9EA:
 	dw $0C00,$1000,$1400,$0000,$0400,$0800
@@ -9684,25 +9671,25 @@ CODE_17D276:
 	RTS
 
 CODE_17D287:
-	LDA.w DATA_17C9C6,y
+	LDA.w DATA_map_closed_level_box_top,y
 	ORA.b $06
 	STA.b ($00),y
-	LDA.w DATA_17C9CC,y
+	LDA.w DATA_map_closed_level_box_middle,y
 	ORA.b $06
 	STA.b ($02),y
-	LDA.w DATA_17C9D2,y
+	LDA.w DATA_map_closed_level_box_bottom,y
 	ORA.b $06
 	STA.b ($04),y
 	RTS
 
 CODE_17D29D:
-	LDA.w DATA_17C9D8,y
+	LDA.w DATA_map_closed_castle_box_top,y
 	ORA.b $06
 	STA.b ($00),y
-	LDA.w DATA_17C9DE,y
+	LDA.w DATA_map_closed_castle_box_middle,y
 	ORA.b $06
 	STA.b ($02),y
-	LDA.w DATA_17C9E4,y
+	LDA.w DATA_map_closed_castle_box_bottom,y
 	ORA.b $06
 	STA.b ($04),y
 	RTS
@@ -10524,16 +10511,16 @@ CODE_17D8CD:
 	AND.w #$00FF
 	BEQ.b CODE_17D8FC
 	INC.w $1146
-	LDA.w DATA_17DD33,x
+	LDA.w DATA_map_panel_world_tabs,x
 	STA.w $0A4E,x
 	STA.w $0DCE,x
-	LDA.w DATA_17DD33+$02,x
+	LDA.w DATA_map_panel_world_tabs+$02,x
 	STA.w $0A50,x
 	STA.w $0DD0,x
-	LDA.w DATA_17DD33+$04,x
+	LDA.w DATA_map_panel_world_tabs+$04,x
 	STA.w $0A52,x
 	STA.w $0DD2,x
-	LDA.w DATA_17DD33+$06,x
+	LDA.w DATA_map_panel_world_tabs+$06,x
 	STA.w $0A54,x
 	STA.w $0DD4,x
 CODE_17D8FC:
@@ -10560,7 +10547,7 @@ CODE_17D924:
 CODE_17D926:
 	LDA.b ($00),y
 	STA.w $0A86,x
-	LDA.w DATA_17DDE3,y
+	LDA.w DATA_map_panel_bottom_row,y
 	ORA.b $02
 	STA.w $0D06,x
 	INX
@@ -10574,7 +10561,7 @@ CODE_17D926:
 CODE_17D941:
 	LDY.w #$0000
 CODE_17D944:
-	LDA.w DATA_17DDA3,y
+	LDA.w DATA_map_panel_middle_row,y
 	ORA.b $02
 	STA.w $0A86,x
 	INX
@@ -10588,13 +10575,13 @@ CODE_17D944:
 	LDX.b $10
 	LDY.w #$0000
 CODE_17D95E:
-	LDA.w DATA_17DF63,y
+	LDA.w DATA_map_panel_score_box_top,y
 	STA.w $0BEE,x
-	LDA.w DATA_17DF75,y
+	LDA.w DATA_map_panel_score_box_middle,y
 	STA.w $0C2E,x
 	STA.w $0C6E,x
 	STA.w $0CAE,x
-	LDA.w DATA_17DF87,y
+	LDA.w DATA_map_panel_score_box_bottom,y
 	STA.w $0CEE,x
 	INX
 	INX
@@ -10655,39 +10642,39 @@ CODE_17D9E9:
 	BEQ.b CODE_17D9FB
 	CMP.w #!Define_YI_WorldID_World4
 	BEQ.b CODE_17DA00
-	LDA.w DATA_17DFAB,y
+	LDA.w DATA_map_panel_fort_top,y
 	BRA.b CODE_17DA03
 
 CODE_17D9FB:
-	LDA.w DATA_17DFBF,y
+	LDA.w DATA_map_panel_fort_top_world_3,y
 	BRA.b CODE_17DA03
 
 CODE_17DA00:
-	LDA.w DATA_17DFC9,y
+	LDA.w DATA_map_panel_fort_top_world_4,y
 CODE_17DA03:
 	ORA.b $02
 	STA.w $0AA4,x
-	LDA.w DATA_17DFB5,y
+	LDA.w DATA_map_panel_castle_top,y
 	ORA.b $02
 	STA.w $0BD4,x
-	LDA.w DATA_17DFD3,y
+	LDA.w DATA_map_panel_fort_and_castle_row_1,y
 	ORA.b $02
 	STA.w $0AE4,x
 	STA.w $0C14,x
-	LDA.w DATA_17DFDD,y
+	LDA.w DATA_map_panel_fort_row_2,y
 	ORA.b $02
 	STA.w $0B24,x
-	LDA.w DATA_17DFE7,y
+	LDA.w DATA_map_panel_castle_row_2,y
 	ORA.b $02
 	STA.w $0C54,x
-	LDA.w DATA_17DFF1,y
+	LDA.w DATA_map_panel_fort_and_castle_row_3,y
 	ORA.b $02
 	STA.w $0B64,x
 	STA.w $0C94,x
-	LDA.w DATA_17DFFB,y
+	LDA.w DATA_map_panel_fort_bottom,y
 	ORA.b $02
 	STA.w $0BA4,x
-	LDA.w DATA_17E005,y
+	LDA.w DATA_map_panel_castle_bottom,y
 	ORA.b $02
 	STA.w $0CD4,x
 	INX
@@ -10706,15 +10693,15 @@ CODE_17DA03:
 	LDX.b $10
 	LDY.w #$0000
 CODE_17DA65:
-	LDA.w DATA_17DF99,y
+	LDA.w DATA_map_panel_small_box_top,y
 	ORA.b $02
 	STA.w $0C1E,x
 	STA.w $0C26,x
-	LDA.w DATA_17DF9F,y
+	LDA.w DATA_map_panel_small_box_middle,y
 	ORA.b $02
 	STA.w $0C5E,x
 	STA.w $0C66,x
-	LDA.w DATA_17DFA5,y
+	LDA.w DATA_map_panel_small_box_bottom,y
 	ORA.b $02
 	STA.w $0C9E,x
 	STA.w $0CA6,x
@@ -10964,126 +10951,13 @@ DATA_17DD17:
 	dw $0F0E,$0F16,$0F1E,$0F26,$0F2E,$0F36,$104E,$1056
 
 DATA_17DD27:
-	dw DATA_17DD63,DATA_17DE23,DATA_17DE63,DATA_17DEA3,DATA_17DEE3,DATA_17DF23
+	dw DATA_map_panel_top_world_1,DATA_map_panel_top_world_2,DATA_map_panel_top_world_3,DATA_map_panel_top_world_4,DATA_map_panel_top_world_5,DATA_map_panel_top_world_6
 
+; The world map's level panel. A table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_17DD33:
-	dw $2D86,$2D8F,$2D80,$6D86,$3186,$318F,$3181,$7186
-	dw $3586,$358F,$3582,$7586,$2186,$218F,$2183,$6186
-	dw $2586,$258F,$2584,$6586,$2986,$298F,$2985,$6986
+	incsrc "Tables/WorldMap/LevelPanel.asm"
 
-DATA_17DD63:
-	dw $39BF,$39BF,$AD99,$2D8F,$2D8E,$2D8E,$2D8E,$2D8E
-	dw $2D8F,$2D8F,$2D8F,$2D8F,$2D8F,$2D8F,$2D8F,$2DE2
-	dw $2DE3,$2DE3,$2DE3,$6DE2,$2D8F,$2D8F,$2D8F,$2D8F
-	dw $2D8F,$2D8F,$2D8F,$2D8F,$2D8F,$ED99,$39BF,$39BF
-
-DATA_17DDA3:
-	dw $39BF,$39BF,$2198,$218E,$218E,$218E,$218E,$218E
-	dw $218E,$218E,$218E,$218E,$218E,$218E,$218E,$218E
-	dw $218E,$218E,$218E,$218E,$218E,$218E,$218E,$218E
-	dw $218E,$218E,$218E,$218E,$218E,$6198,$39BF,$39BF
-
-DATA_17DDE3:
-	dw $39BF,$39BF,$21A1,$21AF,$21AF,$21AF,$21AF,$21AF
-	dw $21AF,$21AF,$21AF,$21AF,$21AF,$21AF,$21AF,$21AF
-	dw $21AF,$21AF,$21AF,$21AF,$21AF,$21AF,$21AF,$21AF
-	dw $21AF,$21AF,$21AF,$21AF,$21AF,$61A1,$39BF,$39BF
-
-DATA_17DE23:
-	dw $39BF,$39BF,$B199,$318F,$318F,$318F,$318F,$318F
-	dw $318E,$318E,$318E,$318E,$318F,$318F,$318F,$31E2
-	dw $31E3,$31E3,$31E3,$71E2,$318F,$318F,$318F,$318F
-	dw $318F,$318F,$318F,$318F,$318F,$F199,$39BF,$39BF
-
-DATA_17DE63:
-	dw $39BF,$39BF,$B599,$358F,$358F,$358F,$358F,$358F
-	dw $358F,$358F,$358F,$358F,$358E,$358E,$358E,$35E4
-	dw $35E3,$35E3,$35E3,$75E2,$358F,$358F,$358F,$358F
-	dw $358F,$358F,$358F,$358F,$358F,$F599,$39BF,$39BF
-
-DATA_17DEA3:
-	dw $39BF,$39BF,$A199,$218F,$218F,$218F,$218F,$218F
-	dw $218F,$218F,$218F,$218F,$218F,$218F,$218F,$21E2
-	dw $21E5,$21E5,$21E5,$61E4,$218F,$218F,$218F,$218F
-	dw $218F,$218F,$218F,$218F,$218F,$E199,$39BF,$39BF
-
-DATA_17DEE3:
-	dw $39BF,$39BF,$A599,$258F,$258F,$258F,$258F,$258F
-	dw $258F,$258F,$258F,$258F,$258F,$258F,$258F,$25E2
-	dw $25E3,$25E3,$25E3,$65E2,$258E,$258E,$258E,$258E
-	dw $258F,$258F,$258F,$258F,$258F,$E599,$39BF,$39BF
-
-DATA_17DF23:
-	dw $39BF,$39BF,$A999,$298F,$298F,$298F,$298F,$298F
-	dw $298F,$298F,$298F,$298F,$298F,$298F,$298F,$29E2
-	dw $29E3,$29E3,$29E3,$69E2,$298F,$298F,$298F,$298F
-	dw $298E,$298E,$298E,$298E,$298F,$E999,$39BF,$39BF
-
-DATA_17DF63:
-	dw $399F,$398F,$398F,$398F,$398F,$398F,$398F,$398F
-	dw $799F
-
-DATA_17DF75:
-	dw $3998,$398E,$398E,$398E,$398E,$398E,$398E,$398E
-	dw $7998
-
-DATA_17DF87:
-	dw $B99F,$B98F,$B98F,$B98F,$B98F,$B98F,$B98F,$B98F
-	dw $F99F
-
-DATA_17DF99:
-	dw $2187,$21F0,$6187
-
-DATA_17DF9F:
-	dw $21F1,$21F2,$21F3
-
-DATA_17DFA5:
-	dw $A187,$21F4,$E187
-
-DATA_17DFAB:
-	dw $21E8,$21E9,$21EA,$61E9,$61E8
-
-DATA_17DFB5:
-	dw $21EB,$21EC,$21ED,$61EC,$61EB
-
-DATA_17DFBF:
-	dw $21EB,$21E9,$21EA,$61E9,$61E8
-
-DATA_17DFC9:
-	dw $21E8,$21FA,$21FB,$61FA,$61EB
-
-DATA_17DFD3:
-	dw $21EF,$21F5,$21F5,$21F5,$61EF
-
-DATA_17DFDD:
-	dw $61F8,$21F7,$21F7,$21F7,$21F8
-
-DATA_17DFE7:
-	dw $61F8,$21F7,$21F7,$21F7,$61EF
-
-DATA_17DFF1:
-	dw $21EF,$21F7,$21F6,$21F7,$61EF
-
-DATA_17DFFB:
-	dw $21EE,$21E0,$21E6,$21E3,$61EE
-
-DATA_17E005:
-	dw $21EE,$21E0,$21E6,$21E7,$61EE
-
-;-------------------------------------------------------------------------
-; CODE_gm22_input_gate_level_select -- overworld input gate / CODE_level_select trampoline.
-; Called from CODE_gm22_inner_dispatcher's idle path (state $1118 == 0).
-;
-; Two early-exits before falling into CODE_level_select:
-;   - $093D & $20 = SELECT held ($093D is Controller1 Data2, byetUDLR): jump to
-;     CODE_gm22_no_press_idle_tick, where the Select-held X,X,Y,B,A unlock sequence
-;     (DATA_mini_battle_unlock_sequence) is matched. So holding Select suppresses
-;     the normal cursor/level-select poll.
-;   - A/B held over the two signpost tiles ($1112 == $0A/$0B; CODE_gm20_prepare_overworld
-;     writes $0B/$0C into every world's map-tile bytes 10/11, so they are always
-;     selectable): set $1118 to the extended state ($18 = show-scores cinematic,
-;     $28 = extended-scene start) then JMP CODE_17E17F.
-; Otherwise: fall through to CODE_level_select.
 ;-------------------------------------------------------------------------
 CODE_17E00F:
 CODE_gm22_input_gate_level_select:                   ; overworld input gate; two early-exits before falling into CODE_level_select
@@ -12161,13 +12035,10 @@ CODE_17E816:
 	REP.b #$20
 	RTS
 
+; The controls screen's tabs. A table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_17E819:
-	dw $2D86,$2D65,$2D66,$2D67,$2D68,$2D75,$2D76,$2D77
-	dw $6D86
-
-DATA_17E82B:
-	dw $3186,$3165,$317F,$3158,$3178,$3125,$3126,$3127
-	dw $7186
+	incsrc "Tables/WorldMap/ControlsTabs.asm"
 
 DATA_17E83D:
 	dw $0C00,$1000
@@ -12215,9 +12086,9 @@ CODE_17E865:
 CODE_17E89D:
 	STX.b $0E
 CODE_17E89F:
-	LDA.w DATA_17E819,y
+	LDA.w DATA_map_controls_tab_1,y
 	STA.w $0A4E,x
-	LDA.w DATA_17E82B,y
+	LDA.w DATA_map_controls_tab_2,y
 	STA.w $0A60,x
 	INX
 	INX
@@ -12228,7 +12099,7 @@ CODE_17E89F:
 	LDY.w #$0000
 	LDX.b $0E
 CODE_17E8B9:
-	LDA.w DATA_17DDA3,y
+	LDA.w DATA_map_panel_middle_row,y
 	ORA.b $00
 	STA.w $0AC6,x
 	STA.w $0B06,x
@@ -12240,7 +12111,7 @@ CODE_17E8B9:
 	STA.w $0C86,x
 	STA.w $0CC6,x
 	STA.w $0D06,x
-	LDA.w DATA_17DDE3,y
+	LDA.w DATA_map_panel_bottom_row,y
 	ORA.b $00
 	STA.w $0D06,x
 	INX
@@ -12908,61 +12779,14 @@ CODE_world_map_state_3a_world_clear_finalize:        ; DATA_world_map_state_ptr[
 	STA.w $1118
 	RTS
 
+; The mini-battles menu, whose names differ by release. A table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_17EE50:
-	dw $2D86,$2D8F,$2DDB,$2DDC,$2DDD,$2DDE,$2DCB,$2DCC
-	dw $2DCA,$2D8F,$6D86
-
-DATA_17EE66:
-	dw $2DBF,$2DBF,$AD99,$2D8F,$2D8E,$2D8E,$2D8E,$2D8E
-	dw $2D8E,$2D8E,$2D8E,$2D8E,$2D8E,$2D8E,$2D8E,$2D8F
-	dw $2D8F,$2D8F,$2D8F,$2D8F,$2D8F,$2D8F,$2D8F,$2D8F
-	dw $0D8F,$2D8F,$2D8F,$2D8F,$2D8F,$ED99,$2DBF,$2DBF
-
-DATA_17EEA6:
-	dw $2DC0,$2DC1,$2DC2,$2DC3,$2DC4
-
-DATA_17EEB0:
-	dw $2DC0,$2DC1,$2DC2,$2DC8,$2DC9
-
-DATA_17EEBA:
-	dw $2DC5,$2DC6,$2DC7,$2DD5,$2D8C
-
-DATA_17EEC4:
-	dw $2DD0,$2DD1,$2DD2,$2DD3,$2DD4
-
-DATA_17EECE:
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
-	dw $2DFF,$2DD6,$2DD7,$2DD8,$2DD9
+	incsrc "Tables/WorldMap/MiniBattleMenuV11.asm"
 else
-	dw $2D8E,$2DD6,$2DD7,$2DD8,$2DD9
+	incsrc "Tables/WorldMap/MiniBattleMenu.asm"
 endif
-
-DATA_17EED8:
-if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
-	dw $2DC0,$2DC1,$2DC2,$2DC3,$2D89
-else
-	dw $2DC0,$2DC1,$2DC2,$2DC3,$2DC4
-endif
-
-DATA_17EEE2:
-if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
-	dw $2DD0,$2DD1,$2DD2,$2DD3,$2D88
-else
-	dw $2DD0,$2DD1,$2DD2,$2DD3,$2DD4
-endif
-
-DATA_17EEEC:
-	dw $2DFC,$2DFD,$2DFD,$2DFD,$2DFD,$2DDF,$2DCD,$2DCE
-	dw $2DCF,$6DDF,$2DFD,$2DFD,$2DFD,$2DFD,$6DFC
-
-DATA_17EF0A:
-	dw $399F,$398F,$398F,$398F,$799F
-
-DATA_17EF14:
-	dw $3998,$398E,$398E,$398E,$7998
-
-DATA_17EF1E:
-	dw $B99F,$B98F,$B98F,$B98F,$F99F
 
 DATA_17EF28:
 	dw $0AD0,$0ADC,$0AE8,$0AF4,$0C10,$0C1C,$0C28,$0C36
@@ -12994,7 +12818,7 @@ CODE_17EF6F:
 	LDX.b $20
 	LDY.w #$0000
 CODE_17EF7C:
-	LDA.w DATA_17EE50,y
+	LDA.w DATA_mini_battle_menu_tab,y
 	STA.w $0A4E,x
 	INX
 	INX
@@ -13005,9 +12829,9 @@ CODE_17EF7C:
 	LDY.w #$0000
 	LDX.b $20
 CODE_17EF90:
-	LDA.w DATA_17EE66,y
+	LDA.w DATA_mini_battle_menu_top,y
 	STA.w $0A86,x
-	LDA.w DATA_17DDA3,y
+	LDA.w DATA_map_panel_middle_row,y
 	ORA.w #$0C00
 	STA.w $0AC6,x
 	STA.w $0B06,x
@@ -13018,7 +12842,7 @@ CODE_17EF90:
 	STA.w $0C46,x
 	STA.w $0C86,x
 	STA.w $0CC6,x
-	LDA.w DATA_17DDE3,y
+	LDA.w DATA_map_panel_bottom_row,y
 	ORA.w #$0C00
 	STA.w $0D06,x
 	INX
@@ -13030,19 +12854,19 @@ CODE_17EF90:
 	LDY.w #$0000
 	LDX.b $20
 CODE_17EFCE:
-	LDA.w DATA_17EEA6,y
+	LDA.w DATA_mini_battle_menu_name_1,y
 	STA.w $0B8E,x
-	LDA.w DATA_17EEB0,y
+	LDA.w DATA_mini_battle_menu_name_2,y
 	STA.w $0B9A,x
-	LDA.w DATA_17EEBA,y
+	LDA.w DATA_mini_battle_menu_name_3,y
 	STA.w $0BA6,x
-	LDA.w DATA_17EEC4,y
+	LDA.w DATA_mini_battle_menu_name_4,y
 	STA.w $0BB2,x
-	LDA.w DATA_17EECE,y
+	LDA.w DATA_mini_battle_menu_name_5,y
 	STA.w $0CCE,x
-	LDA.w DATA_17EED8,y
+	LDA.w DATA_mini_battle_menu_name_6,y
 	STA.w $0CDA,x
-	LDA.w DATA_17EEE2,y
+	LDA.w DATA_mini_battle_menu_name_7,y
 	STA.w $0CE6,x
 	INX
 	INX
@@ -13053,7 +12877,7 @@ CODE_17EFCE:
 	LDY.w #$0000
 	LDX.b $20
 CODE_17F006:
-	LDA.w DATA_17EEEC,y
+	LDA.w DATA_mini_battle_menu_two_player_line,y
 	STA.w $0BD6,x
 	INX
 	INX
@@ -13079,13 +12903,13 @@ CODE_17F006:
 	LDY.w #$0000
 	LDX.b $20
 CODE_17F046:
-	LDA.w DATA_17EF0A,y
+	LDA.w DATA_mini_battle_menu_map_box_top,y
 	STA.w $0BF4,x
-	LDA.w DATA_17EF14,y
+	LDA.w DATA_mini_battle_menu_map_box_middle,y
 	STA.w $0C34,x
 	STA.w $0C74,x
 	STA.w $0CB4,x
-	LDA.w DATA_17EF1E,y
+	LDA.w DATA_mini_battle_menu_map_box_bottom,y
 	STA.w !RAM_YI_Level_PauseScreenCursorLoc1,x
 	INX
 	INX
@@ -13405,13 +13229,13 @@ CODE_17F2A0:
 	STA.b $04
 	LDY.b #$00
 CODE_17F2B0:
-	LDA.w DATA_17C9C6,y
+	LDA.w DATA_map_closed_level_box_top,y
 	ORA.w #$0C00
 	STA.b ($00),y
-	LDA.w DATA_17C9CC,y
+	LDA.w DATA_map_closed_level_box_middle,y
 	ORA.w #$0C00
 	STA.b ($02),y
-	LDA.w DATA_17C9D2,y
+	LDA.w DATA_map_closed_level_box_bottom,y
 	ORA.w #$0C00
 	STA.b ($04),y
 	INY

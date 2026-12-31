@@ -19,10 +19,12 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+
+from yi_tools.progress import Say
 
 #: Where the Windows drives are mounted under WSL.
 INTEROP_ROOT = "/mnt/"
@@ -70,9 +72,7 @@ def copy_tree(source: Path, destination: Path) -> list[Path]:
 
 
 @contextmanager
-def scratch(
-    enabled: bool, on_progress: Callable[[str], None] | None = None
-) -> Iterator[Path | None]:
+def scratch(enabled: bool, on_progress: Say | None = None) -> Iterator[Path | None]:
     """A local scratch folder for the block, removed after it; ``None`` when
     not ``enabled``."""
     if not enabled:
@@ -81,16 +81,14 @@ def scratch(
     root = Path(tempfile.mkdtemp(prefix="yi-build-"))
     try:
         if on_progress:
-            on_progress(f"staging the build in {root}")
+            on_progress("Copying the files to build from")
         yield root
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
 
 @contextmanager
-def staged_source(
-    src_dir: Path, on_progress: Callable[[str], None] | None = None
-) -> Iterator[Path]:
+def staged_source(src_dir: Path, on_progress: Say | None = None) -> Iterator[Path]:
     """``src_dir``, or a local copy of it for the block where that is faster
     (:func:`staging_would_help`)."""
     with scratch(staging_would_help(src_dir), on_progress) as root:

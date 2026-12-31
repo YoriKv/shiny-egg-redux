@@ -23,7 +23,7 @@ from pathlib import Path
 
 from shiny_egg import level_graphics, sprite_catalog
 from shiny_egg.asset_loading import loading
-from shiny_egg.custom_sprites import listed
+from shiny_egg.custom_sprites import is_on, listed
 from shiny_egg.graphics import picture as file_picture
 from shiny_egg.graphics_catalog import GraphicsFile, by_slot, catalogue, table_of
 from shiny_egg.graphics_png import GraphicsError
@@ -96,11 +96,7 @@ def _held(project: Project) -> dict[int, str]:
     sprite cloning it, which the build refuses
     (:func:`yi_tools.sprite_bases.checked`)."""
     rows = listed(project)
-    found = (
-        {}
-        if CUSTOM_SPRITES.on(project.feature_state)
-        else dict.fromkeys(NORMAL_IDS, OFF)
-    )
+    found = {} if is_on(project) else dict.fromkeys(NORMAL_IDS, OFF)
     for row in rows:
         if row.sprite is not None and row.sprite.clones is not None:
             found.setdefault(row.sprite.clones, f"{row.sprite.name} is a copy of it")

@@ -83,13 +83,11 @@ from shiny_egg.ui.file_list import cells, file_table
 from shiny_egg.ui.files_window import COPY_TO_OVERLAY, OPEN_FOLDER, REVERT, REVERT_TIP
 from shiny_egg.ui.messages import (
     button_row,
-    confirm,
     failure_text,
     heading,
     note,
     push_button,
     show_folder,
-    warn,
 )
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.theme import follow_theme
@@ -783,14 +781,6 @@ class SourceFilesWindow(ProjectWindow):
             self._warn(f"{file.path.name} could not be opened.", str(path))
 
     # -- asking ----------------------------------------------------------------
-
-    def _confirm(self, message: str, detail: str, action: str) -> bool:
-        """Ask before losing work; a method so a test can answer."""
-        return confirm(self, message, detail, action)
-
-    def _warn(self, message: str, detail: str) -> None:
-        """Say a refusal; a method so a test can hear it."""
-        warn(self, message, detail)
 
     def _open(self, path: Path) -> bool:
         """Open ``path`` with the desktop's application for it; a method so a

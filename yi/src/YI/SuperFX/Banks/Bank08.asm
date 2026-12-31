@@ -13,10 +13,8 @@
 ;#   - OAM packing for Mode-7 bosses.
 ;#
 ;# Bridge: the 65816 calls every routine here via a SuperFX hardware register protocol
-;# (CACHE -> set start address -> GO bit). The framework wires it through:
-;#   yi/src/YI/SuperFX/RoutinePointers.asm   (emits the per-routine 3-byte pointer table)
-;#   yi/src/YI/SuperFX/SuperFXPtrs_YI.asm    (reads that table back -> FXCODE_xxxxxx labels
-;#                                     visible to the 65816 side)
+;# (CACHE -> set start address -> GO bit), by its label here with FX in front: CODE_xxxxxx is
+;# FXCODE_xxxxxx there (yi_tools/superfx_exports.py). The code reaches the ROM through:
 ;#   yi/src/YI/Banks/Bank08.asm              (LoROM-side stub: incbins SuperFXCode_YI.bin
 ;#                                     into $08:8000 so the GSU sees the code at the
 ;#                                     same physical address the bank was assembled at)
@@ -66,8 +64,6 @@
 ;#   chip/Gdefchr.asm                                    -- global character defs
 ;#
 ;# Cross-references:
-;#   yi/src/YI/SuperFX/RoutinePointers.asm        -- entry points exported to 65816 callers
-;#   yi/src/YI/SuperFX/SuperFXPtrs_YI.asm         -- FXCODE_08xxxx <-> CODE_08xxxx label bridge
 ;#   yi/src/YI/Banks/Bank08.asm                   -- LoROM-side stub for this bank
 ;#   Raidenthequick bank08.asm             -- parallel disassembly, anonymous labels with
 ;#                                            cart-address comments
@@ -5727,12 +5723,15 @@ CODE_089E3A:
 	AND #8
 	BNE CODE_089E50 : INC R5
 	INC R5
+; BUG_wavy_column_bounds: the loop flags the columns a wavy area covers in the table at $1FC2-$1FE1, and
+; skips those left of it. The BEQ lets $1FC1 through, so an area that starts off the left edge also writes
+; the byte before the table.
 CODE_089E50:
 	DEC R11
 	BMI CODE_089E69 : NOP
 	IWT R0, #$1FC1
 	CMP R5
-	BEQ CODE_089E5F : NOP
+	BEQ CODE_089E5F : NOP						; BUG_wavy_column_bounds
 	BCS CODE_089E63 : NOP
 CODE_089E5F:
 	IBT R0, #$01
@@ -5895,12 +5894,14 @@ CODE_089F4D:
 	ADD #5
 	TO R9
 	LDB (R0)
+; BUG_moving_column_bounds: as BUG_wavy_column_bounds, for the columns of a moving platform: one that starts
+; off the left edge also writes its offset to $1FC1, the byte before the table.
 CODE_089F53:
 	DEC R11
 	BMI CODE_089F6B : NOP
 	IWT R0, #$1FC1
 	CMP R5
-	BEQ CODE_089F62 : NOP
+	BEQ CODE_089F62 : NOP						; BUG_moving_column_bounds
 	BCS CODE_089F65 : NOP
 CODE_089F62:
 	FROM R9

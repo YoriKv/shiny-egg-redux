@@ -12,8 +12,9 @@ The rows, their names and the edit of a field are
 :class:`~shiny_egg.ui.header_fields.HeaderFields`', which Level > Level
 Graphics shares for the tileset, palette and animation fields.
 After the Music row, whether the pause menu's items are locked in the level
-(:class:`~shiny_egg.ui.header_pause_items.PauseItemsRow`), which is no field
-of the header. Under Background Color's combo, the colors its value selects
+(:class:`~shiny_egg.ui.header_pause_items.PauseItemsRow`) and the Yoshi mode it
+is played in (:class:`~shiny_egg.ui.header_yoshi_mode.YoshiModeRow`), which are
+no fields of the header. Under Background Color's combo, the colors its value selects
 (:mod:`shiny_egg.header_swatches`), in the document's colors: they follow the
 combo at once, and the workspace's changes. ``docs/editor/header.md`` is the design.
 """
@@ -38,6 +39,7 @@ from shiny_egg.palette_map import ROW
 from shiny_egg.ui.audition_player import AuditionPlayer
 from shiny_egg.ui.header_fields import HeaderEditors, HeaderFields
 from shiny_egg.ui.header_pause_items import PauseItemsRow
+from shiny_egg.ui.header_yoshi_mode import YoshiModeRow
 from shiny_egg.ui.level_window import LevelWindow
 from shiny_egg.ui.messages import (
     NO_LEVEL_LOADED,
@@ -88,6 +90,7 @@ class HeaderDialog(LevelWindow):
         #: Background Color's swatches.
         self.swatches = SwatchStrip(ROW, cell=SWATCH)
         self.pause_items = PauseItemsRow(editors)
+        self.yoshi_mode = YoshiModeRow()
 
         body = QWidget()
         self.nothing = QLabel(NO_LEVEL_LOADED)
@@ -123,6 +126,7 @@ class HeaderDialog(LevelWindow):
                 form.addRow(label, cell)
             if index == MUSIC:
                 form.addRow(self.pause_items.label, self.pause_items.cell)
+                form.addRow(self.yoshi_mode.label, self.yoshi_mode.cell)
 
         self.fields = HeaderFields(
             editors,
@@ -192,6 +196,7 @@ class HeaderDialog(LevelWindow):
         ``None`` when no project is open."""
         self.fields.set_workspace(workspace)
         self.pause_items.set_workspace(workspace)
+        self.yoshi_mode.set_workspace(workspace)
         self._workspace = workspace
         self._colors.forget()
         self._colors_stale = True
@@ -236,6 +241,7 @@ class HeaderDialog(LevelWindow):
         self.unread.setText(unread)
         self.fields.show_document(document)
         self.pause_items.show(document, self.fields.music_shown(document))
+        self.yoshi_mode.show(document.level)
         self.raw.setText(document.header.hex(" ").upper())
         self._show_swatches()
 

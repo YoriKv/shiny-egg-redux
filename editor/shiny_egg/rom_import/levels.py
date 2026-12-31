@@ -200,7 +200,7 @@ def _objects(
         )
     try:
         starts, end = record_offsets(data, properties)
-    except (MissingTerminator, TruncatedRecord):
+    except MissingTerminator, TruncatedRecord:
         raise _Unreadable(
             f"the object records run on, {_reach(address, data)}"
         ) from None

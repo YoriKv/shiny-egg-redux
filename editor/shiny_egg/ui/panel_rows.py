@@ -1,6 +1,8 @@
 """The parts of the Properties panel's pages: text that wraps to the
 panel's width, a combo that narrows, a cell's two boxes on one row, a form
-of rows with what goes under it, and a number box that commits once.
+of rows with what goes under it, a number box that commits once, the boxes of
+a hex number and of a level, the arrival states in a combo, and why what the
+level's settings hold cannot be edited.
 ``docs/editor/editing.md`` has the panel."""
 
 from __future__ import annotations
@@ -21,8 +23,24 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from shiny_egg.edit import Level
+from shiny_egg.exits import ARRIVALS, arrival_name
+from shiny_egg.level_settings import feature_on
+from shiny_egg.objects import MINI_BATTLES
+from shiny_egg.workspace import Workspace
+
 #: The least of a combo's current item it shows, in average characters.
 NARROW_CHARACTERS = 4
+#: Why the level's settings cannot be edited with Advanced level settings on.
+NO_SETTINGS_TIP = "The project's level settings could not be read."
+
+
+def settings_locked(workspace: Workspace | None, document: Level, off: str) -> str:
+    """Why what ``document``'s level settings hold cannot be edited: ``off``
+    with Advanced level settings off; ``""`` where it can be."""
+    if not feature_on(workspace):
+        return off
+    return "" if document.carries_settings else NO_SETTINGS_TIP
 
 
 class WrappedLabel(QLabel):
@@ -133,3 +151,50 @@ def show_value(box: QSpinBox, value: int, lowest: int, highest: int) -> None:
     if box.value() != value:
         box.setValue(value)
     box.blockSignals(False)
+
+
+class HexBox(QSpinBox):
+    """A number as the editor writes an ID: ``$`` and ``digits`` upper-case
+    hex digits."""
+
+    def __init__(self, digits: int) -> None:
+        super().__init__()
+        self._digits = digits
+        self.setDisplayIntegerBase(16)
+        self.setPrefix("$")
+
+    def textFromValue(self, value: int) -> str:  # noqa: N802 - Qt override
+        return f"{value:0{self._digits}X}"
+
+
+#: A level-data ID as a tab names it.
+LEVEL_DIGITS = 2
+
+
+class LevelBox(HexBox):
+    """A level-data ID. A step passes over the mini-battles' IDs, which are
+    no level, between the cartridge's levels and those Additional level IDs
+    adds; a typed one is refused where it is committed."""
+
+    def __init__(self) -> None:
+        super().__init__(LEVEL_DIGITS)
+
+    def stepBy(self, steps: int) -> None:  # noqa: N802 - Qt override
+        way = 1 if steps > 0 else -1
+        value = self.value()
+        for _ in range(abs(steps)):
+            value += way
+            while value in MINI_BATTLES:
+                value += way
+        self.setValue(max(self.minimum(), min(value, self.maximum())))
+
+
+def fill_arrivals(box: QComboBox, arrival: int) -> None:
+    """Offer every arrival state in ``box``, ``arrival`` chosen: one no
+    shipped exit holds is offered by its byte."""
+    box.clear()
+    for value, name in ARRIVALS.items():
+        box.addItem(name, value)
+    if arrival not in ARRIVALS:
+        box.addItem(arrival_name(arrival), arrival)
+    box.setCurrentIndex(box.findData(arrival))

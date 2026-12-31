@@ -20,6 +20,9 @@ from shiny_egg.header import BACKGROUND_COLOR, GRADIENT_COLORS
 from shiny_egg.header_catalog import field
 from shiny_egg.palettes import Entry, Family, Swatch
 
+#: Swatches a row of a gradient's keyframes shows.
+GRADIENT_ROW = 8
+
 
 def entry(families: Sequence[Family], value: int) -> Entry:
     """The catalogue entry Background Color ``value`` selects: a backdrop
@@ -35,6 +38,8 @@ def entry(families: Sequence[Family], value: int) -> Entry:
 def swatches(
     families: Sequence[Family], blob: bytes, value: int
 ) -> tuple[tuple[Swatch, ...], ...]:
-    """The colors Background Color ``value`` selects, a row each of the
-    entry's rows, as ``blob`` holds them."""
-    return palettes.entry_swatches(entry(families, value), blob, {})
+    """The colors Background Color ``value`` selects, as ``blob`` holds
+    them: one swatch, or a gradient's keyframes in rows of
+    :data:`GRADIENT_ROW`."""
+    (row,) = palettes.entry_swatches(entry(families, value), blob, {})
+    return tuple(row[at : at + GRADIENT_ROW] for at in range(0, len(row), GRADIENT_ROW))

@@ -66,7 +66,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from yi_tools import asm_lex, codegraph_state
-from yi_tools.build import output_path
+from yi_tools.build_outputs import output_path
 from yi_tools.codegraph_gsu import (
     BRANCH_OPS,
     DATA_DIRECTIVES,

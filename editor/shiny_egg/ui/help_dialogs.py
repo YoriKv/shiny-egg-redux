@@ -7,13 +7,13 @@ a tab in its label, and does not register, is read as the menu draws it. A
 submenu's rows are in its menu's section.
 
 What no menu holds is :data:`MAIN_WINDOW`, :data:`LEVEL_CANVAS`,
-:data:`MINIMAP`, :data:`PREVIEW`, :data:`TILEMAP_EDITOR`,
-:data:`CUSTOM_TILES` and :data:`PIXEL_EDITOR`, written by hand: a gesture
-or a bare key that changes is changed there too. Those of a view whose wheel
-follows Editor Settings are shown through :func:`wheel_rows`, and the level
-canvas's through :func:`canvas_rows`. Only the
-editors' tool rows are read, from their ``TOOL_SPECS``. The test window's
-own keys are :func:`test_window_rows`, read from the keys it binds.
+:data:`MINIMAP`, :data:`PREVIEW`, :data:`TILEMAP_EDITOR`, :data:`CUSTOM_TILES`,
+:data:`PIXEL_EDITOR` and :data:`PALETTES`, written by hand: a gesture or a bare
+key that changes is changed there too. Those of a view whose wheel follows
+Editor Settings are shown through :func:`wheel_rows`, and the level canvas's
+through :func:`canvas_rows`. Only the editors' tool rows are read, from their
+``TOOL_SPECS``. The test window's own keys are :func:`test_window_rows`, read
+from the keys it binds.
 
 The guide opens on a filter box: a row stays while its section, name and keys
 between them carry every word typed, in any order. Its page has as many
@@ -320,6 +320,13 @@ PIXEL_EDITOR: tuple[tuple[str, str], ...] = (
 )
 
 
+# Project > Palettes' and the gradient window's keys and gestures
+# (`ui.color_window`, `ui.swatch_grid`).
+PALETTES: tuple[tuple[str, str], ...] = (
+    ("Change a color", "Double-click it, or Return"),
+)
+
+
 def native(*keys: QKeySequence.StandardKey | str) -> str:
     """``keys`` in the platform's spelling, joined by commas."""
     return ", ".join(
@@ -378,6 +385,16 @@ def pixel_editor_rows() -> list[tuple[str, str]]:
         ),
         ("Save edited pictures and tilemaps", native(standard.Save)),
         _zoom_row(),
+    ]
+
+
+def palettes_rows() -> list[tuple[str, str]]:
+    """:data:`PALETTES`, then its clipboard's keys in the platform's
+    spelling."""
+    standard = QKeySequence.StandardKey
+    return [
+        *PALETTES,
+        ("Copy, paste a color", native(standard.Copy, standard.Paste)),
     ]
 
 
@@ -464,6 +481,7 @@ def shortcut_sections(window: QMainWindow) -> list[Section]:
     sections.append(("Tilemap Editor", tilemap_editor_rows()))
     sections.append(("Custom Tiles", custom_tiles_rows()))
     sections.append(("Pixel Editor", pixel_editor_rows()))
+    sections.append(("Palettes", palettes_rows()))
     sections.append(("World Map", list(WORLD_MAP)))
     sections.append(("Title Screen", list(TITLE_SCREEN)))
     sections.append(("Strings", list(STRINGS)))

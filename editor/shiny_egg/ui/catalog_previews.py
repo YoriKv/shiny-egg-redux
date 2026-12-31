@@ -83,9 +83,10 @@ from shiny_egg.catalog_preview import (
     sprite_level,
     sprite_stream,
 )
-from shiny_egg.emu.art_cache import without_level_data
+from shiny_egg.emu.art_cache import rested_changers, without_level_data
 from shiny_egg.glyphs import object_glyph, sprite_glyph
 from shiny_egg.level_snapshot import LevelSnapshot
+from shiny_egg.preview import patched
 from shiny_egg.raster import Raster
 from shiny_egg.run_layout import stream_pointers
 from shiny_egg.sprite_art import SpriteArt
@@ -100,7 +101,7 @@ from shiny_egg.ui.catalog_panel import CatalogPanel
 from shiny_egg.ui.level_loader import CatalogAsk, LevelLoader
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.render import raster_to_image
-from yi_tools import rom_map
+from yi_tools.build_outputs import symbol_files
 from yi_tools.symbols import load_symbol_file
 
 _log = logging.getLogger(__name__)
@@ -125,9 +126,11 @@ _digests_lock = threading.Lock()
 
 
 def rom_digest(rom: Path) -> bytes:
-    """A digest of the built ROM ``rom`` less its level data, as the
-    worker's art cache keys it (:func:`~shiny_egg.emu.art_cache.without_level_data`):
-    a build that changes only level data keeps it. Read once per file as
+    """A digest of the built ROM ``rom`` less its level data and its changers'
+    rows, as the worker's art cache keys it
+    (:func:`~shiny_egg.emu.art_cache.without_level_data`,
+    :func:`~shiny_egg.emu.art_cache.rested_changers`): a build that changes
+    only those keeps it. Read once per file as
     it stands, since reading the symbols costs about a second; for the
     loader's thread."""
     stat = rom.stat()
@@ -136,8 +139,10 @@ def rom_digest(rom: Path) -> bytes:
         if known in _digests:
             return _digests[known]
     image = rom.read_bytes()
-    main, superfx = map(load_symbol_file, rom_map.symbol_files(rom))
-    rows = len(stream_pointers(image, dict(main.labels)))
+    main, superfx = map(load_symbol_file, symbol_files(rom))
+    names = dict(main.labels)
+    rows = len(stream_pointers(image, names))
+    image = patched(image, 0, rested_changers(names))
     digest = hashlib.sha256(without_level_data(image, main, superfx, rows)).digest()
     with _digests_lock:
         _digests.clear()

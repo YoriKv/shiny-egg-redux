@@ -7,15 +7,16 @@ Which files, and where each one is in the cart, come from the source:
    missing: the source's own answer, conditionals and macros included.
 2. **Where most of them are.** ``AsarScripts/AssetPointersAndFiles.asm``
    assembles to a table of every file it declares: its cart range and its
-   name, in groups whose folders are :data:`GROUP_FOLDERS`.
+   name, in groups whose folders are :data:`GROUP_FOLDERS`. A last group is
+   the cart's blocks of level data, ranges with no names.
 3. **Where the rest are.** The per-level files
    ``LevelData/DATA_level_<id>_{obj,spr}.bin`` are not in that table. Each
    starts where row ``<id>`` of the level pointer table
    (``YI_LevelDataPtrsAndEntranceData_Ptrs``) points in the cart, and ends at
-   the next level file's start or at the edge of the table's ``LevelData``
-   range it lies in. The pointer table's address comes from a probe build,
-   which assembles the source with the declared files in place and the level
-   files empty: the table sits in a bank no asset moves.
+   the next level file's start, at a declared ``LevelData`` file's edge or
+   at the end of its block of level data. The pointer table's address comes
+   from a probe build, which assembles the source with the declared files in
+   place and the level files empty: the table sits in a bank no asset moves.
 
 A read file none of these accounts for is refused by name, so the extraction
 covers exactly what the build reads. To that it adds the level files the
@@ -43,7 +44,8 @@ from pathlib import Path, PurePosixPath
 from yi_tools import lz2
 from yi_tools.asar import AsarError, asar_binary, run_asar
 from yi_tools.assets import STATE_FILE, Sizes, State
-from yi_tools.build import assemble, files_read, symbols_path
+from yi_tools.build import assemble, files_read
+from yi_tools.build_outputs import symbols_path
 from yi_tools.level_data import (
     LEVEL_FILE_LABEL,
     LEVEL_FOLDER,
@@ -68,9 +70,6 @@ from yi_tools.symbols import format_address, load_symbol_file
 #: The one release extraction supports.
 RELEASE = "U1"
 
-#: ``!ROMVer`` for it, as ``AssetPointersAndFiles.asm`` defines ``!YI_U1``.
-_ROMVER = "$0001"
-
 #: The asset table's groups, in the order its group directory lists them, and
 #: the folder under the assets root each group's files go to: where the
 #: source's include paths expect them.
@@ -79,7 +78,6 @@ GROUP_FOLDERS = (
     "Graphics/SuperFX",
     LEVEL_FOLDER,
     "Tilemaps",
-    "GarbageData",
     "SPC700",
     *(
         f"SPC700/Samples/{bank}"
@@ -152,9 +150,18 @@ class Slice:
     end: int
 
 
-def asset_table(src_dir: Path, work: Path) -> dict[PurePosixPath, tuple[int, int]]:
-    """Every file ``AssetPointersAndFiles.asm`` declares for USA V1.0, by its
-    path under the assets root, with its cart range."""
+@dataclass(frozen=True)
+class AssetTable:
+    """What ``AssetPointersAndFiles.asm`` declares, as cart ranges."""
+
+    #: Every file, by its path under the assets root.
+    files: dict[PurePosixPath, tuple[int, int]]
+    #: The blocks of level data the per-level files are cut from.
+    level_blocks: list[tuple[int, int]]
+
+
+def asset_table(src_dir: Path, work: Path) -> AssetTable:
+    """``AssetPointersAndFiles.asm``, assembled and read."""
     scripts = (src_dir / GAME_FOLDER / "AsarScripts").resolve()
     out = work / "asset-table.sfc"
     run_asar(
@@ -162,8 +169,6 @@ def asset_table(src_dir: Path, work: Path) -> dict[PurePosixPath, tuple[int, int
         [
             "--fix-checksum=off",
             "--no-title-check",
-            "--define",
-            f"ROMVer={_ROMVER}",
             "AssetPointersAndFiles.asm",
             relative_or_absolute(out, scripts),
         ],
@@ -172,21 +177,25 @@ def asset_table(src_dir: Path, work: Path) -> dict[PurePosixPath, tuple[int, int
     )
     table = out.read_bytes()
     directory = _cart_offset(0x008000)
-    found: dict[PurePosixPath, tuple[int, int]] = {}
-    for group, folder in enumerate(GROUP_FOLDERS, start=1):
+
+    def rows(group: int, size: int) -> range:
         at = directory + group * 6
         entries, count = _cart_offset(_u24(table, at)), _u24(table, at + 3)
-        for index in range(count):
-            row = entries + index * 12
-            start, end = _u24(table, row), _u24(table, row + 3)
+        return range(entries, entries + count * size, size)
+
+    def cart_range(row: int) -> tuple[int, int]:
+        return _cart_offset(_u24(table, row)), _cart_offset(_u24(table, row + 3))
+
+    files: dict[PurePosixPath, tuple[int, int]] = {}
+    for group, folder in enumerate(GROUP_FOLDERS, start=1):
+        for row in rows(group, 12):
             name = table[
                 _cart_offset(_u24(table, row + 6)) : _cart_offset(_u24(table, row + 9))
             ]
-            found[PurePosixPath(folder) / name.decode("ascii")] = (
-                _cart_offset(start),
-                _cart_offset(end),
-            )
-    return found
+            files[PurePosixPath(folder) / name.decode("ascii")] = cart_range(row)
+    return AssetTable(
+        files, [cart_range(row) for row in rows(len(GROUP_FOLDERS) + 1, 6)]
+    )
 
 
 def _level_pointers(
@@ -206,7 +215,7 @@ def _level_pointers(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     if on_progress:
-        on_progress("probe build for the level pointer table")
+        on_progress("Finding where the cartridge keeps its levels")
     assemble(RELEASE, src_dir, [tree], work / "probe", symbols=True)
     labels = dict(load_symbol_file(symbols_path(RELEASE, work / "probe")).labels)
     if LEVEL_POINTERS not in labels:
@@ -222,15 +231,15 @@ def catalog(
 ) -> list[Slice]:
     """Every file a USA V1.0 build reads, with where it is in ``cart``."""
     if on_progress:
-        on_progress("asking the source which files a USA V1.0 build reads")
+        on_progress("Finding which files the game reads")
     read = files_read(RELEASE, src_dir, work / "read")
     table = asset_table(src_dir, work)
     declared: list[Slice] = []
     levels: list[tuple[str, int, str]] = []
     for name in sorted(read):
         for candidate in (PurePosixPath(name), PurePosixPath("SPC700") / name):
-            if candidate in table:
-                declared.append(Slice(candidate, *table[candidate]))
+            if candidate in table.files:
+                declared.append(Slice(candidate, *table.files[candidate]))
                 break
         else:
             relative = PurePosixPath(name)
@@ -257,9 +266,9 @@ def catalog(
         for name, level, kind in levels
     }
     bounds = set(starts.values())
-    for path, (start, end) in table.items():
-        if path.parts[0] == LEVEL_FOLDER:
-            bounds |= {start, end}
+    named = [r for path, r in table.files.items() if path.parts[0] == LEVEL_FOLDER]
+    for cart_range in (*table.level_blocks, *named):
+        bounds.update(cart_range)
     edges = sorted(bounds)
     sliced = list(declared)
     for name, start in sorted(starts.items()):

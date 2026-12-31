@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, replace
 from shiny_egg import graphics, palette_map, palettes, tilemap_added
 from shiny_egg.added_files import declared_in
 from shiny_egg.asset_loading import loading
-from shiny_egg.graphics_added import naming, replacing, sprites_naming
+from shiny_egg.graphics_added import changers_naming, naming, replacing, sprites_naming
 from shiny_egg.graphics_catalog import GraphicsFile, added_file, table_of
 from shiny_egg.graphics_png import Color, GraphicsError
 from shiny_egg.header import (
@@ -68,7 +68,7 @@ from shiny_egg.image_import import (
     convert,
     convert_drawn,
 )
-from shiny_egg.image_import_child import Sizer, compressed_sizes
+from shiny_egg.image_import_converter import Sizer, compressed_sizes
 from shiny_egg.level import CHARACTER_BASE
 from shiny_egg.level_colors import LevelCurrent
 from shiny_egg.level_graphics import SLOTS, animated, hooked, slot_entry
@@ -949,8 +949,10 @@ def _described(
 
 def _named_by_level_alone(reads: Reads, level: int, file: GraphicsFile) -> bool:
     """Whether ``level``'s graphics setting is the only level's that names
-    ``file`` and no custom sprite names it."""
-    return naming(reads, file) == [level] and not sprites_naming(reads.project, file)
+    ``file``, and no custom sprite or changer does."""
+    return naming(reads, file) == [level] and not (
+        sprites_naming(reads.project, file) or changers_naming(reads, file)
+    )
 
 
 def own_files(reads: Reads, level: int, home: Home) -> tuple[AddedFile | None, ...]:
@@ -1022,8 +1024,8 @@ def _room(
     reads: Reads,
     files: Sequence[AddedFile],
     raws: Mapping[AddedFile, bytes],
-    gone: Sequence[AddedFile] = (),
-    sizer: Sizer = compressed_sizes,
+    gone: Sequence[AddedFile],
+    sizer: Sizer,
 ) -> Limit:
     """Whether the compressed streams fit their run with ``files`` given
     ``raws`` and ``gone`` taken away: the project as saved priced by the

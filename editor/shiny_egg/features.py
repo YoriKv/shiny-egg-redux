@@ -17,6 +17,9 @@ A lifecycle whose way off is measured over the merged tree says so
 measuring, as not movable until it is measured, and the measuring run off the
 UI thread.
 
+**The cartridge RAM is a size, not a feature** (:func:`ram_choices`). A
+feature that needs more than the size chosen raises it while it is on.
+
 **The migration runs before the switch is recorded**, so a project whose
 migration failed part-way still has the state its files describe.
 
@@ -41,10 +44,13 @@ from shiny_egg import (
     autoscroll,
     custom_sprites,
     custom_tiles,
+    layer1_changers,
     project_audio,
     project_tracks,
     ring_population,
+    sprite_graphics_changers,
     title_tiles,
+    yoshi_modes,
 )
 from shiny_egg import title_island as island
 from shiny_egg.build import BuildError, built_features, hold_tree
@@ -75,11 +81,14 @@ from yi_tools import strings_layout
 from yi_tools.added_graphics import AddedFile, filed
 from yi_tools.asm_text import TextError
 from yi_tools.assets import SHIPPED, AssetError
+from yi_tools.cartridge_ram import RAM_SIZES, ram_name
+from yi_tools.changer_tables import spelled as spelled_id
 from yi_tools.custom_songs import ADDED_SETTINGS, only_track, spelled
 from yi_tools.custom_tiles import CustomTilesError
 from yi_tools.features import (
     ADDITIONAL_LEVEL_IDS,
     ADVANCED_LEVEL_SETTINGS,
+    ADVANCED_LEVEL_YOSHI_SETTINGS,
     ADVANCED_TITLE_SCREEN_SETTINGS,
     CUSTOM_AUDIO,
     CUSTOM_SPRITES,
@@ -108,8 +117,10 @@ from yi_tools.level_layout import (
     plan,
 )
 from yi_tools.packed import RAW_SUFFIX, price, registry
+from yi_tools.sprite_graphics_changer import ChangerError
 from yi_tools.strings_layout import over_homes
 from yi_tools.unused_assets import GROUPS
+from yi_tools.yoshi_modes import YoshiModesError
 
 #: The workspace's pending files: their bytes, or ``None`` for one waiting to
 #: be put back (``Workspace.view().changes``).
@@ -156,6 +167,40 @@ class FeatureRow:
     def stale(self) -> bool:
         """Whether it is waiting on a build."""
         return self.on != self.built
+
+
+@dataclass(frozen=True)
+class RamChoice:
+    """One size of cartridge RAM a project may choose."""
+
+    #: In KB.
+    size: int
+    #: Why it cannot be chosen: the features that need more; empty when it
+    #: can.
+    limits: tuple[Limit, ...] = ()
+
+
+def ram_choices(project: Project) -> tuple[RamChoice, ...]:
+    """Every size of cartridge RAM, smallest first, with what holds
+    ``project`` above it: each feature that is on and needs more
+    (:attr:`yi_tools.features.Feature.cartridge_ram`).
+    :meth:`Project.set_cartridge_ram` is the switch, and
+    :attr:`Project.cartridge_ram` the size in effect."""
+    held = [feature(one) for one in project.feature_state]
+    return tuple(
+        RamChoice(
+            size,
+            tuple(
+                Limit(
+                    f"{one.name} needs at least {ram_name(one.cartridge_ram)} "
+                    f"of cartridge RAM."
+                )
+                for one in held
+                if one.cartridge_ram > size
+            ),
+        )
+        for size in RAM_SIZES
+    )
 
 
 class FeatureLifecycle:
@@ -638,8 +683,8 @@ class _ExpandableStrings(FeatureLifecycle):
 
 class _AdvancedLevelSettings(FeatureLifecycle):
     """Held on while the records file of level settings holds a graphics
-    setting, tilemaps, a map arrival or an added music ID, as Save would
-    leave it
+    setting, tilemaps, a map arrival, an added music ID or exits of a level's
+    own Rotating Doors, each as Save would leave it
     (:mod:`shiny_egg.level_settings`): a build without the feature reads
     none of them. Nothing holds it on the way on. The rings' checkpoints do
     not hold it: the way on gives each ring the stock game's checkpoint, the
@@ -668,6 +713,7 @@ class _AdvancedLevelSettings(FeatureLifecycle):
             ("tilemaps", "the tilemaps of Level > Level Graphics"),
             ("map_arrival", "the Arrival of their map entrances"),
             ("music", "the Music of Level > Level Header"),
+            ("doors", "the exits of their Rotating Doors, in Properties"),
         ):
             levels = [lv for lv, one in held.items() if getattr(one, what) is not None]
             if levels:
@@ -683,6 +729,45 @@ class _AdvancedLevelSettings(FeatureLifecycle):
                 f"{'; '.join(where)}."
             ),
         )
+
+
+class _AdvancedLevelYoshiSettings(FeatureLifecycle):
+    """Held on while the project has added Yoshi modes
+    (:mod:`shiny_egg.yoshi_modes`), or a level names one, each as Save would
+    leave it: a build without the feature refuses both. Nothing is
+    migrated."""
+
+    def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
+        limits = super().disable_limits(project, pending)
+        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        try:
+            added = yoshi_modes.read(reads).added
+            named = [
+                level
+                for level, one in read_settings(reads).items()
+                if one.yoshi_mode is not None
+            ]
+        except (YoshiModesError, LevelSettingsError) as error:
+            return (*limits, Limit(f"The Yoshi modes cannot be read: {error}"))
+        if added:
+            limits = (
+                *limits,
+                Limit(
+                    f"The project has {quantity(len(added), 'added Yoshi mode')}, "
+                    f"which only a build with {self.feature.name} carries: delete "
+                    f"them in Project > Yoshi first."
+                ),
+            )
+        if named:
+            limits = (
+                *limits,
+                Limit(
+                    f"Levels {_ids(named)} name a Yoshi mode, which only a build "
+                    f"with {self.feature.name} reads: set the Yoshi Mode of "
+                    f"Level > Level Header to Default first."
+                ),
+            )
+        return limits
 
 
 class _CustomTiles(FeatureLifecycle):
@@ -733,24 +818,81 @@ class _CustomTiles(FeatureLifecycle):
 
 class _CustomSprites(FeatureLifecycle):
     """Held on while the sprites folder holds a file, readable or not
-    (:func:`shiny_egg.custom_sprites.listed`): a build without the feature
-    refuses them by name. Nothing holds it on the way on, and nothing is
-    migrated."""
+    (:func:`shiny_egg.custom_sprites.listed`), while the Sprite Graphics
+    Changers' table (:mod:`shiny_egg.sprite_graphics_changers`) is not the
+    source's own, while a level places one, and while the Graphic/Palette Changers'
+    table (:mod:`shiny_egg.layer1_changers`) is not the source's own, each as
+    Save would leave it: a build without the feature refuses them by name. A
+    level placing a Graphic/Palette Changer does not hold it: the original
+    game has them. Nothing holds it on the way on, and nothing is migrated."""
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
         limits = super().disable_limits(project, pending)
         held = custom_sprites.listed(project)
-        if not held:
-            return limits
-        names = ", ".join(row.path.name for row in held)
-        return (
-            *limits,
-            Limit(
-                f"The project's custom sprites ({names}) are built only with "
-                f"{self.feature.name}: make them Stock in Project > Sprites "
-                f"first."
+        if held:
+            names = ", ".join(row.path.name for row in held)
+            limits += (
+                Limit(
+                    f"The project's custom sprites ({names}) are built only with "
+                    f"{self.feature.name}: make them Stock in Project > Sprites "
+                    f"first."
+                ),
+            )
+        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        try:
+            rows = sprite_graphics_changers.read(reads)
+        except ChangerError as error:
+            return (
+                *limits,
+                Limit(f"The Sprite Graphics Changers cannot be read: {error}"),
+            )
+        changed = sprite_graphics_changers.edited(rows)
+        if changed:
+            named = ", ".join(spelled_id(id) for id in changed)
+            first = spelled_id(sprite_graphics_changers.FIRST)
+            limits += (
+                Limit(
+                    f"Sprite Graphics Changers {named} load graphics files or a "
+                    f"sprite palette, which only a build with {self.feature.name} "
+                    f"carries: in Project > Sprites, make each clone Empty, and set "
+                    f"every slot of {first} to "
+                    f"{sprite_graphics_changers.KEEP_SAID} and its palette to "
+                    f"{sprite_graphics_changers.KEEP_PALETTE_SAID} first."
+                ),
+            )
+        placed = sprite_graphics_changers.placed_in(
+            reads,
+            sprite_graphics_changers.changers(
+                sprite_graphics_changers.beside_patches(rows, project)
             ),
         )
+        if placed:
+            levels = _ids({level for found in placed.values() for level in found})
+            limits += (
+                Limit(
+                    f"Levels {levels} place a Sprite Graphics Changer, which only "
+                    f"a build with {self.feature.name} has: delete those sprites "
+                    f"first."
+                ),
+            )
+        try:
+            edited = layer1_changers.edited(layer1_changers.read(reads))
+        except ChangerError as error:
+            return (
+                *limits,
+                Limit(f"The Graphic/Palette Changers cannot be read: {error}"),
+            )
+        if edited:
+            named = ", ".join(spelled_id(id) for id in edited)
+            limits += (
+                Limit(
+                    f"Graphic/Palette Changers {named} load graphics files or a "
+                    f"palette of your own, which only a build with "
+                    f"{self.feature.name} carries: in Project > Sprites, reset "
+                    f"each with Reset Sprite first."
+                ),
+            )
+        return limits
 
 
 class _CustomAudio(FeatureLifecycle):
@@ -937,6 +1079,9 @@ class _AdvancedTitleScreenSettings(FeatureLifecycle):
 #: The features that switch by more than their declaration, by id.
 LIFECYCLES: dict[str, FeatureLifecycle] = {
     ADVANCED_LEVEL_SETTINGS.id: _AdvancedLevelSettings(ADVANCED_LEVEL_SETTINGS.id),
+    ADVANCED_LEVEL_YOSHI_SETTINGS.id: _AdvancedLevelYoshiSettings(
+        ADVANCED_LEVEL_YOSHI_SETTINGS.id
+    ),
     CUSTOM_AUDIO.id: _CustomAudio(CUSTOM_AUDIO.id),
     CUSTOM_SPRITES.id: _CustomSprites(CUSTOM_SPRITES.id),
     CUSTOM_TILES.id: _CustomTiles(CUSTOM_TILES.id),

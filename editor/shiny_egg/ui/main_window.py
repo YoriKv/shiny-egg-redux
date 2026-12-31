@@ -71,13 +71,15 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import (
     APP_NAME,
+    changer_kinds,
     custom_sprites,
     level_settings,
     patches,
     project_upgrade,
     ring_population,
+    sprite_graphics_changers,
 )
-from shiny_egg.build import Build, built_features, disown
+from shiny_egg.build import Build, as_switched, disown
 from shiny_egg.built_symbols import lacking
 from shiny_egg.crash import CrashReport
 from shiny_egg.editor_settings import ThumbnailSize
@@ -123,9 +125,11 @@ from shiny_egg.ui.editor_window import EditorWindow
 from shiny_egg.ui.exit_map_window import ExitMapWindow
 from shiny_egg.ui.extract_dialog import ROM_FILTER, ExtractDialog
 from shiny_egg.ui.features_dialog import FeaturesDialog
+from shiny_egg.ui.gradient_window import GradientWindow
 from shiny_egg.ui.graphics_window import PNG_FILTER, GraphicsWindow
 from shiny_egg.ui.header_dialog import HeaderDialog
 from shiny_egg.ui.help_dialogs import AboutDialog, ShortcutGuide, shortcut_sections
+from shiny_egg.ui.intro_check import IntroCheck
 from shiny_egg.ui.level_editing import PICK_AREA
 from shiny_egg.ui.level_graphics_window import LevelGraphicsWindow
 from shiny_egg.ui.level_loader import LevelSupervisor
@@ -142,6 +146,7 @@ from shiny_egg.ui.messages import (
     failure_text,
     offer,
     warn,
+    warn_aside,
 )
 from shiny_egg.ui.minimap import Minimap
 from shiny_egg.ui.object_panel import ObjectPanel
@@ -185,6 +190,7 @@ from shiny_egg.ui.title_screen_window import TitleScreenWindow
 from shiny_egg.ui.validation_panel import ValidationPanel
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.ui.world_map_window import WorldMapWindow
+from shiny_egg.ui.yoshi_window import YoshiWindow
 from shiny_egg.uses import Target, target_of
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace, saved
@@ -262,6 +268,12 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.resize(1280, 800)
         self._workspace: Workspace | None = None
+        #: The changers' tables the catalog was made from
+        #: (:meth:`_read_changers`).
+        self._changer_tables: tuple[bytes, ...] | None = None
+        #: Whether the project has Custom sprites on, as the catalog was last
+        #: made: an edit does not read the project's file again.
+        self._changers_on = False
         # Follows the workspace's changes.
         self._following = WorkspaceFollower(self)
         # A project's stages are being read for it to open: see use_project.
@@ -431,6 +443,9 @@ class MainWindow(QMainWindow):
         self.level_pane.loader.broke_again.connect(
             lambda report: self._warn(f"The game stopped again: {report.headline}")
         )
+        #: The level intro checked on the project's own numbers for Yoshi.
+        self.intro_check = IntroCheck(self.level_pane.loader, self)
+        self.intro_check.missed.connect(self._intro_missed)
         SideButtons(self, self.level_pane.go_back, self.level_pane.go_forward)
         # Taken before a saved layout is restored: Panels > Reset Layout.
         self._default_layout = self.saveState(LAYOUT_VERSION)
@@ -562,7 +577,7 @@ class MainWindow(QMainWindow):
     def _hand_workspace(self, workspace: Workspace | None) -> None:
         """Hand the windows beside the level ``workspace``, or ``None``, and
         the catalog and the sprite list its custom sprites."""
-        custom_sprites.refresh_catalog(None if workspace is None else workspace.project)
+        self._refresh_catalog(workspace)
         self.sprite_panel.refill()
         for window in (self._level_header, self._level_graphics, self._custom_tiles):
             window.set_workspace(workspace)
@@ -573,8 +588,39 @@ class MainWindow(QMainWindow):
     def _follow(self, workspace: Workspace | None) -> None:
         """Work in ``workspace``, following its changes and no longer the
         one before's."""
-        self._following.follow(workspace, changed=self._sync)
+        self._following.follow(workspace, changed=self._workspace_changed)
+        self.intro_check.follow(workspace)
         self._workspace = workspace
+
+    def _refresh_catalog(self, workspace: Workspace | None) -> None:
+        """Make ``workspace``'s project's custom sprites, nicknames, coded
+        command sprites and changers the catalog's."""
+        self._changers_on = workspace is not None and custom_sprites.is_on(
+            workspace.project
+        )
+        self._changer_tables = self._read_changers(workspace)
+        if workspace is None:
+            custom_sprites.refresh_catalog(None)
+            return
+        custom_sprites.refresh_catalog(
+            workspace.project,
+            sprite_graphics_changers.ids(workspace),
+            changer_kinds.unpatched(workspace),
+        )
+
+    def _workspace_changed(self) -> None:
+        """An edit, an undo, a redo or a save: where it changed a changers'
+        table, the names and the properties panel follow."""
+        if self._read_changers(self._workspace) != self._changer_tables:
+            self._custom_sprites_changed()
+        self._sync()
+
+    def _read_changers(self, workspace: Workspace | None) -> tuple[bytes, ...] | None:
+        """The two changers' tables as Save would leave them; ``None`` with no
+        project open or the feature off."""
+        if workspace is None or not self._changers_on:
+            return None
+        return tuple(workspace.read_file(model.TABLE) for model in changer_kinds.MODELS)
 
     def _sync(self) -> None:
         """The title, the toolbar, the minimap and the rows that follow the
@@ -826,8 +872,7 @@ class MainWindow(QMainWindow):
             level_settings.save_tab_part(self._workspace, level)
         except (ProjectError, OSError) as error:
             self._alert(
-                f"The checkpoints and music of level {label(level)} could not "
-                "be saved.",
+                f"The level settings of level {label(level)} could not be saved.",
                 str(error),
             )
             return False
@@ -870,6 +915,7 @@ class MainWindow(QMainWindow):
                 pane.rom_built(result.rebuilt)
         if result is not None:
             self.project_windows.built()
+            self.intro_check.built()
             self.report_source.built()
             shown = self.project_windows.shown(MemoryMapDialog)
             if shown is not None:
@@ -1060,8 +1106,9 @@ class MainWindow(QMainWindow):
     def edit_features(self) -> None:
         """Show the open project's features, saying so if the set changed. A
         feature may change which levels the project lists, so those are read
-        again first; then, if the project now asks for other features than
-        its cartridge was built with, it is built as File > Build builds it."""
+        again first; then, if the project now asks for other features or
+        cartridge RAM than its cartridge was built with, it is built as
+        File > Build builds it."""
         project = self.project
         workspace = self._workspace
         records = project.read(level_settings.RECORDS)
@@ -1070,16 +1117,23 @@ class MainWindow(QMainWindow):
                 # A migration wrote the file as Save would have left it.
                 workspace.unstage(level_settings.RECORDS)
             workspace.inputs_changed()
+            # Custom sprites makes $1F5 a sprite, or takes it away.
+            self._custom_sprites_changed()
             self.level_pane.levels_changed()
             levels = self.project_windows.shown(LevelsDialog)
             if levels is not None:
                 levels.refresh()
-            self._say(
-                f"{project.name}'s features changed: the next build includes them",
-                DONE_MS,
-            )
-            if project.feature_state != built_features(project):
-                self.build_project()
+            self._features_changed()
+
+    def _features_changed(self) -> None:
+        """Say that the project's features changed, and build it if it asks
+        for others than its cartridge was built with."""
+        self._say(
+            f"{self.project.name}'s features changed: the next build includes them",
+            DONE_MS,
+        )
+        if not as_switched(self.project):
+            self.build_project()
 
     def edit_patches(self) -> None:
         """Show the open project's patches; then, if what the built cartridge
@@ -1119,7 +1173,7 @@ class MainWindow(QMainWindow):
         (:meth:`ReportSource.recount`). Opening a project closes the
         project's windows first, so only the catalog and the list follow
         there (:meth:`_hand_workspace`)."""
-        custom_sprites.refresh_catalog(self.project)
+        self._refresh_catalog(self._workspace)
         # The portraits' stamp covers the custom sprites: they look again.
         self.level_pane.sprite_portraits.follow()
         self.sprite_panel.refill()
@@ -1224,15 +1278,9 @@ class MainWindow(QMainWindow):
         """Adding a song switched a feature on, as Project > Features
         would: the project is built as it is there, when it now asks for
         other features than its cartridge was built with."""
-        project = self.project
         self._workspace.inputs_changed()
         self.level_pane.levels_changed()
-        self._say(
-            f"{project.name}'s features changed: the next build includes them",
-            DONE_MS,
-        )
-        if project.feature_state != built_features(project):
-            self.build_project()
+        self._features_changed()
 
     def add_song(self) -> None:
         """File > Add Song...: the Audio window's, on its first tab."""
@@ -1280,13 +1328,25 @@ class MainWindow(QMainWindow):
         """Open the project's colors on ``tab``, or bring them forward and
         read them again. One window, kept while the project is open, as the
         Levels window is."""
-        # A color's change is an undo step.
-        palettes = self.project_windows.show(
-            PaletteWindow,
-            lambda: self._undoable(PaletteWindow(self.level_pane, self)),
-        )
+        palettes = self.project_windows.show(PaletteWindow, self._make_palettes)
         palettes.show_tab(tab)
         bring_forward(palettes)
+
+    def _make_palettes(self) -> PaletteWindow:
+        palettes = PaletteWindow(self.level_pane, self)
+        palettes.gradient_requested.connect(self.edit_gradient)
+        # A color's change is an undo step.
+        return self._undoable(palettes)
+
+    def edit_gradient(self, title: str) -> None:
+        """Open the palette catalog's gradient ``title``, or turn the
+        gradient window to it and bring it forward. One window, kept while
+        the project is open, as the Palettes window is."""
+        gradient = self.project_windows.show(
+            GradientWindow, lambda: self._undoable(GradientWindow(self))
+        )
+        gradient.show_entry(title)
+        bring_forward(gradient)
 
     def view_level_colors(self) -> None:
         """Open the project's colors on the current level's."""
@@ -1389,6 +1449,17 @@ class MainWindow(QMainWindow):
         # A band color's change is an undo step.
         return self._undoable(title_screen)
 
+    def view_yoshi(self) -> None:
+        """Open the Yoshi modes, or bring them forward and read them again.
+        One window, kept while the project is open, as the World Map is."""
+        bring_forward(self.project_windows.show(YoshiWindow, self._make_yoshi))
+
+    def _make_yoshi(self) -> YoshiWindow:
+        yoshi = YoshiWindow(self)
+        yoshi.features_requested.connect(self.edit_features)
+        # Each of its edits is an undo step.
+        return self._undoable(yoshi)
+
     def test_title_screen(self, asked: TitleRun) -> None:
         """Play the title ``asked`` names in the test window. Unsaved edits
         are built first, through the build's own question about them: the
@@ -1427,7 +1498,9 @@ class MainWindow(QMainWindow):
         bring_forward(self.project_windows.show(SpritesWindow, self._make_sprites))
 
     def _make_sprites(self) -> SpritesWindow:
-        sprites = SpritesWindow(self.level_pane.sprite_portraits, self._placed, self)
+        sprites = SpritesWindow(
+            self.level_pane.sprite_portraits, self._placed, self.level_pane, self
+        )
         sprites.sprites_changed.connect(self._custom_sprites_changed)
         sprites.closed.connect(self._sprites_closed)
         sprites.graphics_requested.connect(self.edit_pixels)
@@ -1788,6 +1861,11 @@ class MainWindow(QMainWindow):
         dialog = CrashDialog(report, None, self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.show()
+
+    def _intro_missed(self, message: str, detail: str) -> None:
+        """Said, and shown in a window of its own that does not wait."""
+        self._warn(message)
+        warn_aside(self, message, detail)
 
     def _dock(
         self, title: str, name: str, widget: QWidget, area: Qt.DockWidgetArea

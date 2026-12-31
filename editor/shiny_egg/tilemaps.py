@@ -36,6 +36,7 @@ from shiny_egg import (
 )
 from shiny_egg.asset_loading import Loading, ProgramEntry, loading
 from shiny_egg.background import Layer, first_color
+from shiny_egg.code_tilemap_runs import DECLARED
 from shiny_egg.code_tilemaps import InCode, by_label
 from shiny_egg.graphics_catalog import (
     ADDED_RECORDS,
@@ -63,6 +64,7 @@ from shiny_egg.tilemap_catalog import (
     MODE7_MAP,
     MODE7_MAP_SIZE,
     RAW,
+    SCREENS,
     Group,
     Kind,
     LevelTables,
@@ -615,12 +617,9 @@ def vram(reads: Reads, known: Sources, file: TilemapFile, shown: Shown) -> bytes
         elif graphic.layout is MODE7:
             lane = mode7_lane(graphics.raw(reads, graphic), graphic.rows)
             write_characters(image, entry.destination, lane)
-        elif entry.lz16:
-            write_wrapped(
-                image, entry.destination * 2, graphics.raw(reads, graphic)[: entry.size]
-            )
         else:
-            write_wrapped(image, entry.destination * 2, graphics.raw(reads, graphic))
+            data = graphics.raw(reads, graphic)[entry.offset :][: entry.size]
+            write_wrapped(image, entry.destination * 2, data)
     for name, address in scene.placements:
         _place(image, address * 2, named[name], tilemap)
     if file.code is not None:
@@ -632,11 +631,11 @@ def vram(reads: Reads, known: Sources, file: TilemapFile, shown: Shown) -> bytes
 
 def _write_code(image: bytearray, code: InCode, reads: Reads) -> None:
     """``code``'s tile words, as ``reads`` gives its document, where its
-    records write them."""
+    entry writes them."""
     tilemap = by_label(code_tilemaps.read(code.declared, reads))[code.entry.label]
-    for record in tilemap.records:
-        for address, word in zip(record.addresses, record.words, strict=True):
-            image[address * 2 : address * 2 + 2] = word.to_bytes(2, "little")
+    shown = tilemap.shown
+    for address, index in tilemap.writes.items():
+        image[address * 2 : address * 2 + 2] = shown[index].to_bytes(2, "little")
 
 
 def code_data(reads: Reads, file: TilemapFile) -> bytes:
@@ -657,13 +656,15 @@ def tilemap_data(reads: Reads, file: TilemapFile) -> bytes:
 
 
 def code_files(known: Sources, reads: Reads) -> tuple[TilemapFile, ...]:
-    """The tilemaps in code (:data:`~shiny_egg.code_tilemaps.DECLARED`) as
-    list rows, after the files: each on the scenes that ``known`` places
-    files on and that show it (:attr:`Scene.shows`), its cells and length as
+    """The tilemaps in code (:data:`~shiny_egg.code_tilemap_runs.DECLARED`)
+    as list rows, after the files: each on the scenes that show it
+    (:attr:`Scene.shows`), of those ``known`` places files on and
+    :data:`~shiny_egg.tilemap_catalog.SCREENS`, its cells and length as
     ``reads`` gives its document."""
     found = []
-    every = tuple(dict.fromkeys(scene for one in known.files for scene in one.scenes))
-    for declared in code_tilemaps.DECLARED:
+    placed = dict.fromkeys(scene for one in known.files for scene in one.scenes)
+    every = (*placed, *SCREENS)
+    for declared in DECLARED:
         group = Group(declared.group)
         for tilemap in code_tilemaps.read(declared, reads):
             entry = tilemap.entry

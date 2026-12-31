@@ -88,8 +88,6 @@ TITLES = {
     "superfx": "The SuperFX program",
     "sound": "The sound",
     "game": "The game",
-    "finalize": "Finalize",
-    "checksum": "Checksum",
 }
 
 

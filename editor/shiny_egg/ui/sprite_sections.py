@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics, QPixmap
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
@@ -45,7 +45,7 @@ from shiny_egg.sprite_properties import (
     Table,
 )
 from shiny_egg.ui.messages import Fold, note, raw_bytes
-from shiny_egg.ui.render import raster_to_image
+from shiny_egg.ui.render import enlarged, raster_to_image
 from shiny_egg.ui.searchable_combo import StillComboBox, StillSpinBox
 from shiny_egg.ui.sprite_preview_widgets import HitboxView, Swatches
 from shiny_egg.ui.tile_sheet import (
@@ -109,21 +109,21 @@ def _tip(field: Field) -> str:
     return f"{field.tooltip} {UNVERIFIED}" if field.unverified else field.tooltip
 
 
-def _fill_files(
+def fill_files(
     box: StillComboBox,
-    first: str,
-    data: int,
+    first: Sequence[tuple[str, int]],
     files: Sequence[GraphicsFile],
     number: int,
     name: Callable[[int], str],
 ) -> None:
-    """Fill a graphics file dropdown: ``first`` holding ``data``; under
-    :data:`FITS` each of ``files``; and where ``number`` is none of those,
+    """Fill a graphics file dropdown: each of ``first``, a text and its data;
+    under :data:`FITS` each of ``files``; and where ``number`` is none of those,
     it under :data:`KEPT`, called ``name(number)``. ``number``'s entry is
     made current."""
     box.blockSignals(True)
     box.clear()
-    box.addItem(first, data)
+    for text, data in first:
+        box.addItem(text, data)
     box.add_category(FITS)
     for file in files:
         box.addItem(
@@ -406,10 +406,9 @@ class PropertySections:
             control.show_value(value)
         elif field.kind is Kind.GRAPHICS:
             reads, files = self._offered
-            _fill_files(
+            fill_files(
                 control,
-                COMMON_ENTRY,
-                COMMON_PAGE,
+                ((COMMON_ENTRY, COMMON_PAGE),),
                 files,
                 value,
                 lambda number: self._file_name(reads, number),
@@ -431,10 +430,9 @@ class PropertySections:
         slot takes, and the sprite's own where it is none of those."""
         own = sprite.id if sprite.clones is None else sprite.clones
         row = custom_sprite_choices.graphics_row(reads, own)
-        _fill_files(
+        fill_files(
             self.graphics_choice,
-            f"Its own: {self._file_name(reads, row)}",
-            OWN_GRAPHICS,
+            ((f"Its own: {self._file_name(reads, row)}", OWN_GRAPHICS),),
             custom_sprite_choices.graphics(reads),
             OWN_GRAPHICS if sprite.graphics is None else sprite.graphics,
             lambda number: self._file_name(reads, number),
@@ -473,17 +471,7 @@ class PropertySections:
             self.spit_line.setText(said)
             return
         times = SPIT_ZOOM.get(raster.width, 1)
-        image = raster_to_image(raster)
-        self.spit_picture.setPixmap(
-            QPixmap.fromImage(
-                image.scaled(
-                    image.width() * times,
-                    image.height() * times,
-                    Qt.AspectRatioMode.IgnoreAspectRatio,
-                    Qt.TransformationMode.FastTransformation,
-                )
-            )
-        )
+        self.spit_picture.setPixmap(enlarged(raster_to_image(raster), times))
 
     def show_graphics(self, reads: Reads, number: int, colors: Sequence[int]) -> None:
         """Name graphics file ``number`` and draw it in ``colors``, sixteen

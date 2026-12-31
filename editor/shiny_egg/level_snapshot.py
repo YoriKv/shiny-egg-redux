@@ -136,13 +136,14 @@ class LevelSnapshot:
     #: what spent them. At most one of this and :attr:`off_grid` is set
     #: (``yi_tools.emu.objects.PagesSpent``).
     pages_spent: int | None = None
-    #: :attr:`vram` with the BG1 characters of another tileset, by its
-    #: index, as a Graphic/Palette Changer swaps them in: those the load
-    #: asked for other than the header's own.
-    tileset_vrams: dict[int, bytes] = field(default_factory=dict)
-    #: :attr:`cgram` with the BG1 colors of another palette, by its index,
-    #: the same way.
+    #: What a Graphic/Palette Changer puts in effect, of what the load asked
+    #: for: the characters a Layer 1 slot takes of each LZ2 file, by number.
+    layer1_files: dict[int, bytes] = field(default_factory=dict)
+    #: :attr:`cgram` with the colors of another BG1 palette, by its index.
     palette_cgrams: dict[int, bytes] = field(default_factory=dict)
+    #: :attr:`vram` as the level's tile animation leaves it with the header's
+    #: BG1 Tileset another, by its index: those that change the animation.
+    tileset_vrams: dict[int, bytes] = field(default_factory=dict)
 
     @property
     def tables(self) -> LevelTables:

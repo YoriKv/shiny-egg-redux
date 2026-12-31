@@ -109,7 +109,13 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from shiny_egg import custom_sprites, project_audio, project_tracks, ring_checkpoints
+from shiny_egg import (
+    custom_sprites,
+    project_audio,
+    project_tracks,
+    ring_checkpoints,
+    yoshi_preview,
+)
 from shiny_egg import patches as project_patches
 from shiny_egg.custom_tiles import RECORDS as TILE_RECORDS
 from shiny_egg.graphics_catalog import (
@@ -143,6 +149,7 @@ from shiny_egg.project import (
     TARGET,
     Project,
     Stamp,
+    data_dir,
     file_stamps,
     prune_empty,
 )
@@ -151,7 +158,9 @@ from yi_tools.advanced_level_settings import LevelSettings, SettingsError
 from yi_tools.asar import AsarError
 from yi_tools.assets import AssetError, read_state
 from yi_tools.build import WORKERS as ASSEMBLERS
-from yi_tools.build import build_rom, symbol_files
+from yi_tools.build import build_rom
+from yi_tools.build_outputs import symbol_files
+from yi_tools.cartridge_ram import STOCK_RAM
 from yi_tools.custom_songs import CustomSongError
 from yi_tools.custom_sprites import (
     CustomSprite,
@@ -162,19 +171,36 @@ from yi_tools.custom_sprites import (
 from yi_tools.features import (
     ADDITIONAL_LEVEL_IDS,
     ADVANCED_LEVEL_SETTINGS,
+    CUSTOM_SPRITES,
     CUSTOM_TILES,
     MSU1,
     MSU1_MUSIC,
     REMOVE_UNUSED_ASSETS,
 )
 from yi_tools.msu import MsuError, MsuFile, msu_path
-from yi_tools.packed import Compiled, price, warm
+from yi_tools.packed import STORE_VARIABLE, Compiled, expandable, price, warm
 from yi_tools.patches import PatchError
 from yi_tools.paths import is_partial, replace_file
+from yi_tools.progress import Meter
 from yi_tools.rom_map import rom_offset, symbols_beside
+from yi_tools.sprite_graphics_changer import ChangerError
+from yi_tools.yoshi_modes import YoshiModesError
 
 #: The merged tree, inside the project folder. Disposable.
 TREE_DIR = "build-tree"
+
+#: The folder in the application-data directory that every project's build
+#: shares its compressed graphics through (:func:`share_compressed`).
+COMPRESSED_DIR = "compressed-graphics"
+
+#: About the seconds each stage of a build takes, for its progress: the
+#: merge into a tree that is there and into none, each track decoded, the
+#: assembly, and one that first compresses every graphics file for Expandable
+#: graphics, and the work on the finished ROM.
+MERGE_SECONDS, FIRST_MERGE_SECONDS = 0.3, 1.8
+TRACK_SECONDS = 2.0
+ASSEMBLY_SECONDS, FIRST_ASSEMBLY_SECONDS = 6.0, 20.0
+FINISH_SECONDS = 0.5
 
 #: How many files the reconcile stats and copies at once. Mirroring is bound
 #: by per-file latency, not bandwidth -- most so across the WSL boundary.
@@ -454,7 +480,7 @@ def _apply(
     record_path = tree / OVERLAID_RECORD
     try:
         record = json.loads(record_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         record = {}
     kept: dict[str, list] = {}
     applied: dict[Path, Stamp] = {}
@@ -591,13 +617,14 @@ def _shown(
     """:func:`_fingerprint` less what the preview layer shows without a build:
     the overlay's :data:`ASSET_FOLDERS` are left out, the records files of
     ``records_shown`` too (:func:`_records_shown`), and each file of the
-    preview's tables among the inputs is digested by its text with the
-    tables' values masked (:func:`shiny_egg.preview.masked`) in place of its
-    stamps. The overlay's level files are left out too, a run holding the
-    levels saved since the build (:func:`levels_since_build`), but for the
-    path of each the extracted levels lack: a level added or taken out
-    needs a build. The extracted level files keep their stamps."""
-    previewed_files = {table.path for table in EVERY_TABLE}
+    preview's tables and of Yoshi's settings among the inputs is digested by
+    its text with the values masked (:func:`shiny_egg.preview.masked`,
+    :func:`shiny_egg.yoshi_preview.masked`) in place of its stamps. The
+    overlay's level files are left out too, a run holding the levels saved
+    since the build (:func:`levels_since_build`), but for the path of each
+    the extracted levels lack: a level added or taken out needs a build.
+    The extracted level files keep their stamps."""
+    previewed_files = {table.path for table in EVERY_TABLE} | {*yoshi_preview.FILES}
     previewed = previewed_files | records_shown
     kept = {
         name: {
@@ -647,7 +674,8 @@ def _masked_digest(tree: Path, relative: Path, stamps: tuple[Stamp, ...]) -> str
     held = _MASKED.get(path)
     if held is not None and held[0] == stamps:
         return held[1]
-    text = masked(lambda one: (tree / one).read_bytes(), relative)
+    mask = yoshi_preview.masked if relative in yoshi_preview.FILES else masked
+    text = mask(lambda one: (tree / one).read_bytes(), relative)
     found = hashlib.sha256(text.encode()).hexdigest()
     _MASKED[path] = (stamps, found)
     return found
@@ -749,7 +777,7 @@ def merge(project: Project, on_progress: Callable[[str], None] | None = None) ->
     the tree; one that does replaces each file whole
     (:func:`~yi_tools.paths.replace_file`)."""
     if on_progress:
-        on_progress("gathering the project's files with the game's")
+        on_progress("Gathering the project's files")
     tree = project.root / TREE_DIR
     with _TREE:
         overlay = _overlay(project)
@@ -843,17 +871,21 @@ def _with_music(digest: str, music: dict[str, Stamp]) -> str:
     return hashlib.sha256((digest + project_audio.digest(music)).encode()).hexdigest()
 
 
-def held_rows(rom: Path, sprites: Sequence[CustomSprite]) -> dict[int, int]:
+def held_rows(
+    rom: Path, sprites: Sequence[CustomSprite], feature_on: bool
+) -> dict[int, int]:
     """The bytes of the rows ``sprites`` wrote in the ROM at ``rom``, the
     stand-ins of stock sprites' patches among them
-    (:attr:`yi_tools.build.BuildResult.rows`), offset to length: the build
-    derives them, so the preview never lays a table file's row over one."""
-    if not sprites:
+    (:attr:`yi_tools.build.BuildResult.rows`), and, with Custom
+    sprites on (``feature_on``), the command sprites' block, offset to length:
+    the build derives them, so the preview never lays a table file's row over
+    one."""
+    if not sprites and not feature_on:
         return {}
     resolve = symbols_beside(rom).resolve
     return {
         rom_offset(addr): 1
-        for addrs in written(sprites, resolve).values()
+        for addrs in written(sprites, resolve, feature_on).values()
         for addr in addrs
     }
 
@@ -945,13 +977,25 @@ def built_features(project: Project) -> tuple[str, ...]:
     return tuple(project.build_state.get("features", ()))
 
 
-def _current(project: Project, key: str, value: str) -> bool:
-    """Whether the build state's ``key`` is ``value`` and its features the
-    project's."""
-    state = project.build_state
-    return state.get(key) == value and list(state.get("features", ())) == list(
-        project.feature_state
+def built_ram(project: Project) -> int:
+    """The cartridge RAM ``project``'s cartridge on disk declares, in KB. It
+    parts from :attr:`Project.cartridge_ram` as the features do."""
+    return project.build_state.get("cartridge_ram", STOCK_RAM)
+
+
+def as_switched(project: Project) -> bool:
+    """Whether ``project``'s cartridge on disk has the features and the
+    cartridge RAM Project > Features asks for."""
+    return (
+        built_features(project) == project.feature_state
+        and built_ram(project) == project.cartridge_ram
     )
+
+
+def _current(project: Project, key: str, value: str) -> bool:
+    """Whether the build state's ``key`` is ``value`` and its features and
+    cartridge RAM the project's."""
+    return project.build_state.get(key) == value and as_switched(project)
 
 
 def _on_disk(project: Project) -> bool:
@@ -988,9 +1032,9 @@ def needs_build_to_show(project: Project) -> bool:
     a run holds -- any input but the overlay's graphics and tilemap files,
     the values of the preview's tables, the contents of the overlay's level
     files and, while the built ROM holds Advanced level settings, the records
-    file of level settings; or the features. A build state that does not
-    record its level files (:func:`built_levels`) needs a build. Merges, as
-    :func:`needs_build` does."""
+    file of level settings; or the features or the cartridge RAM. A build
+    state that does not record its level files (:func:`built_levels`) needs a
+    build. Merges, as :func:`needs_build` does."""
     if not _on_disk(project) or built_levels(project) is None:
         return True
     return not _current(project, "shown", merge(project).shown)
@@ -1043,6 +1087,13 @@ def disown(project: Project) -> None:
         path.unlink(missing_ok=True)
 
 
+def share_compressed() -> None:
+    """Have every build of this process and its children share the graphics
+    it compresses, in :data:`COMPRESSED_DIR`, through the compile step's
+    stream store. A store the environment names already is kept."""
+    os.environ.setdefault(STORE_VARIABLE, str(data_dir() / COMPRESSED_DIR))
+
+
 def build(
     project: Project,
     on_progress: Callable[[str], None] | None = None,
@@ -1055,7 +1106,9 @@ def build(
     ``workers`` assembler passes run at once
     (:func:`yi_tools.build.build_rom`). ``decode`` decodes the recordings of
     the tracks whose file is not current first
-    (:func:`shiny_egg.project_tracks.decode_stale`).
+    (:func:`shiny_egg.project_tracks.decode_stale`). ``on_progress`` hears
+    one job, each line with the share of it behind
+    (:class:`yi_tools.progress.Progress`).
 
     The checkout's assets root is checked first, so an unextracted one is
     refused naming that root rather than the merged tree's copy. The window
@@ -1067,49 +1120,64 @@ def build(
         raise BuildError(
             f"the game data is not extracted at {project.assets}"
         ) from error
+    merging = FIRST_MERGE_SECONDS
+    if (project.root / TREE_DIR).is_dir():
+        merging = MERGE_SECONDS
+    # What follows the merge is known once it is done: until then, none of it.
+    start = Meter(on_progress, {"merge": merging}).within("merge")
     # Held to the end of the assembly: a merge of a change made meanwhile
     # waits, so the tree assembled is the tree fingerprinted.
-    with hold_tree(project, on_progress) as merged:
-        return _assemble(project, merged, on_progress, force, workers, decode)
+    with hold_tree(project, start) as merged:
+        return _assemble(project, merged, on_progress, merging, force, workers, decode)
 
 
 def _assemble(
     project: Project,
     merged: Merged,
     on_progress: Callable[[str], None] | None,
+    merging: float,
     force: bool,
     workers: int,
     decode: project_tracks.Decode | None,
 ) -> Build:
+    """:func:`build` once ``merged``, which took about ``merging`` seconds."""
     rom = project.rom
     if not force and _built_from(project, merged):
-        if on_progress:
-            on_progress("the ROM is already up to date")
         return Build(rom=rom, rebuilt=False)
     _check_added_levels(project)
     # Forgotten before assembling: a build that fails part-way must not leave
     # a record vouching for whatever is on disk.
     _state_file(project).unlink(missing_ok=True)
     held_file(rom).unlink(missing_ok=True)
-    wanted = project.feature_state
+    wanted, size = project.feature_state, project.cartridge_ram
     # Digested before assembling: an edit made meanwhile is a build owed.
     applied = [list(pair) for pair in project_patches.applied(merged.patches)]
     try:
         project_audio.check_samples(project)
         settings = _level_settings(project)
+        tracks = ()
         if decode is not None and merged.music:
-            project_tracks.decode_stale(
-                project_tracks.project_tracks(project, rom, merged.tree),
-                decode,
-                on_progress,
-            )
+            tracks = project_tracks.project_tracks(project, rom, merged.tree)
+        compressed = not expandable(wanted) or warm(rom.parent, wanted)
+        meter = Meter(
+            on_progress,
+            {
+                "merge": merging,
+                "tracks": TRACK_SECONDS * len(project_tracks.stale(tracks)),
+                "assembly": ASSEMBLY_SECONDS if compressed else FIRST_ASSEMBLY_SECONDS,
+                "finish": FINISH_SECONDS,
+            },
+        )
+        if tracks:
+            project_tracks.decode_stale(tracks, decode, meter.within("tracks"))
         result = build_rom(
             TARGET.id,
             src_dir=merged.tree,
             assets_dir=merged.tree / ASSETS_NAME,
             output_dir=rom.parent,
-            on_progress=on_progress,
+            on_progress=meter.within("assembly"),
             features=wanted,
+            cartridge_ram=size,
             # The emulator worker reads the labels of the ROM it runs.
             symbols=True,
             patches=merged.patches,
@@ -1120,21 +1188,30 @@ def _assemble(
         )
     except AsarError as error:
         raise BuildError(str(error), error.log_path) from error
-    except (PatchError, SettingsError, MsuError) as error:
+    except (
+        PatchError,
+        SettingsError,
+        MsuError,
+        YoshiModesError,
+        ChangerError,
+    ) as error:
         raise BuildError(str(error)) from error
     except (CustomSpriteError, CustomSongError, project_audio.SampleError) as error:
         raise BuildError(f"{project.name}: {error}") from error
-    # With no patch and no custom sprite the source is the ROM: the preview
-    # layer's premise.
+    meter.at("finish", "Checking the finished cartridge")
+    # With no patch and Custom sprites off the source is the ROM: the
+    # preview layer's premise.
     built = result.output_path
-    held = (
-        held_by_build(
-            lambda path: (merged.tree / path).read_bytes(), built, tables(wanted)
-        )
-        if merged.patches
-        else {}
-    )
-    write_held(built, held | held_rows(built, result.rows))
+    feature_on = CUSTOM_SPRITES.on(wanted)
+    held = {}
+    if merged.patches:
+
+        def read(path: Path) -> bytes:
+            return (merged.tree / path).read_bytes()
+
+        held = held_by_build(read, built, tables(wanted))
+        held |= yoshi_preview.held_by_build(read, built)
+    write_held(built, held | held_rows(built, result.rows, feature_on))
     _state_file(project).write_text(
         json.dumps(
             {
@@ -1143,6 +1220,7 @@ def _assemble(
                 "assets": merged.assets,
                 "levels": merged.levels,
                 "features": list(wanted),
+                "cartridge_ram": size,
                 "patches": applied,
                 "sprites": merged.sprite_files,
                 "sprite_patches": merged.sprite_patches,

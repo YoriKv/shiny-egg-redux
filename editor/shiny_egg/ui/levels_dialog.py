@@ -83,7 +83,6 @@ from shiny_egg.ui.level_picker import LevelPicker
 from shiny_egg.ui.messages import (
     FEATURES,
     close_box,
-    confirm,
     failure_text,
     filter_line,
     note,
@@ -737,8 +736,3 @@ class LevelsDialog(ProjectWindow):
     def _refuse(self, message: str, detail: str) -> None:
         """Say why nothing was done; a method so a test can see it."""
         warn(self, message, detail)
-
-    def _confirm(self, message: str, detail: str, action: str) -> bool:
-        """Ask before losing work, or whether to open Project > Features; a
-        method so a test can answer."""
-        return confirm(self, message, detail, action)

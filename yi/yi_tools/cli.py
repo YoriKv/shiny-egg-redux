@@ -14,6 +14,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from yi_tools import rom_diff
 from yi_tools.added_graphics import AddedGraphicsError
 from yi_tools.advanced_level_settings import SettingsError
 from yi_tools.asar import AsarError
@@ -22,13 +23,15 @@ from yi_tools.audio_commands import add_audio_commands
 from yi_tools.audio_plan import PlanError
 from yi_tools.bases_command import add_bases_command
 from yi_tools.build import build_rom
+from yi_tools.cartridge_ram import RAM_SIZES, STOCK_RAM, ram_name
 from yi_tools.check import check
+from yi_tools.cli_progress import Printed
 from yi_tools.codegraph_commands import add_analysis_commands
 from yi_tools.custom_songs import CustomSongError, spelled_list
 from yi_tools.custom_sprites import CustomSpriteError, read_folder
 from yi_tools.custom_tiles import CustomTilesError
 from yi_tools.emu.commands import add_emu_commands
-from yi_tools.extract import ExtractError, extract
+from yi_tools.extract import ExtractError, extract, read_cart
 from yi_tools.features import (
     FEATURES,
     FeatureError,
@@ -45,14 +48,14 @@ from yi_tools.paths import SRC_DIR, add_tree_arguments, relative_or_absolute
 from yi_tools.rom_versions import DEFAULT_VERSION, ROM_VERSIONS
 from yi_tools.spc import SpcError
 from yi_tools.spc_import import SpcImportError
+from yi_tools.yoshi_modes import YoshiModesError
 
 #: What ``build`` and ``check`` do with the assets root and the output.
 _ASSETS = "extracted assets root"
 _OUTPUT = "where the ROM and any failure log go"
 
 
-def _progress(message: str) -> None:
-    print(f"> {message}")
+_progress = Printed()
 
 
 def run_build(args: argparse.Namespace) -> int:
@@ -71,6 +74,7 @@ def run_build(args: argparse.Namespace) -> int:
         patches=args.patch,
         sprites=read_folder(args.sprites) if args.sprites else (),
         music=args.music,
+        cartridge_ram=args.cartridge_ram,
     )
     print(f"  {relative_or_absolute(built.output_path)}")
     if built.msu_path is not None:
@@ -82,6 +86,8 @@ def run_build(args: argparse.Namespace) -> int:
         )
     if built.features:
         print(f"  with {', '.join(built.features)}")
+    if built.cartridge_ram != STOCK_RAM:
+        print(f"  with {ram_name(built.cartridge_ram)} of cartridge RAM")
     if built.patches:
         print(f"  patched with {', '.join(built.patches)}")
     if built.sprites:
@@ -111,6 +117,7 @@ def run_features(args: argparse.Namespace) -> int:
 
 
 def run_check(args: argparse.Namespace) -> int:
+    cart = read_cart(args.against) if args.against else None
     started = time.monotonic()
     result = check(DEFAULT_VERSION, args.src, args.assets, args.output_dir, _progress)
     seconds = time.monotonic() - started
@@ -123,6 +130,11 @@ def run_check(args: argparse.Namespace) -> int:
     print("FAIL  does not match the pinned hashes")
     for line in result.mismatches:
         print(f"      {line}")
+    if cart is not None:
+        for line in rom_diff.diagnose(
+            result, cart, args.src, args.assets, args.output_dir, _progress
+        ):
+            print(f"  {line}")
     return 1
 
 
@@ -210,6 +222,15 @@ def build_parser() -> argparse.ArgumentParser:
         "items.ids.json, the pause menu item locks",
     )
     build.add_argument(
+        "--cartridge-ram",
+        type=int,
+        choices=RAM_SIZES,
+        default=STOCK_RAM,
+        metavar="KB",
+        help=f"the cartridge RAM the ROM declares: "
+        f"{', '.join(map(str, RAM_SIZES))} (default {STOCK_RAM}, the original)",
+    )
+    build.add_argument(
         "--symbols",
         action="store_true",
         help="also write the symbol files beside the ROM",
@@ -220,6 +241,13 @@ def build_parser() -> argparse.ArgumentParser:
         "check", help="assemble, then verify against the pinned hashes"
     )
     add_tree_arguments(gate, _ASSETS, _OUTPUT)
+    gate.add_argument(
+        "--against",
+        type=Path,
+        metavar="CART",
+        help="when the check fails, list where the build differs from this "
+        "USA V1.0 image, with the nearest labels",
+    )
     gate.set_defaults(run=run_check)
 
     cut = commands.add_parser(
@@ -286,6 +314,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         SettingsError,
         SpcError,
         SpcImportError,
+        YoshiModesError,
         FileNotFoundError,
     ) as error:
         print(f"error: {error}", file=sys.stderr)

@@ -1,8 +1,10 @@
 """The Level settings kind of the ROM import: the list of Advanced level
 settings, ``YI_AdvancedLevelSettings_Records``, as
-:func:`yi_tools.advanced_level_settings.decode` reads it: each level's
-graphics setting, map arrival, tilemaps, middle rings' checkpoints and pause
-menu items, all in the one records file (:mod:`shiny_egg.level_settings`).
+:func:`yi_tools.advanced_level_settings.decode` reads it: each level's graphics
+setting, map arrival, tilemaps, middle rings' checkpoints, pause menu items,
+Rotating Doors' exits and Yoshi mode, all in the one records file
+(:mod:`shiny_egg.level_settings`), and the Yoshi modes the list names
+(:mod:`shiny_egg.rom_import.yoshi_modes`).
 Its music is read and not imported: an added music ID plays a song the import
 does not bring.
 
@@ -12,14 +14,9 @@ does not bring.
 :mod:`shiny_egg.rom_import.identify`): an image that does not hold it has no
 list, and its content is no settings; one that holds part of it is
 :class:`~yi_tools.foreign.CannotLocate`. The list is at the place the
-identification gives. An image built before the tilemap setting, the
-checkpoints, the music or the pause menu items holds the feature without its
-hooks
-(:func:`~yi_tools.advanced_level_settings.carries_tilemaps`,
-:func:`~yi_tools.advanced_level_settings.carries_checkpoints`,
-:func:`~yi_tools.advanced_level_settings.carries_music`,
-:func:`~yi_tools.advanced_level_settings.carries_pause_items`): such an
-entry in its list is one its code never reads, and is skipped.
+identification gives. An image built without Advanced level Yoshi
+settings has no Yoshi modes: such an entry in its list is one its code never
+reads, and is skipped.
 
 **The list is read** entry by entry to its ``$FF`` within its bank, which
 its readers do not leave; the room the build gives it ends at a label the
@@ -29,7 +26,8 @@ length or naming a file past the table, checkpoints that are not one to
 :data:`~yi_tools.advanced_level_settings.MAX_RINGS` rings of six bytes or
 that :func:`~yi_tools.advanced_level_settings.checked` refuses, music that is
 not one of :data:`~yi_tools.custom_songs.ADDED_SETTINGS`, pause menu items
-neither ``$00`` nor ``$01``, a level and
+neither ``$00`` nor ``$01``, doors that are not four warps of four bytes or
+that ``checked`` refuses, a level and
 tag given again, which Find never reaches) is skipped by name; a list that
 does not parse is :class:`~yi_tools.foreign.CannotLocate`.
 
@@ -39,15 +37,17 @@ setting or a tilemaps setting naming an added file the project, as the kinds
 planned before leave it, does not declare is skipped for that level by the
 build's own rule
 (:func:`yi_tools.advanced_level_settings.check_declared`). Any setting
-landing asks for Advanced level settings, and one of a level Additional
-level IDs adds, or a checkpoint restarting in one, for that feature too,
+landing asks for Advanced level settings, an added Yoshi mode for Advanced
+level Yoshi settings on it, and one of a level Additional
+level IDs adds, or one leading to one
+(:func:`yi_tools.advanced_level_settings.levels_named`), for that feature too,
 with Expandable levels it is built on
 (:func:`yi_tools.advanced_level_settings.check_built`). It writes through
 :func:`shiny_egg.level_settings.set_settings`. An image whose code reads no
 checkpoints restarts every ring as the stock game does: with the feature
 on, once every kind is applied, the rings are given that
 (:func:`shiny_egg.rom_import.importer.apply_import`), and its checkpoints
-are not compared.
+are not compared. The Yoshi modes are the image's too, in the same step.
 
 Qt-free.
 """
@@ -68,15 +68,22 @@ from shiny_egg.level_settings import (
 )
 from shiny_egg.levels import added_features
 from shiny_egg.levels import label as level_name
+from shiny_egg.rom_import import yoshi_modes
 from shiny_egg.rom_import.identify import held, identity
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.tilemap_catalog import tilemap_name
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
+from shiny_egg.yoshi_modes import Modes
+from shiny_egg.yoshi_modes import files as mode_files
+from shiny_egg.yoshi_modes import read as read_modes
 from yi_tools.advanced_level_settings import (
     ARRIVALS,
     CHECKPOINT_LENGTH,
     CHECKPOINTS_TAG,
+    DOOR_LENGTH,
+    DOORS,
+    DOORS_TAG,
     END,
     GRAPHICS_SLOTS,
     GRAPHICS_TAG,
@@ -84,24 +91,29 @@ from yi_tools.advanced_level_settings import (
     MAP_ARRIVAL_TAG,
     MUSIC_TAG,
     PAUSE_ITEMS_TAG,
-    TILEMAP_FILES,
     TILEMAP_LAYERS,
     TILEMAPS_TAG,
     TILESET_FILE,
+    YOSHI_MODE_TAG,
     Checkpoint,
+    DoorWarp,
     LevelSettings,
     SettingsError,
-    carries_checkpoints,
-    carries_music,
-    carries_pause_items,
-    carries_tilemaps,
     check_declared,
     checked,
+    checkpoints_of,
+    doors_of,
+    levels_named,
+    tilemap_files,
 )
 from yi_tools.custom_songs import ADDED_SETTINGS, spelled
-from yi_tools.features import ADVANCED_LEVEL_SETTINGS
+from yi_tools.features import (
+    ADVANCED_LEVEL_SETTINGS,
+    ADVANCED_LEVEL_YOSHI_SETTINGS,
+)
 from yi_tools.foreign import CannotLocate, Rom
 from yi_tools.level_data import ADDED_LEVELS, ANY_LEVEL
+from yi_tools.yoshi_modes import BUILT, YoshiModesError
 
 #: An entry's head: its level, its tag, its payload's length.
 HEAD = 3
@@ -112,14 +124,10 @@ TILEMAPS = "tilemaps"
 CHECKPOINTS = "checkpoints"
 MUSIC = "music"
 PAUSE_ITEMS = "pause menu items"
-#: Why a tilemaps entry of an image built before the setting is skipped.
-NOT_READ = "tilemaps, which the original game does not use"
-#: Why a checkpoints entry of an image built before the setting is skipped.
-CHECKPOINTS_NOT_READ = "checkpoints, which the original game does not use"
-#: Why a music entry of an image built before the setting is skipped.
-MUSIC_NOT_READ = "music, which the original game does not use"
-#: Why a pause items entry of an image built before the setting is skipped.
-PAUSE_ITEMS_NOT_READ = f"{PAUSE_ITEMS}, which the original game does not use"
+DOOR_EXITS = "Rotating Doors' exits"
+YOSHI_MODE = "Yoshi mode"
+#: Why a Yoshi mode entry of an image built without the modes is skipped.
+YOSHI_MODE_NOT_READ = f"a {YOSHI_MODE}, which the original game does not have"
 #: Why a music entry the image plays is not imported.
 MUSIC_NOT_BROUGHT = "music ID {music}, as the song it plays is not imported either"
 THE_TILESETS = "the tileset's"
@@ -132,18 +140,23 @@ class Settings:
 
     levels: Mapping[int, LevelSettings]
     refused: tuple[tuple[int, str], ...] = ()
-    #: Whether the image's code reads checkpoints: one that does not
-    #: restarts every ring as the stock game does.
+    #: Whether the image holds the feature, whose code reads checkpoints: one
+    #: that does not restarts every ring as the stock game does.
     carried: bool = True
+    #: The image's Yoshi modes; ``None`` for one built without them.
+    modes: Modes | None = None
 
 
 def _tilemaps(payload: bytes) -> tuple[int | None, ...] | None:
     """A tilemaps payload's two files, ``None`` for the tileset's; ``None``
-    for one of another length or naming a file past the table."""
+    for one of another length or naming a file the setting may not."""
     if len(payload) != 2 * TILEMAP_LAYERS:
         return None
     words = [int.from_bytes(payload[at : at + 2], "little") for at in (0, 2)]
-    if any(word != TILESET_FILE and word not in TILEMAP_FILES for word in words):
+    if any(
+        word != TILESET_FILE and word not in tilemap_files(layer)
+        for layer, word in zip((2, 3), words, strict=True)
+    ):
         return None
     return tuple(None if word == TILESET_FILE else word for word in words)
 
@@ -154,15 +167,26 @@ def _checkpoints(level: int, payload: bytes) -> tuple[Checkpoint, ...] | None:
     or that the model refuses."""
     if not payload or len(payload) % CHECKPOINT_LENGTH:
         return None
-    rings = tuple(
-        Checkpoint(*payload[at : at + CHECKPOINT_LENGTH])
-        for at in range(0, len(payload), CHECKPOINT_LENGTH)
-    )
+    rings = checkpoints_of(payload)
     try:
         checked((LevelSettings(level, checkpoints=rings),))
     except SettingsError:
         return None
     return rings
+
+
+def _doors(level: int, payload: bytes) -> tuple[DoorWarp, ...] | None:
+    """A doors payload's warps; ``None`` for one that is not
+    :data:`~yi_tools.advanced_level_settings.DOORS` of four bytes, or that
+    the model refuses."""
+    if len(payload) != DOORS * DOOR_LENGTH:
+        return None
+    doors = doors_of(payload)
+    try:
+        checked((LevelSettings(level, doors=doors),))
+    except SettingsError:
+        return None
+    return doors
 
 
 def _words(payload: bytes) -> str:
@@ -172,20 +196,13 @@ def _words(payload: bytes) -> str:
     )
 
 
-def parse(
-    data: bytes,
-    tilemaps: bool = True,
-    checkpoints: bool = True,
-    music: bool = True,
-    pause_items: bool = True,
-) -> tuple[Settings, int]:
+def parse(data: bytes, modes: int | None = None) -> tuple[Settings, int]:
     """The settings of the list at the start of ``data``, all it may reach,
-    and the bytes it takes, its ``$FF`` included; a tilemaps entry is
-    skipped unless the image's code reads ``tilemaps``, a checkpoints entry
-    unless it reads ``checkpoints``, a pause items entry unless it reads
-    ``pause_items``, and a music entry in any case, by why: the image's code
-    reads ``music`` or not. ``ValueError`` for a list that does not parse: it
-    runs past ``data``, or an entry names no level."""
+    and the bytes it takes, its ``$FF`` included; a Yoshi mode entry is
+    skipped unless it names one of the image's added ``modes``, as many as
+    given (``None`` where its code reads none), and a music entry in any
+    case. ``ValueError`` for a list that does not parse: it runs past
+    ``data``, or an entry names no level."""
     levels: dict[int, dict[str, object]] = {}
     refused: list[tuple[int, str]] = []
     at = 0
@@ -211,24 +228,22 @@ def parse(
             )
         elif tag == MAP_ARRIVAL_TAG and length == 1 and payload[0] in ARRIVALS:
             field, value = "map_arrival", payload[0]
-        elif tag == TILEMAPS_TAG and not tilemaps:
-            refused.append((level, NOT_READ))
-            continue
         elif tag == TILEMAPS_TAG and (files := _tilemaps(payload)) is not None:
             field, value = "tilemaps", files
-        elif tag == CHECKPOINTS_TAG and not checkpoints:
-            refused.append((level, CHECKPOINTS_NOT_READ))
-            continue
         elif (
             tag == CHECKPOINTS_TAG
             and (rings := _checkpoints(level, payload)) is not None
         ):
             field, value = "checkpoints", rings
-        elif tag == PAUSE_ITEMS_TAG and not pause_items:
-            refused.append((level, PAUSE_ITEMS_NOT_READ))
-            continue
         elif tag == PAUSE_ITEMS_TAG and payload in (b"\x00", b"\x01"):
             field, value = "pause_items_locked", payload == b"\x01"
+        elif tag == DOORS_TAG and (warps := _doors(level, payload)) is not None:
+            field, value = "doors", warps
+        elif tag == YOSHI_MODE_TAG and modes is None:
+            refused.append((level, YOSHI_MODE_NOT_READ))
+            continue
+        elif tag == YOSHI_MODE_TAG and length == 1 and 1 <= payload[0] <= modes:
+            field, value = "yoshi_mode", payload[0]
         elif tag == GRAPHICS_TAG:
             refused.append(
                 (level, f"a {GRAPHICS} setting of {quantity(length, 'byte')}")
@@ -250,10 +265,17 @@ def parse(
             said = f"${payload[0]:02X}" if length == 1 else quantity(length, "byte")
             refused.append((level, f"{PAUSE_ITEMS} of {said}"))
             continue
+        elif tag == DOORS_TAG:
+            whole = length == DOORS * DOOR_LENGTH
+            said = payload.hex(" ").upper() if whole else quantity(length, "byte")
+            refused.append((level, f"{DOOR_EXITS} of {said}"))
+            continue
+        elif tag == YOSHI_MODE_TAG:
+            said = f"${payload[0]:02X}" if length == 1 else quantity(length, "byte")
+            refused.append((level, f"a {YOSHI_MODE} of {said}"))
+            continue
         elif tag == MUSIC_TAG:
-            if not music:
-                why = MUSIC_NOT_READ
-            elif length != 1:
+            if length != 1:
                 why = f"{MUSIC} of {quantity(length, 'byte')}"
             elif payload[0] not in ADDED_SETTINGS:
                 why = f"{MUSIC} of {spelled(payload[0])}"
@@ -265,7 +287,11 @@ def parse(
             refused.append((level, f"a setting of tag ${tag:02X}"))
             continue
         if field in held:
-            named = PAUSE_ITEMS if tag == PAUSE_ITEMS_TAG else field.replace("_", " ")
+            named = {
+                PAUSE_ITEMS_TAG: PAUSE_ITEMS,
+                DOORS_TAG: DOOR_EXITS,
+                YOSHI_MODE_TAG: YOSHI_MODE,
+            }.get(tag, field.replace("_", " "))
             refused.append((level, f"its {named} given again"))
             continue
         held[field] = value
@@ -280,12 +306,13 @@ def parse(
 @dataclass(frozen=True)
 class _Payload:
     """The settings the plan leaves the project with, by level, whether
-    they differ from the project's, and whether the image's code reads
-    checkpoints."""
+    they differ from the project's, whether the image's code reads
+    checkpoints, and the Yoshi modes it leaves the project with."""
 
     target: Mapping[int, LevelSettings]
     changed: bool
-    carried: bool = True
+    carried: bool
+    modes: Modes
 
 
 def _parts(one: LevelSettings | None) -> dict[str, object]:
@@ -304,6 +331,10 @@ def _parts(one: LevelSettings | None) -> dict[str, object]:
         parts[MUSIC] = one.music
     if one.pause_items_locked is not None:
         parts[PAUSE_ITEMS] = one.pause_items_locked
+    if one.doors is not None:
+        parts[DOOR_EXITS] = one.doors
+    if one.yoshi_mode is not None:
+        parts[YOSHI_MODE] = one.yoshi_mode
     return parts
 
 
@@ -311,7 +342,16 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
     """What changes of a level's settings, by part."""
     before, after = _parts(have), _parts(want)
     said = []
-    for part in (GRAPHICS, MAP_ARRIVAL, TILEMAPS, CHECKPOINTS, MUSIC, PAUSE_ITEMS):
+    for part in (
+        GRAPHICS,
+        MAP_ARRIVAL,
+        TILEMAPS,
+        CHECKPOINTS,
+        MUSIC,
+        PAUSE_ITEMS,
+        DOOR_EXITS,
+        YOSHI_MODE,
+    ):
         if before.get(part) == after.get(part):
             continue
         if part not in after:
@@ -328,6 +368,11 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
             said.append(f"{MUSIC} ID {spelled(after[part])}")  # type: ignore[arg-type]
         elif part == PAUSE_ITEMS:
             said.append(f"{PAUSE_ITEMS} {'locked' if after[part] else 'unlocked'}")
+        elif part == DOOR_EXITS:
+            leads = ", ".join(level_name(door.level) for door in after[part])  # type: ignore[attr-defined]
+            said.append(f"{DOOR_EXITS} to levels {leads}")
+        elif part == YOSHI_MODE:
+            said.append(f"{YOSHI_MODE} ${after[part]:02X}")
         else:
             said.append(f"{MAP_ARRIVAL} {MAP_ARRIVALS[after[part]]}")  # type: ignore[index]
     return "; ".join(said)
@@ -347,7 +392,7 @@ def _subject(level: int) -> str:
 
 
 class LevelSettingsKind:
-    """The list of Advanced level settings."""
+    """The list of Advanced level settings, and the Yoshi modes it names."""
 
     id = "level-settings"
     title = "Level settings"
@@ -357,27 +402,26 @@ class LevelSettingsKind:
             return Reading(Settings({}, carried=False))
         address = identity(rom, ADVANCED_LEVEL_SETTINGS).place(LIST)
         at, data = rom.stream(address, carries=False)
+        modes, claims = None, ()
+        if held(rom, ADVANCED_LEVEL_YOSHI_SETTINGS):
+            table = identity(rom, ADVANCED_LEVEL_YOSHI_SETTINGS).place(BUILT)
+            modes, claims = yoshi_modes.read(rom, table)
         try:
-            settings, length = parse(
-                data,
-                carries_tilemaps(rom),
-                carries_checkpoints(rom),
-                carries_music(rom),
-                carries_pause_items(rom),
-            )
+            settings, length = parse(data, None if modes is None else len(modes.added))
         except ValueError as error:
             raise CannotLocate(
                 f"{LIST} at ${address:06X} does not parse: {error}"
             ) from None
-        settings = replace(settings, carried=carries_checkpoints(rom))
-        return Reading(settings, ((at, at + length),))
+        settings = replace(settings, modes=modes)
+        return Reading(settings, ((at, at + length), *claims))
 
     def plan(self, theirs: Reading, stock: Reading, view: WorkspaceView) -> KindPlan:
         mine: Settings = theirs.content  # type: ignore[assignment]
         try:
             have = read_settings(view)
             declared = declared_in(view)
-        except (LevelSettingsError, GraphicsError) as error:
+            have_modes = read_modes(view)
+        except (LevelSettingsError, GraphicsError, YoshiModesError) as error:
             return KindPlan(problems=(str(error),))
         skipped = [
             Item(_subject(level), f"not imported: {why}") for level, why in mine.refused
@@ -407,32 +451,39 @@ class LevelSettingsKind:
             for level in sorted(have.keys() | target.keys())
             if have.get(level) != target.get(level)
         ]
+        modes = yoshi_modes.wanted(mine.modes, have_modes)
+        lands += yoshi_modes.lands(have_modes, modes)
+        written = mode_files(view, modes)
         changed = bool(lands)
-        replaces = (RECORDS,) if changed and have and view.holds(RECORDS) else ()
-        state = view.project.feature_state
-        features = (
-            (ADVANCED_LEVEL_SETTINGS.id,)
-            if target and ADVANCED_LEVEL_SETTINGS.id not in state
-            else ()
+        replaces = tuple(
+            path
+            for path in (RECORDS, *written)
+            if changed and view.holds(path) and (have or path != RECORDS)
         )
-        if any(
-            {one.level, *(ring.level for ring in one.checkpoints or ())}
-            & set(ADDED_LEVELS)
-            for one in target.values()
-        ):
+        state = view.project.feature_state
+        features = tuple(
+            one.id
+            for one, needed in (
+                (ADVANCED_LEVEL_SETTINGS, target or modes.added),
+                (ADVANCED_LEVEL_YOSHI_SETTINGS, modes.added),
+            )
+            if needed and one.id not in state
+        )
+        if any(levels_named(one) & set(ADDED_LEVELS) for one in target.values()):
             features += added_features(state)
         return KindPlan(
             lands=tuple(lands),
             skipped=tuple(skipped),
             replaces=replaces,
             features=features,
-            payload=_Payload(target, changed, mine.carried),
+            payload=_Payload(target, changed, mine.carried, modes),
         )
 
     def apply(self, plan: KindPlan, workspace: Workspace) -> None:
         payload: _Payload = plan.payload  # type: ignore[assignment]
         if payload.changed:
-            level_settings.set_settings(workspace, payload.target.values())
+            modes = mode_files(workspace, payload.modes)
+            level_settings.set_settings(workspace, payload.target.values(), modes)
 
     def compare(
         self, theirs: object, stock: object, built: object, plan: KindPlan
@@ -443,12 +494,16 @@ class LevelSettingsKind:
             # The rings were given the stock game's checkpoints after the
             # kinds were applied: no part of the image's list.
             target, found = _without_checkpoints(target), _without_checkpoints(found)
-        return tuple(
+        said = tuple(
             f"{_subject(level)}: the built cartridge has "
             + _detail(target.get(level), found.get(level))
             for level in sorted(target.keys() | found.keys())
             if target.get(level) != found.get(level)
         )
+        if built.modes is None:  # type: ignore[attr-defined]
+            # A build without the feature holds no modes to read.
+            return said
+        return said + yoshi_modes.differences(payload.modes, built.modes)  # type: ignore[attr-defined]
 
 
 def _without_checkpoints(

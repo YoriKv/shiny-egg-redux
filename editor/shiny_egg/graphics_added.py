@@ -25,7 +25,12 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from shiny_egg import graphics, level_graphics, tilemap_added, title_tiles
+from shiny_egg import (
+    graphics,
+    level_graphics,
+    tilemap_added,
+    title_tiles,
+)
 from shiny_egg.added_files import (
     addable,
     declared_in,
@@ -35,6 +40,7 @@ from shiny_egg.added_files import (
     without,
 )
 from shiny_egg.asset_loading import loading
+from shiny_egg.changer_kinds import MODELS, changers_of
 from shiny_egg.custom_sprites import readable
 from shiny_egg.graphics_catalog import (
     ADDED_RECORDS,
@@ -59,6 +65,7 @@ from yi_tools.added_graphics import (
     checked,
     fragment,
 )
+from yi_tools.changer_tables import ChangerError
 from yi_tools.custom_sprites import CustomSprite, spelled
 
 
@@ -211,8 +218,10 @@ def delete(reads: Reads, file: GraphicsFile) -> None:
     cartridge ships, while a level's graphics setting names its number in
     a slot of its table (:func:`naming`) or a title tile slot names it
     (:func:`title_naming`), as ``reads`` has it or as saved: the file goes
-    from disk, and a staged change can be undone; and while a custom sprite
-    of the project names it (:func:`sprites_naming`)."""
+    from disk, and a staged change can be undone; so too while a Sprite
+    Graphics Changer or a Graphic/Palette Changer loads it
+    (:func:`changers_naming`); and while a custom
+    sprite of the project names it (:func:`sprites_naming`)."""
     if not file.added:
         raise GraphicsError(
             f"{file.name} cannot be deleted: it is one of the original game's "
@@ -256,6 +265,28 @@ def sprites_naming(project: Project, file: GraphicsFile) -> list[CustomSprite]:
     return [one for one in readable(project) if one.graphics == file.ids[0]]
 
 
+def changers_naming(reads: Reads, file: GraphicsFile) -> tuple[int, ...]:
+    """The changers that load ``file`` as ``reads`` has their table (a staged
+    change counts), whatever the feature: Sprite Graphics Changers an LZ16
+    file, Graphic/Palette Changers an LZ2 file; a :class:`GraphicsError` for a
+    table that cannot be read."""
+    for model in MODELS:
+        if file.table == table_of(model.LZ16):
+            try:
+                return model.naming(model.read(reads), file.ids[0])
+            except ChangerError as error:
+                raise GraphicsError(str(error)) from None
+    return ()
+
+
+def said_changers(ids: Sequence[int]) -> str:
+    """The changers ``ids``, all of one kind, as a refusal names them, by
+    ID."""
+    many = "s" if len(ids) > 1 else ""
+    named = ", ".join(spelled(id) for id in ids)
+    return f"{changers_of(ids[0]).NAME}{many} {named}"
+
+
 def said_sprites(sprites: Sequence[CustomSprite]) -> str:
     """``sprites`` as a refusal names them: ``$04D  Snifit Two``, by comma."""
     return ", ".join(f"{spelled(one.id)}  {one.name}" for one in sprites)
@@ -273,8 +304,8 @@ def title_naming(reads: Reads, file: GraphicsFile) -> list[int]:
 
 def _deletable(file: GraphicsFile, reads: Reads, *views: Reads) -> None:
     """Refuse to take ``file`` away while a level's graphics setting or a
-    title tile slot as ``reads`` or any of ``views`` has it names it, or a
-    custom sprite of the project does."""
+    title tile slot, or a changer, as ``reads`` or any of
+    ``views`` has it names it, or a custom sprite of the project does."""
     try:
         levels = sorted(
             {level for view in (reads, *views) for level in naming(view, file)}
@@ -282,7 +313,10 @@ def _deletable(file: GraphicsFile, reads: Reads, *views: Reads) -> None:
         slots = sorted(
             {slot for view in (reads, *views) for slot in title_naming(view, file)}
         )
-    except (LevelSettingsError, ValueError) as error:
+        changers = sorted(
+            {id for view in (reads, *views) for id in changers_naming(view, file)}
+        )
+    except (GraphicsError, LevelSettingsError, ValueError) as error:
         raise GraphicsError(f"{file.name} cannot be deleted: {error}") from None
     sprites = sprites_naming(reads.project, file)
     holders = []
@@ -300,6 +334,12 @@ def _deletable(file: GraphicsFile, reads: Reads, *views: Reads) -> None:
             f"custom sprite{'s' if many else ''} {said_sprites(sprites)} "
             f"name{'' if many else 's'} it; give {'them' if many else 'it'} "
             f"another file in Project > Sprites first"
+        )
+    if changers:
+        many = len(changers) > 1
+        holders.append(
+            f"{said_changers(changers)} load{'' if many else 's'} it; give "
+            f"{'them' if many else 'it'} another file in Project > Sprites first"
         )
     if holders:
         raise GraphicsError(f"{file.name} cannot be deleted: {'; '.join(holders)}")
@@ -321,10 +361,10 @@ def replacing(
     :func:`add` refuses ``files`` together
     (:func:`yi_tools.added_graphics.checked`), and as :func:`delete` and
     :func:`shiny_egg.tilemap_added.delete` refuse a declared file left out
-    that a level's setting as ``reads`` has it or a custom sprite names (a
-    file taken away is staged beside the setting that stops naming it, so a
-    saved one is not checked); Expandable graphics is the caller's to switch
-    on."""
+    that a level's setting or a Sprite Graphics Changer as ``reads`` has it,
+    or a custom sprite, names (a file taken away is staged beside the setting
+    that stops naming it, so a saved one is not checked); Expandable graphics
+    is the caller's to switch on."""
     try:
         wanted = checked(files)
     except AddedGraphicsError as error:

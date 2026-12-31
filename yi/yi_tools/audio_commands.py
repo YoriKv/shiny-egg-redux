@@ -36,7 +36,8 @@ from yi_tools import (
 )
 from yi_tools.audio import Aram, AudioError, Tables
 from yi_tools.audio_plan import read_rom
-from yi_tools.build import engine_symbols_path, output_path
+from yi_tools.build_outputs import engine_symbols_path, output_path
+from yi_tools.cli_progress import Printed
 from yi_tools.custom_songs import ADDED_SETTINGS, TO_MAP, migrate
 from yi_tools.msu import FILE_ROW, msu_path
 from yi_tools.paths import GAME_FOLDER, add_tree_arguments, hex_id, relative_or_absolute
@@ -52,8 +53,7 @@ _OUTPUT = "where the ROM and its symbols are built and read"
 _PER_LINE = 12
 
 
-def _say(message: str) -> None:
-    print(f"> {message}", file=sys.stderr)
+_say = Printed(stderr=True)
 
 
 def _tables(args: argparse.Namespace) -> tuple[Tables, int, dict[int, str]]:

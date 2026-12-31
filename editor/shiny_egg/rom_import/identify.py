@@ -35,7 +35,12 @@ class Identity:
 
     @property
     def why(self) -> str:
-        return self.found.why
+        """Why its data cannot be read from an image that partly holds it: a
+        feature's identification knows the code this editor's build has alone."""
+        return (
+            f"another version of the editor built {self.feature.name}, or only "
+            f"part of it is there: {self.found.why}"
+        )
 
     @property
     def hooks(self) -> tuple[Range, ...]:
@@ -50,6 +55,8 @@ class Identity:
         :class:`CannotLocate` saying why where the image does not hold it."""
         if self.state is Holding.NONE:
             raise CannotLocate(f"the image does not hold {self.feature.name}")
+        if self.state is Holding.PARTLY:
+            raise CannotLocate(self.why)
         return self.found.place(name)
 
     @property

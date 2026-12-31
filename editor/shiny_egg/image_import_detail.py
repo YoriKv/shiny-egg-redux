@@ -37,6 +37,7 @@ from collections.abc import Mapping, Sequence
 
 from shiny_egg.graphics_png import Color, redmean
 from shiny_egg.image_import_pack import ORIENTATIONS, oriented
+from shiny_egg.stoppable import checked, checkpoint
 
 #: The most Detail, at which nothing merges.
 LOSSLESS = 100
@@ -80,23 +81,23 @@ class Likeness:
         self._tables = {value: _table(colors) for value, colors in rows.items()}
         self._shifted = [
             int.from_bytes(bytes(index << 4 for index in pixels), "big")
-            for pixels in distinct
+            for pixels in checked(distinct)
         ]
         self._turned = [
             [
                 int.from_bytes(oriented(pixels, h_flip, v_flip), "big")
                 for h_flip, v_flip in ORIENTATIONS
             ]
-            for pixels in distinct
+            for pixels in checked(distinct)
         ]
         self._masks = [
             [_mask(oriented(pixels, h_flip, v_flip)) for h_flip, v_flip in ORIENTATIONS]
-            for pixels in distinct
+            for pixels in checked(distinct)
         ]
         self._opaque = [len(pixels) - pixels.count(0) for pixels in distinct]
         self._signatures = [
             _signature(pixels, rows[max(counts, key=lambda v: (counts[v], -v))])
-            for pixels, counts in zip(distinct, uses, strict=True)
+            for pixels, counts in zip(checked(distinct), uses, strict=True)
         ]
         self._medoids: dict[tuple[int, ...], tuple[int, dict[int, int]]] = {}
         self.merges = _merged(self)
@@ -175,7 +176,7 @@ class Likeness:
         best: tuple[float, int, dict[int, int]] | None = None
         for medoid in sorted(tries[:MEDOID_TRIES]):
             total, turns = 0, {}
-            for cell in group:
+            for cell in checked(group):
                 if cell == medoid:
                     turns[cell] = 0
                     continue
@@ -258,7 +259,7 @@ def _candidates(likeness: Likeness) -> set[tuple[int, int]]:
     for cells in classes.values():
         cells.sort(key=lambda cell: (sum(signatures[cell][:3]), cell))
         near: dict[int, list[tuple[float, int]]] = {cell: [] for cell in cells}
-        for at, cell in enumerate(cells):
+        for at, cell in enumerate(checked(cells)):
             mine = signatures[cell]
             for other in cells[at + 1 : at + 1 + WINDOW]:
                 apart = sum(
@@ -297,12 +298,14 @@ def _merged(likeness: Likeness) -> tuple[tuple[float, int, int], ...]:
         return found
 
     heap = [
-        (apart(one, other), one, other) for one, other in sorted(_candidates(likeness))
+        (apart(one, other), one, other)
+        for one, other in checked(sorted(_candidates(likeness)))
     ]
     heapq.heapify(heap)
     merges = []
     level = 0.0
     while heap:
+        checkpoint()
         found, one, other = heapq.heappop(heap)
         first, second = _root(parent, one), _root(parent, other)
         if first == second:

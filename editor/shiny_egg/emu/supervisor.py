@@ -20,8 +20,9 @@ from typing import Any, Self
 from shiny_egg.child_process import ChildProcess, program_command
 from shiny_egg.crash import CrashReport, named_from
 from shiny_egg.emu import protocol
+from shiny_egg.level_intro import Missed
 from shiny_egg.level_snapshot import LevelSnapshot, LevelTables
-from shiny_egg.sprite_art import SpriteArt
+from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
 
 _log = logging.getLogger(__name__)
 
@@ -266,16 +267,24 @@ class EmulatorSupervisor(Supervisor):
         stream: bytes,
         seed: int,
         patches: Mapping[int, bytes] = protocol.NO_PATCHES,
-        tilesets: Iterable[int] = (),
+        files: Iterable[int] = (),
         palettes: Iterable[int] = (),
+        tilesets: Iterable[int] = (),
     ) -> LevelSnapshot:
         """Level-data ID ``level``, entered in ``world``, as the game's loader
         leaves the whole object stream ``stream``, its decorations drawn from
-        ``seed``, over the built ROM with ``patches`` shown, with the BG1
-        variants of ``tilesets`` and ``palettes``.
+        ``seed``, over the built ROM with ``patches`` shown, with what
+        its Graphic/Palette Changers name
+        (:class:`~shiny_egg.emu.protocol.LoadLevel`).
         :class:`UndrawnError` for a level mode the worker does not draw."""
         request = protocol.LoadLevel(
-            level, world, seed, stream, tuple(tilesets), tuple(palettes)
+            level,
+            world,
+            seed,
+            stream,
+            tuple(files),
+            tuple(palettes),
+            tuple(tilesets),
         )
         with self._lock:
             return protocol.decode_snapshot(
@@ -291,16 +300,25 @@ class EmulatorSupervisor(Supervisor):
         sprites: bytes,
         wanted: Sequence[int],
         patches: Mapping[int, bytes] = protocol.NO_PATCHES,
+        changed: Mapping[int, InEffect] = NO_CHANGES,
     ) -> tuple[SpriteArt | None, ...]:
         """What the game draws for records of the sprite stream ``sprites``
         that ``wanted`` names by index, in its order, each spawned alone in
         level ``level`` as the object stream ``stream`` stamps it, over the
         built ROM with ``patches`` shown; ``None`` for a record that draws
-        nothing and for a special sprite. Ask a few at a time: a part costs
+        nothing and for a special sprite. ``changed`` has what is in effect
+        at each record, by index, where a Sprite Graphics Changer makes it
+        other than the level's own. Ask a few at a time: a part costs
         its own records, and answers only the first of ``wanted`` it reached
         within its time bound, one at least."""
         request = protocol.DrawSprites(
-            level, world, seed, stream, sprites, tuple(wanted)
+            level,
+            world,
+            seed,
+            stream,
+            sprites,
+            tuple(wanted),
+            tuple(sorted(changed.items())),
         )
         with self._lock:
             return protocol.decode_arts(
@@ -321,6 +339,19 @@ class EmulatorSupervisor(Supervisor):
                 self.player = art
                 self.player_patches = protocol.patch_items(patches)
             return art
+
+    def check_intro(self, numbers: Sequence[int]) -> Missed | None:
+        """How Yoshi misses the entrance of 1-1 of the built ROM, entered from
+        the map on ``numbers`` for :data:`shiny_egg.level_intro.NUMBERS`;
+        ``None`` where he lands at it."""
+        with self._lock:
+            # Under the set shown, so none is told: the check reads none.
+            shown = dict(self._worn[1])
+            return protocol.decode_intro(
+                *self._surviving(
+                    protocol.CheckIntro(tuple(numbers)), self.load_deadline, shown
+                )
+            )
 
     def _surviving(
         self,

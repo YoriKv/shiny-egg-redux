@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shiny_egg.background import RAMP_LINES, fixed_colors
+from shiny_egg.boss_palettes import BOSSES
 from shiny_egg.header import (
     BACKGROUND_COLOR,
     BG1_PALETTE,
@@ -142,14 +143,16 @@ MODE7_COPIES = {
 #: Bowser's colors as his room sets them on a return
 #: (``init_bowser_room_kamek``), the storybook's sprite half
 #: (``CODE_gm38_load_intro_cutscene``'s loop ``CODE_10DAF8``), the pause screen's
-#: (``CODE_pause_generate_tilemap``) and the mini-battles' colors 1-15 once
-#: the opening message closes (``CODE_118216``'s loop ``CODE_11823C``).
+#: (``CODE_pause_generate_tilemap``), the mini-battles' colors 1-15 once
+#: the opening message closes (``CODE_118216``'s loop ``CODE_11823C``) and the
+#: stage clear score screen's (``CODE_01B9BA``).
 OWN_COPIES = {
     "message_box": (BANK01, "CODE_0181FB"),
     "bowser_room": (BANK0D, "init_bowser_room_kamek"),
     "storybook": (BANK10, "CODE_10DAF8"),
     "pause": (BANK01, "CODE_pause_generate_tilemap"),
     "mini_battle": (BANK11, "CODE_11823C"),
+    "score": (BANK01, "CODE_01B9BA"),
 }
 
 #: The routines that run a program of ``DATA_scene_palette_layout`` for a
@@ -366,6 +369,9 @@ class PaletteTables:
     #: Each animation palette's copies, by its header value
     #: (:func:`animations`).
     animations: tuple[tuple[Animated, ...], ...] = ()
+    #: Where each run of a boss's palette starts, by the palette's title
+    #: (:data:`~shiny_egg.boss_palettes.BOSSES`).
+    bosses: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
 
 
 def read_tables(read: Callable[[Path], bytes]) -> PaletteTables:
@@ -392,6 +398,15 @@ def read_tables(read: Callable[[Path], bytes]) -> PaletteTables:
         key: copy_loop(text(path), routine, blob)
         for key, (path, routine) in (MODE7_COPIES | OWN_COPIES).items()
     }
+    bosses = {
+        palette.title: tuple(
+            _in_blob(blob, run.label, run.skip // WORD + run.colors, boss.name)
+            + run.skip
+            for run in palette.runs
+        )
+        for boss in BOSSES
+        for palette in boss.palettes
+    }
     bonus = tuple(zip(*(found.pop(key) for key in _BONUS_TABLES), strict=True))
     screens = {
         key: screen_load(text(path), routine)
@@ -410,6 +425,7 @@ def read_tables(read: Callable[[Path], bytes]) -> PaletteTables:
             for key, (path, routine, counts) in RUN_OVER.items()
         },
         animations=animations(text(BANK01), blob),
+        bosses=bosses,
     )
 
 
@@ -423,7 +439,7 @@ _MIRROR_ADDRESS = re.compile(r"\s*STA\.[wl]\s+\$70([0-9A-Fa-f]{4}),x\s*")
 #: The palette mirror's first byte in the SuperFX RAM, and its size.
 MIRROR = ram.gsuram("EXRAM_YI_Global_PaletteMirror")
 _COUNT_UP = re.compile(r"\s*CPX\.[bw]\s+#\$([0-9A-Fa-f]+)\s*")
-_COUNT_DOWN = re.compile(r"\s*LDX\.b\s+#\$([0-9A-Fa-f]+)\s*")
+_COUNT_DOWN = re.compile(r"\s*LDX\.[bw]\s+#\$([0-9A-Fa-f]{1,4})\s*")
 #: The branch back that ends a copy loop, counted up or down.
 _LOOP_END = re.compile(r"\s*B(?:CC|PL)\.b\s+\w+\s*", re.IGNORECASE)
 _END = re.compile(r"\s*(?:RTS|RTL)\b.*")
@@ -434,7 +450,7 @@ def copy_loop(text: str, routine: str, blob: asm_data.Run) -> tuple[Copy, ...]:
     mirror in its first loop over X that does: each ``LDA.l`` of a blob label
     ``,x`` stored to ``YI_Global_PaletteMirror[$n]``, or to the mirror's
     address, a copy of a row from CGRAM entry ``n``, as many colors as the
-    loop runs -- up to a ``CPX #``, or down from an ``LDX.b #`` to 0. The
+    loop runs -- up to a ``CPX #``, or down from an ``LDX #`` to 0. The
     loop ends at its branch back."""
     found = asm_lex.label_lines(text, routine)
     if not found:

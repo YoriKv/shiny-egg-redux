@@ -175,9 +175,14 @@ def scene_colors(scene: Scene, known: Sources, blob: bytes) -> PaletteChoice | N
     """The colors ``scene``'s palette program writes, where the catalogue
     reads one and every slot it reads (:attr:`Scene.palette_slots`); else
     its palette catalogue entry's (:attr:`Scene.screen_colors`), where it
-    names one; ``None`` otherwise."""
+    names one, or its own copies' (:attr:`Scene.color_copies`); ``None``
+    otherwise."""
     if scene.screen_colors:
         return _entry_colors(scene, known, blob, scene.screen_colors)
+    if scene.color_copies:
+        copies = palette_map.writes(known.tables.copies[scene.color_copies])
+        offsets = palette_map.resolved(copies, {})
+        return PaletteChoice.of(f"{scene.screen}'s colors", "Screens", offsets, blob)
     if scene.palette is None:
         return None
     found = palette_map.writes(palette_map.program(known.tables.layout, scene.palette))

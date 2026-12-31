@@ -9,6 +9,11 @@ project, with :attr:`~yi_tools.features.Feature.technical` under a toggle,
 closed at first. The pane scrolls and the list keeps one width, so no
 feature's text resizes the dialog.
 
+Under the list is the cartridge RAM (:func:`shiny_egg.features.ram_choices`):
+a dropdown that writes through the same way, showing the size in effect. A
+size a feature that is on needs more than cannot be chosen, and the line
+under it says which feature.
+
 What measures the project over its merged tree (a feature's way off that
 :meth:`~shiny_egg.features.FeatureLifecycle.measures`) runs off the UI thread
 (:class:`~shiny_egg.ui.reader.Reader`): its row is drawn immediately as being
@@ -25,6 +30,7 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -37,17 +43,20 @@ from PySide6.QtWidgets import (
 )
 
 from shiny_egg import APP_NAME, features
+from shiny_egg.build import built_ram
 from shiny_egg.project import Project, ProjectError
 from shiny_egg.ui.messages import (
     close_box,
     disclosure,
     failure_text,
     heading,
+    note,
     scrolled,
     warn,
 )
 from shiny_egg.ui.reader import Reader
-from yi_tools.features import FEATURES
+from yi_tools.cartridge_ram import STOCK_RAM, ram_addresses, ram_name
+from yi_tools.features import FEATURES, FeatureError
 
 #: The item data slot holding the feature's id.
 _ID_ROLE = Qt.ItemDataRole.UserRole
@@ -63,6 +72,17 @@ MEASURING = (
 SWITCHING = "Switching {name} off..."
 #: Over a feature's technical paragraph, which is shown when asked for.
 TECHNICAL = "Technical details"
+
+#: The cartridge RAM's label, and what choosing a size means.
+RAM_LABEL = "Cartridge &RAM:"
+RAM_TIP = (
+    "How much RAM the cartridge has for the SuperFX chip and the save files. "
+    "Only features and patches made for it use more than the original's."
+)
+RAM_NOTE = (
+    f"The original cartridge has {ram_name(STOCK_RAM)}. A game built with more will "
+    f"not run on an original {ram_name(STOCK_RAM)} cartridge board."
+)
 
 #: The dialog's size as it opens, in average characters across and lines
 #: down: room for the longest shipped description with its technical
@@ -101,7 +121,7 @@ class FeaturesDialog(QDialog):
         self.setWindowTitle(f"{APP_NAME} - Features of {project.name}")
         self._project = project
         self._pending = pending
-        self._opened_with = project.feature_state
+        self._opened_with = self._asked
         self._rows: tuple[features.FeatureRow, ...] = ()
         self._reader = Reader(self)
         #: What the reader runs switches a feature off, not only measures.
@@ -136,12 +156,29 @@ class FeaturesDialog(QDialog):
         self._pane.setFrameShape(QFrame.Shape.NoFrame)
         self._pane.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
+        self._ram = QComboBox()
+        self._ram.setToolTip(RAM_TIP)
+        self._ram.activated.connect(self._ram_chosen)
+        ram_label = QLabel(RAM_LABEL)
+        ram_label.setBuddy(self._ram)
+        ram_label.setToolTip(RAM_TIP)
+        #: A size waiting on a build.
+        self._ram_stale = QLabel(STALE_MARK)
+        self._ram_note = note()
+        ram = QHBoxLayout()
+        ram.addWidget(ram_label)
+        ram.addWidget(self._ram)
+        ram.addWidget(self._ram_stale)
+        ram.addStretch(1)
+
         row = QHBoxLayout()
         row.addWidget(self._list)
         row.addWidget(self._pane, 1)
         layout = QVBoxLayout(self)
         layout.addWidget(self._hint)
         layout.addLayout(row, 1)
+        layout.addLayout(ram)
+        layout.addWidget(self._ram_note)
         layout.addWidget(close_box(self))
         metrics = self.fontMetrics()
         across, down = metrics.averageCharWidth(), metrics.lineSpacing()
@@ -167,9 +204,15 @@ class FeaturesDialog(QDialog):
         )
 
     @property
+    def _asked(self) -> tuple[tuple[str, ...], int]:
+        """The features and the cartridge RAM the project asks for."""
+        return self._project.feature_state, self._project.cartridge_ram
+
+    @property
     def changed(self) -> bool:
-        """Whether the project asks for other features than when this opened."""
-        return self._project.feature_state != self._opened_with
+        """Whether the project asks for other features or cartridge RAM than
+        when this opened."""
+        return self._asked != self._opened_with
 
     @property
     def reading(self) -> bool:
@@ -222,6 +265,40 @@ class FeaturesDialog(QDialog):
         if self._list.currentRow() < 0:
             self._list.setCurrentRow(0)
         self._describe()
+        self._draw_ram()
+
+    def _draw_ram(self) -> None:
+        """Draw the cartridge RAM from the project: the size in effect, the
+        sizes a feature that is on needs more than grayed, and why."""
+        choices = features.ram_choices(self._project)
+        size = self._project.cartridge_ram
+        self._ram.setEnabled(True)
+        self._ram.clear()
+        for at, choice in enumerate(choices):
+            gives = ram_addresses(choice.size)
+            what = f"original, {gives}" if choice.size == STOCK_RAM else f"adds {gives}"
+            self._ram.addItem(f"{ram_name(choice.size)} ({what})", choice.size)
+            if choice.limits:
+                item = self._ram.model().item(at)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+                item.setToolTip(" ".join(limit.reason for limit in choice.limits))
+        self._ram.setCurrentIndex(self._ram.findData(size))
+        self._ram_stale.setVisible(size != built_ram(self._project))
+        # What holds the smallest size holds every other that is held.
+        held = [limit.reason for limit in choices[0].limits]
+        self._ram_note.setText(" ".join((RAM_NOTE, *held)))
+
+    def _ram_chosen(self, at: int) -> None:
+        """Write the size chosen through, and draw it from the project, which
+        puts a refused one back."""
+        try:
+            self._project.set_cartridge_ram(self._ram.itemData(at))
+        except (FeatureError, ProjectError, OSError) as error:
+            self._alert(
+                f"The cartridge RAM of {self._project.name} could not be changed.",
+                str(error),
+            )
+        self._draw_ram()
 
     def _current_id(self) -> str | None:
         item = self._list.currentItem()
@@ -279,6 +356,7 @@ class FeaturesDialog(QDialog):
         project, pending = self._project, self._pending
         self._switching = True
         self._list.setEnabled(False)
+        self._ram.setEnabled(False)
         self._detail.setText(
             SWITCHING.format(name=features.lifecycle(feature_id).feature.name)
         )
@@ -334,7 +412,8 @@ class FeaturesDialog(QDialog):
         pending: features.Pending,
     ) -> bool:
         """Show ``project``'s features, with ``pending`` the workspace's
-        pending files, until closed; whether the set it asks for changed."""
+        pending files, until closed; whether the set or the cartridge RAM it
+        asks for changed."""
         dialog = cls(project, parent, pending)
         dialog.exec()
         return dialog.changed

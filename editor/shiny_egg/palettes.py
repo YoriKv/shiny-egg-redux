@@ -11,8 +11,8 @@ workspace's own history (:func:`edit`), and what a project has edited is
 its file's difference from the stock one (:func:`differences`).
 
 **The catalogue** (:func:`catalogue`) is every palette the in-level loader
-can select, the world map's Yoshis', the Mode 7 scenes', the animation
-palettes', the bosses' and every screen that is not a level, derived from
+can select, the world map's Yoshis', the title's Mode 7 scene's, the
+animation palettes', each boss's and every screen that is not a level, derived from
 the copy programs, the pointer tables and the copy loops as the source gives
 them (:mod:`shiny_egg.palette_map`);
 entries that read the same
@@ -24,13 +24,15 @@ Qt-free.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from shiny_egg import palette_map
+from shiny_egg import boss_palettes, palette_map
 from shiny_egg.background import fixed_colors
+from shiny_egg.boss_palettes import BOSSES, BossPalette
 from shiny_egg.header import (
     ANIMATION_PALETTE,
     BACKGROUND_COLOR,
@@ -74,9 +76,6 @@ from yi_tools import asm_data
 DOCUMENT = PALETTE_BLOB.path
 #: The largest color: bit 15 is no channel's.
 MAX_COLOR = 0x7FFF
-#: Gradient keyframes a row of a gradient entry shows, as the source lays
-#: them out.
-GRADIENT_ROW = 8
 #: The titles of the families other modules look up or set apart.
 BG2_FAMILY = "BG2 palettes"
 BG3_FAMILY = "BG3 palettes"
@@ -86,12 +85,13 @@ BACKDROP_FAMILY = "Backdrop colors"
 GRADIENT_FAMILY = "Gradients"
 MODE7_FAMILY = "Mode 7 palettes"
 ANIMATION_FAMILY = "Palette animations"
-BOSS_FAMILY = "Boss palettes"
+#: What a boss's family's title starts with, its name after it.
+BOSS_PREFIX = "Boss: "
 SCREEN_FAMILY = "System screens"
 BONUS_FAMILY = "Bonus games"
 MINI_BATTLE_FAMILY = "Mini-battles"
 WORLD_MAP_FAMILY = "World maps"
-#: The Mode 7 family's entries, by the scene that loads each.
+#: The Mode 7 family's entries.
 TITLE_ISLAND = "Title screen island"
 TITLE_ISLAND_FINAL = "Title screen island, final world open"
 #: The title island's objects, the SuperFX's, in OBJ palette 7.
@@ -99,6 +99,7 @@ TITLE_OBJECTS = "Title screen objects"
 TITLE_OBJECTS_FINAL = "Title screen objects, final world open"
 #: Where the title objects' colors are: CGRAM 241-255.
 TITLE_OBJECT_COLORS = range(241, 256)
+#: The bosses' Mode 7 entries, in their families.
 RAPHAEL = "Raphael the Raven's moon"
 HOOKBILL = "Giant Hookbill the Koopa"
 BOWSER = "Giant Baby Bowser"
@@ -191,8 +192,8 @@ def edit(workspace: Workspace, changes: Edits, label: str) -> None:
 @dataclass(frozen=True)
 class Entry:
     """One palette: its colors' blob offsets, a row each of CGRAM's they
-    load into (or of the source, for a gradient; a frame, for an
-    animation)."""
+    load into (a frame, for an animation; the one row of keyframes, for a
+    gradient)."""
 
     title: str
     rows: tuple[tuple[int, ...], ...]
@@ -203,6 +204,12 @@ class Entry:
     #: Each color's CGRAM entry, a row each of :attr:`rows`; empty for an
     #: entry whose rows are not placed one by one (:func:`cgram_offsets`).
     cgram: tuple[tuple[int, ...], ...] = ()
+    #: Whether its rows are colors a tile is drawn under; a gradient's
+    #: keyframes, or colors cycled through one row, are not.
+    is_row: bool = True
+    #: Whether its colors are one gradient's keyframes, in one row, which
+    #: the gradient window edits (:mod:`shiny_egg.gradients`).
+    is_gradient: bool = False
 
     @property
     def offsets(self) -> tuple[int, ...]:
@@ -285,7 +292,7 @@ def catalogue(tables: PaletteTables) -> tuple[Family, ...]:
         _gradients(tables),
         _mode7(tables),
         _animations(tables),
-        _bosses(tables),
+        *_bosses(tables),
         _screens(tables),
         _bonus_games(tables),
         _mini_battles(tables),
@@ -295,15 +302,11 @@ def catalogue(tables: PaletteTables) -> tuple[Family, ...]:
 
 
 def _mode7(tables: PaletteTables) -> Family:
-    """The Mode 7 scenes' colors, each row at its CGRAM place: the title
-    screen's island, CGRAM 0-15 as ``CODE_00BAEA`` fills them for each
-    variant; Raphael's moon, the rows of ``CODE_load_levelmode_09_settings``;
-    the giant Hookbill's, CGRAM 1-15 of ``CODE_019291`` (its other copies are
-    sprite rows); the giant Baby Bowser's, CGRAM 1-15 of ``CODE_0DD69D``, his
-    steady colors (he fades in to them). Every row is of sixteen, or of
-    fifteen after color 0. Then the title island's objects, CGRAM 241-255
-    as ``CODE_00BAEA`` fills them for each variant, the SuperFX's plotted
-    over the Mode 7 island."""
+    """The title screen's Mode 7 colors, each row at its CGRAM place: the
+    island, CGRAM 0-15 as ``CODE_00BAEA`` fills them for each variant, then
+    its objects, CGRAM 241-255 likewise, the SuperFX's plotted over the
+    Mode 7 island. The bosses' Mode 7 rows are in their families
+    (:func:`_bosses`)."""
     title = palette_map.writes(
         palette_map.program(tables.layout, palette_map.TITLE_PROGRAM)
     )
@@ -329,31 +332,7 @@ def _mode7(tables: PaletteTables) -> Family:
                 cgram=(tuple(TITLE_OBJECT_COLORS),),
             )
         )
-    raphael = tables.copies["raphael"]
-    hookbill = tables.copies["hookbill"][0]
-    bowser = tables.copies["bowser"][0]
-    return Family(
-        MODE7_FAMILY,
-        (
-            *islands,
-            Entry(
-                RAPHAEL,
-                tuple(_run(copy.source, copy.colors) for copy in raphael),
-                "Raphael the Raven's fight in 5-8",
-            ),
-            Entry(
-                HOOKBILL,
-                (_run(hookbill.source, hookbill.colors),),
-                "the giant Hookbill the Koopa",
-            ),
-            Entry(
-                BOWSER,
-                (_run(bowser.source, bowser.colors),),
-                "the giant Baby Bowser",
-            ),
-            *objects,
-        ),
-    )
+    return Family(MODE7_FAMILY, (*islands, *objects))
 
 
 def cgram_offsets(entry: Entry) -> list[int | None]:
@@ -401,7 +380,7 @@ def _animations(tables: PaletteTables) -> Family:
     return Family(ANIMATION_FAMILY, tuple(entries))
 
 
-#: The Boss palettes family's entries.
+#: The bosses' entries that :func:`palette_map.copy_loop` reads.
 HOOKBILL_LIMBS = "Giant Hookbill the Koopa's head and limbs"
 HOOKBILL_TREES = "Hookbill the Koopa's room, the trees"
 MESSAGE_BOX = "Boss intro message box"
@@ -410,25 +389,54 @@ BOWSER_SHELL = "Giant Baby Bowser's shell"
 BOWSER_FUR = "Giant Baby Bowser's fur"
 
 
-def _bosses(tables: PaletteTables) -> Family:
-    """The colors the bosses' own code copies besides their Mode 7 rows
-    (:func:`_mode7`): the giant Hookbill's sprite rows (``CODE_019291``'s
-    other two copies), the message box of a boss's intro (``CODE_0181FB``)
-    and the giant Baby Bowser's three rows (``init_bowser_room_kamek``),
-    each at its CGRAM place."""
+def _bosses(tables: PaletteTables) -> list[Family]:
+    """A family a boss (:data:`shiny_egg.boss_palettes.BOSSES`): the colors
+    its copy loops load (:func:`_looped`), then its other palettes."""
+    looped = _looped(tables)
+    return [
+        Family(
+            BOSS_PREFIX + boss.name,
+            (
+                *looped.get(boss.name, ()),
+                *(_boss_palette(palette, tables) for palette in boss.palettes),
+            ),
+        )
+        for boss in BOSSES
+    ]
+
+
+def _looped(tables: PaletteTables) -> dict[str, tuple[Entry, ...]]:
+    """The entries read from the bosses' plain copy loops, by boss: the
+    message box of a boss's intro (``CODE_0181FB``), under Kamek, who speaks
+    in it; the giant Hookbill's Mode 7 row and his sprite rows
+    (``CODE_019291``); Raphael's moon, the rows of
+    ``CODE_load_levelmode_09_settings``; the giant Baby Bowser's Mode 7 row
+    (``CODE_0DD69D``, his steady colors, which he fades in to) and his three
+    others (``init_bowser_room_kamek``). A Mode 7 row is of sixteen, or of
+    fifteen after color 0, and is at its CGRAM place from row 0."""
     _, limbs, trees = tables.copies["hookbill"]
     (box,) = tables.copies["message_box"]
-    bowser = {copy.destination: copy for copy in tables.copies["bowser_room"]}
+    room = {copy.destination: copy for copy in tables.copies["bowser_room"]}
     hookbill = "the giant Hookbill the Koopa"
     giant_bowser = "the giant Baby Bowser"
-    return Family(
-        BOSS_FAMILY,
-        (
+    return {
+        boss_palettes.KAMEK: (
+            _copied(MESSAGE_BOX, box, "Hookbill the Koopa's and Baby Bowser's intros"),
+        ),
+        boss_palettes.HOOKBILL: (
+            _mode7_rows(HOOKBILL, tables.copies["hookbill"][:1], hookbill),
             _copied(HOOKBILL_LIMBS, limbs, hookbill),
             _copied(HOOKBILL_TREES, trees, hookbill),
-            _copied(MESSAGE_BOX, box, "Hookbill the Koopa's and Baby Bowser's intros"),
+        ),
+        boss_palettes.RAPHAEL: (
+            _mode7_rows(
+                RAPHAEL, tables.copies["raphael"], "Raphael the Raven's fight in 5-8"
+            ),
+        ),
+        boss_palettes.BABY_BOWSER: (
+            _mode7_rows(BOWSER, tables.copies["bowser"][:1], giant_bowser),
             *(
-                _copied(title, bowser[entry], giant_bowser)
+                _copied(title, room[entry], giant_bowser)
                 for title, entry in (
                     (BOWSER_FACE, 0x61),
                     (BOWSER_SHELL, 0x71),
@@ -436,6 +444,37 @@ def _bosses(tables: PaletteTables) -> Family:
                 )
             ),
         ),
+    }
+
+
+def _mode7_rows(
+    title: str, copies: Sequence[palette_map.Copy], selected_by: str
+) -> Entry:
+    return Entry(
+        title, tuple(_run(copy.source, copy.colors) for copy in copies), selected_by
+    )
+
+
+def _boss_palette(palette: BossPalette, tables: PaletteTables) -> Entry:
+    """A boss's palette, each row at its CGRAM place; one whose colors go to
+    no CGRAM entry of their own is no palette row."""
+    placed = all(run.entry is not None for run in palette.runs)
+    return Entry(
+        palette.title,
+        tuple(
+            _run(source, run.colors)
+            for source, run in zip(
+                tables.bosses[palette.title], palette.runs, strict=True
+            )
+        ),
+        palette.selected_by,
+        cgram=tuple(
+            tuple(range(run.entry, run.entry + run.colors)) for run in palette.runs
+        )
+        if placed
+        else (),
+        is_row=placed,
+        is_gradient=palette.is_gradient,
     )
 
 
@@ -685,19 +724,18 @@ def _literals(
 
 
 def _gradients(tables: PaletteTables) -> Family:
+    """Each gradient of ``DATA_bg_gradient_ptrs``, its keyframes one row."""
     label = field(BACKGROUND_COLOR).label
     entries = []
     for index, table in enumerate(tables.gradients):
         value = GRADIENT_COLORS + index
-        keys = [table + WORD * key for key in range(GRADIENT_KEYFRAMES)]
         entries.append(
             Entry(
                 f"Gradient ${value:02X}",
-                tuple(
-                    tuple(keys[at : at + GRADIENT_ROW])
-                    for at in range(0, len(keys), GRADIENT_ROW)
-                ),
+                (_run(table, GRADIENT_KEYFRAMES),),
                 f"{label} ${value:02X}, bottom first",
+                is_row=False,
+                is_gradient=True,
             )
         )
     return Family(GRADIENT_FAMILY, tuple(entries))
@@ -751,6 +789,16 @@ def hex_channels(red: int, green: int, blue: int) -> str:
 def hex_rgb(word: int) -> str:
     """A BGR555 color as ``#rrggbb``."""
     return hex_channels(*rgb(word))
+
+
+_HEX_RGB = re.compile(r"#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})", re.IGNORECASE)
+
+
+def parsed_rgb(text: str) -> int | None:
+    """The nearest BGR555 color to ``text``, ``#rrggbb`` or ``rrggbb`` in
+    any case with space around it allowed; ``None`` for any other text."""
+    found = _HEX_RGB.fullmatch(text.strip())
+    return color(*(int(part, 16) for part in found.groups())) if found else None
 
 
 def tip(swatch: Swatch) -> str:
@@ -843,7 +891,7 @@ def entry_swatches(
     places = entry.cgram or tuple(() for _ in entry.rows)
     return tuple(
         tuple(
-            _shown(offset, 0, blob, edited, _place(entry.title, row, at, cgram))
+            _shown(offset, 0, blob, edited, _place(entry, row, at, cgram))
             for at, (offset, cgram) in enumerate(
                 zip(offsets, cgram_row or (None,) * len(offsets), strict=True)
             )
@@ -852,8 +900,10 @@ def entry_swatches(
     )
 
 
-def _place(title: str, row: int, at: int, cgram: int | None) -> str:
+def _place(entry: Entry, row: int, at: int, cgram: int | None) -> str:
     """Where a color of an entry is, in words: its CGRAM entry where the
-    entry says."""
+    entry says, its keyframe in a gradient."""
+    if entry.is_gradient:
+        return f"{entry.title}, keyframe {at + 1} of {len(entry.offsets)}"
     where = f"color {at}" if cgram is None else f"CGRAM ${cgram:02X}"
-    return f"{title}, row {row}, {where}"
+    return f"{entry.title}, row {row}, {where}"

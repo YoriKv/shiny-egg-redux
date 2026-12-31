@@ -15,7 +15,8 @@ LC_LZ16     ``CODE_lz16_decompress`` (:mod:`yi_tools.lz16`)  raw + shipped
 ==========  ===============================================  ============
 
 **The format is the file's extension**, except for the streams the source
-names ``.lz2`` that are LZ16 (:data:`LZ16_NAMED_LZ2`).
+names ``.lz2`` that are LZ16 (:data:`LZ16_NAMED_LZ2`). A file's format and
+the stream it compiles to are :mod:`yi_tools.stream_codec`'s.
 
 **Byte-exactness.** A raw file whose SHA-1 is still the one extraction
 recorded is unedited, and compiles to the cartridge's own stream: an LZ2 file
@@ -58,13 +59,17 @@ variable names holds compiled streams by content key, shared by every compile
 step that is told of it. A step whose own cache cannot serve a file takes the
 stream from the store before encoding it, and puts each stream it encodes
 there; steps that miss one key together wait for the one that encodes it.
-Unset, nothing is written outside the output directory. The test
-suites set it, so a run's builds encode each stream once.
+:func:`compiled_sizes`, which prices files no build holds yet, reads it
+too and can fill it, so the build that then holds them encodes none. Unset,
+nothing is written outside the output directory. The editor sets it
+(``shiny_egg.build.share_compressed``), so its projects share their streams,
+and the test suites do, so a run's builds encode each stream once.
 """
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -72,18 +77,17 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import Future, InterpreterPoolExecutor, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from enum import Enum
+from functools import cache
 from pathlib import Path, PurePosixPath
 
-from yi_tools import added_graphics, asm_lex, lz2, lz16
+from yi_tools import added_graphics, asm_lex, lz2, lz16, stream_codec
 from yi_tools.added_graphics import AddedFile
 from yi_tools.assets import (
     EXTRACT,
-    SHIPPED,
     AssetError,
     Sizes,
     declared_number,
@@ -93,7 +97,15 @@ from yi_tools.assets import (
 )
 from yi_tools.features import EXPANDABLE_GRAPHICS, REMOVE_UNUSED_ASSETS
 from yi_tools.file_lock import try_lock, unlock
-from yi_tools.paths import GAME_FOLDER
+from yi_tools.paths import GAME_FOLDER, WORK_ROOT
+from yi_tools.progress import Progress, Say
+
+# At home in yi_tools.stream_codec; named here too for the callers that read
+# them from this module.
+from yi_tools.stream_codec import LZ16_NAMED_LZ2 as LZ16_NAMED_LZ2
+from yi_tools.stream_codec import RAW_SUFFIX as RAW_SUFFIX
+from yi_tools.stream_codec import Format as Format
+from yi_tools.stream_codec import Packed as Packed
 from yi_tools.unused_assets import (
     LZ2_TABLE,
     LZ16_TABLE,
@@ -115,13 +127,14 @@ STORE_VARIABLE = "YI_STREAM_STORE"
 #: seconds.
 CLAIM_POLL = 0.05
 
-#: Files the compile step works on at once. A warm step is bound by each
-#: file's round trip to the disk, most so across the WSL boundary; encoding
-#: holds the GIL, so more workers do not speed a cold one.
-WORKERS = 4
-
-#: What a raw file is called in place of its stream's extension.
-RAW_SUFFIX = ".bin"
+#: Files the compile step works on at once, and the interpreters it encodes
+#: them in (:func:`encoders`): half the machine's processors, which leaves the
+#: rest to whoever is using it, and no more than four.
+ENCODERS = min(4, max(1, (os.cpu_count() or 1) // 2))
+#: The files encoded in this interpreter before any other is started: a step's
+#: first ones, so an edited file or two starts none, and all of a
+#: :func:`compiled_sizes` that encodes no more.
+IN_PLACE = 2
 
 #: Where the source places the run of compressed streams, within the game
 #: folder, and the define there that counts the free bytes after it.
@@ -147,95 +160,8 @@ REMOVED_DIR = ".unused-assets"
 STAND_INS = "RemoveUnusedAssets/StandIns.asm"
 
 
-class Format(Enum):
-    LZ2 = "lz2"
-    LZ16 = "lz16"
-
-    @property
-    def keeps_shipped(self) -> bool:
-        """Whether the shipped stream is kept beside the raw file: only where
-        the encoder does not reproduce it."""
-        return self is Format.LZ16
-
-
-#: Streams the source names ``.lz2`` that are LZ16: the four orphaned files
-#: in the LZ2 pointer table's slots ``$2C``-``$2F`` (``DATA_589AE6`` in
-#: ``Banks/Bank57.asm``), which no LZ2 loader reaches and which decode only as
-#: LZ16.
-LZ16_NAMED_LZ2 = frozenset(
-    PurePosixPath(f"Graphics/GFX_{address}.lz2")
-    for address in ("589AE6", "589D4F", "589FC4", "58A2CD")
-)
-
 #: The extensions of a compressed stream's name, in lower case.
 _PACKED_SUFFIXES = (".lz2", ".lz16")
-
-
-@dataclass(frozen=True)
-class Packed:
-    """One compressed file."""
-
-    #: The path the source ``incbin``\\ s, which the compiled stream takes.
-    relative: PurePosixPath
-    format: Format
-
-    @classmethod
-    def of(cls, relative: PurePosixPath) -> Packed:
-        """The compressed file the source names ``relative``: its format is
-        the extension, but for :data:`LZ16_NAMED_LZ2`."""
-        if relative in LZ16_NAMED_LZ2:
-            return cls(relative, Format.LZ16)
-        return cls(relative, Format(relative.suffix[1:].lower()))
-
-    @property
-    def raw_relative(self) -> PurePosixPath:
-        """Where the raw form lives in the assets root."""
-        return self.relative.with_suffix(RAW_SUFFIX)
-
-    @property
-    def shipped_relative(self) -> PurePosixPath:
-        """Where the shipped stream lives in the assets root, for a format
-        that keeps one."""
-        return PurePosixPath(SHIPPED) / self.relative
-
-    def decode(self, stream: bytes) -> bytes:
-        """The raw form of a whole shipped stream; :class:`ValueError` if the
-        stream is not exactly one structure of this format."""
-        if self.format is Format.LZ2:
-            raw, end = lz2.decode(stream)
-        else:
-            raw, end = lz16.decode(stream, lz16.rows_in(stream))
-        if end != len(stream):
-            raise ValueError(
-                f"{self.relative}: the {self.format.value} structure is "
-                f"{end} of its {len(stream)} bytes"
-            )
-        return raw
-
-    def compile(
-        self, raw: bytes, shipped: bytes | None, edited: bool, smallest: bool = False
-    ) -> bytes:
-        """The stream for ``raw``: the cartridge's if it is not ``edited``,
-        else the smallest encoding. With ``smallest`` an unedited file takes
-        the smallest too, the cartridge's stream among the candidates."""
-        if self.format is Format.LZ2:
-            if not (edited or smallest):
-                return lz2.encode(raw)
-            return min(lz2.encode(raw), lz2.encode_smallest(raw), key=len)
-        if edited:
-            return lz16.encode(raw)
-        assert shipped is not None
-        return min(shipped, lz16.encode(raw), key=len) if smallest else shipped
-
-    def stream(
-        self, raw: bytes, shipped: bytes | None, sha1: str, smallest: bool
-    ) -> bytes:
-        """The stream the compile step writes for ``raw``, whose file
-        extraction recorded as ``sha1``: :meth:`compile`, edited when the
-        bytes are not those extraction read. The one rule for a build and
-        for the editor's preview of an edit not yet saved."""
-        edited = hashlib.sha1(raw).hexdigest() != sha1
-        return self.compile(raw, shipped, edited, smallest)
 
 
 def registry(
@@ -282,10 +208,10 @@ def _codec_digest() -> str:
     return digest.hexdigest()
 
 
-#: The source files :func:`_codec_digest` reads. A frozen app keeps its modules
-#: compiled in an archive, so its build ships these beside it
-#: (``packaging/build.py``).
-CODEC_SOURCES = (Path(lz2.__file__), Path(lz16.__file__), Path(__file__))
+#: The source files :func:`_codec_digest` reads. A frozen app's modules ship
+#: compiled, so its build puts these beside them (``packaging/build.py``):
+#: Python imports the source of the two, and the key is a checkout's.
+CODEC_SOURCES = tuple(Path(module.__file__) for module in (lz2, lz16, stream_codec))
 
 
 @dataclass(frozen=True)
@@ -506,6 +432,28 @@ def run_layout(src_dir: Path, features: Sequence[str] = ()) -> RunLayout:
     return layout.without(layout.removal(features))
 
 
+def stock_lengths(
+    src_dir: Path, assets_dir: Path, features: Sequence[str]
+) -> Callable[[int], int]:
+    """The raw length of a stock LZ2 file by number, as a build of
+    ``src_dir`` with ``features`` lays the LZ2 table out
+    (:func:`run_layout`: a removed file's row names its stand-in) and
+    ``assets_dir`` holds the raw file."""
+
+    @cache
+    def rows() -> tuple[dict[str, PurePosixPath], tuple[str | int, ...]]:
+        layout = run_layout(src_dir, features)
+        by_label = {label: one for one, labels in layout.streams for label in labels}
+        return by_label, layout.tables[LZ2_TABLE]
+
+    def length(number: int) -> int:
+        by_label, table = rows()
+        relative = Packed.of(by_label[table[number]]).raw_relative
+        return (assets_dir / relative).stat().st_size
+
+    return length
+
+
 def _with_added(src_dir: Path, features: Sequence[str]) -> RunLayout:
     """:func:`run_layout` before anything is left out."""
     game = src_dir / GAME_FOLDER
@@ -700,7 +648,7 @@ def price(
     assets_dir: Path,
     output_dir: Path,
     features: Sequence[str] = (),
-    on_progress: Callable[[str], None] | None = None,
+    on_progress: Say | None = None,
 ) -> Compiled:
     """Compile every compressed file of ``assets_dir`` that ``src_dir``
     ``incbin``\\ s into ``output_dir``/:func:`compiled_dir`, and measure the
@@ -717,23 +665,142 @@ def price(
     file is not encoded again and a changed file or encoder is never served
     stale. The manifest also records the stamps of each stream and its
     inputs: while they hold, the file is reused without being read.
-    :data:`WORKERS` files are worked on at once; the results, and the error
-    raised, are those of working in order. A file the cache cannot serve is
-    taken from the stream store when it holds the key, and a file encoded is
-    put there (:data:`STORE_VARIABLE`); either is reported as compiled
-    afresh. Nothing is written to ``assets_dir``. One compile step runs at a
-    time in a process: two at once on one cache would each rewrite the
-    streams the other has not recorded, under a reader of the other's.
+    :data:`ENCODERS` files are worked on at once, all but the first
+    :data:`IN_PLACE` encoded in interpreters of their own (:func:`encoders`);
+    the results, and the error raised, are those of working in order. A file
+    the cache cannot serve is taken from the stream store when it holds the
+    key, and a file encoded is put there (:data:`STORE_VARIABLE`); either is
+    reported as compiled afresh. Nothing is written to ``assets_dir``. One
+    compile step runs at a time in a process: two at once on one cache would
+    each rewrite the streams the other has not recorded, under a reader of the
+    other's.
 
     ``on_progress`` is told of each file compiled afresh as a count of the
-    files finished, reused ones included, against the whole; it is called
+    files finished, reused ones included, against the whole, which is its
+    share too (:class:`~yi_tools.progress.Progress`); it is called
     from the worker threads, one call at a time and in ascending count.
     """
     with _PRICING:
         return _price(src_dir, assets_dir, output_dir, features, on_progress)
 
 
+#: Held while a compile step or a :func:`compiled_sizes` encodes in
+#: interpreters, so the two never have twice :data:`ENCODERS` at work.
 _PRICING = threading.Lock()
+
+
+def encoders(*roots: Path) -> InterpreterPoolExecutor:
+    """Up to :data:`ENCODERS` interpreters to encode in, each with a GIL of
+    its own: the codecs are pure Python, so threads of one interpreter encode
+    one file at a time. The pool starts an interpreter when a task is submitted
+    and none is idle, and ends them when it is shut down, as at the end of its
+    block. An interpreter has none of what this program added to ``sys.path``,
+    so each is given this package's root and ``roots``, the folders of the
+    caller's own packages, by the builtin ``exec``: a function from here could
+    not be imported before that."""
+    paths = [str(root) for root in (WORK_ROOT, *roots)]
+    find_packages = f"import sys; sys.path[:0] = {paths!r}"
+    return InterpreterPoolExecutor(
+        ENCODERS, initializer=exec, initargs=(find_packages, {})
+    )
+
+
+@dataclass(frozen=True)
+class RawFile:
+    """A file as the compile step encodes it: all its stream is made from."""
+
+    packed: Packed
+    raw: bytes
+    #: The stream extraction kept, for a file of the cartridge whose format
+    #: keeps one; ``None`` for every other.
+    shipped: bytes | None
+    #: The SHA-1 extraction recorded for the raw file; an added file's is
+    #: empty (:attr:`AddedFile.sizes`).
+    sha1: str
+    #: Whether an unedited file takes its smallest stream: Expandable
+    #: graphics is on.
+    smallest: bool
+
+    @property
+    def arguments(self) -> tuple[bytes, bytes | None, str, bool]:
+        """What :meth:`Packed.stream` takes."""
+        return self.raw, self.shipped, self.sha1, self.smallest
+
+    def key(self, codec: str) -> str:
+        """The content key of the file's stream under ``codec``
+        (:func:`_codec_digest`): everything :meth:`Packed.stream` reads, so
+        the key alone determines the stream, in any output directory and
+        from any assets root."""
+        key = hashlib.sha1(codec.encode())
+        key.update(b"smallest" if self.smallest else b"shipped")
+        key.update(f" {self.packed.format.value} {self.sha1} ".encode())
+        key.update(hashlib.sha1(self.raw).digest())
+        key.update(hashlib.sha1(self.shipped or b"").digest())
+        return key.hexdigest()
+
+    def keys(self, codec: str) -> tuple[str, ...]:
+        """:meth:`key`, and for an edited file the other rule's too: it takes
+        its smallest stream under either."""
+        if hashlib.sha1(self.raw).hexdigest() == self.sha1:
+            return (self.key(codec),)
+        other = replace(self, smallest=not self.smallest)
+        return self.key(codec), other.key(codec)
+
+
+#: What encodes files for :func:`compiled_sizes`: their streams, in order.
+type Encode = Callable[[Sequence[RawFile]], Iterable[bytes]]
+
+
+def _encoded(files: Sequence[RawFile]) -> list[bytes]:
+    """The streams of ``files``, encoded in :func:`encoders`, or in this
+    interpreter where there are no more than :data:`IN_PLACE`; the error
+    raised is that of working in order."""
+    if len(files) <= IN_PLACE:
+        return [file.packed.stream(*file.arguments) for file in files]
+    with _PRICING, encoders() as pool:
+        streams = [pool.submit(file.packed.stream, *file.arguments) for file in files]
+        try:
+            return [stream.result() for stream in streams]
+        finally:
+            for stream in streams:
+                stream.cancel()
+
+
+def compiled_sizes(
+    files: Sequence[RawFile], encode: Encode = _encoded, *, fill: bool = True
+) -> tuple[int, ...]:
+    """The length of the stream the compile step makes of each of ``files``,
+    in order, with no output directory. A stream the stream store holds is not
+    encoded; the others are, together, by ``encode``, and with ``fill`` put
+    there (:data:`STORE_VARIABLE`), which no entry ever leaves: off for files
+    no build may come to hold. Files of one content are encoded once."""
+    codec, store = _codec_digest(), _store()
+    asked = [(file, file.keys(codec)) for file in files]
+    sizes: dict[str, int] = {}
+    missing: dict[str, tuple[RawFile, tuple[str, ...]]] = {}
+
+    def made(keys: tuple[str, ...], stream: bytes) -> None:
+        sizes[keys[0]] = len(stream)
+        if store is not None and fill:
+            for key in keys:
+                if not (store / key).exists():
+                    with _claimed(store, key):
+                        _to_store(store, key, stream)
+
+    for file, keys in asked:
+        if keys[0] in sizes or keys[0] in missing:
+            continue
+        held = (_from_store(store, key) for key in keys if store is not None)
+        stream = next((one for one in held if one is not None), None)
+        if stream is None:
+            missing[keys[0]] = file, keys
+        else:
+            made(keys, stream)
+    if missing:
+        streams = encode([file for file, _ in missing.values()])
+        for (_, keys), stream in zip(missing.values(), streams, strict=True):
+            made(keys, stream)
+    return tuple(sizes[keys[0]] for _, keys in asked)
 
 
 @dataclass(frozen=True)
@@ -765,7 +832,7 @@ def _manifest(path: Path) -> dict:
     """The manifest at ``path``; empty when missing or unreadable."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError, ValueError:
         return {}
 
 
@@ -774,7 +841,7 @@ def _price(
     assets_dir: Path,
     output_dir: Path,
     features: Sequence[str],
-    on_progress: Callable[[str], None] | None,
+    on_progress: Say | None,
 ) -> Compiled:
     state = read_state(assets_dir)
     removed = removal(src_dir, features)
@@ -802,6 +869,12 @@ def _price(
     )
     finished = 0
     counting = threading.Lock()
+    asked = itertools.count()
+
+    def encode(file: RawFile) -> bytes:
+        if next(asked) < IN_PLACE:
+            return file.packed.stream(*file.arguments)
+        return pool.submit(file.packed.stream, *file.arguments).result()
 
     def work(item: tuple[PurePosixPath, Packed]) -> _Outcome:
         nonlocal finished
@@ -823,12 +896,18 @@ def _price(
             smallest,
             declared.get(relative),
             store,
+            encode,
         )
         if on_progress:
             with counting:
                 finished += 1
                 if outcome.compiled:
-                    on_progress(f"compressing assets: {finished} of {len(files)}")
+                    on_progress(
+                        Progress(
+                            f"Compressing graphics: {finished} of {len(files)}",
+                            finished / len(files),
+                        )
+                    )
         return outcome
 
     compiled: list[PurePosixPath] = []
@@ -836,7 +915,9 @@ def _price(
     sizes: dict[PurePosixPath, tuple[int, Sizes]] = {}
     try:
         first: BaseException | None = None
-        for (relative, _), done in zip(files, _spread(work, files), strict=True):
+        with encoders() as pool:
+            outcomes = _once_each(work, files, expected_of)
+        for (relative, _), done in zip(files, outcomes, strict=True):
             error = done.exception()
             if error is not None:
                 first = first or error
@@ -895,18 +976,24 @@ def _claimed(store: Path, key: str) -> Iterator[None]:
         os.close(fd)
 
 
-def _from_store(store: Path, key: str) -> bytes | None:
-    """The stream ``store`` holds under ``key``; ``None`` if none."""
+def _from_store(store: Path, key: str, claimed: bool = False) -> bytes | None:
+    """The stream ``store`` holds under ``key``; ``None`` if none. Windows
+    refuses to open one that another step is moving into place, which it does
+    holding the key: ``None`` too, unless the key is ``claimed``."""
     try:
         return (store / key).read_bytes()
     except FileNotFoundError:
         return None
+    except PermissionError:
+        if claimed:
+            raise
+        return None
 
 
 def _to_store(store: Path, key: str, stream: bytes) -> None:
-    """Put ``stream`` in ``store`` under ``key``, whole or not at all: written
-    under a name of its own and moved into place, so a reader never sees part
-    of it and two steps publishing one key are harmless."""
+    """Put ``stream`` in ``store`` under the claimed ``key``, whole or not at
+    all: written under a name of its own and moved into place, so a reader
+    never sees part of it and two steps publishing one key are harmless."""
     handle, temporary = tempfile.mkstemp(dir=store, prefix=f"{key}.", suffix=".part")
     with os.fdopen(handle, "wb") as written:
         written.write(stream)
@@ -930,6 +1017,7 @@ def _compile_one(
     smallest: bool,
     added: AddedFile | None,
     store: Path | None,
+    encode: Callable[[RawFile], bytes],
 ) -> _Outcome:
     """``packed``'s stream in ``root``: reused untouched while its stamps and
     its inputs' match ``record``, reused after reading while its content key
@@ -959,38 +1047,55 @@ def _compile_one(
         return _Outcome(stream[0], False, record)
     raw = _read(assets_dir, packed.raw_relative)
     shipped = _read(assets_dir, packed.shipped_relative) if shipped_kept else None
-    # Everything :meth:`Packed.stream` reads, so the key alone determines
-    # the stream, in any output directory and from any assets root.
-    key = hashlib.sha1(codec.encode())
-    key.update(b"smallest" if smallest else b"shipped")
-    key.update(f" {packed.format.value} {expected.sha1} ".encode())
-    key.update(hashlib.sha1(raw).digest())
-    key.update(hashlib.sha1(shipped or b"").digest())
-    key_text = key.hexdigest()
-    fresh = not (record and stream and record["key"] == key_text)
+    file = RawFile(packed, raw, shipped, expected.sha1, smallest)
+    key = file.key(codec)
+    fresh = not (record and stream and record["key"] == key)
     if fresh:
         if store is None:
-            made = packed.stream(raw, shipped, expected.sha1, smallest)
-        elif (made := _from_store(store, key_text)) is None:
-            with _claimed(store, key_text):
-                made = _from_store(store, key_text)
+            made = encode(file)
+        elif (made := _from_store(store, key)) is None:
+            with _claimed(store, key):
+                made = _from_store(store, key, claimed=True)
                 if made is None:
-                    made = packed.stream(raw, shipped, expected.sha1, smallest)
-                    _to_store(store, key_text, made)
+                    made = encode(file)
+                    _to_store(store, key, made)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(made)
         stream = _stamp(target)
         assert stream is not None
-    return _Outcome(
-        stream[0], fresh, {"key": key_text, "inputs": inputs, "stream": stream}
-    )
+    return _Outcome(stream[0], fresh, {"key": key, "inputs": inputs, "stream": stream})
+
+
+def _once_each(
+    work: Callable[[tuple[PurePosixPath, Packed]], _Outcome],
+    items: list[tuple[PurePosixPath, Packed]],
+    expected_of: Mapping[PurePosixPath, Sizes],
+) -> list[Future]:
+    """:func:`_spread` over ``items``, those the cartridge has the same bytes
+    of apart: the first of each, then the repeats, which find its stream in
+    the store. So no two encode or store one stream together."""
+    firsts: list[int] = []
+    repeats: list[int] = []
+    seen = set()
+    for index, (relative, packed) in enumerate(items):
+        expected = expected_of.get(relative)
+        # An added file has no recorded bytes.
+        content = (packed.format, expected.sha1) if expected and expected.sha1 else None
+        (repeats if content in seen else firsts).append(index)
+        if content is not None:
+            seen.add(content)
+    done: dict[int, Future] = {}
+    for part in (firsts, repeats):
+        outcomes = _spread(work, [items[index] for index in part])
+        done.update(zip(part, outcomes, strict=True))
+    return [done[index] for index in range(len(items))]
 
 
 def _spread(
     work: Callable[[tuple[PurePosixPath, Packed]], _Outcome],
     items: list[tuple[PurePosixPath, Packed]],
 ) -> list[Future]:
-    """``work`` over ``items``, :data:`WORKERS` at a time, each item's future
+    """``work`` over ``items``, :data:`ENCODERS` at a time, each item's future
     in order, all done. Once one raises, the items after it are skipped (their
     result ``None``) and those before it still run, so the first error in
     order is the one working in order would raise."""
@@ -1008,7 +1113,7 @@ def _spread(
                 failed = min(failed, index)
             raise
 
-    with ThreadPoolExecutor(WORKERS) as pool:
+    with ThreadPoolExecutor(ENCODERS) as pool:
         return [pool.submit(run, index) for index in range(len(items))]
 
 
@@ -1016,7 +1121,7 @@ def compile_assets(
     src_dir: Path,
     assets_dir: Path,
     output_dir: Path,
-    on_progress: Callable[[str], None] | None = None,
+    on_progress: Say | None = None,
     features: Sequence[str] = (),
 ) -> Compiled:
     """:func:`price`, refusing streams that need more room than their run has
@@ -1025,7 +1130,12 @@ def compile_assets(
     check_room(result)
     if on_progress:
         compiled = len(result.compiled)
-        on_progress(f"compressed assets: {compiled} compiled, {result.reused} cached")
+        on_progress(
+            Progress(
+                f"Graphics ready: {compiled} compressed, {result.reused} unchanged",
+                1.0,
+            )
+        )
     return result
 
 

@@ -21,6 +21,7 @@ from shiny_egg.project import Project, ProjectError
 from shiny_egg.rom_import.importer import ImportPlan, apply_import
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace
+from yi_tools.cartridge_ram import ram_name
 from yi_tools.features import feature
 
 #: What writing an import may be refused with.
@@ -35,6 +36,9 @@ class Written:
     features: tuple[str, ...] = ()
     #: The overlay files it saved.
     files: int = 0
+    #: The cartridge RAM it raised the project to, in KB; ``None`` for a size
+    #: left as it was.
+    cartridge_ram: int | None = None
 
     def lines(self) -> tuple[str, ...]:
         """What was written, a line each; none for nothing."""
@@ -42,6 +46,8 @@ class Written:
         if self.files:
             found.append(f"{quantity(self.files, 'file')} of the project saved")
         found += [f"{feature(one).name} switched on" for one in self.features]
+        if self.cartridge_ram is not None:
+            found.append(f"Cartridge RAM set to {ram_name(self.cartridge_ram)}")
         return tuple(found)
 
 
@@ -69,11 +75,13 @@ def write(
     written, or :class:`WriteFailed` saying what was."""
     workspace = Workspace(project)
     features_before = set(project.feature_state)
+    ram_before = project.cartridge_ram
 
     def written(files: int) -> Written:
         return Written(
             tuple(one for one in project.feature_state if one not in features_before),
             files,
+            None if project.cartridge_ram == ram_before else project.cartridge_ram,
         )
 
     staged = 0
@@ -82,7 +90,7 @@ def write(
         apply_import(plan, workspace, on_progress)
         staged = len(workspace.view().changes)
         if on_progress:
-            on_progress("saving the project")
+            on_progress("Saving the project")
         saving = True
         workspace.save()
     except REFUSALS as error:

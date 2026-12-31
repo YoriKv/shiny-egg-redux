@@ -321,9 +321,9 @@ endmacro
 ; level file or a run of them moved away makes it: past it, the fill starts where that ends and is as
 ; much shorter; short of it, the fill starts where that ends and is as much longer. Either way it ends
 ; at <Address>+<bytes>, nothing after it moves, and every byte between is <fillbyte> inside the
-; labelled run. Growth past the whole fill is refused; up to it, the data may end on its bank's last
-; byte. Only the SNES pass has the address defines this is worked out with. The fill is labelled by
-; FREE_BYTES_START and FREE_BYTES_END.
+; labeled run. Growth past the whole fill is refused; up to it, the data may end on its bank's last
+; byte. Only the SNES and SuperFX passes have the address defines this is worked out with. The fill is
+; labeled by FREE_BYTES_START and FREE_BYTES_END.
 
 macro FREE_BYTES(Address, bytes, fillbyte)
 if !Define_Global_IgnoreOriginalFreespace == !FALSE
@@ -334,6 +334,10 @@ if !Define_Global_IgnoreOriginalFreespace == !FALSE
 		else
 			!FreeBytesAt #= <Address>|!FastROMAddressOffset|!HiROMAddressOffset
 		endif
+		!FreeBytesOver #= pc()-!FreeBytesAt
+	endif
+	if !Define_Global_IgnoreCodeAlignments == !FALSE && !FileType == !FileType_SuperFXFile
+		!FreeBytesAt #= <Address>|!FastROMAddressOffset|!HiROMAddressOffset
 		!FreeBytesOver #= pc()-!FreeBytesAt
 	endif
 	if !FreeBytesOver == 0

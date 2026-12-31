@@ -70,6 +70,20 @@ def warn(parent: QWidget | None, message: str, detail: str) -> None:
     box.exec()
 
 
+def warn_aside(parent: QWidget, message: str, detail: str) -> QMessageBox:
+    """:func:`warn` that does not wait: a window of its own, over the
+    others, for what work in the background found."""
+    box = QMessageBox(parent)
+    box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    box.setWindowModality(Qt.WindowModality.NonModal)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle(APP_NAME)
+    box.setText(message)
+    box.setInformativeText(detail)
+    box.show()
+    return box
+
+
 def show_folder(folder: Path, noun: str, warn: Callable[[str, str], None]) -> None:
     """Show ``folder`` in the desktop's file browser, made first if missing;
     ``warn`` is told, naming it the ``noun``, if it could not be made or

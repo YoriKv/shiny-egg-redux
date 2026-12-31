@@ -1,7 +1,6 @@
 """A child process of this same program: how it is started, its stderr
 drained and its tail kept, and how it ended, in words. The emulator's
-workers (:mod:`shiny_egg.emu.supervisor`) and Import Image's engine
-(:mod:`shiny_egg.image_import_child`) each run in one.
+workers (:mod:`shiny_egg.emu.supervisor`) each run in one.
 
 Standard library only: a child imports it before deciding anything else.
 """
@@ -88,7 +87,7 @@ class ChildProcess:
         try:
             self.process.stdin.close()
             self.process.wait(CLOSE_GRACE)
-        except (OSError, subprocess.TimeoutExpired):
+        except OSError, subprocess.TimeoutExpired:
             pass
         self.stop()
 

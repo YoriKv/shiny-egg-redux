@@ -11328,7 +11328,8 @@ CODE_03D46A:
 ; empty), so both dispatchers read table - 2 + (ID - $1B9) * 2.
 ; A build with special sprite patches leaves them as they are and sends the
 ; three dispatches through a bridge (docs/yi/custom-sprites.md, "A special
-; sprite's routine").
+; sprite's routine"). One with Custom sprites on sends $1BA-$1C9 there too, to
+; Features/Layer1Changer.asm.
 DATA_03D46F:
 DATA_special_sprite_inits:                           ; Raidenthequick: DATA_special_sprite_inits (special-sprite Init pointer table, id $1BA-$1F4)
 	dw CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr
@@ -11381,6 +11382,9 @@ CODE_03D57E:
 	TAX
 	LDA.l DATA_bg1_palette_ptrs,x
 	TAX
+; X = the palette in the blob, Y = the changer's slot: the colors, then its end. With Custom sprites on,
+; CODE_Layer1Changer_Init jumps here.
+CODE_init_palette_spr_colors:
 	PHY
 	PHB
 	PEA.w $702038>>8

@@ -25,16 +25,14 @@ Stdlib-only and Qt-free.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from yi_tools import asm_data
-from yi_tools.added_graphics import LZ2, AddedFile
+from yi_tools.added_graphics import LZ2, AddedFile, lz2_length
 from yi_tools.advanced_level_settings import SettingsError
-from yi_tools.features import ADVANCED_TITLE_SCREEN_SETTINGS, EXPANDABLE_GRAPHICS
+from yi_tools.features import ADVANCED_TITLE_SCREEN_SETTINGS
 from yi_tools.level_data import WORLDS
-from yi_tools.packed import Packed, run_layout
 from yi_tools.paths import GAME_FOLDER
 from yi_tools.sites import (
     JML,
@@ -47,7 +45,6 @@ from yi_tools.sites import (
     hook_ranges,
     hooked,
 )
-from yi_tools.unused_assets import LZ2_TABLE
 
 if TYPE_CHECKING:
     from yi_tools.foreign import Rom
@@ -61,14 +58,14 @@ _NAME = ADVANCED_TITLE_SCREEN_SETTINGS.name
 HOOK = Hook(Site("CODE_load_title_screen_gfx", 3), 4)
 TABLE = "DATA_title_versions"
 #: Where in the routine the ``LDA.l`` operand that names the table is.
-TABLE_OPERAND = 14
+TABLE_OPERAND = 12
 
 
 def routine_code(table: int) -> bytes:
     """``CODE_AdvancedTitle_SetVersion`` as the build assembles it, reading
     the table at bus address ``table``."""
     return (
-        bytes((0xE2, 0x10, 0xAD, 0x18, 0x02, 0x4A, 0x2C, 0x1A, 0x01, 0x10, 0x01))
+        bytes((0xAD, 0x18, 0x02, 0x4A, 0x2C, 0x1A, 0x01, 0x10, 0x01))
         + bytes((0x3A, 0xAA, 0xBF))
         + table.to_bytes(3, "little")
         + bytes((0x8D, 0x16, 0x02, 0xA9, 0x68, 0x85, 0x10, 0x6B))
@@ -135,28 +132,6 @@ def read(src_dir: Path) -> Slots:
     return parse(path.read_text(encoding="utf-8"), str(path))
 
 
-def stock_lengths(
-    src_dir: Path, assets_dir: Path, features: Sequence[str]
-) -> Callable[[int], int]:
-    """The raw length of a stock LZ2 file by number, as a build of
-    ``src_dir`` with ``features`` lays the LZ2 table out
-    (:func:`yi_tools.packed.run_layout`: a removed file's row names its
-    stand-in) and ``assets_dir`` holds the raw file."""
-
-    @cache
-    def rows() -> tuple[dict[str, PurePosixPath], tuple[str | int, ...]]:
-        layout = run_layout(src_dir, features)
-        by_label = {label: one for one, labels in layout.streams for label in labels}
-        return by_label, layout.tables[LZ2_TABLE]
-
-    def length(number: int) -> int:
-        by_label, table = rows()
-        relative = Packed.of(by_label[table[number]]).raw_relative
-        return (assets_dir / relative).stat().st_size
-
-    return length
-
-
 def check(
     slots: Sequence[int | None],
     features: Iterable[str],
@@ -168,8 +143,7 @@ def check(
     Expandable graphics among ``features``, or one ``declared`` does not
     hold; and a file whose raw length (``stock_length`` for a stock number,
     the declaration's for an added one) is not :data:`SLOT_LENGTH`."""
-    expandable = EXPANDABLE_GRAPHICS.on(tuple(features))
-    added = {one.number: one for one in declared if one.kind == LZ2}
+    features, declared = tuple(features), tuple(declared)
     for slot, file in enumerate(slots, 1):
         if file is None:
             continue
@@ -179,20 +153,9 @@ def check(
                 f"{where} names LZ2 ${file:02X}, which is no graphics file a "
                 f"tile slot loads"
             )
-        if file < LZ2.first:
-            name, length = f"LZ2 ${file:02X}", stock_length(file)
-        elif not expandable:
-            raise TitleSettingsError(
-                f"{where} names {LZ2.file_name(file)}, which only a build with "
-                f"{EXPANDABLE_GRAPHICS.name} on carries"
-            )
-        elif file not in added:
-            raise TitleSettingsError(
-                f"{where} names {LZ2.file_name(file)}, which the project does "
-                f"not declare"
-            )
-        else:
-            name, length = LZ2.file_name(file), added[file].length
+        name, length = lz2_length(
+            where, file, features, declared, stock_length, TitleSettingsError
+        )
         if length != SLOT_LENGTH:
             raise TitleSettingsError(
                 f"{where} names {name}, {length:,} bytes; a tile slot loads a "

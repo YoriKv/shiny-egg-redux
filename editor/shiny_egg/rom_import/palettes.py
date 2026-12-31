@@ -8,8 +8,7 @@ the blob, so their operands are not this kind's.
 
 **Its content is the blob's bytes**, as many as the stock one has. Every
 palette the game loads is in it, those the Palettes window does not offer
-yet (palette animations, bosses, system screens, bonus games, the world
-maps and their Yoshis) included, so they import with it. A word with bit 15
+included, so they import with it. A word with bit 15
 set is no color the model holds (:data:`shiny_egg.palettes.MAX_COLOR`): it
 is skipped, and the project holds the cartridge's color there. The pointer
 tables of bank $00 and ``DATA_bg_gradient_ptrs``, which the editor reads and

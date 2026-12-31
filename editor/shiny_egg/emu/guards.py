@@ -6,7 +6,7 @@ never does, each a report's cause (:data:`shiny_egg.crash.GUARDED`).
   placed them, through either half, the patches' SuperFX freespace
   included.
 - The SuperFX writing past its RAM, into the mirrors only an address too
-  high or the second RAM bank reaches.
+  high or the second RAM bank reaches; 128 KB of it leaves none.
 - The SuperFX reading a bank its bus does not map, which answers 0.
 - The 65816 executing work RAM other than the game's RAM code
   (:func:`shiny_egg.crash.ram_code`) and the core's own stubs.
@@ -114,7 +114,8 @@ def superfx_guards(superfx: SymbolFile, ram_size: int) -> dict[str, list[Breakpo
             for start, end in _outside(superfx_code(superfx), SUPERFX_BUS_END)
         ],
         SUPERFX_WRITE: [
-            _breakpoint(gsu, bus, BREAK_ON_WRITE, first_ram + ram_size, last_ram)
+            _breakpoint(gsu, bus, BREAK_ON_WRITE, start, end)
+            for start, end in _outside([(0, first_ram + ram_size - 1)], last_ram)
         ],
         SUPERFX_READ: [
             _breakpoint(gsu, bus, BREAK_ON_READ, start, end) for start, end in unmapped

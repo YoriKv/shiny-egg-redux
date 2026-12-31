@@ -471,7 +471,7 @@ def add_smw_samples(project: Project, smw: Path) -> tuple[CustomSong, ...]:
             continue
         try:
             package = read_package(project.music_dir / song.id / song.source, smw)
-        except (CustomSongError, OSError):
+        except CustomSongError, OSError:
             continue
         if package.taken:
             keep_samples(project.music_dir, song, package)
@@ -607,7 +607,7 @@ def _missing(folder: Path, song: CustomSong) -> tuple[str, ...]:
     file cannot be read that far."""
     try:
         return read_package(folder / song.id / song.source).missing
-    except (CustomSongError, OSError):
+    except CustomSongError, OSError:
         return ()
 
 

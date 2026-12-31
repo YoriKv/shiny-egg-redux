@@ -10,10 +10,28 @@ Qt-free.
 from __future__ import annotations
 
 import struct
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster
+
+
+@dataclass(frozen=True)
+class InEffect:
+    """What a level's sprites draw with at a place in it: its header's and its
+    graphics setting's, or what a Sprite Graphics Changer before it loaded
+    (:mod:`shiny_egg.sprite_regions`)."""
+
+    #: The graphics file in each of the six sprite slots.
+    files: bytes
+    #: The header's Sprite Palette value whose colors CGRAM rows 14 and 15 hold.
+    palette: int
+
+
+#: What is in effect at each record where a Sprite Graphics Changer makes it
+#: other than the level's own, of a level where none does.
+NO_CHANGES: Mapping[int, InEffect] = MappingProxyType({})
 
 
 @dataclass(frozen=True)

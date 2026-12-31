@@ -26,8 +26,7 @@
 ;#
 ;# Most of Bank4C is data (graphic asset tables, SuperFX-side decompressed
 ;# bitmaps, enemy character pointer tables) rather than executable code.
-;# A small block of SuperFX program code lives near the end of the bank
-;# (see entries in RoutinePointers.asm pointing at CODE_4Cxxxx labels).
+;# A small block of SuperFX program code (CODE_4Cxxxx) lives near the end of the bank.
 ;#
 ;# Contents at a glance:
 ;#   $4C:0000 DATA_extended_object_mode_table  -- 512+ bytes of mostly $06 values, looks
@@ -50,7 +49,6 @@
 ;#   chip/Gdefchr.asm                             -- global character defs
 ;#
 ;# Cross-references:
-;#   yi/src/YI/SuperFX/RoutinePointers.asm                  -- pointer-table entries pointing into 4C
 ;#   docs/yi/superfx.md                          -- standalone SuperFX reference
 ;#############################################################################################################
 

@@ -26,14 +26,11 @@ reads otherwise. ``docs/editor/strings.md`` is the design.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -78,7 +75,6 @@ from shiny_egg.ui.messages import (
     heading,
     note,
     push_button,
-    warn,
 )
 from shiny_egg.ui.picked_cells import VALUE_ROLE, PickedCells
 from shiny_egg.ui.project_windows import ProjectWindow
@@ -148,6 +144,7 @@ class StringsWindow(ProjectWindow):
     :meth:`show_workspace`."""
 
     TITLE = TITLE
+    FILE_FILTER = TABLE_FILTER
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -864,24 +861,6 @@ class StringsWindow(ProjectWindow):
         """Spell the text with the stock table again: one step."""
         strings_table.use_table(self._workspace, b"", "Use the stock character table")
         self.refresh()
-
-    def _choose_open(self, title: str, start: Path) -> Path | None:
-        """The table file to load, ``None`` if cancelled; a method so a test
-        can answer."""
-        chosen, _ = QFileDialog.getOpenFileName(self, title, str(start), TABLE_FILTER)
-        return Path(chosen) if chosen else None
-
-    def _choose_save(self, title: str, suggested: Path) -> Path | None:
-        """Where to export the table, ``None`` if cancelled; a method so a
-        test can answer."""
-        chosen, _ = QFileDialog.getSaveFileName(
-            self, title, str(suggested), TABLE_FILTER
-        )
-        return Path(chosen) if chosen else None
-
-    def _warn(self, message: str, detail: str) -> None:
-        """Say that something did not work; a method so a test can hear it."""
-        warn(self, message, detail)
 
     # -- budget and problems -------------------------------------------------
 

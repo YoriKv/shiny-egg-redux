@@ -5,14 +5,15 @@
 ;#
 ;# Include order is load-bearing:
 ;#   - BankDefines.asm     defines !FXBank08 ... !FXBank57 (used by %SuperFXBankStart below)
-;#   - RoutinePointers.asm emits the pointer-table header that names every entry point
 ;#   - Banks/Bank0X.asm    one file per SuperFX bank, each opens with %SuperFXBankStart(!FXBankXX)
+;#
+;# The 65816 reaches a routine or a table here by its label with FX in front: CODE_08A980 is
+;# FXCODE_08A980 there. yi_tools/superfx_exports.py writes those labels from this pass's symbol file.
 ;#
 ;# See also: docs/yi/superfx.md   (engine reference for this program)
 ;#############################################################################################################
 
 	incsrc "BankDefines.asm"
-	incsrc "RoutinePointers.asm"
 
 	incsrc "Banks/Bank08.asm"
 	incsrc "Banks/Bank09.asm"

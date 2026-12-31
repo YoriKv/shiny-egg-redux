@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from enum import Enum
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QPixmap
 
 from shiny_egg.background import Background, Blend
 from shiny_egg.level import CELL_SIDE, SCREEN_SIDE
@@ -96,6 +96,18 @@ def raster_to_image(raster: Raster) -> QImage:
         raster.height,
         raster.stride,
         QImage.Format.Format_RGBA8888_Premultiplied,
+    )
+
+
+def enlarged(image: QImage, times: int) -> QPixmap:
+    """``image`` with each pixel a square of ``times`` a side."""
+    return QPixmap.fromImage(
+        image.scaled(
+            image.width() * times,
+            image.height() * times,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.FastTransformation,
+        )
     )
 
 

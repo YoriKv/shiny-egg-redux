@@ -26,8 +26,6 @@ from shiny_egg.sprite_neighbors import STOPS
 from shiny_egg.sprite_spawns import pictured
 from shiny_egg.sprites import LevelSprite
 
-#: Where a pixel's alpha is among its bytes.
-ALPHA = 3
 #: The alpha hidden art is painted at: half.
 HIDDEN_ALPHA = 0x80
 

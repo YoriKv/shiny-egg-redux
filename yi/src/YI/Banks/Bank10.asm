@@ -6303,7 +6303,10 @@ CODE_10B577:
 	BNE.b CODE_10B577
 	RTS
 
+; The EXIT card of Flip Cards, BG1 tilemap words, three rows of three. Its
+; characters are in no graphics file: code writes them after the load.
 DATA_10B592:
+DATA_flip_cards_exit_card:
 	dw $19D1,$19D2,$19D3,$19D4,$19D5,$19D6,$19D7,$19D8
 	dw $19D9
 
@@ -6311,9 +6314,9 @@ CODE_10B5A4:
 	LDA.w #$0003
 	STA.b $0E
 	LDY.w DATA_10AB08
-	LDX.w #DATA_10B592
+	LDX.w #DATA_flip_cards_exit_card
 CODE_10B5AF:
-	LDA.w #DATA_10B592>>16
+	LDA.w #DATA_flip_cards_exit_card>>16
 	STA.b $01
 	LDA.w #$0006
 	PHX
@@ -6356,17 +6359,14 @@ DATA_10B5D6:
 DATA_10B5F2:
 	dw $3987,$398B,$3A05,$3A09,$3A0D,$3A87,$3A8B
 
+; A table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_10B600:
-	dw $0A23,$0A24,$0A25,$0A33,$0A34,$0A35,$0A43,$0A44
-	dw $0A45
-
-DATA_10B612:
-	dw $0A20,$0A21,$0A22,$0A30,$0A31,$0A32,$0A40,$0A41
-	dw $0A42
+	incsrc "Tables/BonusGames/ScratchAndMatchCards.asm"
 
 DATA_10B624:
-	dl DATA_10B600
-	dl DATA_10B612
+	dl DATA_scratch_and_match_card_1
+	dl DATA_scratch_and_match_card_2
 
 DATA_10B62A:
 	db $03,$00,$00,$03,$00,$00,$03
@@ -7025,20 +7025,15 @@ CODE_10BBF9:
 DATA_10BC1E:
 	dw $0CFC,$0CFC,$0CFC,$0CFC,$0CFC,$0CFC,$0CFC
 
+; A table file the editor rewrites (docs/yi/graphics-assets.md,
+; "Tilemaps in code").
 DATA_10BC2C:
-	dw $0A50,$0A51,$0CFC,$0A62,$0CCB,$0EE0,$0EE1,$0A60
-	dw $0A61,$0A52,$0A64,$0CDB,$0EF0,$0EF1
-
-DATA_10BC48:
-	dw $0A50,$0A51,$0CFC,$0A62,$0CC8,$0EE0,$0EE1,$0A60
-	dw $0A61,$0A52,$0A63,$0CD8,$0EF0,$0EF1
-
-DATA_10BC64:
-	dw $0A50,$0A51,$0CFC,$0A53,$0CC7,$0EE0,$0EE1,$0A60
-	dw $0A61,$0A52,$0A54,$0CD7,$0EF0,$0EF1
+	incsrc "Tables/BonusGames/ScratchAndMatchScores.asm"
 
 DATA_10BC80:
-	dw DATA_10BC64,DATA_10BC48,DATA_10BC2C
+	dw DATA_scratch_and_match_score_1
+	dw DATA_scratch_and_match_score_2
+	dw DATA_scratch_and_match_score_3
 
 DATA_10BC86:
 	dw $3A92,$3A32,$39D2
@@ -7094,7 +7089,7 @@ DATA_10BCD9:
 	dw CODE_10BCDD
 
 CODE_10BCDD:
-	LDA.w #DATA_10BC2C>>16
+	LDA.w #DATA_scratch_and_match_score_3>>16
 	STA.b $01
 	LDX.w DATA_10BC80,y
 	LDA.w DATA_10BC86,y
@@ -9272,46 +9267,67 @@ CODE_10CE05:
 	RTS
 
 DATA_10CE30:
-	dw DATA_10CE44,DATA_10CE56,DATA_10CE68,DATA_10CE7A,DATA_10CE8C,DATA_10CE9E,DATA_10CEB0,DATA_10CEC2
-	dw DATA_10CED4,DATA_10CEE6
+	dw DATA_drawing_lots_prize_10_stars
+	dw DATA_drawing_lots_prize_20_stars
+	dw DATA_drawing_lots_prize_egg
+	dw DATA_drawing_lots_prize_pow
+	dw DATA_drawing_lots_prize_star_cloud
+	dw DATA_drawing_lots_prize_green_melon
+	dw DATA_drawing_lots_prize_red_melon
+	dw DATA_drawing_lots_prize_blue_melon
+	dw DATA_drawing_lots_prize_magnifying_glass
+	dw DATA_drawing_lots_prize_kamek
 
+; The prizes of Drawing Lots, BG2 tilemap words, three rows of three each, in
+; the order of DATA_10CEF8's items; the last, Kamek, is no prize. Their
+; characters are in no graphics file: code writes them after the load.
 DATA_10CE44:
+DATA_drawing_lots_prize_10_stars:
 	dw $0D5A,$0D5B,$0D5C,$0D5D,$0D5E,$0D5F,$0D60,$0D61
 	dw $0D62
 
 DATA_10CE56:
+DATA_drawing_lots_prize_20_stars:
 	dw $1589,$158A,$158B,$158C,$158D,$158E,$158F,$1590
 	dw $1591
 
 DATA_10CE68:
+DATA_drawing_lots_prize_egg:
 	dw $0D51,$0D52,$0D53,$0D54,$0D55,$0D56,$0D57,$0D58
 	dw $0D59
 
 DATA_10CE7A:
+DATA_drawing_lots_prize_pow:
 	dw $1563,$1564,$1565,$1566,$1567,$1568,$1569,$156A
 	dw $156B
 
 DATA_10CE8C:
+DATA_drawing_lots_prize_star_cloud:
 	dw $0D3F,$0D40,$0D41,$0D42,$0D43,$0D44,$0D45,$0D46
 	dw $0D47
 
 DATA_10CE9E:
+DATA_drawing_lots_prize_green_melon:
 	dw $1192,$1193,$1194,$1195,$1196,$1197,$1198,$1199
 	dw $119A
 
 DATA_10CEB0:
+DATA_drawing_lots_prize_red_melon:
 	dw $159B,$159C,$159D,$159E,$159F,$15A0,$15A1,$15A2
 	dw $15A3
 
 DATA_10CEC2:
+DATA_drawing_lots_prize_blue_melon:
 	dw $0D92,$0D93,$0D94,$0D95,$0D96,$0D97,$0D98,$0D99
 	dw $0D9A
 
 DATA_10CED4:
+DATA_drawing_lots_prize_magnifying_glass:
 	dw $0D6C,$0D6D,$0D6E,$0D6F,$0D70,$0D71,$0D72,$0D73
 	dw $0D74
 
 DATA_10CEE6:
+DATA_drawing_lots_prize_kamek:
 	dw $1575,$1576,$1577,$1578,$1579,$157A,$157B,$157C
 	dw $157D
 

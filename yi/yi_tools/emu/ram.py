@@ -41,8 +41,9 @@ def wram(name: str, src_dir: Path = SRC_DIR) -> int:
 
 
 def gsuram(name: str, src_dir: Path = SRC_DIR) -> int:
-    """``!name`` as an offset into ``gsuram``, the SuperFX RAM bank
-    ``$70``, which the 65816 also reaches through ``$6000-$7FFF``."""
+    """``!name`` as an offset into ``gsuram``, the SuperFX RAM banks
+    ``$70`` and, on a 128 KB cartridge, ``$71``; the 65816 also reaches the
+    first 8 KB through ``$6000-$7FFF``."""
     return offset("gsuram", _address(name, src_dir), f"!{name}")
 
 
@@ -56,9 +57,9 @@ def offset(memory: str, addr: int, define: str) -> int:
             raise ValueError(f"{define} is ${addr:06X}, not in work RAM")
         return addr - (WRAM_BANK << 16)
     if memory == "gsuram":
-        if bank != GSU_RAM_BANK:
+        if bank not in (GSU_RAM_BANK, GSU_RAM_BANK + 1):
             raise ValueError(f"{define} is ${addr:06X}, not in the SuperFX RAM")
-        return addr & 0xFFFF
+        return addr - (GSU_RAM_BANK << 16)
     if memory == "bus":
         return addr
     raise ValueError(

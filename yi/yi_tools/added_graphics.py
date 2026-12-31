@@ -39,7 +39,7 @@ Stdlib-only and Qt-free.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -60,6 +60,7 @@ from yi_tools.sites import (
     Site,
     Step,
     agreed,
+    hook_ranges,
     hooked,
     listed,
 )
@@ -326,6 +327,48 @@ class AddedFile:
         records a stock file's: the declared raw length, no shipped stream,
         and no SHA-1, so it is never the cartridge's and is always encoded."""
         return Sizes(self.length, 0, "")
+
+
+def added_length(
+    where: str,
+    file: int,
+    kind: AddedKind,
+    features: Iterable[str],
+    declared: Iterable[AddedFile],
+    refused: type[ValueError],
+) -> int:
+    """The raw length of added file ``file`` of ``kind``, which ``where``
+    names; the error ``refused`` without Expandable graphics among
+    ``features``, or where ``declared`` does not hold it."""
+    if not EXPANDABLE_GRAPHICS.on(features):
+        raise refused(
+            f"{where} names {kind.file_name(file)}, which only a build with "
+            f"{EXPANDABLE_GRAPHICS.name} on carries"
+        )
+    for one in declared:
+        if one.kind == kind and one.number == file:
+            return one.length
+    raise refused(
+        f"{where} names {kind.file_name(file)}, which the project does not declare"
+    )
+
+
+def lz2_length(
+    where: str,
+    file: int,
+    features: Iterable[str],
+    declared: Iterable[AddedFile],
+    stock_length: Callable[[int], int],
+    refused: type[ValueError],
+) -> tuple[str, int]:
+    """LZ2 file ``file``, which ``where`` names, as a refusal names it, and its
+    raw length: ``stock_length``'s for a stock number, else
+    :func:`added_length`'s."""
+    if file < LZ2.first:
+        return f"LZ2 ${file:02X}", stock_length(file)
+    return LZ2.file_name(file), added_length(
+        where, file, LZ2, features, declared, refused
+    )
 
 
 def refusal(one: AddedFile) -> str | None:
@@ -670,15 +713,18 @@ ADDED_READS: tuple[tuple[Step, int], ...] = (
 TILEMAP_HOOK = Hook(Site("CODE_lz2_decompress_to_sram", 0x0E), 17)
 #: The hook's routine and its bytes.
 TILEMAP_SOURCE = "CODE_AddedGraphics_TilemapSource"
-TILEMAP_SOURCE_LENGTH = 41
-#: The routine's ``.Added`` branch's reads of an added tilemap's row, each
+TILEMAP_SOURCE_LENGTH = 23
+#: Its ``BCC`` to the stock table's reads, for a number that is no tilemap's:
+#: branching the other way, the same opcodes after it would be those reads.
+TILEMAP_BRANCH = Step(TILEMAP_SOURCE, 0x03, 0x90, 1)
+#: The routine's reads of an added tilemap's row, each
 #: with the byte of a row it names: its operands are :data:`TILEMAP`'s rows
 #: table less the rows of the numbers below the first.
 TILEMAP_READS: tuple[tuple[Step, int], ...] = (
-    # .Added: LDA.l DATA_added_tilemap_ptrs-(!AddedGraphics_TilemapFirst*3),x
-    (Step(TILEMAP_SOURCE, 0x17, LDA_LONG_X), 0),
+    # LDA.l DATA_added_tilemap_ptrs-(!AddedGraphics_TilemapFirst*3),x
+    (Step(TILEMAP_SOURCE, 0x05, LDA_LONG_X), 0),
     # LDA.l DATA_added_tilemap_ptrs-(!AddedGraphics_TilemapFirst*3)+$02,x
-    (Step(TILEMAP_SOURCE, 0x1E, LDA_LONG_X), 2),
+    (Step(TILEMAP_SOURCE, 0x0C, LDA_LONG_X), 2),
 )
 
 
@@ -688,19 +734,14 @@ TILEMAP_READS: tuple[tuple[Step, int], ...] = (
 #: routine's bytes.
 FILE_ROW_HOOK = Hook(Site("CODE_decompress_gfx_file", 0x02), 11, JML)
 FILE_ROW_CODE = "CODE_AddedGraphics_FileRow"
-FILE_ROW_LENGTH = 112
-
-
-def carries_added_tilemaps(rom: Rom) -> bool:
-    """Whether :data:`TILEMAP_HOOK` holds its ``JSL`` in ``rom``: an image
-    :func:`identify` finds holding the feature with stock's bytes there was
-    built before the added tilemaps, and reads none."""
-    at = rom.site_offset(TILEMAP_HOOK.site)
-    return rom.image[at] == TILEMAP_HOOK.opcode
+FILE_ROW_LENGTH = 102
 
 
 def _rows_table(
-    rom: Rom, hook: Hook, reads: tuple[tuple[Step, int], ...], kind: AddedKind
+    rom: Rom,
+    hook: Hook,
+    reads: tuple[tuple[Step, int], ...],
+    kind: AddedKind,
 ) -> tuple[int, int]:
     """The routine ``hook`` reaches, as an image offset, and the address of
     ``kind``'s rows table its ``reads`` agree on; :class:`CannotLocate`
@@ -714,49 +755,29 @@ def _rows_table(
 
 
 def identify(rom: Rom) -> Identified:
-    """Whether ``rom`` holds the feature: a ``JSL`` at the LZ2 hook to a
-    routine whose two reads of the added LZ2 rows agree. Its own: the hook
-    and the routine; the tilemaps' hook and its routine where
-    :data:`TILEMAP_HOOK` holds a ``JSL`` (:func:`carries_added_tilemaps`;
-    stock's bytes there are a build before the added tilemaps, anything else
-    part of the feature); and with MSU-1 data the file rows' hook and its
-    routine where :data:`FILE_ROW_HOOK` holds a ``JML``. Its place:
-    :data:`LZ2`'s rows table, and :data:`TILEMAP`'s with its hook, whose rows
-    the readers of the added files claim."""
-    found = hooked(rom, (LZ2_HOOK,), EXPANDABLE_GRAPHICS.name)
+    """Whether ``rom`` holds the feature: a ``JSL`` at the LZ2 hook and at the
+    tilemaps', each to a routine whose two reads of its added rows agree. Its
+    own: the hooks and the routines; and with MSU-1 data the file rows' hook
+    and its routine where :data:`FILE_ROW_HOOK` holds a ``JML``. Its places:
+    :data:`LZ2`'s rows table and :data:`TILEMAP`'s, whose rows the readers of
+    the added files claim."""
+    hooks = (LZ2_HOOK, TILEMAP_HOOK)
+    found = hooked(rom, hooks, EXPANDABLE_GRAPHICS.name)
     if found is not None:
         return found
-    at = rom.site_offset(LZ2_HOOK.site)
-    sites = ((at, at + LZ2_HOOK.displaced),)
-    tilemap_at = rom.site_offset(TILEMAP_HOOK.site)
-    tilemap_site = (tilemap_at, tilemap_at + TILEMAP_HOOK.displaced)
-    tilemaps = carries_added_tilemaps(rom)
-    if not tilemaps and (
-        rom.image[slice(*tilemap_site)] != rom.stock_image[slice(*tilemap_site)]
-    ):
-        sites = (*sites, tilemap_site)
-        return Identified(
-            Holding.PARTLY,
-            f"the code at {TILEMAP_HOOK.site} is neither the stock cartridge's "
-            f"nor {EXPANDABLE_GRAPHICS.name}' hook: its opcode is "
-            f"${rom.image[tilemap_at]:02X}",
-            sites,
-            sites,
-        )
+    sites = hook_ranges(rom, hooks)
     try:
-        start, rows = _rows_table(rom, LZ2_HOOK, ADDED_READS, LZ2)
-        places = {LZ2.rows_table: rows}
-        ranges: tuple[tuple[int, int], ...] = (
-            *sites,
-            (start, start + LZ2_SOURCE_LENGTH),
-        )
-        if tilemaps:
-            sites = (*sites, tilemap_site)
-            start, rows = _rows_table(rom, TILEMAP_HOOK, TILEMAP_READS, TILEMAP)
-            places[TILEMAP.rows_table] = rows
-            ranges = (*ranges, tilemap_site, (start, start + TILEMAP_SOURCE_LENGTH))
+        rom.step_operand(rom.hook(TILEMAP_HOOK.site, JSL), TILEMAP_BRANCH)
+        lz2, lz2_rows = _rows_table(rom, LZ2_HOOK, ADDED_READS, LZ2)
+        tilemap, tilemap_rows = _rows_table(rom, TILEMAP_HOOK, TILEMAP_READS, TILEMAP)
     except CannotLocate as error:
         return Identified(Holding.PARTLY, str(error), sites, sites)
+    ranges = (
+        *sites,
+        (lz2, lz2 + LZ2_SOURCE_LENGTH),
+        (tilemap, tilemap + TILEMAP_SOURCE_LENGTH),
+    )
+    places = {LZ2.rows_table: lz2_rows, TILEMAP.rows_table: tilemap_rows}
     file_hook = rom.site_offset(FILE_ROW_HOOK.site)
     if rom.image[file_hook] == FILE_ROW_HOOK.opcode:
         file_site = (file_hook, file_hook + FILE_ROW_HOOK.displaced)

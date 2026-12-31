@@ -13,8 +13,9 @@ leaves them out, so a patch's bytes are shown as built. :class:`Gather`
 keeps one project's set between gathers. :func:`layer` merges two sets. The
 tables are the palette blob, the world map's Yoshi colors, map positions,
 walk points, level icon palettes, and entrance and midway tables, the
-sprites' property tables, the mini-battles' result banners, and the
-autoscroll tracks, the tail's only in a ROM built with Expandable levels
+sprites' property tables, Yoshi's ground tables, the tilemaps in code, the
+autoscroll tracks, the tail's only in a ROM built with Expandable levels, and
+the Sprite Graphics Changers, only in one built with theirs
 (:func:`tables`). A change only to tables no picture depends on
 (:data:`UNDRAWN`) loads no picture again.
 ``docs/editor/preview.md`` is the design.
@@ -30,8 +31,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from yi_tools import asm_data
-from yi_tools.features import EXPANDABLE_LEVELS
+from yi_tools.features import CUSTOM_SPRITES, EXPANDABLE_LEVELS
+from yi_tools.layer1_changer import TABLE as LAYER1_LABEL
+from yi_tools.layer1_changer import TABLE_END as LAYER1_END
+from yi_tools.layer1_changer import TABLE_FILE as LAYER1_FILE
 from yi_tools.rom_map import labels_beside, rom_offset
+from yi_tools.sprite_graphics_changer import TABLE as CHANGERS_LABEL
+from yi_tools.sprite_graphics_changer import TABLE_END as CHANGERS_END
+from yi_tools.sprite_graphics_changer import TABLE_FILE as CHANGERS_FILE
+from yi_tools.yoshi_modes import TABLES as GROUND_TABLES
 
 
 class PreviewError(ValueError):
@@ -220,6 +228,24 @@ SPRITE_TABLES = (
     SPRITE_SPIT_GRAPHIC,
 )
 
+# The tables Yoshi's movement reads by ground type and slope
+# (:data:`yi_tools.yoshi_modes.TABLES`), each up to the label after its include
+# in the SuperFX program's bank $0A.
+YOSHI_GROUND = tuple(
+    SourceTable(
+        Path(table.file),
+        table.label,
+        end,
+        superfx=True,
+        bank=SPRITE_PROPERTIES_BANK,
+    )
+    for table, end in zip(
+        GROUND_TABLES,
+        ("DATA_0AEDAB", "DATA_0AF0B3", "DATA_0AF193", "DATA_0AF353"),
+        strict=True,
+    )
+)
+
 # The autoscrollers' tables of ``YI/Tables/Autoscroll/``, which bank $03
 # includes (``docs/editor/autoscroll.md``): the starts and the checkpoints'
 # home, each up to the label after its include, and the tail, assembled only
@@ -240,6 +266,22 @@ AUTOSCROLL_TAIL = _table_file(
     "DATA_autoscroller_tail",
     "DATA_autoscroller_tail_end",
 )
+# The Sprite Graphics Changers' rows (:mod:`shiny_egg.sprite_graphics_changers`),
+# which the feature's own file includes, so a row only for a ROM built with it.
+SPRITE_GRAPHICS_CHANGERS = SourceTable(
+    Path(CHANGERS_FILE),
+    CHANGERS_LABEL,
+    CHANGERS_END,
+    bank=Path("YI/Features/SpriteGraphicsChanger.asm"),
+)
+# The Graphic/Palette Changers' rows (:mod:`shiny_egg.layer1_changers`), of the
+# same feature.
+LAYER1_CHANGERS = SourceTable(
+    Path(LAYER1_FILE),
+    LAYER1_LABEL,
+    LAYER1_END,
+    bank=Path("YI/Features/Layer1Changer.asm"),
+)
 # The mini-battles' result banners, tilemaps in code that bank $11 includes
 # (``docs/editor/tilemaps.md``), up to the routine after the include.
 MINI_BATTLE_BANNERS = _table_file(
@@ -248,6 +290,60 @@ MINI_BATTLE_BANNERS = _table_file(
     "DATA_mini_battle_result_banners",
     "CODE_11942C",
 )
+# The other tilemaps in code: the score screen's, and the world map's level
+# panel's (``docs/editor/tilemaps.md``).
+_BANK01 = _BANKS / "Bank01.asm"
+SCORE_BOARD = _table_file(
+    "ScoreScreen/Board.asm", _BANK01, "DATA_score_screen_board", "DATA_01B659"
+)
+SCORE_LINES = _table_file(
+    "ScoreScreen/Separators.asm", _BANK01, "DATA_score_screen_sep_tiles", "CODE_01B6B9"
+)
+SCORE_FRAME = _table_file(
+    "ScoreScreen/BoardFrame.asm",
+    _BANK01,
+    "DATA_score_screen_board_frame",
+    "CODE_01B9BA",
+)
+LEVEL_PANEL = _world_map(
+    "LevelPanel", _BANK17, "DATA_map_panel_world_tabs", "CODE_17E00F"
+)
+CLOSED_LEVEL_BOXES = _world_map(
+    "ClosedLevelBoxes", _BANK17, "DATA_map_closed_level_box_top", "DATA_17C9EA"
+)
+CONTROLS_TABS = _world_map(
+    "ControlsTabs", _BANK17, "DATA_map_controls_tab_1", "DATA_17E83D"
+)
+MINI_BATTLE_MENU = _world_map(
+    "MiniBattleMenu", _BANK17, "DATA_mini_battle_menu_tab", "DATA_17EF28"
+)
+_BANK10 = _BANKS / "Bank10.asm"
+SCRATCH_CARDS = _table_file(
+    "BonusGames/ScratchAndMatchCards.asm",
+    _BANK10,
+    "DATA_scratch_and_match_card_1",
+    "DATA_10B624",
+)
+SCRATCH_SCORES = _table_file(
+    "BonusGames/ScratchAndMatchScores.asm",
+    _BANK10,
+    "DATA_scratch_and_match_score_3",
+    "DATA_10BC80",
+)
+#: Every run of tilemaps in code
+#: (:data:`shiny_egg.code_tilemap_runs.DECLARED`).
+CODE_TILEMAPS = (
+    MINI_BATTLE_BANNERS,
+    SCORE_BOARD,
+    SCORE_LINES,
+    SCORE_FRAME,
+    LEVEL_PANEL,
+    CLOSED_LEVEL_BOXES,
+    CONTROLS_TABS,
+    MINI_BATTLE_MENU,
+    SCRATCH_CARDS,
+    SCRATCH_SCORES,
+)
 #: The tables no level's, object's or sprite's picture depends on: a set that
 #: moves only their bytes is carried by a test run and loads no picture again.
 UNDRAWN: frozenset[SourceTable] = frozenset(
@@ -255,7 +351,11 @@ UNDRAWN: frozenset[SourceTable] = frozenset(
         AUTOSCROLL_STARTS,
         AUTOSCROLL_CHECKPOINTS,
         AUTOSCROLL_TAIL,
-        MINI_BATTLE_BANNERS,
+        # Run by a changer as it is played; the editor captures a sprite, or
+        # Layer 1, with the files in effect itself.
+        SPRITE_GRAPHICS_CHANGERS,
+        LAYER1_CHANGERS,
+        *CODE_TILEMAPS,
         # Read as a level restarts from a middle ring; a load enters it anew.
         MIDWAY_INDEXES,
         MIDWAYS,
@@ -268,6 +368,8 @@ UNDRAWN: frozenset[SourceTable] = frozenset(
         STANDING_YOSHIS,
         STANDING_YOSHIS_WORLD6,
         LEVEL_ICON_PALETTES,
+        # Read as Yoshi is played.
+        *YOSHI_GROUND,
     )
 )
 
@@ -288,20 +390,34 @@ TABLES: tuple[SourceTable, ...] = (
     MIDWAY_INDEXES,
     MIDWAYS,
     *SPRITE_TABLES,
+    *YOSHI_GROUND,
     AUTOSCROLL_STARTS,
     AUTOSCROLL_CHECKPOINTS,
-    MINI_BATTLE_BANNERS,
+    *CODE_TILEMAPS,
 )
 #: Every table some ROM holds: :data:`TABLES`, and those of a feature.
-EVERY_TABLE: tuple[SourceTable, ...] = (*TABLES, AUTOSCROLL_TAIL)
+EVERY_TABLE: tuple[SourceTable, ...] = (
+    *TABLES,
+    AUTOSCROLL_TAIL,
+    SPRITE_GRAPHICS_CHANGERS,
+    LAYER1_CHANGERS,
+)
+#: The feature each table that is no part of :data:`TABLES` is built with.
+FEATURE_TABLES = {
+    AUTOSCROLL_TAIL: EXPANDABLE_LEVELS,
+    SPRITE_GRAPHICS_CHANGERS: CUSTOM_SPRITES,
+    LAYER1_CHANGERS: CUSTOM_SPRITES,
+}
 
 
 def tables(features: Iterable[str]) -> tuple[SourceTable, ...]:
     """The tables a ROM built with ``features``, ids, holds the labels of:
-    :data:`TABLES`, and the autoscroll tail with Expandable levels."""
-    if EXPANDABLE_LEVELS.id in features:
-        return EVERY_TABLE
-    return TABLES
+    :data:`TABLES`, and those of :data:`FEATURE_TABLES` its features carry."""
+    features = tuple(features)
+    return (
+        *TABLES,
+        *(table for table, feature in FEATURE_TABLES.items() if feature.on(features)),
+    )
 
 
 def labels(tables: Iterable[SourceTable] = TABLES) -> set[str]:

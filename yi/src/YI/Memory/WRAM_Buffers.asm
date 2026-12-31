@@ -80,6 +80,34 @@
 
 !RAM_YI_Global_NeverReadBlock = $7F0000
 
+; With Custom sprites on, the state of the Sprite Graphics Changers (Features/SpriteGraphicsChanger.asm) and of the
+; Graphic/Palette Changers (Features/Layer1Changer.asm). First, the start of GSU RAM while a changer decompresses
+; over it.
+!RAM_YI_Level_SpriteGraphicsChangerSavedRAM = !RAM_YI_Global_NeverReadBlock		; !SpriteGraphicsChanger_SavedBytes bytes
+; Then three records of one shape: what the level's load gave, what the changers want, and what is there now.
+; CODE_Changers_KeepLoaded copies the first over the other two at each load. A record is the LZ16 files of the six
+; sprite slots, a byte each, $FF for an empty one; the sprite palette, a byte; a word; the LZ2 files of Layer 1's
+; three slots, a byte each, in level modes $09 and $0A the last other level's; a word; and the offset of Layer 1's
+; palette in DATA_master_palette_rom_blob. In the wanted record the word after a kind's entries is $0001 while a
+; changer of the kind works. In the loaded one nothing writes those two words but the boot's clear, so its copy says that none does.
+!Changers_RecordBytes = $10
+!RAM_YI_Level_LoadedSpritesetFiles #= !RAM_YI_Level_SpriteGraphicsChangerSavedRAM+$82	; 6 bytes
+!RAM_YI_Level_LoadedSpritePalette #= !RAM_YI_Level_LoadedSpritesetFiles+$06
+!RAM_YI_Level_LoadedLayer1Files #= !RAM_YI_Level_LoadedSpritesetFiles+$09		; 3 bytes
+!RAM_YI_Level_LoadedLayer1Colors #= !RAM_YI_Level_LoadedSpritesetFiles+$0E		; 2 bytes
+!RAM_YI_Level_WantedSpritesetFiles #= !RAM_YI_Level_LoadedSpritesetFiles+!Changers_RecordBytes
+!RAM_YI_Level_WantedSpritePalette #= !RAM_YI_Level_WantedSpritesetFiles+$06
+!RAM_YI_Level_SpriteGraphicsChangerWorking #= !RAM_YI_Level_WantedSpritesetFiles+$07	; 2 bytes
+!RAM_YI_Level_WantedLayer1Files #= !RAM_YI_Level_WantedSpritesetFiles+$09
+!RAM_YI_Level_Layer1ChangerWorking #= !RAM_YI_Level_WantedSpritesetFiles+$0C		; 2 bytes
+; Of what is there now only Layer 1's is used: the game keeps the sprite slots' files (!EXRAM_YI_Level_SpritesetFile1-6)
+; and the sprite palette (the header's field).
+!RAM_YI_Level_Layer1Files #= !RAM_YI_Level_WantedLayer1Files+!Changers_RecordBytes
+!RAM_YI_Level_Layer1Colors #= !RAM_YI_Level_Layer1Files+$05
+; The BG1 tileset and palette the level's header names.
+!RAM_YI_Level_LoadedLayer1Tileset #= !RAM_YI_Level_LoadedSpritesetFiles+(3*!Changers_RecordBytes)	; 2 bytes
+!RAM_YI_Level_LoadedLayer1Palette #= !RAM_YI_Level_LoadedLayer1Tileset+$02		; 2 bytes
+
 ;-----------------------------------------------------------------------------
 ; Title-screen GFX scratch buffer ($7F:56DE-).
 ;-----------------------------------------------------------------------------

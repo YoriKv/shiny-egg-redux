@@ -134,7 +134,7 @@ class Sources:
     def _load(self) -> dict[str, list]:
         try:
             told = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return {}
         if not isinstance(told, dict) or told.get("format") != SOURCES_FORMAT:
             return {}
@@ -224,7 +224,7 @@ class Imports:
                 try:
                     with os.scandir(folder) as entries:
                         listing = {entry.name: entry.is_dir() for entry in entries}
-                except (FileNotFoundError, NotADirectoryError):
+                except FileNotFoundError, NotADirectoryError:
                     listing = {}
             self._listings[folder] = listing
         return self._listings[folder]

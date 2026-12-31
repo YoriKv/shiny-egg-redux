@@ -52,6 +52,7 @@ from yi_tools.msu_music import (
     tracks,
     write_pcm,
 )
+from yi_tools.progress import Progress
 
 #: The recordings Add MSU-1 Track... offers, by suffix: what Qt's decoder
 #: reads. Another file is refused by the decoder, by name.
@@ -149,7 +150,8 @@ def decode_stale(
     for count, track in enumerate(todo, 1):
         song = track.song
         if on_progress:
-            on_progress(f"decoding {song.name}: {count} of {len(todo)}")
+            line = f"Decoding {song.name}: {count} of {len(todo)}"
+            on_progress(Progress(line, (count - 1) / len(todo)))
         try:
             write_pcm(track, decode(track.source))
         except DecodeError as error:

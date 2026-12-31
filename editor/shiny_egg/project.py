@@ -39,11 +39,14 @@ from pathlib import Path
 
 from shiny_egg import APP_ID
 from yi_tools.assets import STATE_FILE
-from yi_tools.build import symbol_files
+from yi_tools.build_outputs import symbol_files
+from yi_tools.cartridge_ram import RAM_SIZES, STOCK_RAM, ram_name
 from yi_tools.features import (
     EXPANDABLE_LEVELS,
     FeatureError,
     checked,
+    checked_ram,
+    needed_ram,
 )
 from yi_tools.migrations import Migration, migrate
 from yi_tools.patches import ID_PATTERN as PATCH_ID_PATTERN
@@ -117,6 +120,11 @@ RESERVED_NAMES = frozenset(
 #: The ``project.json`` key holding the ids of the features the project asks
 #: its build for (:mod:`shiny_egg.features`). A file without it asks for none.
 FEATURES_KEY = "features"
+
+#: The ``project.json`` key holding the cartridge RAM chosen for the project,
+#: in KB (:mod:`yi_tools.cartridge_ram`). A file without it chose the
+#: original's.
+CARTRIDGE_RAM_KEY = "cartridge_ram"
 
 #: The ``project.json`` key holding the project's patches: ``order``, every
 #: patch's id in apply order, and ``enabled``, the ids of those on
@@ -343,6 +351,12 @@ def _read_metadata(folder: Path) -> dict:
         raise ProjectError(
             f"{where} asks for features this Shiny Egg cannot build: {error}"
         ) from error
+    size = found.get(CARTRIDGE_RAM_KEY, STOCK_RAM)
+    if type(size) is not int or size not in RAM_SIZES:
+        raise ProjectError(
+            f"{where} asks for {size!r} KB of cartridge RAM: the sizes are "
+            f"{', '.join(map(ram_name, RAM_SIZES))}"
+        )
     if not _patch_manifest(found.get(PATCHES_KEY, {})):
         raise ProjectError(
             f'{where} does not hold its patches as {{"order": [...], '
@@ -482,6 +496,27 @@ class Project:
         write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
 
     @property
+    def cartridge_ram(self) -> int:
+        """The cartridge RAM this project asks its build for, in KB: the size
+        chosen, or the least its features need when that is more, so a
+        feature's need is met while it is on and leaves the choice as it
+        was. What the cartridge on disk has is
+        :func:`shiny_egg.build.built_ram`."""
+        chosen = self.metadata.get(CARTRIDGE_RAM_KEY, STOCK_RAM)
+        return max(chosen, needed_ram(self.feature_state))
+
+    def set_cartridge_ram(self, size: int) -> None:
+        """Record ``size``, in KB, as the cartridge RAM chosen, and stamp
+        ``modified``; refused when a feature that is on needs more."""
+        checked_ram(size, self.feature_state)
+        metadata = {
+            **self.metadata,
+            CARTRIDGE_RAM_KEY: size,
+            "modified": _now(),
+        }
+        write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
+
+    @property
     def patch_state(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """The patch manifest: every listed id in apply order, and the ids
         of those on. What is in :attr:`patches_dir` is reconciled with it by
@@ -562,7 +597,7 @@ class Project:
             state = json.loads(
                 (self.root / OUTPUT_DIR / BUILD_STATE).read_text(encoding="utf-8")
             )
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return {}
         return state if isinstance(state, dict) else {}
 
