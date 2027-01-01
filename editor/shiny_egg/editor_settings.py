@@ -58,6 +58,8 @@ class Preferences:
     #: Whether Shift and Ctrl trade places for selecting and moving on the
     #: level canvas.
     swap_shift_ctrl: bool = False
+    #: Whether the released app checks for a newer release as it starts.
+    check_updates: bool = True
 
     @classmethod
     def read(
@@ -69,6 +71,7 @@ class Preferences:
         wheel_steps_popup: bool,
         wheel_turns_dropdowns: bool,
         swap_shift_ctrl: bool,
+        check_updates: bool,
     ) -> Preferences:
         """The preferences from stored values, the count brought into its
         range: a store edited by hand may hold anything. A stored size that
@@ -83,4 +86,5 @@ class Preferences:
             wheel_steps_popup,
             wheel_turns_dropdowns,
             swap_shift_ctrl,
+            check_updates,
         )

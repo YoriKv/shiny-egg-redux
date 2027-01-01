@@ -17,6 +17,7 @@ from shiny_egg.ui.main_window import MainWindow
 from shiny_egg.ui.reader import wait_for_let_go
 from shiny_egg.ui.theme import apply_theme, saved_theme
 from shiny_egg.ui.tooltips import install as wrap_tooltips
+from yi_tools.paths import FROZEN
 
 PROG = "shiny-egg"
 
@@ -89,4 +90,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     window.restore_layout()
     window.show()
+    # The released app only: a checkout is updated with git.
+    if FROZEN:
+        window.updates.check_on_startup()
     return app.exec()

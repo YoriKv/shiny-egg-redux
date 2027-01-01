@@ -54,6 +54,8 @@ Grab the build for your platform from the [Releases page](https://github.com/Yor
 On Linux, `shiny-egg-x86_64.AppImage` is a single file instead: mark it
 executable (`chmod +x shiny-egg-x86_64.AppImage`) and run it.
 
+The editor tells you on startup when a newer release is out.
+
 ### First steps
 
 1. **Supply a cartridge** - once, on first run. Graphics, levels and other game

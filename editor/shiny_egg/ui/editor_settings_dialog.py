@@ -44,6 +44,9 @@ THUMBNAIL_SIZE_KEY = "lists/thumbnail-size"
 WHEEL_STEPS_POPUP_KEY = "mouse/wheel-steps-dropdowns"
 WHEEL_TURNS_DROPDOWNS_KEY = "mouse/wheel-turns-dropdowns"
 SWAP_SHIFT_CTRL_KEY = "level-canvas/swap-shift-ctrl"
+#: Also written by the startup notice's checkbox
+#: (:mod:`shiny_egg.ui.update_check`).
+CHECK_UPDATES_KEY = "updates/check-on-startup"
 
 PREPARE_AHEAD_TIP = (
     "On, the editor keeps a second emulator running and gets the test ready "
@@ -83,6 +86,11 @@ THUMBNAIL_SIZE_TIP = (
     "twice Normal's size. None shows names only and saves the processor time "
     "spent drawing the pictures; hover over a row to still see its picture."
 )
+CHECK_UPDATES_TIP = (
+    "On, the editor asks GitHub for the newest release each time it starts, "
+    "and tells you if it is newer than yours. Nothing about you or your "
+    "projects is sent. Off, only Help > Check for Updates asks."
+)
 
 
 def preferences() -> Preferences:
@@ -96,6 +104,7 @@ def preferences() -> Preferences:
         load_bool_setting(WHEEL_STEPS_POPUP_KEY, shipped.wheel_steps_popup),
         load_bool_setting(WHEEL_TURNS_DROPDOWNS_KEY, shipped.wheel_turns_dropdowns),
         load_bool_setting(SWAP_SHIFT_CTRL_KEY, shipped.swap_shift_ctrl),
+        load_bool_setting(CHECK_UPDATES_KEY, shipped.check_updates),
     )
 
 
@@ -107,6 +116,7 @@ def save(chosen: Preferences) -> None:
     save_bool_setting(WHEEL_STEPS_POPUP_KEY, chosen.wheel_steps_popup)
     save_bool_setting(WHEEL_TURNS_DROPDOWNS_KEY, chosen.wheel_turns_dropdowns)
     save_bool_setting(SWAP_SHIFT_CTRL_KEY, chosen.swap_shift_ctrl)
+    save_bool_setting(CHECK_UPDATES_KEY, chosen.check_updates)
 
 
 class EditorSettingsDialog(SettingsDialog):
@@ -160,6 +170,11 @@ class EditorSettingsDialog(SettingsDialog):
         build.addRow("&Build processes:", self.build_processes)
         build.labelForField(self.build_processes).setToolTip(BUILD_PROCESSES_TIP)
 
+        updates = self._section("Updates")
+        self.check_updates = QCheckBox("Check for &updates on startup")
+        self.check_updates.setToolTip(CHECK_UPDATES_TIP)
+        updates.addRow(self.check_updates)
+
         self._column.addWidget(settings_box(self))
         self._show(preferences())
 
@@ -171,6 +186,7 @@ class EditorSettingsDialog(SettingsDialog):
         self.wheel_steps_popup.setChecked(chosen.wheel_steps_popup)
         self.wheel_turns_dropdowns.setChecked(chosen.wheel_turns_dropdowns)
         self.swap_shift_ctrl.setChecked(chosen.swap_shift_ctrl)
+        self.check_updates.setChecked(chosen.check_updates)
         self.thumbnail_size.setCurrentIndex(
             list(ThumbnailSize).index(chosen.thumbnail_size)
         )
@@ -189,6 +205,7 @@ class EditorSettingsDialog(SettingsDialog):
             self.wheel_steps_popup.isChecked(),
             self.wheel_turns_dropdowns.isChecked(),
             self.swap_shift_ctrl.isChecked(),
+            self.check_updates.isChecked(),
         )
 
     def accept(self) -> None:

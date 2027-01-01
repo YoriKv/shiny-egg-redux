@@ -187,6 +187,7 @@ from shiny_egg.ui.testing import Testing, external_emulator
 from shiny_egg.ui.theme import THEME_KEY, Theme, apply_theme
 from shiny_egg.ui.tilemap_window import TilemapWindow
 from shiny_egg.ui.title_screen_window import TitleScreenWindow
+from shiny_egg.ui.update_check import UpdateCheck
 from shiny_egg.ui.validation_panel import ValidationPanel
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from shiny_egg.ui.world_map_window import WorldMapWindow
@@ -446,6 +447,9 @@ class MainWindow(QMainWindow):
         #: The level intro checked on the project's own numbers for Yoshi.
         self.intro_check = IntroCheck(self.level_pane.loader, self)
         self.intro_check.missed.connect(self._intro_missed)
+        #: The startup check, which the application starts, and Help > Check
+        #: for Updates.
+        self.updates = UpdateCheck(self, self._say)
         SideButtons(self, self.level_pane.go_back, self.level_pane.go_forward)
         # Taken before a saved layout is restored: Panels > Reset Layout.
         self._default_layout = self.saveState(LAYOUT_VERSION)
@@ -1763,6 +1767,9 @@ class MainWindow(QMainWindow):
         """Help > Shortcuts, read from the menu bar as it stands."""
         ShortcutGuide(shortcut_sections(self), self).exec()
 
+    def check_for_updates(self) -> None:
+        self.updates.check()
+
     def show_about(self) -> None:
         AboutDialog(self).exec()
 
@@ -1823,6 +1830,7 @@ class MainWindow(QMainWindow):
         # Hidden first: a load in flight is waited for, and a window that
         # does not answer meanwhile reads as hung.
         self.hide()
+        self.updates.stop()
         self._close_windows()
         self.level_pane.close_emulator()
         self.backups.close()

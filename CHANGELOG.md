@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.1 - 2026-12-31
+
+- Added Help > Check for Updates and an automatic new update check on startup
+
 ## v0.3.0 - 2026-12-31
 
 - Added Project > Yoshi: edit Yoshi physics and with Advanced level settings assign different settings per level

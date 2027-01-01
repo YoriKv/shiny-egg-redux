@@ -654,6 +654,7 @@ def build(window: MainWindow) -> Actions:
         window.show_shortcuts,
     )
     help_menu.addSeparator()
+    _action(help_menu, "Check for &Updates...", None, window.check_for_updates)
     _action(help_menu, f"&About {APP_NAME}", None, window.show_about)
     return Actions(
         save=save,

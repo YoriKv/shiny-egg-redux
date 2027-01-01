@@ -73,14 +73,22 @@ def warn(parent: QWidget | None, message: str, detail: str) -> None:
 def warn_aside(parent: QWidget, message: str, detail: str) -> QMessageBox:
     """:func:`warn` that does not wait: a window of its own, over the
     others, for what work in the background found."""
+    box = aside(parent, QMessageBox.Icon.Warning, message, detail)
+    box.show()
+    return box
+
+
+def aside(
+    parent: QWidget, icon: QMessageBox.Icon, message: str, detail: str
+) -> QMessageBox:
+    """A box that does not wait, not shown yet, deleted as it closes."""
     box = QMessageBox(parent)
     box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     box.setWindowModality(Qt.WindowModality.NonModal)
-    box.setIcon(QMessageBox.Icon.Warning)
+    box.setIcon(icon)
     box.setWindowTitle(APP_NAME)
     box.setText(message)
     box.setInformativeText(detail)
-    box.show()
     return box
 
 
