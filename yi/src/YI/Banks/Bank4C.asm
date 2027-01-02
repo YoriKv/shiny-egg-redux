@@ -11,11 +11,11 @@
 ;#      Consumed by the 65816 (NOT the GSU) at level-load time via CODE_init_per_tileset_template_slots
 ;#      (Bank10 CODE_init_per_tileset_template_slots), which is JSLed once from CODE_load_level_object_stream
 ;#      (Bank10 CODE_108B61) to populate the sparse WRAM template-slot region
-;#      $00:19DA-$00:1DFC. See the "PER-TILESET MAP16-ID TEMPLATE SLOTS" header
+;#      $00:19DA-$00:1DFF. See the "PER-TILESET MAP16-ID TEMPLATE SLOTS" header
 ;#      at the top of yi/src/YI/Banks/Bank13.asm for what the slots are used for at runtime.
 ;#      Each record is 35 bytes:
 ;#         db  count                                        ; 1B   how many consecutive WRAM slots this family fills
-;#         dw  ram_slot_addr                                ; 2B   first slot of the family ($19DA..$1DFC)
+;#         dw  ram_slot_addr                                ; 2B   first slot of the family ($19DA..$1DF8)
 ;#         dw  anchor[0], anchor[1], ..., anchor[$F]        ; 32B  16 Map16 anchor IDs, indexed by BG1TYP
 ;#      The loader stores anchor[BG1TYP], anchor[BG1TYP]+1, anchor[BG1TYP]+2, ...
 ;#      `count` times into adjacent 16-bit WRAM slots, so an N-slot family

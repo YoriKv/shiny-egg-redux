@@ -641,7 +641,7 @@ class Tools:
     def paste(self, region: Region, middle: tuple[int, int]) -> None:
         """Bring ``region`` in as floating pixels, with the Select tool armed
         to drag them: into the selection where one is up of its own size, a
-        place already chosen, else centred on ``middle``, inside the picture
+        place already chosen, else centered on ``middle``, inside the picture
         where it fits. A paste is a step: an undo takes the pixels back out
         of the air. An index past the picture's colors raises: the caller
         refuses such a clipboard."""

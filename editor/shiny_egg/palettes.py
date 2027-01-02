@@ -10,7 +10,7 @@ written into it in place (:func:`applied`), staged and recorded on the
 workspace's own history (:func:`edit`), and what a project has edited is
 its file's difference from the stock one (:func:`differences`).
 
-**The catalogue** (:func:`catalogue`) is every palette the in-level loader
+**The catalog** (:func:`catalogue`) is every palette the in-level loader
 can select, the world map's Yoshis', the title's Mode 7 scene's, the
 animation palettes', each boss's and every screen that is not a level, derived from
 the copy programs, the pointer tables and the copy loops as the source gives

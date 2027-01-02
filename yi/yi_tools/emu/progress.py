@@ -25,8 +25,6 @@ MODE_CREDITS = 0x1D  # CODE_gm1d_credits
 
 # -- a level's goal --------------------------------------------------------------
 
-#: ``!Define_YI_NorSpr00D_GoalRing``.
-GOAL_RING = 0x00D
 #: Cells left of the goal ring's record where the walk to it starts.
 GOAL_RUN_UP = 6
 #: Frames the walk may take, and the clear from the score to the map.
@@ -289,12 +287,10 @@ BABY_BOWSER = 0x134
 PHASE = ram.gsuram("EXRAM_YI_Level_NorSpr_GenericTable7019D6")
 X_SPEED = ram.gsuram("EXRAM_YI_Level_NorSpr_XSpeedLo")
 #: The phase the fight starts in once Kamek has spoken, the third hit's
-#: (``CODE_0DCB82``: Kamek's spell), the giant's first (``CODE_0DD267``) and
-#: the defeat's text (``CODE_0DF4F7``).
+#: (``CODE_0DCB82``: Kamek's spell) and the giant's first (``CODE_0DD267``).
 PHASE_FIGHT = 0x01
 PHASE_SPELL = 0x0E
 PHASE_GIANT = 0x16
-PHASE_ENDING_TEXT = 0x25
 #: The small form's hits, three of which end it (``CODE_0DCAFD``), and the
 #: giant's: the egg's impact flag and the count of hits, seven of which end
 #: the fight (``CODE_0DD913``). The defines carry other bosses' names for

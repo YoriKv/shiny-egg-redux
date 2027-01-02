@@ -81,6 +81,7 @@ from shiny_egg.project import (
     overlay_stamps,
 )
 from shiny_egg.raster import Raster
+from shiny_egg.wording import quantity
 from shiny_egg.workspace import Reads, Workspace, saved
 from yi_tools.added_graphics import filed, in_file, part
 from yi_tools.features import EXPANDABLE_GRAPHICS
@@ -153,6 +154,15 @@ def raw(reads: Reads, file: GraphicsFile) -> bytes:
     return reads.read_file(file.relative)
 
 
+def raw_or_nothing(reads: Reads, file: GraphicsFile) -> bytes:
+    """:func:`raw`; no bytes for a file it cannot read, which Project >
+    Graphics says is unreadable: no character of it is matched or drawn."""
+    try:
+        return raw(reads, file)
+    except GraphicsError:
+        return b""
+
+
 @dataclass(frozen=True)
 class WithPictures:
     """``reads`` with each file of ``pictures`` read as that picture, as
@@ -205,22 +215,21 @@ def no_stock(name: str, verb: str) -> GraphicsError:
     )
 
 
-def needs_expandable(project: Project, refused: str) -> None:
+def needs_expandable(project: Project, doing: str) -> None:
     """Refuse with Expandable graphics off what needs it -- adding a file,
-    deleting one -- as ``refused`` says it (``LZ16 $0F cannot be deleted:
-    deleting a file``), naming the feature and Project > Features."""
+    deleting one -- as ``doing`` says it (``delete LZ16 $0F``), naming the
+    feature and Project > Features."""
     if EXPANDABLE_GRAPHICS.id not in project.feature_state:
         raise GraphicsError(
-            f"{refused} needs {EXPANDABLE_GRAPHICS.name}, which this project "
-            f"does not have on; switch it on in Project > Features"
+            f"Turn on {EXPANDABLE_GRAPHICS.name} in Project > Features to {doing}"
         )
 
 
 def deleting(names: Sequence[str]) -> str:
-    """How :func:`needs_expandable` says a delete of the files ``names`` is
-    refused: the one file by name, else how many."""
+    """How :func:`needs_expandable` says a delete of the files ``names``:
+    the one file by name, else how many."""
     named = names[0] if len(names) == 1 else f"{len(names)} files"
-    return f"{named} cannot be deleted: deleting a file"
+    return f"delete {named}"
 
 
 def baseline(project: Project, file: GraphicsFile) -> bytes:
@@ -313,7 +322,7 @@ def import_png(
     ``file``, and take away an overlay raw form of it.
 
     An indexed picture is read straight, an index past the layout's colors
-    refused. One some editor flattened to greyscale, RGB or RGBA is read
+    refused. One some editor flattened to grayscale, RGB or RGBA is read
     base-aware against the project's current picture under ``palette``
     (:func:`shiny_egg.graphics_png.match_pixels`), or against the stock one
     where the overlay's own picture is the flattened one being brought in;
@@ -430,7 +439,7 @@ def revert(project: Project, file: GraphicsFile) -> None:
 
 
 def stamps(project: Project) -> dict[Path, Stamp]:
-    """``(size, mtime_ns)`` of every picture and raw form of a catalogued
+    """``(size, mtime_ns)`` of every picture and raw form of a cataloged
     file the overlay holds, by absolute path
     (:func:`~shiny_egg.project.overlay_stamps`): a window compares two sweeps
     to notice an edit made outside."""
@@ -487,7 +496,7 @@ class Status:
         if self.state is State.COPIED:
             return "copied (same as stock)"
         if self.state is State.EDITED:
-            return f"edited ({self.changed} tile{'s' if self.changed != 1 else ''})"
+            return f"edited ({quantity(self.changed, 'tile')})"
         if self.state is State.UNREADABLE:
             return f"unreadable: {self.reason}"
         if self.state in (State.ADDED, State.DELETED):

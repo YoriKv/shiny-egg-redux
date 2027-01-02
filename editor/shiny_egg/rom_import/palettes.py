@@ -17,7 +17,7 @@ imported.
 
 **The plan** makes the project's colors the image's, a color the image keeps
 stock's or one skipped putting back a project's edit of it, by the
-catalogue's families (:func:`shiny_egg.palettes.catalogue`) and the colors
+catalog's families (:func:`shiny_egg.palettes.catalogue`) and the colors
 none of them offers. It writes through the model
 (:func:`shiny_egg.palettes.edit`).
 
@@ -29,7 +29,7 @@ from __future__ import annotations
 from shiny_egg import palette_map, palettes
 from shiny_egg.preview import PALETTE_BLOB
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
-from shiny_egg.wording import plural
+from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.foreign import CannotLocate, Range, Rom, Site
 
@@ -48,7 +48,7 @@ READERS: tuple[tuple[Site, int], ...] = (
 )
 #: The words a plan names of those that are no color; the rest it counts.
 SAID = 5
-#: What a plan calls the colors no family of the catalogue offers.
+#: What a plan calls the colors no family of the catalog offers.
 NOT_OFFERED = "Colors the Palettes window does not offer"
 
 
@@ -103,7 +103,7 @@ class PalettesKind:
             skipped = (
                 Item(
                     "Palette blob",
-                    f"{len(gone)} {plural(len(gone), 'word')} with bit 15 set, "
+                    f"{quantity(len(gone), 'word')} with bit 15 set, "
                     f"no color: blob offset {said}",
                 ),
             )
@@ -122,7 +122,7 @@ class PalettesKind:
     def _lands(
         view: WorkspaceView, edits: dict[int, int], put_back: set[int]
     ) -> tuple[Item, ...]:
-        """``edits`` by the catalogue's families, a line each that has any,
+        """``edits`` by the catalog's families, a line each that has any,
         and the colors none offers."""
         families = palettes.catalogue(palette_map.read_tables(view.read_file))
         offered: set[int] = set()
@@ -153,13 +153,13 @@ class PalettesKind:
             return ()
         differ = sorted(palettes.changed(bytes(wanted), built))  # type: ignore[arg-type]
         return (
-            f"{len(differ)} {plural(len(differ), 'color')} differ, the first at "
+            f"{quantity(len(differ), 'color')} differ, the first at "
             f"blob offset ${differ[0]:04X}",
         )
 
 
 def _detail(offsets: set[int], put_back: set[int]) -> str:
-    said = f"{len(offsets)} {plural(len(offsets), 'color')} changed"
+    said = f"{quantity(len(offsets), 'color')} changed"
     back = len(offsets & put_back)
     if back:
         said += f", {back} of them {PUT_BACK}"

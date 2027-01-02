@@ -29,22 +29,22 @@ from yi_tools.changer_tables import ChangerError
 LOADS = "Loads into the level's sprite slots:"
 LOADS_PALETTE = "Loads into the level's sprite colors:"
 LOADS_NONE = (
-    "It loads nothing yet: Edit Sprite chooses the graphics files it puts in the "
-    "level's sprite slots, and its sprite palette."
+    "It loads nothing yet. Choose its graphics files and sprite palette in Edit Sprite."
 )
 #: Over what a Graphic/Palette Changer loads: its files, its palette.
 LOADS_TILES = "Loads into the level's Layer 1 slots:"
 LOADS_COLORS = "Loads into the level's Layer 1 colors:"
 #: Said of one whose ID an enabled sprite patch has.
-PATCHED = "A sprite patch gives it its code: it loads no files or palette of its row."
+PATCHED = "A sprite patch replaces its code, so it loads no files or palette."
 UNREADABLE = "What it loads can't be read: {error}"
 TIP = (
-    "What each sprite slot holds, and the sprite palette, from here on; what is "
-    "not listed stays as it is."
+    "What it changes from here on in the level.\n"
+    "Slots and colors not listed stay as they are."
 )
 LAYER1_TIP = (
-    "What it puts in Layer 1 from here on: its files in an even column, its "
-    "palette in an odd one."
+    "What it puts in Layer 1 from here on:\n"
+    "• Even X: its graphics files\n"
+    "• Odd X: its palette"
 )
 PLACED = "Also placed in:"
 PLACED_NOWHERE = "Placed in no other level."

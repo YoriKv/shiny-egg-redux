@@ -5,7 +5,7 @@ workspace reads it, read and written through :mod:`yi_tools.asm_text`: an
 edit rewrites one body's rows or one pointer's ``dw`` row and nothing else,
 staged and recorded as one step on the workspace's history (:func:`apply`).
 
-- **The catalogue** (:func:`read_text`): every message body with the slots
+- **The catalog** (:func:`read_text`): every message body with the slots
   that show it, the 300 message slots, and every level-name slot a stage
   plays.
 - **The markup** (:func:`markup`, :func:`parse_markup`): a message as lines
@@ -30,8 +30,9 @@ from shiny_egg.level_budget import TEXT_BANK_FILE, TEXT_DOCUMENT
 from shiny_egg.project import STRINGS_TABLE
 from shiny_egg.project_history import record_files
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster
-from shiny_egg.stages import FONT_TABLE, slot_label
+from shiny_egg.stages import slot_label
 from shiny_egg.strings_font import (
+    FONT_TABLE,
     GLYPH_ROWS,
     GLYPHS,
     HEX_CONTROL,
@@ -572,7 +573,7 @@ def name_picture(lines: Sequence[NameLine], font: Font) -> Raster:
     return raster
 
 
-# -- the catalogue -----------------------------------------------------------------
+# -- the catalog -------------------------------------------------------------------
 
 _ADDRESS_LABEL = re.compile(r"DATA_[0-9A-F]{6}")
 _LABEL_LINE = re.compile(r"^([A-Za-z_]\w*):", re.M)
@@ -630,7 +631,7 @@ class Name:
     label: str
     lines: tuple[NameLine, ...]
     #: The other slots that point at the same body.
-    shared: tuple[int, ...] = ()
+    shared: tuple[int, ...]
 
     @property
     def world(self) -> int:
@@ -665,7 +666,7 @@ class Text:
 
 
 def read_text(text: str, table: Mapping[str, int]) -> Text:
-    """The catalogue of ``text``, the document, its strings read through
+    """The catalog of ``text``, the document, its strings read through
     ``table``."""
     slots = tuple(
         entry.target for entry in asm_text.pointers(text, asm_text.MESSAGE_POINTERS)

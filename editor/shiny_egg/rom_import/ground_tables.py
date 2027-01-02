@@ -8,8 +8,7 @@
 **A table's content is its numbers.** One with a number outside its column's
 limits is skipped by name and is the cartridge's; the others proceed.
 
-The whole game's other settings are not this kind's: see
-:mod:`shiny_egg.rom_import.yoshi_modes`.
+The whole game's numbers are :mod:`shiny_egg.rom_import.yoshi_game`'s.
 
 Qt-free.
 """

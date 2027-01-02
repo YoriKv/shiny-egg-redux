@@ -1,4 +1,4 @@
-"""Which labelled routines ran: the core's execute counters, read by label.
+"""Which labeled routines ran: the core's execute counters, read by label.
 
 The core counts every executed byte of the ROM, whichever processor ran it.
 Between :func:`start` and :func:`labels_run`, a label's count is how many

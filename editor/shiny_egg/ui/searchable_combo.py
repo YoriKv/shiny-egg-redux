@@ -16,18 +16,20 @@ text and key, none for no row, and choosing one emits ``typed`` with its key
 and leaves the selection alone.
 
 A combo given a ``label`` is a menu of actions rather than a selection: closed
-it reads the label, in the text's own colour, after its ``label_icon`` if it
+it reads the label, in the text's own color, after its ``label_icon`` if it
 has one, and a pick emits ``activated`` with no row made current, so closed,
 a stepping key opens the popup and a typed letter does nothing.
 
 A :class:`StillComboBox` is one Editor Settings can keep the wheel from
-turning while it is closed, and a :class:`StillSpinBox` a spin box it
-turns only while it has the keyboard.
+turning while it is closed, a :class:`StillPlainComboBox` the same of Qt's own
+combo, for a few choices that need no search, and a :class:`StillSpinBox` a
+spin box it turns only while it has the keyboard. :func:`fill_offered` fills
+the first with the files a setting takes.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from PySide6.QtCore import QEvent, QModelIndex, QObject, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import (
@@ -53,6 +55,7 @@ from PySide6.QtWidgets import (
 
 from shiny_egg.text_search import holds_words
 from shiny_egg.ui import editor_settings_dialog
+from shiny_egg.ui.keys import asks_undo
 from shiny_egg.ui.messages import filter_line
 from shiny_egg.ui.picture_view import WheelSteps
 
@@ -419,33 +422,87 @@ class SearchableComboBox(QComboBox):
             self.popup_closed.emit()
 
 
-class StillComboBox(SearchableComboBox):
-    """A :class:`SearchableComboBox` Editor Settings can keep the wheel from
-    turning while closed: a notch over it then scrolls what holds it, where
-    it would choose a row, as Qt's own does. One with a ``label`` never
-    turns: a menu of actions has no value to turn."""
+class StillCombo:
+    """What a dropdown mixes in, before Qt's class, for Editor Settings to
+    keep the wheel from turning it while closed: a notch over it then scrolls
+    what holds it, where it would choose a row, as Qt's own does."""
+
+    def wheel_turns(self) -> bool:
+        """Whether a notch over the closed dropdown chooses a row."""
+        return editor_settings_dialog.preferences().wheel_turns_dropdowns
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
-        if (
-            self.label is None
-            and editor_settings_dialog.preferences().wheel_turns_dropdowns
-        ):
+        if self.wheel_turns():
             super().wheelEvent(event)
         else:
             event.ignore()
 
 
-class StillSpinBox(QSpinBox):
-    """A spin box the wheel turns only while it has the keyboard: a notch
-    over it otherwise scrolls what holds it. A value is committed on Enter,
-    on leaving it and on a step, not per key typed."""
+class StillComboBox(StillCombo, SearchableComboBox):
+    """A :class:`SearchableComboBox` that is a :class:`StillCombo`. One with a
+    ``label`` never turns: a menu of actions has no value to turn."""
 
-    def __init__(self, highest: int, tip: str = "", lowest: int = 0) -> None:
-        super().__init__()
-        self.setRange(lowest, highest)
+    def wheel_turns(self) -> bool:
+        return self.label is None and super().wheel_turns()
+
+
+class StillPlainComboBox(StillCombo, QComboBox):
+    """Qt's own combo, as wide as its longest row, that is a
+    :class:`StillCombo`."""
+
+
+def fill_offered(
+    box: StillComboBox,
+    first: Sequence[tuple[str, int]],
+    heading: str,
+    offered: Mapping[int, tuple[str, str]],
+    current: int,
+    kept: Callable[[], tuple[str, str]],
+) -> None:
+    """Fill a file dropdown, unheard: each of ``first``, a text and its
+    data; under ``heading`` each file ``offered`` by number, its name and
+    its purpose, which is its tooltip; and where ``current`` is none of
+    those, it under the heading and name ``kept`` gives. ``current``'s entry
+    is made current."""
+    box.blockSignals(True)
+    box.clear()
+    for text, data in first:
+        box.addItem(text, data)
+    box.add_category(heading)
+    for number, (name, purpose) in offered.items():
+        box.addItem(f"{name}  {purpose}", number)
+        box.setItemData(box.count() - 1, purpose, Qt.ItemDataRole.ToolTipRole)
+    if box.findData(current) < 0:
+        keeping, name = kept()
+        box.add_category(keeping)
+        box.addItem(name, current)
+    box.setCurrentIndex(box.findData(current))
+    box.blockSignals(False)
+
+
+class StillSpin:
+    """What a spin box mixes in, before Qt's class, for the wheel to turn it
+    only while it has the keyboard: a notch over it otherwise scrolls what
+    holds it. A value is committed on Enter, on leaving it and on a step,
+    not per key typed (:meth:`hold_still`), and Undo and Redo are the field's
+    own only while it holds text not committed: otherwise the window's."""
+
+    def hold_still(self, tip: str) -> None:
+        """Set the box up so, tipped ``tip``."""
         self.setKeyboardTracking(False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setToolTip(tip)
+
+    def _typing(self) -> bool:
+        """Whether the text shown is not the committed value's."""
+        committed = self.textFromValue(self.value())
+        return self.text() != f"{self.prefix()}{committed}{self.suffix()}"
+
+    def event(self, event: QEvent) -> bool:
+        if asks_undo(event) and not self._typing():
+            event.ignore()
+            return True
+        return super().event(event)
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override
         if self.hasFocus():
@@ -453,8 +510,17 @@ class StillSpinBox(QSpinBox):
         else:
             event.ignore()
 
-    def show_value(self, value: int) -> None:
+    def show_value(self, value: float) -> None:
         """Show ``value`` without committing it."""
         self.blockSignals(True)
         self.setValue(value)
         self.blockSignals(False)
+
+
+class StillSpinBox(StillSpin, QSpinBox):
+    """A :class:`StillSpin` of whole numbers."""
+
+    def __init__(self, highest: int, tip: str = "", lowest: int = 0) -> None:
+        super().__init__()
+        self.setRange(lowest, highest)
+        self.hold_still(tip)

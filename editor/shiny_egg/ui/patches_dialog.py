@@ -1,4 +1,4 @@
-"""Project > Patches: the project's own asar patches, ticked, ordered, added.
+"""Project > Patches: the project's own asar patches, checked, ordered, added.
 
 A view over :mod:`shiny_egg.patches` that writes through as it is used: the
 manifest and the files of ``patches/`` are the state, so there is no OK and
@@ -12,7 +12,7 @@ its row names its targets and the pane its entry points. What a build would
 refuse of a patch on its own (:attr:`shiny_egg.patches.ProjectPatch.problem`)
 marks its row before any build.
 
-What the main window reads afterwards is :attr:`PatchesDialog.applied_changed`:
+What the main window reads afterward is :attr:`PatchesDialog.applied_changed`:
 whether what the built cartridge holds would change -- a toggle, a move that
 changes the enabled order, removing an enabled patch, adding from the catalog
 -- which makes closing the dialog a build.
@@ -42,7 +42,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -57,7 +56,9 @@ from shiny_egg.ui.messages import (
     failure_text,
     note,
     push_button,
+    scrolled,
     show_folder,
+    top_label,
 )
 from shiny_egg.ui.patch_sources import CatalogDialog, ImportDialog, ImportOutcome
 from shiny_egg.ui.patch_targets import NewPatch, NewPatchDialog, TargetsDialog
@@ -82,15 +83,17 @@ REFUSALS = (PatchError, ProjectError, OSError)
 CONFLICT_MARK = "(conflicts)"
 #: The pane, while the last build no longer describes what applies.
 UNCHECKED = "Which patches write the same bytes is checked at the next build."
-#: Why an ``.ips`` whose header question was cancelled is not imported.
+#: Why an ``.ips`` whose header question was canceled is not imported.
 UNANSWERED = "not imported: no answer to whether it was made for a headered ROM"
 #: The header question's buttons, in :meth:`PatchesDialog._ask_header`'s order.
 HEADER_ACTIONS = ("Headered", "No header")
 
 #: The pane with no patch in the folder.
 EMPTY = (
-    "This project has no patches. New makes one, Import converts an .asm, .ips "
-    "or .bps, and Add from Catalog copies one that comes with Shiny Egg."
+    "This project has no patches.\n"
+    "• New: make one\n"
+    "• Import: convert an .asm, .ips or .bps file\n"
+    "• Add from Catalog: copy one that comes with Shiny Egg"
 )
 
 
@@ -108,7 +111,7 @@ def conflict_line(conflict: PatchConflict, chosen: str, names: dict[str, str]) -
 class PatchesDialog(WriteThroughDialog):
     """One project's patches. Construct, ``exec``, then read
     :attr:`applied_changed`; :meth:`run` does all three. ``level``, the level
-    being edited, is the one New... offers ticked for level code."""
+    being edited, is the one New... offers checked for level code."""
 
     def __init__(
         self,
@@ -136,19 +139,15 @@ class PatchesDialog(WriteThroughDialog):
         self._reader = Reader(self)
 
         hint = QLabel(
-            "Checked patches are added to the cartridge at the next build, top "
-            "to bottom: where two change the same bytes, the lower one wins."
+            "Checked patches are added to the cartridge at the next build, top to "
+            "bottom. Where two change the same bytes, the lower one wins."
         )
         hint.setWordWrap(True)
         self._list = QListWidget()
         self._list.itemChanged.connect(self._toggled)
         self._list.currentRowChanged.connect(lambda _row: self._describe())
-        self._detail = QLabel()
+        self._detail = top_label()
         self._detail.setTextFormat(Qt.TextFormat.PlainText)
-        self._detail.setWordWrap(True)
-        self._detail.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-        )
         self._strays = note()
 
         row = QHBoxLayout()
@@ -160,7 +159,7 @@ class PatchesDialog(WriteThroughDialog):
         self.targets_button = push_button(
             "&Targets...",
             self.retarget_patch,
-            "Change the levels, game modes or sprite this code is for",
+            "Change the levels, game modes or sprite this code is for.",
         )
         row.addWidget(self.targets_button)
         row.addStretch()
@@ -181,11 +180,7 @@ class PatchesDialog(WriteThroughDialog):
         layout.addWidget(hint)
         layout.addWidget(self._list, 2)
         # An import of a big binary patch notes a line a bank.
-        pane = QScrollArea()
-        pane.setWidgetResizable(True)
-        pane.setFrameShape(QScrollArea.Shape.NoFrame)
-        pane.setWidget(self._detail)
-        layout.addWidget(pane, 1)
+        layout.addWidget(scrolled(self._detail, frame=False), 1)
         layout.addWidget(self._strays)
         layout.addLayout(row)
         layout.addWidget(buttons)
@@ -351,10 +346,11 @@ class PatchesDialog(WriteThroughDialog):
             )
         elif patches.changer_sprite(row) and targets[0] in layer1_changers.IDS:
             lines.append(
-                "This Graphic/Palette Changer has files or a palette of your own in "
-                "this project, so a build with this patch checked fails. Change "
-                "Targets, or put the original game's back with Reset Sprite in "
-                "Project > Sprites."
+                "This Graphic/Palette Changer has your own files or palette, so a "
+                "build with this patch checked fails. To fix it, do one of these:\n"
+                "• Change Targets\n"
+                "• Put the original game's back with Reset Sprite in Project > "
+                "Sprites"
             )
         elif patches.changer_sprite(row):
             lines.append(

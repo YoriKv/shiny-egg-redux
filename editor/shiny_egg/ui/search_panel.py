@@ -1,7 +1,7 @@
 """The Search dock: every use of an object or sprite in the project's levels.
 
 One field finds the thing by name or ID among the objects, the extended
-objects and the sprites, labelled as the lists label them. The results are a
+objects and the sprites, labeled as the lists label them. The results are a
 tree: a row per level that uses it, named as its tab is and counting its
 uses, the current tab's level first and in bold, and under each a row per
 use with its cell. Activating a use opens its level and selects that record;
@@ -13,8 +13,8 @@ would leave it, read through the pane's
 :attr:`~shiny_egg.ui.level_pane.LevelPane.project_levels`, and follow it: an
 edit, a save, a level deleted or restored,
 another project or another set of features is found again once the events
-of the moment are handled; a nickname set or removed renames the rows at
-once. ``docs/editor/search.md`` is the design.
+of the moment are handled; a nickname set or removed renames the rows immediately.
+``docs/editor/search.md`` is the design.
 """
 
 from __future__ import annotations
@@ -46,8 +46,9 @@ from shiny_egg.workspace import Workspace
 SAMPLE = "Ext $00  A name of some length"
 PLACEHOLDER = "Find an object or sprite"
 FIELD_TIP = (
-    "Find every place an object or sprite is used in the project's levels, by"
-    " name or ID. Shift+click an object or sprite in the lists to find it."
+    "Find every place an object or sprite is used in the project's levels, by name "
+    "or ID.\n"
+    "Or Shift+click one in the lists."
 )
 NOT_USED = "Not used"
 UNBUILT = "Objects can be found once the project is built."
@@ -282,7 +283,7 @@ class SearchPanel(QWidget):
         self.next.setEnabled(bool(uses))
 
     def step(self, by: int) -> None:
-        """Go to the use ``by`` after the current row's, round the ends, as
+        """Go to the use ``by`` after the current row's, around the ends, as
         a double-click on it does. From a level's row or none, forward is to
         the first use and back to the last."""
         uses = self._uses()
@@ -295,9 +296,9 @@ class SearchPanel(QWidget):
         self.tree.scrollToItem(uses[at])
         self._activated(uses[at], True)
 
-    def _activated(self, item: QTreeWidgetItem, actual: bool) -> None:
+    def _activated(self, item: QTreeWidgetItem, close: bool) -> None:
         """Open the row's level and select its use, or all its uses there;
-        with ``actual``, at actual size with the first in the middle."""
+        with ``close``, zoomed in with the first in the middle."""
         level = item.data(0, _LEVEL)
         if item.parent() is None:
             indexes = [
@@ -307,7 +308,7 @@ class SearchPanel(QWidget):
             indexes = [item.data(0, _INDEX)]
         sprite = self._target.sprite
         self._pane.reveal(
-            level, () if sprite else indexes, indexes if sprite else (), actual
+            level, () if sprite else indexes, indexes if sprite else (), close
         )
 
     # -- the field -------------------------------------------------------------

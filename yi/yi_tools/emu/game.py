@@ -913,7 +913,6 @@ _PRNG_SHIFT = 7
 #: Where the loader has just read a record's three first bytes, in the loop
 #: at ``CODE_108BAF``: ``STA.b $1B : LDA.b $15``, with the cell byte in A and
 #: its stream offset in Y. The four bytes become a call of the restart.
-_RECORD_LOOP = "CODE_108BAF"
 _RECORD_READ = bytes((0x85, 0x1B, 0xA5, 0x15))
 _RECORD_SEARCH = 0x30
 #: Where the loader has read a standard record's size bytes, at
@@ -1046,7 +1045,7 @@ def seed_random(core: MesenCore, symbols: SymbolTable, seed: int) -> None:
     """
     prng = rom_offset(symbols.names["CODE_prng"])
     if core.read_byte("rom", prng) != _JML:
-        loop = rom_offset(symbols.names[_RECORD_LOOP])
+        loop = rom_offset(symbols.names[objects.RECORD_LOOP])
         read = core.read("rom", loop, _RECORD_SEARCH).find(_RECORD_READ)
         sized = rom_offset(symbols.names[_SIZES_READ_AT])
         sizes_read = core.read("rom", sized, _SIZES_SEARCH).find(_SIZES_READ)

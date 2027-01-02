@@ -25,7 +25,7 @@ build gives it, and records where each include lands.
 - **Each file is parsed once** into the statements that matter, which every
   pass then runs.
 
-A :class:`Step` is a build step a person recognises, with its passes; its
+A :class:`Step` is a build step a person recognizes, with its passes; its
 :class:`Graph` is the union of theirs. Paths are :class:`PurePosixPath`\\ s
 from the source root (``YI/Banks/Bank06.asm``), as an editor project's
 overlay names them, and a :class:`Source` reads them, so a reader can lay a

@@ -27,7 +27,6 @@ from PySide6.QtGui import QImage, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
-    QLabel,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -41,6 +40,7 @@ from shiny_egg.tilemap_stamps import Cell
 from shiny_egg.tilemap_tools import TOOL_SPECS, Box, Tools
 from shiny_egg.tilemaps import describe
 from shiny_egg.ui.keys import Keys
+from shiny_egg.ui.messages import top_label
 from shiny_egg.ui.render import backdrop, raster_to_image
 from shiny_egg.ui.sheet_marks import MarkedArea
 from shiny_egg.ui.tilemap_canvas import EditSheet
@@ -52,12 +52,12 @@ if TYPE_CHECKING:
     from shiny_egg.ui.editor_window import EditorWindow
 
 HINT = (
-    "Ctrl+1, Ctrl+2 and Ctrl+3 show one layer to edit; Ctrl+4 shows all three. "
-    "1 to 4 choose Select, Pencil, Fill or Replace. Click a tile in the picker, "
-    "then click or drag to place it, or fill or replace with it; right-click "
-    "picks up a tile, and right-drag a block of them. E paints the layer's "
-    "pixels. Edits stay in this window until you save them (Ctrl+S), and this "
-    "window has its own undo."
+    "• Place: click a tile in the picker, then click or drag with Pencil, or click "
+    "with Fill or Replace\n"
+    "• Pick up: right-click a tile, or right-drag a block of them\n"
+    "• Layers: Ctrl+1, Ctrl+2 and Ctrl+3 show one to edit; Ctrl+4 shows all three\n"
+    "• Save (Ctrl+S): write your edits to the project; Undo here covers only this "
+    "window"
 )
 #: The picker's width beside the canvas, to begin with.
 PICKER_WIDTH = 360
@@ -127,12 +127,7 @@ class TilesPane(QWidget):
         # An editing view, unlike the picker's sheet beside it.
         self.area.wheel_follows_setting = True
         self.pages.addWidget(self.area)
-        self.message = QLabel()
-        self.message.setWordWrap(True)
-        self.message.setAlignment(
-            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
-        )
-        self.message.setMargin(8)
+        self.message = top_label(margin=8)
         self.pages.addWidget(self.message)
         # Two columns, each under its own header row: the canvas's, the
         # window's bar over the rail and the canvas; and the picker's.
@@ -177,10 +172,7 @@ class TilesPane(QWidget):
         self.sheet.pointed.connect(self._pointed)
         self.area.away.connect(self._away)
         self.picker.armed.connect(self.tools.arm)
-        self.picker.palette_changed.connect(self.tools.palette_changed)
-        self.picker.palette_drag_began.connect(self.tools.palette_drag_began)
-        self.picker.palette_drag_ended.connect(self.tools.palette_drag_ended)
-        self.picker.flag_changed.connect(self.tools.flag_changed)
+        self.picker.drive(self.tools)
         self.picker.pointed.connect(self._picker_pointed)
 
     def keys(self) -> list[tuple[str, Keys, Callable[[], None]]]:
@@ -333,6 +325,6 @@ class TilesPane(QWidget):
         return image, region
 
     def _paste(self) -> None:
-        """Paste, centred on the middle of the view where nothing else says
+        """Paste, centered on the middle of the view where nothing else says
         where."""
         self.tools.paste(self.sheet.cell_at(self.area.middle()))

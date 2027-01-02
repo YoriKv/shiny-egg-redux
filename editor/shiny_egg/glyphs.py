@@ -29,7 +29,7 @@ from shiny_egg.level import CELL_SIDE
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster, faded
 from shiny_egg.sprite_catalog import SpriteKind
 
-#: What each character of a shape is: left out, the dark line round it, the
+#: What each character of a shape is: left out, the dark line around it, the
 #: fill. Outside is transparent, so a circle reads as a circle over the level.
 OUTSIDE = "."
 OUTLINE = "#"
@@ -115,7 +115,7 @@ OBJECT_ALPHA = 0x80
 
 #: Where each digit's top-left pixel goes, by how many there are. A digit is
 #: 3 by 5: a sprite's ID is three of them, which is what fits a cell, and an
-#: object's two; 3 wide with a column between, and 5 rows, as near centred as
+#: object's two; 3 wide with a column between, and 5 rows, as near centered as
 #: whole pixels go.
 DIGIT_ORIGINS = {3: ((3, 6), (7, 6), (11, 6)), 2: ((5, 6), (9, 6))}
 
@@ -220,7 +220,7 @@ PORTAL = _shape(
 )
 #: The screen exits' stand-ins are teal: apart from the three kinds' amber,
 #: blue and purple, the objects' green and pink, and the canvas's badges'
-#: colours (``shiny_egg.ui.canvas.BADGE_COLORS``).
+#: colors (``shiny_egg.ui.canvas.BADGE_COLORS``).
 EXIT_FILL = bytes((0x10, 0xA0, 0xB0, 0xFF))
 #: The alpha of an exit that is taken only while something else runs.
 DORMANT_ALPHA = 0x80
@@ -302,7 +302,7 @@ FRAMED_KEPT = 64
 
 def framed(art: Raster | None, crossed: bool) -> Raster:
     """A generator's picture: its kind's square, ``art`` fitted inside it
-    and centred, whole and never enlarged; ``crossed``, a red diagonal cross
+    and centered, whole and never enlarged; ``crossed``, a red diagonal cross
     over it all, for a stop. Without ``art``, the frame alone. Kept, as the
     overlay is laid again on every edit: shared, it is never written to."""
     if art is None:
@@ -329,7 +329,7 @@ def _framed(art: tuple[int, int, bytes] | None, crossed: bool) -> Raster:
 
 def _fit(art: Raster, pixels: bytearray) -> None:
     """``art``'s drawn part, shrunk to fit inside :data:`FRAME_INSET` by
-    nearest pixels, centred and painted over ``pixels``, a cell's."""
+    nearest pixels, centered and painted over ``pixels``, a cell's."""
     drawn = [
         (x, y)
         for y in range(art.height)

@@ -18,8 +18,9 @@
 ;#   $05:8CC6-$05:917C    -- Lava Bubble straight ($080) + following-arc ($081) Init + Main.
 ;#   $05:917D-$05:974B    -- Chain Chomp ($082) Init + Main + chain segments + bite cycle.
 ;#   $05:974C-$05:9B2F    -- Swing-of-Grinders / Monkey Swing ($08F) rotating-arm contraption.
-;#   $05:9B30-$05:9D94    -- Expanding Block ($094) Init + Main (grow-on-Yoshi-stand).
-;#   $05:9D95-$05:9F9E    -- Checkered Blocks blue/red ($095/$096) Init + Main (link toggle).
+;#   $05:9B30-$05:9D94    -- Expanding Block ($094) Init + Main (grows when bumped).
+;#   $05:9D95-$05:9F9E    -- Checkered Blocks blue/red ($095/$096) Init + Main (a touch turns them
+;#                            into moving platforms).
 ;#   $05:9F9F-$05:A87B    -- Wild Piranha + upside-down Piranha ($054/$066) Init + Main + chomp.
 ;#   $05:A87C-$05:ABB1    -- Wild Ptooie Piranha ($09F) Init + Main + spit projectile.
 ;#   $05:ABB2-$05:B420    -- Small Burt / Burt ($0E7) Init + Main + jump/squash state machine.
@@ -28,17 +29,17 @@
 ;#   $05:B99F-$05:BE68    -- Eggo-Dil ($0EE) body + face ($0EF) + petals ($0F0) Init + Main.
 ;#   $05:BE69-$05:C46A    -- Flamer Guy jumping ($0EC) + running ($0ED) Init + Main + flame trail.
 ;#   $05:C46B-$05:CB0A    -- Bucket ($021/$122/$123 plain / bandit / coins) Init + Main +
-;#                            two-stage state machine (held-bucket + freed-contents).
-;#   $05:CB0B-$05:D1D6    -- Dr. Freezegood ($01C) Init + Main + ice-breath/state ptrs.
+;#                            a state machine each for the plain one and the other two.
+;#   $05:CB0B-$05:D1D6    -- Dr. Freezegood ($01C) Init + Main (pushable snowman on skis).
 ;#   $05:D1D7-$05:D660    -- Bullet Bill blasters red/yellow/green ($078/$079/$07A) Init + Main.
 ;#   $05:D661-$05:D8D9    -- Bullet Bills red/yellow/green ($07B/$07C/$07D) Init + Main + StompRt.
 ;#   $05:D8DA-$05:DA97    -- Bouncing Bullet Bill (head-bop variant) Init + Main.
 ;#   $05:DA98-$05:DC73    -- Hint Block / Message Box ($0AD) Init + Main.
-;#   $05:DC74-$05:E0F7    -- Boo Man Bluff ($10F) Init + Main (slope-skating boo).
-;#   $05:E0F8-$05:E31C    -- Heading Cactus ($0E4) Init + Main (charging cactus).
-;#   $05:E31D-$05:EA09    -- Muddy Buddy ($063) Init + Main (slime that splits / sticks).
-;#   $05:EA0A-$05:F07E    -- Spooky ($119) Init + Main (revolving ghosts).
-;#   $05:F07F-$05:F3EF    -- Arrow Wheel brown/blue ($11E/$11F) Init + Main (rotating ride).
+;#   $05:DC74-$05:E0F7    -- Boo Man Bluff ($10F) Init + Main (flies to where it hears a noise).
+;#   $05:E0F8-$05:E31C    -- Heading Cactus ($0E4) Init + Main (heads a Needlenose).
+;#   $05:E31D-$05:EA09    -- Muddy Buddy ($063) Init + Main (slime Yoshi can ride).
+;#   $05:EA0A-$05:F07E    -- Spooky ($119) Init + Main (steals Baby Mario).
+;#   $05:F07F-$05:F3EF    -- Arrow Wheel brown/blue ($11E/$11F) Init + Main (flies along its arrow).
 ;#   $05:F3F0-$05:F5AC    -- Double-Sided Arrow Lift ($120) Init + Main.
 ;#   $05:F5AD-$05:F6DD    -- POW Block ($097) Init + Main + dispatch table.
 ;#   $05:F6DE-$05:F979    -- Flopsy Fish jumps ($141 swim/arc, $142 3-jump) Init + Main.
@@ -180,6 +181,7 @@ CODE_0580BB:
 
 ;---------------------------------------------------------------------------
 
+; Does nothing: the handler of states whose work is in Main.
 CODE_0580C2:
 	TYX
 	RTS
@@ -193,7 +195,7 @@ CODE_0580C2:
 ; Three sprite IDs share one Init/Main implementation; the Init computes a
 ; state index from (spriteID - $068) * 2 into $18,x to pick per-variant
 ; behavior, sets the initial GSU morph value, then dispatches via
-; DATA_egg_block_state_ptr (state $00 / $02 hop / land cycle) on each Main tick.
+; DATA_egg_block_state_ptr (at rest / in the air) on each Main tick.
 ; The bouncing physics tables live at DATA_05813D / DATA_058149.
 ;=========================================================================
 
@@ -205,7 +207,7 @@ YI_NorSpr069_RedEggBlock_Init:
 YI_NorSpr06A_YellowEggBlock_Init:
 init_egg_block:                             ; Raidenthequick: init_egg_block
 ;$0580C4
-	JSL.l CODE_03D406                       ; standard sprite setup (clear state)
+	JSL.l CODE_03D406                       ; removes the block if its item-memory bit is set
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
 	SEC
 	SBC.w #!Define_YI_NorSpr068_FlashingEggBlock
@@ -225,8 +227,8 @@ init_egg_block:                             ; Raidenthequick: init_egg_block
 ;-------------------------------------------------------------------------
 DATA_0580D9:
 DATA_egg_block_state_ptr:                        ; Raidenthequick equivalent: egg_block dispatch
-	dw CODE_058234                          ; 00 = hop/bounce phase
-	dw CODE_05827D                          ; 02 = landed phase
+	dw CODE_058234                          ; 00 = at rest, until Yoshi hits it from below
+	dw CODE_05827D                          ; 02 = in the air; back at its start it becomes the egg
 
 ;-------------------------------------------------------------------------
 ; Egg-block Main (per-frame). Flashing variant ($068) runs an extra
@@ -470,8 +472,8 @@ CODE_05827D:
 ;                 main_spring_ball / main_large_spring_ball.
 ;
 ; Stationary platforms that compress when Yoshi lands then launch him up.
-; Large variant has wider bbox (#$000C) and stamps a different sprite-state
-; layout. Common Main body lives at YI_NorSpr06F_SpringBall_Main; the
+; The large ones have a wider bbox (#$000C) and hold a dynamic tile slot from Init
+; on; the small one takes a slot only while it is flattened. Common Main body lives at YI_NorSpr06F_SpringBall_Main; the
 ; large variants jump in slightly later sharing the bulk of the code.
 ;=========================================================================
 
@@ -480,7 +482,6 @@ CODE_05827D:
 ;-------------------------------------------------------------------------
 YI_NorSpr06C_LargeSpringBall_Init:
 YI_NorSpr148_LargeSpringBall_Init:
-YI_NorSpr148_FallThroughSpringBall_Init:    ; friendly alias of YI_NorSpr148_LargeSpringBall_Init (the $148 variant lets Yoshi fall through; see Bank05)
 init_large_spring_ball:                     ; Raidenthequick: init_large_spring_ball
 ;$0582B5
 	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x                           ; \ no dynamic slot yet ($FFFF from the spawn)
@@ -540,19 +541,20 @@ CODE_0582FD:
 
 ;-------------------------------------------------------------------------
 ; Spring Ball Main (all three variants).
-; Dispatches by sprite ID: SpringBall path skips the gravity helper,
-; Large variants run CODE_03AA52 (physics) first.
+; $7402 nonzero: the ball is drawn from its dynamic tile slot, always for the
+; large ones and only while flattened for the small one.
+; A $148 that has left the ground and dropped below its Init's height ($75E0,
+; whose bit 0 is "on the ground last frame") loses its off-screen despawn class.
 ;-------------------------------------------------------------------------
 YI_NorSpr06F_SpringBall_Main:
 main_spring_ball:                           ; Raidenthequick: main_spring_ball
 ;$058320
-	LDY.w $7402,x                           ; \ skip gravity if Yoshi not touching
+	LDY.w $7402,x                           ; \ not flattened: no dynamic tiles to draw
 	BEQ.b CODE_058329                       ; /
 YI_NorSpr06C_LargeSpringBall_Main:
 YI_NorSpr148_LargeSpringBall_Main:
-YI_NorSpr148_FallThroughSpringBall_Main:    ; friendly alias of YI_NorSpr148_LargeSpringBall_Main (the $148 variant lets Yoshi fall through; see main_large_spring_ball+$14..+$37)
 main_large_spring_ball:                     ; Raidenthequick: main_large_spring_ball
-	JSL.l CODE_03AA52                       ; standard physics step
+	JSL.l CODE_03AA52                       ; point its OAM entries at the dynamic tile slot
 CODE_058329:
 	JSL.l CODE_03AF23
 	LDY.b #$00
@@ -940,27 +942,27 @@ CODE_058618:
 ;---------------------------------------------------------------------------
 
 ;=========================================================================
-; CLAWDADDY (sprite $070) -- the side-walking crab found in beach/swamp
-; stages.  Walks back and forth, randomly pauses + turns, periodically
-; raises a claw for a swipe-attack, then ducks to recover.  Combat-state
-; byte at $76,x indexes the 5-entry dispatch DATA_clawdaddy_state_ptr:
-;   00 walk -> 02 pause -> 04 turn -> 06 swipe -> 08 recover -> 00 walk ...
-; The Init at $058627 only primes two wildcard EXRAM bytes (turn-timer
-; init = $FFFF, direction-counter = 3); all per-state work happens in Main.
+; CLAWDADDY (sprite $070) -- a crab. Walks back and forth, runs at Yoshi when he
+; is near, and close up grows a claw and uses it. $76,x indexes the 5-entry
+; dispatch DATA_clawdaddy_state_ptr:
+;   0 walk -> 1 grow the claw -> 2 bang it, 3 open and shut it or 4 swing it
+;   around, at random -> 1 shrink the claw -> 0 walk ...
+; Three hits on the body defeat it; $7AF8,x is how long a hit makes it flash.
 ;
-; Per-slot state-machine work bytes (per-sprite scratch in the standard
-; sprite-slot tables; values persist across frames within one slot):
-;   $16,x   -- swipe-flip flag (swipe arc rotates by -$10 or +$20 per frame)
-;   $78,x   -- claw open/shut pattern flag (also damage-blink flag in death state)
-;   $7A36,x -- "zoom size" claw scale base (state $02 raise / state $04 swipe)
-;   $7A38,x -- claw swing angle starting point (state $02 raise)
+; Per-slot work bytes (values persist across frames within one slot):
+;   $16,x   -- which way the banging claw turns: 0 back, 2 forward
+;   $77,x   -- 1 while the claw grows, 0 while it shrinks
+;   $78,x   -- claw open/shut pattern flag
+;   $79,x   -- what is left of the move
+;   $7A36,x -- the claw's size
+;   $7A38,x -- the claw's angle
 ;
 ; see also: ys_enmy4.asm.
 ; Raidenthequick: init_clawdaddy / main_clawdaddy.
 ;=========================================================================
 
 ;-------------------------------------------------------------------------
-; Clawdaddy Init -- seeds wildcard 1 = $FFFF (turn timer) and wildcard 2 = 3.
+; Clawdaddy Init -- GenericTable701902, the hits it takes, is 3.
 ;-------------------------------------------------------------------------
 YI_NorSpr070_Clawdaddy_Init:
 init_clawdaddy:                             ; Raidenthequick: init_clawdaddy
@@ -975,38 +977,27 @@ init_clawdaddy:                             ; Raidenthequick: init_clawdaddy
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Clawdaddy main dispatch table (state $76,x doubled).
-; Entries match the 5-handler claw-attack cycle: walk patrol -> lift claw
-; into ready posture -> wave claw in arc (spawns bubble projectile) ->
-; scissor claws open+shut a few times -> tremble/settle -> back to walk.
-;   00 -- walk patrol           (CODE_clawdaddy_state_walk)
-;   02 -- raise claw / wind-up  (CODE_clawdaddy_state_raise_claw)
-;   04 -- claw swipe arc        (CODE_clawdaddy_state_swipe_arc)
-;   06 -- scissor open/shut     (CODE_clawdaddy_state_scissor)
-;   08 -- tremble / recover     (CODE_clawdaddy_state_recover)
+; Clawdaddy main dispatch table, by $76,x.
 ; see also: ys_enmy4.asm.
 ;-------------------------------------------------------------------------
 DATA_058636:
 DATA_clawdaddy_state_ptr:                        ; Raidenthequick equivalent
-	dw CODE_clawdaddy_state_walk                          ; 00 -- walk patrol
-	dw CODE_clawdaddy_state_raise_claw                          ; 02 -- raise claw / wind-up
-	dw CODE_clawdaddy_state_swipe_arc                          ; 04 -- claw swipe arc + bubble
-	dw CODE_clawdaddy_state_scissor                          ; 06 -- scissor open/shut
-	dw CODE_clawdaddy_state_recover                          ; 08 -- tremble / recover
+	dw CODE_clawdaddy_state_walk                          ; 0 -- walk, or run at Yoshi
+	dw CODE_clawdaddy_state_raise_claw                          ; 1 -- the claw grows or shrinks
+	dw CODE_clawdaddy_state_swipe_arc                          ; 2 -- bang it on the ground
+	dw CODE_clawdaddy_state_scissor                          ; 3 -- open and shut it
+	dw CODE_clawdaddy_state_recover                          ; 4 -- swing it around
 
 DATA_058640:
-DATA_clawdaddy_anim_frames:                      ; 4-frame walk animation tile offsets
+DATA_clawdaddy_anim_frames:                      ; palettes ($7042) a hit flashes through
 	dw $0022,$0024,$0026,$0028
 
 ;-------------------------------------------------------------------------
-; Clawdaddy Main -- runs claw-collision pre-check then dispatches by state.
-; Branches at $058648-$058673 give the claw a chance to crush the player
-; whenever the sprite is in damage state ($12) or has the swipe-active
-; flag $7D96 set.  Standard sprite update (collision/gravity) at $058658.
-; Animation overlay at $058673: when the swing-counter $7AF8 ticks (entered
-; from raise_claw and swipe_arc), substitute claw tile offsets from
-; DATA_clawdaddy_anim_frames and reverse X-motion + bump animation timers.
-; Otherwise dispatch by state (CODE_0586A2) and refresh facing-direction.
+; Clawdaddy Main -- updates and draws the sprite, then dispatches by state
+; (CODE_0586A2). In status $12, or with $7D96 set, it runs
+; CODE_clawdaddy_claw_collision_check first.
+; While $7AF8 counts a hit's $40 frames down, it stands still, its timers held,
+; flashing through the palettes of DATA_clawdaddy_anim_frames, and no state runs.
 ;-------------------------------------------------------------------------
 YI_NorSpr070_Clawdaddy_Main:
 main_clawdaddy:                             ; Raidenthequick: main_clawdaddy
@@ -1195,10 +1186,10 @@ DATA_clawdaddy_lunge_xspeeds:
 	dw $FE9A,$0166
 
 ;-------------------------------------------------------------------------
-; STATE 00 -- Clawdaddy walks back and forth, scans for player, decides to
-; lunge.  If player is within ~$28 vertical / ~$50 horizontal of Clawdaddy
-; (the inner detection box), seed lunge-X speed from DATA_clawdaddy_lunge_xspeeds
-; and switch to state $0201 (state 02 = raise_claw, with $16 ducking flag).
+; STATE 0 -- Clawdaddy walks back and forth, scans for player, decides to
+; attack. Near him it runs at DATA_clawdaddy_lunge_xspeeds; within ~$28 vertical
+; / ~$50 horizontal (the inner detection box) it stops and starts state 1 with
+; $77 = 1, if a dynamic tile slot is free.
 ; Otherwise apply a small angular drift to the walk-X-speed every random
 ; interval to keep the patrol semi-organic.  Falls through to side-collision
 ; check (CODE_058857: on hitting a wall, push back + flip facing).
@@ -1343,22 +1334,20 @@ CODE_0588AE:
 CODE_0588D2:
 	RTS
 
-; Claw-zoom delta table -- indexed by $77 (ducking flag).
-;   $77=0 -> shrink claw by -$0018 / frame; $77=1 -> grow by +$0008.
+; Claw-size delta table -- indexed by $77:
+;   $77=0 -> shrink the claw by $0018 / frame; $77=1 -> grow it by $0008.
 DATA_0588D3:
 DATA_clawdaddy_raise_claw_zoom:
 	dw $FFE8,$0008
 
 ;-------------------------------------------------------------------------
-; STATE 02 -- Clawdaddy raises one claw (scales the $7A36,x "zoom size" factor
-; $7A36,x up toward $E3).  When fully raised, randomises:
-;   $79,x = scissor-count (number of open/shut cycles, 4..7 derived from
-;           $10 bits 0-3),
-;   $76,x = state 04 (swipe_arc) with stop-timer $7A98 = $10 frames,
-;   $7A36 clamped to $E3.
-; When zoom falls below $55, abort the attack: random cool-down ($10..$2F
-; frames) seeded into $7AF6 and return to walk (state 01).
-; Always runs swipe-collision pre-check CODE_clawdaddy_claw_collision_check at end.
+; STATE 1 -- The claw grows to $E3 ($7A36,x). Then a random number picks:
+;   $76,x = state 2, 3 or 4 (4 half the time);
+;   $79,x = the state's count: 8, 4 or 3;
+;   $7A98,x = a wait of $10 frames.
+; Or, $77 = 0, it shrinks; below $55 it is gone: back to state 0, which raises
+; no claw for $10..$2F frames ($7AF6).
+; Always runs the claw test CODE_clawdaddy_claw_collision_check at the end.
 ;-------------------------------------------------------------------------
 CODE_0588D7:
 CODE_clawdaddy_state_raise_claw:
@@ -1376,16 +1365,16 @@ CODE_clawdaddy_state_raise_claw:
 	PHA
 	AND.w #$0002
 	CLC
-	ADC.w #$0004                            ; scissor-count base 4 + parity bit
+	ADC.w #$0004                            ; count 4, or 6, which state 4 halves
 	TAY
-	STZ.b $16,x                             ; $16,x = 0 (swipe-flip flag normal)
+	STZ.b $16,x                             ; $16,x = 0 -- swing back first
 	PLA
 	AND.w #$0003
 	BNE.b CODE_058905
 	INY
 	INY
 	INY
-	INY                                     ; bump scissor-count by 4 (8 total)
+	INY                                     ; 8 for state 2
 CODE_058905:
 	CLC
 	ADC.b $76,x
@@ -1396,10 +1385,10 @@ CODE_058905:
 	TYA
 	LSR
 	TAY
-	LDA.w #$0004                            ; clamp -> state 04 (swipe_arc)
+	LDA.w #$0004                            ; clamp -> state 4
 CODE_058917:
-	STA.b $76,x                             ; advance to swipe_arc state
-	STY.b $79,x                             ; remember scissor-count for later state
+	STA.b $76,x                             ; state 2, 3 or 4
+	STY.b $79,x                             ; how many times
 	LDA.w #$0010
 	STA.w $7A98,x                           ; stop-timer = $10 frames
 	LDA.w #$00E3
@@ -1415,7 +1404,7 @@ CODE_clawdaddy_raise_abort:                      ; zoom fell below $55 -- abort 
 	CLC
 	ADC.w #$0010                            ; $10..$2F random cooldown
 	STA.w $7AF6,x
-	DEC.b $76,x                             ; -> state 01 (back to walk via fallthrough)
+	DEC.b $76,x                             ; -> state 0 (walk)
 	LDY.b #$00
 	LDA.w $75E0,x                           ; preserve facing direction from XSpeed sign
 	BPL.b CODE_058945
@@ -1429,21 +1418,19 @@ CODE_05894C:
 	RTS
 
 ; Swipe-arc speeds -- indexed by $16 swipe-flip flag:
-;   $16=0 (normal sweep): rotate by -$10 per frame;
-;   $16=2 (reverse sweep): rotate by +$20 per frame.
+;   $16=0 (swing back): rotate by -$10 per frame;
+;   $16=2 (strike forward): rotate by +$20 per frame.
 DATA_05894D:
 DATA_clawdaddy_swipe_arc_speed:
 	dw $FFF0,$0020
 
 ;-------------------------------------------------------------------------
-; STATE 04 -- Claw swipe arc.  Rotates the claw's swing angle ($7A38,x)
-; through fixed sweep ranges:
-;   normal direction ($16=0): sweep $100..$190 (down arc, hits player);
-;   reverse direction ($16=2): sweep $90..$100 (back-swing).
-; When the arc completes (angle hits $0010), decrement scissor-counter
-; and either advance to state 06 (scissor) or stay swinging.
-; The "bubble" spit projectile (AmbSpr1D4) spawns at arc apex when
-; CODE_clawdaddy_swipe_collide_and_damage reports a successful GSU connect ($02 != 0); plays SoundID45.
+; STATE 2 -- Bangs the claw on the ground in front. $7A38,x turns by
+; DATA_clawdaddy_swipe_arc_speed: back by $10 a frame to $190 ($16=0), then
+; forward by $20 to $90 ($16=2), where it strikes.
+; Each pass through $10, either way, counts $79,x down; at 0, back to state 1, which shrinks
+; the claw. Where the claw strikes ground (FXCODE_0ACE2F on the tile) a puff
+; AmbSpr1D4 and SoundID1F; where it does not, SoundID45.
 ;-------------------------------------------------------------------------
 CODE_058951:
 CODE_clawdaddy_state_swipe_arc:
@@ -1530,12 +1517,11 @@ CODE_058A07:
 	RTS
 
 ;-------------------------------------------------------------------------
-; STATE 06 -- Scissor open/shut.  Every 4 frames flips $78,x
-; between open/closed, decrements scissor-count ($79,x); when zero
-; advance to state 08 (recover, $16=FFFF sentinel).  Plays SoundID37
-; (flutter-jump) on each open-frame to give the "clack" cue.
-; Damage gate: claw-vs-player pre-check CODE_clawdaddy_claw_collision_check returning carry-set
-; means the claw connects -> CODE_03A858 (player damage routine).
+; STATE 3 -- Opens and shuts the claw.  Every 4 frames flips $78,x and counts
+; $79,x down; at 0, back to state 1, which shrinks the claw. SoundID37 on
+; every other flip.
+; The claw touching Yoshi (CODE_clawdaddy_claw_collision_check, carry set)
+; hurts him (CODE_03A858).
 ;-------------------------------------------------------------------------
 CODE_058A08:
 CODE_clawdaddy_state_scissor:
@@ -1557,10 +1543,10 @@ CODE_058A29:
 	LDY.b $79,x
 	BNE.b CODE_058A38
 	LDA.w #$FFFF
-	STA.b $16,x                             ; sentinel = done scissoring
+	STA.b $16,x                             ; A = $FFFF, for the INCs below
 	INC
 	INC
-	STA.b $76,x                             ; $76 += 2 -> state 08 (recover)
+	STA.b $76,x                             ; $76 = 1, $77 = 0 -> shrink the claw
 CODE_058A38:
 	JSR.w CODE_clawdaddy_claw_collision_check                       ; claw-collision check
 	BCC.b CODE_058A41                       ; no hit
@@ -1569,11 +1555,9 @@ CODE_058A41:
 	RTS
 
 ;-------------------------------------------------------------------------
-; STATE 08 -- Tremble / recover.  Continues to rotate $7A38 by +$10 per
-; frame (using same $01FE wrap) but now in cool-down mode: when angle
-; hits $0010 the scissor-count decrements; when count hits zero return
-; to walk (state 0A wraps to 00 via $76 += 2).  Each non-final tick
-; plays SoundID1F (hit-head) for the post-attack shudder cue.
+; STATE 4 -- Swings the claw around in full circles: $7A38 turns by $10 a
+; frame. Each pass through $10 counts $79,x down with SoundID1F; at 0, back to
+; state 1, which shrinks the claw.
 ;-------------------------------------------------------------------------
 CODE_058A42:
 CODE_clawdaddy_state_recover:
@@ -1587,18 +1571,18 @@ CODE_clawdaddy_state_recover:
 	STA.w $7A38,x
 	CMP.w #$0010                            ; passed start?
 	BNE.b CODE_058A72                       ; no -- just refresh claw collision
-	DEC.b $79,x                             ; one shudder cycle done
+	DEC.b $79,x                             ; one full circle done
 	LDY.b $79,x
 	BNE.b CODE_058A6B                       ; not zero -- play tick sound
 	LDA.w #$FFFF
-	STA.b $16,x                             ; sentinel reset
+	STA.b $16,x                             ; A = $FFFF, for the INCs below
 	INC
 	INC
-	STA.b $76,x                             ; $76 += 2 -> wraps back to walk (state 00)
+	STA.b $76,x                             ; $76 = 1, $77 = 0 -> shrink the claw
 	BRA.b CODE_058A72
 
 CODE_058A6B:
-	LDA.w #!Define_YI_SoundID1F_HitHead     ; shudder tick
+	LDA.w #!Define_YI_SoundID1F_HitHead     ; once a circle
 	JSL.l CODE_push_sound_queue
 CODE_058A72:
 	JMP.w CODE_clawdaddy_swipe_collide_and_damage
@@ -1913,8 +1897,8 @@ CODE_058C74:
 ; LAVA BUBBLES (sprites $080 Straight-jump / $081 Following-arc).
 ; Raidenthequick: init_lava_bubble / main_lava_bubble /
 ;                 init_lava_bubble_arcing.
-; Two variants: $080 jumps straight up out of lava; $081 follows an arc
-; tracking the player. Both share the Main loop body.
+; Two variants: $080 jumps straight up out of lava; $081 jumps toward Yoshi's
+; side and bounces off terrain. Both share the Main loop body.
 ;=========================================================================
 
 ;-------------------------------------------------------------------------
@@ -1934,12 +1918,12 @@ init_lava_bubble:                           ; Raidenthequick: init_lava_bubble
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Lava Bubble state ptr (state $76,x doubled): 00=in flight, 02=in lava.
+; Straight Lava Bubble state ptr (state $76,x doubled).
 ;-------------------------------------------------------------------------
 DATA_058CD6:
 DATA_lava_bubble_state_ptr:
-	dw CODE_058D45                          ; 00 = in flight
-	dw CODE_058D82                          ; 02 = sinking back into lava
+	dw CODE_058D45                          ; 00 = resting in lava, then jumps
+	dw CODE_058D82                          ; 02 = in flight, until back at the lava line
 
 ;-------------------------------------------------------------------------
 ; Lava Bubble Main (shared $080 + $081).
@@ -2103,8 +2087,7 @@ CODE_058DDC:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Following (arcing) Lava Bubble Init -- spawns with arc that tracks
-; the player's X horizontally instead of jumping straight up.
+; Following (arcing) Lava Bubble Init -- the same as the straight one's.
 ;-------------------------------------------------------------------------
 YI_NorSpr081_FollowingLavaBubble_Init:
 init_lava_bubble_arcing:                    ; Raidenthequick: init_lava_bubble_arcing
@@ -2121,12 +2104,12 @@ init_lava_bubble_arcing:                    ; Raidenthequick: init_lava_bubble_a
 
 DATA_058E2B:
 DATA_lava_bubble_arc_state_ptr:                  ; 6-entry $76,x sub-state dispatch (FollowingLavaBubble $081)
-	dw CODE_058F11                                ;  0: submerged in lava (rest)
-	dw CODE_058F57                                ;  1: tracking-arc rise
-	dw CODE_05908F                                ;  2: apex / fall toward Yoshi
-	dw CODE_0590B4                                ;  3: descend / fall arc
-	dw CODE_059118                                ;  4: splash settle
-	dw CODE_059151                                ;  5: post-splash cooldown
+	dw CODE_058F11                                ;  0: resting in lava, then jumps toward Yoshi's side
+	dw CODE_058F57                                ;  1: in flight; stops on touching terrain
+	dw CODE_05908F                                ;  2: flattens from its flight stretch to round
+	dw CODE_0590B4                                ;  3: squashes against the surface
+	dw CODE_059118                                ;  4: springs back, leaves with its speed reversed
+	dw CODE_059151                                ;  5: stretches to the flight shape, then 1
 
 DATA_058E37:
 	dw $0080,$0100,$0180,$0200,$FF80,$FF00,$FE80,$FE00
@@ -4016,7 +3999,8 @@ CODE_059AB7:
 ;=========================================================================
 ; EXPANDING BLOCK (sprite $094).
 ; Raidenthequick: init_expansion_block / main_expansion_block.
-; A floating platform that expands when Yoshi steps on it.
+; A solid block that grows to twice its size when bumped (CODE_059C6F starts
+; state 1), and shrinks back after a while.
 ;=========================================================================
 YI_NorSpr094_ExpandingBlock_Init:
 init_expansion_block:                       ; Raidenthequick: init_expansion_block
@@ -4034,11 +4018,11 @@ init_expansion_block:                       ; Raidenthequick: init_expansion_blo
 
 DATA_059B46:
 DATA_expansion_block_state_ptr:                  ; 4-entry $76,x sub-state dispatch (Expanding Block $094)
-; note: state 0 (CODE_0580C2) is a one-frame respawn-reset stub from the engine; the platform's real idle behaviour lives in state 1 ("expanding"). State 0 is dead-but-reachable. The "Growth" SFX plays on the contract->idle transition, i.e. on SHRINKING -- the sound is about re-appearance, not size change. See docs/yi/sprites/platforms.md §7.
-	dw CODE_0580C2                              ;  0: idle (stub)
-	dw CODE_059BE7                              ;  1: expanding
-	dw CODE_059C15                              ;  2: fully expanded
-	dw CODE_059C42                              ;  3: contracting
+; State 0 is the block at rest. See docs/yi/sprites/platforms.md §7.
+	dw CODE_0580C2                              ;  0: at rest (does nothing)
+	dw CODE_059BE7                              ;  1: bumped: rises and falls, growing
+	dw CODE_059C15                              ;  2: full size, until the time is up
+	dw CODE_059C42                              ;  3: falls back to its height, shrinking
 
 YI_NorSpr094_ExpandingBlock_Main:
 main_expansion_block:                       ; Raidenthequick: main_expansion_block
@@ -4346,7 +4330,8 @@ CODE_059D6C:
 ;=========================================================================
 ; CHECKERED BLOCKS (sprites $095 Blue / $096 Red).
 ; Raidenthequick: init_checkered_block / main_checkered_block.
-; Switchable blocks: blue solid <-> red solid, toggled by ! switch.
+; Solid blocks that turn into a moving platform when Yoshi or a thrown sprite
+; touches them: blue moves horizontally, red vertically.
 ;=========================================================================
 YI_NorSpr095_BlueCheckeredBlock_Init:
 YI_NorSpr096_RedCheckeredBlock_Init:
@@ -4364,10 +4349,10 @@ init_checkered_block:                       ; Raidenthequick: init_checkered_blo
 
 DATA_059DA8:
 DATA_checkered_block_state_ptr:                  ; 4-entry $76,x sub-state dispatch
-	dw CODE_059EF3                              ;  0: horizontal sweep
-	dw CODE_059F50                              ;  1: vertical sweep
-	dw CODE_0580C2                              ;  2: GSU delta-facing (shared stub)
-	dw CODE_0580C2                              ;  3: GSU delta-facing (shared stub)
+	dw CODE_059EF3                              ;  0: waits for a touch
+	dw CODE_059F50                              ;  1: touched: game frozen while it changes picture
+	dw CODE_0580C2                              ;  2: moving horizontally, blue (moved by CODE_059E06)
+	dw CODE_0580C2                              ;  3: moving vertically, red (moved by CODE_059E06)
 
 DATA_059DB0:
 	dw FXDATA_548000+$10B0,FXDATA_548000+$0060
@@ -4613,13 +4598,13 @@ CODE_059F9E:
 ;=========================================================================
 ; WILD PIRANHA (sprites $054 Upside-down / $066 Upright).
 ; Raidenthequick: init_wild_piranha / main_wild_piranha.
-; Snapping plant that lunges when Yoshi gets close; both orientations
-; share the same Init/Main, differing only in vertical anchor.
+; Plant that opens when Yoshi gets close, and catches, chews and spits him out.
+; Both orientations run the same code; $054 is flipped by bit 7 of $7042.
 ;
 ; See docs/yi/sprites/piranhas.md for the full carnivorous-plant family
 ; breakdown -- $054/$066 17-state machine + $09F Ptooie + $0F8/$04C
-; Blow Hard + $164/$165 Nipper, plus the $00DD CloseWall trigger that
-; fires from the child head (W2 boss-defeat path runs through here).
+; Blow Hard + $164/$165 Nipper. States $08-$10 are for the one plant Naval
+; Piranha spawns in state $08, and play the scene before that fight.
 ;=========================================================================
 YI_NorSpr054_UpsideDownPiranhaPlant_Init:
 YI_NorSpr066_PiranhaPlant_Init:
@@ -4644,23 +4629,23 @@ CODE_059FBF:
 
 DATA_059FC0:
 DATA_wild_piranha_state_ptr:                     ; 17-entry $76,x sub-state dispatch (both Piranha variants)
-	dw CODE_05A11E                              ;  $0: idle, watching for Yoshi
-	dw CODE_05A169                              ;  $1: emerge / open mouth
-	dw CODE_05A36C                              ;  $2: chomp attempt
-	dw CODE_05A456                              ;  $3: grab Yoshi onto stem
-	dw CODE_05A5AF                              ;  $4: Yoshi caught, chew animation
-	dw CODE_05A402                              ;  $5: ejection / drop Yoshi
-	dw CODE_05A5DA                              ;  $6: retract head
-	dw CODE_05A5DF                              ;  $7: retract phase 2
-	dw CODE_05A5F1                              ;  $8: defeated -- fall over
-	dw CODE_05A622                              ;  $9: defeat secondary
-	dw CODE_05A65E                              ;  $A: defeat finish
-	dw CODE_05A6A6                              ;  $B: hit-stun
-	dw CODE_05A6BE                              ;  $C: hit-stun recover
-	dw CODE_05A6E8                              ;  $D: respawn / re-arm
-	dw CODE_05A719                              ;  $E: misc helper
-	dw CODE_05A738                              ;  $F: misc helper 2
-	dw CODE_05A758                              ; $10: stub / end-of-table
+	dw CODE_05A11E                              ;  $0: closed, waiting for Yoshi to come near
+	dw CODE_05A169                              ;  $1: open: aims, munches, catches Yoshi
+	dw CODE_05A36C                              ;  $2: draws Yoshi into the mouth
+	dw CODE_05A456                              ;  $3: chews and spits out the sprite riding him ($7E48)
+	dw CODE_05A5AF                              ;  $4: pause, then $5 if Yoshi is still inside, else $1
+	dw CODE_05A402                              ;  $5: chews Yoshi and spits him out
+	dw CODE_05A5DA                              ;  $6: hit by a thrown sprite: the head twists back
+	dw CODE_05A5DF                              ;  $7: defeated: shrinks away
+	dw CODE_05A5F1                              ;  $8: boss room: waits for Yoshi, closes the wall
+	dw CODE_05A622                              ;  $9: waits for the wall, starts music and Kamek
+	dw CODE_05A65E                              ;  $A: opens and aims while Kamek talks
+	dw CODE_05A6A6                              ;  $B: waits for Kamek to finish
+	dw CODE_05A6BE                              ;  $C: turns its head
+	dw CODE_05A6E8                              ;  $D: turns it back and jumps up
+	dw CODE_05A719                              ;  $E: falls off the bottom of the screen
+	dw CODE_05A738                              ;  $F: shakes the screen, lets the boss come
+	dw CODE_05A758                              ; $10: hit before the scene ends: the fight is skipped
 
 DATA_059FE2:                                    ; flavor: data (followed by dw); CODE_ name is a documentation bug
 	dw $0010,$0000
@@ -5736,7 +5721,7 @@ CODE_05A87B:
 ;=========================================================================
 ; WILD PTOOIE PIRANHA (sprite $09F).
 ; Raidenthequick: init_wild_ptooie_piranha / main_wild_ptooie_piranha.
-; Spits a tracking projectile; main runs the projectile's launch arc.
+; Spits Needlenoses ($0F9) at fixed angles; takes three hits (GenericTable701900).
 ;=========================================================================
 YI_NorSpr09F_PtooiePiranhaPlant_Init:
 init_wild_ptooie_piranha:                   ; Raidenthequick: init_wild_ptooie_piranha
@@ -5765,10 +5750,10 @@ CODE_05A8A0:
 
 DATA_05A8AB:
 DATA_ptooie_piranha_state_ptr:                   ; 4-entry $76,x sub-state dispatch (Ptooie $09F)
-	dw CODE_05A9CB                              ;  0: idle pace, blow needle ball
-	dw CODE_05AA20                              ;  1: charge / re-load
-	dw CODE_05AAFC                              ;  2: spit / drop ball
-	dw CODE_05AB77                              ;  3: defeated
+	dw CODE_05A9CB                              ;  0: sways while turning toward Yoshi
+	dw CODE_05AA20                              ;  1: aims and spits a Needlenose, one or three times
+	dw CODE_05AAFC                              ;  2: hit: the head twists back; the third hit -> 3
+	dw CODE_05AB77                              ;  3: defeated: shrinks, then dies
 
 YI_NorSpr09F_PtooiePiranhaPlant_Main:
 main_wild_ptooie_piranha:                   ; Raidenthequick: main_wild_ptooie_piranha
@@ -6165,8 +6150,8 @@ DATA_05ABAE:
 ;=========================================================================
 ; SMALL BURT / BURT (sprite $0E7).
 ; Raidenthequick: init_small_burt / main_small_burt.
-; The pants-dropping pink enemy. State machine handles walk, jump,
-; squash-on-landing, and bounce-back behavior.
+; A pair that takes turns jumping on each other, or one alone that hops about.
+; Yoshi can ride them.
 ;=========================================================================
 YI_NorSpr0E7_Burt_Init:
 init_small_burt:                            ; Raidenthequick: init_small_burt
@@ -6269,22 +6254,22 @@ CODE_05AC47:
 
 DATA_05AC8E:
 DATA_small_burt_state_ptr:                       ; 16-entry $76,x sub-state dispatch (Burt the Bashful)
-	dw CODE_small_burt_state_00_idle_watch                                ;  $0: idle / inflate-watch
-	dw CODE_small_burt_state_01_inflate                                ;  $1: inflate
-	dw CODE_small_burt_state_02_deflate                                ;  $2: deflate
-	dw CODE_small_burt_state_03_hop_forward                                ;  $3: hop forward
-	dw CODE_05B182                                ;  $4: shared facing-toggle helper
-	dw CODE_05B18B                                ;  $5: shared post-hop helper
-	dw CODE_0580C2                                ;  $6: shared GSU delta-facing
-	dw CODE_05B1A9                                ;  $7: inflated-and-hopping
-	dw CODE_05B205                                ;  $8: bounce-on-Yoshi
-	dw CODE_05B257                                ;  $9: post-bounce launch
-	dw CODE_05B2EA                                ;  $A: airborne / flying
-	dw CODE_05B34F                                ;  $B: airborne settle
-	dw CODE_05B3AB                                ;  $C: defeat fall
-	dw CODE_05B3E3                                ;  $D: defeat finish
-	dw CODE_05B182                                ;  $E: (reuse facing-toggle helper)
-	dw CODE_05B18B                                ;  $F: (reuse post-hop helper)
+	dw CODE_small_burt_state_00_idle_watch                                ;  $0: waits for the partner to land on it
+	dw CODE_small_burt_state_01_inflate                                ;  $1: swells and throws the partner (and Yoshi) up
+	dw CODE_small_burt_state_02_deflate                                ;  $2: sinks in
+	dw CODE_small_burt_state_03_return_to_size                                ;  $3: returns to its normal size
+	dw CODE_05B182                                ;  $4: rising in its own jump
+	dw CODE_05B18B                                ;  $5: falling; lands -> $9, a single Burt -> $D
+	dw CODE_0580C2                                ;  $6: standing on the partner (does nothing)
+	dw CODE_05B1A9                                ;  $7: in the air after a throw
+	dw CODE_05B205                                ;  $8: landing wobble, then the partner's turn
+	dw CODE_05B257                                ;  $9: swells and jumps toward the partner
+	dw CODE_05B2EA                                ;  $A: Yoshi stands on it: swells
+	dw CODE_05B34F                                ;  $B: Yoshi is off it: sinks back
+	dw CODE_05B3AB                                ;  $C: single Burt: settles
+	dw CODE_05B3E3                                ;  $D: single Burt: swells and hops forward
+	dw CODE_05B182                                ;  $E: single Burt: rising
+	dw CODE_05B18B                                ;  $F: single Burt: falling
 
 YI_NorSpr0E7_Burt_Main:
 main_small_burt:                            ; Raidenthequick: main_small_burt
@@ -6886,7 +6871,7 @@ CODE_05B166:
 	RTS
 
 CODE_05B16A:
-CODE_small_burt_state_03_hop_forward:
+CODE_small_burt_state_03_return_to_size:                  ; returns to its normal size
 	TYX
 	LDA.w $7A36,x
 	CMP.w #$0100
@@ -7585,8 +7570,7 @@ CODE_05B6DD:
 ;=========================================================================
 ; YOSHI / END-TRANSFORMATION BLOCK (sprite $098).
 ; Raidenthequick: init_yoshi_block / main_yoshi_block / DATA_yoshi_block_ptr.
-; The end-of-level Yoshi-shaped block: stops the morph transformation,
-; restores normal Yoshi. Internal dispatch via DATA_yoshi_block_ptr.
+; The block that ends a transformation when touched. Internal dispatch via DATA_yoshi_block_ptr.
 ;=========================================================================
 YI_NorSpr098_EndTransformationBlock_Init:
 init_yoshi_block:                           ; Raidenthequick: init_yoshi_block
@@ -7642,9 +7626,9 @@ CODE_05B6F3:
 
 DATA_05B754:
 DATA_yoshi_block_ptr:                            ; Raidenthequick: DATA_yoshi_block_ptr
-	dw CODE_0580C2                          ; 00 = idle (RTS stub)
-	dw CODE_05B7D1                          ; 02 = touched / dispense
-	dw CODE_05B85A                          ; 04 = cleanup
+	dw CODE_0580C2                          ; 0 = solid, waiting for the touch
+	dw CODE_05B7D1                          ; 1 = touched: springs back, puts Baby Mario out
+	dw CODE_05B85A                          ; 2 = goes in a puff
 
 YI_NorSpr098_EndTransformationBlock_Main:
 main_yoshi_block:                           ; Raidenthequick: main_yoshi_block
@@ -7937,8 +7921,8 @@ CODE_05B998:
 ; EGGO-DIL family (sprites $0EE Body / $0EF Face / $0F0 Petal).
 ; Raidenthequick: init_eggo_dil / main_eggo_dil / init_eggo_dil_face /
 ;                 main_eggo_dil_face / init_eggo_dil_petal / main_eggo_dil_petal.
-; The eyeball-flower enemy: body spawns child face + 8 petal sprites,
-; petals orbit, body deactivates when face is eggsplodied.
+; The flower enemy: the body spawns the face, and the face five petals, which
+; circle it until it throws them.
 ;=========================================================================
 YI_NorSpr0EE_EggoDilBody_Init:              ; friendly alias of YI_NorSpr0EE_EggoDil_Init (the invisible parent slot; visible enemy is the $0EF face child)
 YI_NorSpr0EE_EggoDil_Init:
@@ -8003,11 +7987,11 @@ init_eggo_dil_face:                         ; Raidenthequick: init_eggo_dil_face
 
 DATA_05B9F2:
 DATA_eggo_dil_face_state_ptr:                    ; 5-entry $76,x sub-state dispatch (Eggo-Dil face)
-	dw CODE_05BC14                              ;  0: idle / wait for trigger
-	dw CODE_05BCBE                              ;  1: emerge
-	dw CODE_05BCE8                              ;  2: hop / shake
-	dw CODE_05BD3E                              ;  3: post-defeat
-	dw CODE_05BD3E                              ;  4: post-defeat (shared)
+	dw CODE_05BC14                              ;  0: grows once every petal is gone, spawns new ones
+	dw CODE_05BCBE                              ;  1: opens the ring of petals
+	dw CODE_05BCE8                              ;  2: swings back and forth
+	dw CODE_05BD3E                              ;  3: pulses, then throws the petals
+	dw CODE_05BD3E                              ;  4: the same after a POW threw them already
 
 YI_NorSpr0EF_EggoDilFace_Main:
 main_eggo_dil_face:                         ; Raidenthequick: main_eggo_dil_face
@@ -8586,8 +8570,8 @@ CODE_05BE68:
 ;=========================================================================
 ; FLAMER GUYS (sprites $0EC Jumping / $0ED Running).
 ; Raidenthequick: init_flamer_guy / main_flamer_guy.
-; Fire-trail enemies; both variants share Init/Main, differing only in
-; their jump/run mode parameter.
+; Burning Shy Guys that share Init and Main: the first bounces off surfaces
+; (states 1-3), the second runs (4-6). Only an egg puts one out, leaving a $01E.
 ;=========================================================================
 YI_NorSpr0EC_JumpingFlamerGuy_Init:
 YI_NorSpr0ED_RunningFlamerGuy_Init:
@@ -9358,9 +9342,9 @@ CODE_05C46A:
 ; Raidenthequick: init_bucket / DATA_bucket_obj_state_ptr / main_bucket_obj /
 ;                 bucket_state_ptr / main_bucket.
 ;
-; Two-stage state machine: while carried by a Bandit, runs bucket_obj
-; state ptr ($05C4A3 -> 4 states); after release, switches to bucket
-; state ptr ($05C8AE -> 4 states) for the contents-spill animation.
+; All three hang in the air until hit. $122 and $123 run
+; DATA_bucket_obj_state_ptr (5 states) and give their contents; $021 runs
+; DATA_bucket_main_state_ptr (4 states) and floats as a boat Yoshi can ride.
 ;=========================================================================
 YI_NorSpr021_Bucket_Init:
 YI_NorSpr122_BucketWithBandit_Init:
@@ -9396,11 +9380,11 @@ CODE_05C4A2:
 
 DATA_05C4A3:
 DATA_bucket_obj_state_ptr:                       ; 5-entry $76,x sub-state dispatch (bucket-with-bandit/coins)
-	dw CODE_05C5EB                              ;  0: idle (hangs in air)
-	dw CODE_05C6B1                              ;  1: knocked, swing
-	dw CODE_05C70D                              ;  2: tip / dispense contents
-	dw CODE_05C766                              ;  3: empty rocking
-	dw CODE_05C79E                              ;  4: settle / despawn
+	dw CODE_05C5EB                              ;  0: hangs, until a thrown sprite hits it
+	dw CODE_05C6B1                              ;  1: bumped from below: falls back to its place
+	dw CODE_05C70D                              ;  2: spins
+	dw CODE_05C766                              ;  3: rocks upside down, then empties itself
+	dw CODE_05C79E                              ;  4: falls off its hook and bounces away
 
 YI_NorSpr122_BucketWithBandit_Main:
 YI_NorSpr123_BucketWithCoins_Main:
@@ -9548,8 +9532,8 @@ CODE_05C5E2:
 
 DATA_05C5E3:
 DATA_bucket_dispense_ptr:                        ; 2-entry per-variant dispense routine
-	dw CODE_05C7D4                              ;  $122 BucketWithBandit -- spawn bandit child
-	dw CODE_05C7F9                              ;  $123 BucketWithCoins -- shower coins
+	dw CODE_05C7D4                              ; $122: a Bandit pops out
+	dw CODE_05C7F9                              ; $123: a coin pops out
 
 DATA_05C5E7:
 	dw $0020,$0115
@@ -9754,8 +9738,8 @@ CODE_05C75D:
 
 DATA_05C762:
 DATA_bucket_empty_state_ptr:                     ; 2-entry per-variant empty-rocking handler
-	dw CODE_05C82A                              ;  $122 BucketWithBandit empty
-	dw CODE_05C85F                              ;  $123 BucketWithCoins empty
+	dw CODE_05C82A                              ; $122: drops the Bandit
+	dw CODE_05C85F                              ; $123: drops five coins
 
 CODE_05C766:
 	TYX
@@ -9909,10 +9893,10 @@ CODE_05C8AC:
 
 DATA_05C8AE:
 DATA_bucket_main_state_ptr:                      ; 4-entry $76,x sub-state dispatch (Bucket $021)
-	dw CODE_05C8F6                              ;  0: idle (slot-machine display)
-	dw CODE_05C922                              ;  1: rolling animation
-	dw CODE_05C958                              ;  2: stopped, award contents
-	dw CODE_0580C2                              ;  3: GSU delta-facing (shared stub)
+	dw CODE_05C8F6                              ;  0: hangs, until a thrown sprite hits it
+	dw CODE_05C922                              ;  1: falls
+	dw CODE_05C958                              ;  2: floats: a boat Yoshi can ride
+	dw CODE_0580C2                              ;  3: landed on ground: bounces away (does nothing)
 
 YI_NorSpr021_Bucket_Main:
 main_bucket:                                ; Raidenthequick: main_bucket
@@ -10219,7 +10203,9 @@ CODE_05CB07:
 ;=========================================================================
 ; DR. FREEZEGOOD (sprite $01C).
 ; Raidenthequick: init_freezegood / DATA_freezegood_state_ptr / main_freezegood.
-; Ice-shooter enemy: throws ice projectile that freezes Yoshi in place.
+; Snowman on skis that Yoshi can push. Shoots nothing. Breaks when stomped, hit
+; or run into a wall, and gives what its spawn cell's parity ($18) picks: nothing,
+; stars, a 1-up or a Tackling Bumpty (CODE_05D152).
 ; State machine dispatch lives at DATA_freezegood_state_ptr ($05CB5E).
 ;=========================================================================
 YI_NorSpr01C_DrFreezegood_Init:
@@ -10271,9 +10257,9 @@ CODE_05CB59:
 
 DATA_05CB5E:
 DATA_freezegood_state_ptr:                       ; 3-entry $76,x sub-state dispatch (Dr. Freezegood $01C)
-	dw CODE_05D0A8                              ;  0: skis along ski-lift
-	dw CODE_05D0C7                              ;  1: skis at ground
-	dw CODE_05D0E4                              ;  2: hit / disabled
+	dw CODE_05D0A8                              ;  0: on the lift, until Yoshi is near behind him
+	dw CODE_05D0C7                              ;  1: a moment later lets go of the lift
+	dw CODE_05D0E4                              ;  2: skis freely; breaks on a wall
 
 YI_NorSpr01C_DrFreezegood_Main:
 main_freezegood:                            ; Raidenthequick: main_freezegood
@@ -11118,9 +11104,8 @@ DATA_05D1D1:
 ; player at Init (FXCODE_0BBCF8 into GenericTable701902, the barrel
 ; direction), turns toward the player, and fires only while
 ; GenericTable701900 holds no live $07C. Also:
-; all 3 Bullet Bill projectile flavors ($07B/$07C/$07D) silently morph
-; to Green via CODE_05D71D when tongued -- the Yoshi-eats-Bullet-Bill
-; animation is implemented for ONE variant only ($07D).
+; CODE_05D71D turns a thrown Bullet Bill ($7D38 set) of any color into a $07D
+; that keeps its palette.
 ;=========================================================================
 YI_NorSpr078_RedBulletBillShooter_Init:
 YI_NorSpr079_YellowBulletBillShooter_Init:
@@ -11174,9 +11159,9 @@ CODE_05D22E:
 
 DATA_05D238:
 DATA_bullet_bill_blaster_state_ptr:              ; 3-entry $76,x sub-state dispatch
-	dw CODE_05D4FA                              ;  0: idle, watch for fire window
-	dw CODE_05D577                              ;  1: fire bullet bill
-	dw CODE_05D5A1                              ;  2: post-fire cooldown
+	dw CODE_05D4FA                              ;  0: waits, then loads a Bullet Bill
+	dw CODE_05D577                              ;  1: swells the barrel, then fires
+	dw CODE_05D5A1                              ;  2: recoils twice, then back to 0
 
 DATA_05D23E:
 	dw $0010,$FFF0
@@ -11692,14 +11677,16 @@ CODE_05D639:
 ;---------------------------------------------------------------------------
 
 ;=========================================================================
-; BULLET BILLS (sprites $07B Red biting / $07D Green tracking).
+; BULLET BILLS (sprites $07B Red / $07D Green).
 ; Raidenthequick: init_biting_bullet_bill / init_bullet_bill /
 ;                 main_biting_bullet_bill / main_bullet_bill /
 ;                 head_bop_special_bullet_bill / head_bop_bullet_bill.
-; Red bites (Yoshi can be eaten); Green tracks Yoshi vertically.
+; Red flies straight for a moment, then homes on Yoshi (CODE_05D883) until its
+; time is up, flashes, shrinks and vanishes. Green flies straight on. Landing on
+; one stomps it, any other touch hurts Yoshi (CODE_05D7BB).
 ;=========================================================================
 YI_NorSpr07B_RedBulletBill_Init:
-init_biting_bullet_bill:                    ; Raidenthequick: init_biting_bullet_bill
+init_homing_bullet_bill:                    ; Raidenthequick: init_biting_bullet_bill
 ;$05D661
 	JSR.w CODE_05D77F
 YI_NorSpr07D_GreenBulletBill_Init:
@@ -11709,7 +11696,7 @@ init_bullet_bill:                           ; Raidenthequick: init_bullet_bill
 ;---------------------------------------------------------------------------
 
 YI_NorSpr07B_RedBulletBill_Main:
-main_biting_bullet_bill:                    ; Raidenthequick: main_biting_bullet_bill
+main_homing_bullet_bill:                    ; Raidenthequick: main_biting_bullet_bill
 ;$05D665
 	LDY.w $74A2,x
 	BMI.b CODE_05D673
@@ -12022,7 +12009,7 @@ YI_NorSpr07D_GreenBulletBill_StompRt:
 ;-------------------------------------------------------------------------
 ; Yellow Bullet Bill (bouncing variant) -- Raidenthequick:
 ;   init_bouncing_bullet_bill / main_bouncing_bullet_bill.
-; Bounces along the ground; 4-state dispatch (launch / mid-air / land / wait).
+; Flies straight and bounces off terrain.
 ;-------------------------------------------------------------------------
 YI_NorSpr07C_YellowBulletBill_Init:
 init_bouncing_bullet_bill:                  ; Raidenthequick: init_bouncing_bullet_bill
@@ -12034,10 +12021,10 @@ init_bouncing_bullet_bill:                  ; Raidenthequick: init_bouncing_bull
 
 DATA_05D8DE:
 DATA_bouncing_bullet_bill_state_ptr:
-	dw CODE_05D962                          ; 00 = launch
-	dw CODE_05D9F2                          ; 02 = mid-air bounce
-	dw CODE_05DA6A                          ; 04 = landing
-	dw CODE_05DA81                          ; 06 = wait
+	dw CODE_05D962                          ; 00 = flies until it touches terrain
+	dw CODE_05D9F2                          ; 02 = squashes against it, then leaves
+	dw CODE_05DA6A                          ; 04 = stretches, flying
+	dw CODE_05DA81                          ; 06 = settles to its normal shape, flying
 
 YI_NorSpr07C_YellowBulletBill_Main:
 main_bouncing_bullet_bill:                  ; Raidenthequick: main_bouncing_bullet_bill
@@ -12252,8 +12239,9 @@ CODE_05DA96:
 ;=========================================================================
 ; HINT BLOCK / MESSAGE BOX (sprite $0AD).
 ; Raidenthequick: init_hint_block / main_hint_block.
-; The "?" stationary block. Touching opens a message-box dialog
-; (gamemode handler lives in Bank01).
+; Solid block. Yoshi's head from below or a thrown sprite opens one of the
+; stage's four messages, picked by the cell's parities (CODE_05DC05). The
+; message itself runs in Bank01.
 ;=========================================================================
 YI_NorSpr0AD_MessageBox_Init:
 init_hint_block:                            ; Raidenthequick: init_hint_block
@@ -12272,7 +12260,7 @@ init_hint_block:                            ; Raidenthequick: init_hint_block
 
 DATA_05DAB1:
 DATA_hint_block_state_ptr:                       ; 3-entry $76,x sub-state dispatch (Message Box $0AD)
-	dw CODE_0580C2                              ;  0: GSU delta-facing stub (idle)
+	dw CODE_0580C2                              ;  0: idle (does nothing)
 	dw CODE_05DBC8                              ;  1: hit, animate-bounce
 	dw CODE_05DC05                              ;  2: open dialog
 
@@ -12499,7 +12487,8 @@ DATA_05DC6E:
 ;=========================================================================
 ; BOO MAN BLUFF (sprite $10F).
 ; Raidenthequick: init_boo_man_bluff / main_boo_man_bluff.
-; Slope-skating Boo Guy: slides down slopes carrying a sled.
+; Floats back and forth at its spawn height and flies to where a noise was made
+; ($61F2 counts down, $6EB2/$6EB4 the place).
 ;=========================================================================
 YI_NorSpr10F_BooManBluff_Init:
 init_boo_man_bluff:                         ; Raidenthequick: init_boo_man_bluff
@@ -12530,17 +12519,17 @@ CODE_05DC8F:
 
 DATA_05DCA8:
 DATA_boo_man_bluff_state_ptr:                    ; 11-entry $76,x sub-state dispatch (Boo-Man Bluff $10F)
-	dw CODE_05DF60                              ;  $0: invisible, follow Yoshi
-	dw CODE_05DF9B                              ;  $1: prep visible
-	dw CODE_05DFCC                              ;  $2: become visible / charge
-	dw CODE_05DFDE                              ;  $3: pursue Yoshi
-	dw CODE_05E010                              ;  $4: pause / about-to-pounce
-	dw CODE_05E027                              ;  $5: lunge
-	dw CODE_05E04A                              ;  $6: post-lunge recover
-	dw CODE_05E069                              ;  $7: prepare to vanish
-	dw CODE_05E087                              ;  $8: vanish-back-to-invisible
-	dw CODE_05E0B3                              ;  $9: hit-stun
-	dw CODE_05E0DC                              ;  $A: defeat / despawn
+	dw CODE_05DF60                              ;  $0: floats along
+	dw CODE_05DF9B                              ;  $1: turns around
+	dw CODE_05DFCC                              ;  $2: heard a noise ahead: stops
+	dw CODE_05DFDE                              ;  $3: heard a noise behind: stops and turns
+	dw CODE_05E010                              ;  $4: flies to the noise
+	dw CODE_05E027                              ;  $5: turns while flying to it
+	dw CODE_05E04A                              ;  $6: no more noise: slows to a stop
+	dw CODE_05E069                              ;  $7: returns to its resting pose
+	dw CODE_05E087                              ;  $8: looks around, then floats again
+	dw CODE_05E0B3                              ;  $9: another noise behind: turns
+	dw CODE_05E0DC                              ;  $A: touched Yoshi: flies up, later back to $4
 
 YI_NorSpr10F_BooManBluff_Main:
 main_boo_man_bluff:                         ; Raidenthequick: main_boo_man_bluff
@@ -13118,7 +13107,7 @@ CODE_05E0F5:
 ;=========================================================================
 ; HEADING CACTUS (sprite $0E4).
 ; Raidenthequick: init_heading_cactus / main_heading_cactus.
-; Cactus that charges when Yoshi enters its line of sight.
+; Cactus that heads a Green Needlenose ($0E5, slot in $18,x) up and down.
 ;=========================================================================
 YI_NorSpr0E4_HeadingCactus_Init:
 init_heading_cactus:                        ; Raidenthequick: init_heading_cactus
@@ -13152,12 +13141,12 @@ CODE_05E130:
 
 DATA_05E131:
 DATA_heading_cactus_state_ptr:                   ; 6-entry $76,x sub-state dispatch (Heading Cactus $0E4)
-	dw CODE_05E179                              ;  0: idle, await wind-up
-	dw CODE_05E1A4                              ;  1: wind-up animation
-	dw CODE_05E1EF                              ;  2: spit needlenose projectile
-	dw CODE_05E28F                              ;  3: post-spit cooldown
-	dw CODE_05E2C2                              ;  4: hit / disabled
-	dw CODE_05E300                              ;  5: defeat / despawn
+	dw CODE_05E179                              ;  0: without a Needlenose: waits, spawns a new one
+	dw CODE_05E1A4                              ;  1: the new one rises out of its head
+	dw CODE_05E1EF                              ;  2: heads it up: two low ones, then a high one
+	dw CODE_05E28F                              ;  3: waits for it to come down
+	dw CODE_05E2C2                              ;  4: gives way under it, then 2
+	dw CODE_05E300                              ;  5: lost it: after a while 0
 
 YI_NorSpr0E4_HeadingCactus_Main:
 main_heading_cactus:                        ; Raidenthequick: main_heading_cactus
@@ -13464,7 +13453,8 @@ CODE_05E31C:
 ;=========================================================================
 ; MUDDY BUDDY (sprite $063).
 ; Raidenthequick: init_muddy_buddy / main_muddy_buddy.
-; Mud-throwing enemy: splat-attack on Yoshi.
+; Slime that hops and runs at Yoshi, and that he can ride by landing on top.
+; Throws nothing.
 ;=========================================================================
 YI_NorSpr063_MuddyBuddy_Init:
 init_muddy_buddy:                           ; Raidenthequick: init_muddy_buddy
@@ -13480,16 +13470,16 @@ init_muddy_buddy:                           ; Raidenthequick: init_muddy_buddy
 
 DATA_05E32E:
 DATA_muddy_buddy_state_ptr:                      ; 10-entry $76,x sub-state dispatch (Muddy Buddy $063)
-	dw CODE_05E6F7                              ;  $0: idle / float
-	dw CODE_05E75E                              ;  $1: shared (alt-of-$4)
-	dw CODE_05E7AC                              ;  $2: charge attack
-	dw CODE_05E7D5                              ;  $3: throw mud
-	dw CODE_05E75E                              ;  $4: (shared with $1)
-	dw CODE_05E82A                              ;  $5: post-throw recover
-	dw CODE_05E85D                              ;  $6: hit-stun
-	dw CODE_05E898                              ;  $7: post-hit drift
-	dw CODE_05E898                              ;  $8: (shared)
-	dw CODE_05E937                              ;  $9: defeat
+	dw CODE_05E6F7                              ;  $0: stands
+	dw CODE_05E75E                              ;  $1: walks
+	dw CODE_05E7AC                              ;  $2: Yoshi near in front: squashes and hops
+	dw CODE_05E7D5                              ;  $3: lands, then runs at Yoshi
+	dw CODE_05E75E                              ;  $4: runs until its time is up
+	dw CODE_05E82A                              ;  $5: ridden: in the air
+	dw CODE_05E85D                              ;  $6: ridden: on the ground
+	dw CODE_05E898                              ;  $7: ridden: high jump
+	dw CODE_05E898                              ;  $8: ridden: low hop
+	dw CODE_05E937                              ;  $9: let go: takes its shape again
 
 DATA_05E342:
 	dw $0200,$FE00
@@ -14311,7 +14301,8 @@ CODE_05EA05:
 ;=========================================================================
 ; SPOOKY (sprite $119).
 ; Raidenthequick: init_spooky / main_spooky.
-; Revolving group of ghost faces.
+; A Shy Guy, or a Bandit, under a sheet that leaps at Yoshi and runs off with
+; Baby Mario.
 ;=========================================================================
 YI_NorSpr119_Spooky_Init:
 init_spooky:                                ; Raidenthequick: init_spooky
@@ -14330,11 +14321,11 @@ DATA_05EA1B:
 
 DATA_05EA21:
 DATA_spooky_state_ptr:                           ; 5-entry $76,x sub-state dispatch (Spooky $119)
-	dw CODE_05EC54                              ;  0: revolving idle
-	dw CODE_05ECF2                              ;  1: pause / phase prep
-	dw CODE_05ED3A                              ;  2: charge swap
-	dw CODE_05EDFD                              ;  3: split / re-form
-	dw CODE_05EC54                              ;  4: (re-uses idle)
+	dw CODE_05EC54                              ;  0: walks; leaps at Yoshi near in front
+	dw CODE_05ECF2                              ;  1: rising in the leap
+	dw CODE_05ED3A                              ;  2: falling; takes hold of a Yoshi with Baby Mario
+	dw CODE_05EDFD                              ;  3: holds on, then jumps off with Baby Mario
+	dw CODE_05EC54                              ;  4: runs off with Baby Mario
 
 YI_NorSpr119_Spooky_Main:
 main_spooky:                                ; Raidenthequick: main_spooky
@@ -15132,7 +15123,8 @@ DATA_05F07B:
 ;=========================================================================
 ; ARROW WHEEL (sprites $11E Brown / $11F Blue).
 ; Raidenthequick: init_arrow_wheel / main_arrow_wheel.
-; Rotating wheel ride; arrow buttons spin it.
+; A wheel that spins until Yoshi steps on it, then flies the way its arrow
+; points (CODE_05F1F6, CODE_05F2F6). Blue vanishes after a while.
 ;=========================================================================
 YI_NorSpr11E_BrownArrowWheel_Init:
 YI_NorSpr11F_BlueArrowWheel_Init:
@@ -15806,7 +15798,8 @@ DATA_05F5A7:
 ;=========================================================================
 ; POW BLOCK (sprite $097).
 ; Raidenthequick: init_POW / main_pow_block.
-; Hits with egg cause screen-wide enemy clear.
+; Hit from below it shakes the screen and defeats enemies (CODE_0294B4), and
+; shrinks with each hit; the third is the last.
 ;=========================================================================
 YI_NorSpr097_POWBlock_Init:
 init_POW:                                   ; Raidenthequick: init_POW
@@ -15829,9 +15822,9 @@ CODE_05F5B8:
 
 DATA_05F5CC:
 DATA_pow_block_state_ptr:                        ; 3-entry $76,x sub-state dispatch (POW Block $097)
-	dw CODE_0580C2                              ;  0: idle (GSU delta-facing stub)
-	dw CODE_05F6BF                              ;  1: detonate -- spawn screen-wide kill effect
-	dw CODE_0580C2                              ;  2: post-detonate (stub)
+	dw CODE_0580C2                              ;  0: ready (does nothing)
+	dw CODE_05F6BF                              ;  1: hit: shrinks to the next size
+	dw CODE_0580C2                              ;  2: waits for Yoshi to let go of it (does nothing)
 
 YI_NorSpr097_POWBlock_Main:
 main_pow_block:                             ; Raidenthequick: main_pow_block

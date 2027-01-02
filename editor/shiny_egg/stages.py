@@ -33,9 +33,7 @@ from shiny_egg.preview import (
 from shiny_egg.project import Project
 from shiny_egg.stage_names import NAME_LABELS, stage_names
 from shiny_egg.workspace import saved
-from yi_tools.asm_text import FONT_FILE
 from yi_tools.level_data import SLOTS, SLOTS_PER_WORLD
-from yi_tools.paths import GAME_FOLDER
 from yi_tools.rom_map import labels_beside, table
 
 PROPERTIES = "DATA_object_property_table"
@@ -59,9 +57,6 @@ HEADER_BITS_END = "CODE_unpack_level_header"
 #: The Rotating Doors, the sprite that writes :data:`DOOR_WARPS` into the
 #: screen-exit table.
 ROTATING_DOORS = 0x01F
-
-#: The font table the stage names are written in, relative to the overlay.
-FONT_TABLE = Path(GAME_FOLDER) / FONT_FILE
 
 #: A ``DATA_map_level_entrances`` record: level-data ID, X, Y, next slot.
 ENTRANCE_LENGTH = 4

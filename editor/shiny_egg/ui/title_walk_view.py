@@ -90,13 +90,13 @@ def warnings(found: island.TitleIsland, points: tuple[Point, ...], world: int) -
     if len(wrapped) == 1:
         lines.append(
             f"The step to point {wrapped[0]} is over 127 on an axis: Yoshi walks "
-            "the other way round the island."
+            "the other way around the island."
         )
     elif wrapped:
         named = ", ".join(wrapped[:-1]) + f" and {wrapped[-1]}"
         lines.append(
             f"The steps to points {named} are over 127 on an axis: Yoshi walks "
-            "the other way round the island."
+            "the other way around the island."
         )
     return "\n".join(lines)
 
@@ -142,7 +142,7 @@ class WalkEditor(QObject):
         column.addWidget(self.warning)
         self.start_label = QLabel()
         self.start_label.setToolTip(
-            "Where the walk starts: the world's Yoshi, set on the Island tab"
+            "Where the walk starts: the world's Yoshi, set on the Island tab."
         )
         column.addWidget(self.start_label)
         self.model = QStandardItemModel(0, len(COLUMNS))
@@ -160,20 +160,23 @@ class WalkEditor(QObject):
         self.add_button = push_button(
             "Add Poi&nt",
             self.add_point,
-            "Add a point after the selected one, halfway to the next, or a copy "
-            "of the last at the end with none selected",
+            (
+                "Add a point.\n"
+                "• With one selected: after it, halfway to the next\n"
+                "• With none selected: a copy of the last, at the end"
+            ),
         )
         self.remove_button = push_button(
             "Remove Point",
             self.remove_point,
-            "Remove the selected point (Delete); a walk keeps one",
+            ("Remove the selected point (Delete).\nA walk keeps at least one."),
         )
         column.addLayout(button_row(None, (self.add_button, self.remove_button)))
 
         fields = section(column, "Selected point")
-        self.x_box = signed_box("The point's x on the island: east is up")
-        self.y_box = signed_box("The point's y on the island: north is up")
-        self.height_box = signed_box("How high above the island Yoshi is there")
+        self.x_box = signed_box("The point's X on the island. Higher is farther east.")
+        self.y_box = signed_box("The point's Y on the island. Higher is farther north.")
+        self.height_box = signed_box("How high above the island Yoshi is there.")
         self.x_box.valueChanged.connect(lambda _v: self._point_typed())
         self.y_box.valueChanged.connect(lambda _v: self._point_typed())
         self.height_box.valueChanged.connect(self._height_typed)

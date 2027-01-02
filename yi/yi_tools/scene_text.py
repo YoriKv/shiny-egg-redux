@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from yi_tools import asm_lex
-from yi_tools.asm_text import TextError, quoted
+from yi_tools.asm_text import TextError, close_run, quoted
 
 #: Each kind's table file, holding its bodies and nothing else, and the bank
 #: file that includes it, within the game folder.
@@ -255,18 +255,13 @@ def ending_rows(items: Sequence[EndingItem], names: Mapping[int, str]) -> list[s
     rows: list[str] = []
     run = bytearray()
 
-    def close() -> None:
-        if run:
-            rows.append("\tdb " + ",".join(quoted(bytes(run), names)))
-            run.clear()
-
     for item in items:
         if isinstance(item, Glyph):
             run.append(item.code)
         else:
-            close()
+            close_run(rows, run, names)
             rows.append(f"\tdw ${item.byte:02X}{ESCAPE:02X}")
-    close()
+    close_run(rows, run, names)
     rows.append("\tdw $FFFF")
     return rows
 
@@ -368,7 +363,4 @@ def credits_rows(lines: Sequence[CreditsLine]) -> list[str]:
     writes them."""
     data = credits_bytes(lines)
     words = [data[at] | data[at + 1] << 8 for at in range(0, len(data), 2)]
-    return [
-        "\tdw " + ",".join(f"${word:04X}" for word in words[at : at + 8])
-        for at in range(0, len(words), 8)
-    ]
+    return asm_lex.dw_rows(words, 8)

@@ -29,7 +29,7 @@
 ;#   $11C LakituCloud                               -- $0DDB7C / $0DDB99
 ;#   $109/$10A/$10B TapTap family                   -- $0DE34D / $0DE3A8
 ;#   $134 BabyBowser (boss fight)                   -- $0DC50C / $0DC55B
-;#       RideYoshiRt at $0DE9F9 (cinematic mounted-on-Yoshi intro)
+;#       RideYoshiRt at $0DE9F9 (small fight: Bowser sitting on Yoshi after landing on him)
 ;#   $08E BowserRoomKamek                           -- $0DEAD3 / $0DEB70
 ;#   $128 GroundRippleInBabyBowserRoom              -- $0DF02C / $0DF038
 ;#   $0CF BowserRocks (BG quake)                    -- (init) / $0DF6FE main
@@ -4285,7 +4285,7 @@ CODE_0DA0B0:
 ;---------------------------------------------------------------------------
 
 DATA_0DA0F0:
-; note: slots 3 and 4 are literal `dw $0004` (byte values, not code addresses). The current main_shark_chomp state-transition logic skips them entirely -- they look like leftover sentinels from a development branch where the state machine had 8-9 states rather than the 5 in production. See docs/yi/sprites/fish.md.
+; main_shark_chomp's state ptrs, by $76,x doubled. States $03 and $04 have no routine: their entries are the literal $0004. CODE_0DA21E still selects $03 under an autoscroller, so the shark and a scroll do not work together. See docs/yi/sprites/fish.md.
 	dw CODE_0DA21E
 	dw CODE_0DA24A
 	dw CODE_0DA270
@@ -8871,7 +8871,7 @@ CODE_0DC505:
 ; The fight has two phases: (1) on-foot at normal size, (2) giant Bowser (post-
 ; Kamek transformation). $134 handles BOTH phases (state machine in Main).
 ; Supporting cast spawned by this handler: $0CF BowserRocks (rumble), $128
-; GroundRipple (screen-shake), $0CE BowserFire (breath), $008 FallingRubble,
+; GroundRipple (small fight only), $0CE BowserFire (breath), $008 FallingRubble,
 ; $0AC FallingRockArrowAndShadow (giant-Bowser rock attack telegraph + shadow).
 ; All of those live in the end-of-bank cluster below ($0DF6FE+).
 ; See docs/yi/boss-engine.md.
@@ -8886,9 +8886,9 @@ init_baby_bowser:
 ;-------------------------------------------------------------------------
 ; DATA_baby_bowser_phase_ptrs -- Baby Bowser per-phase pointer table (39 entries).
 ; Indexed (via ASL of $76,x) by Baby Bowser's current AI phase. The first
-; ~$13 entries are the small-Bowser intro / hop / chase; entries $13-$15
-; jump into Kamek's "throw the magic dust" handlers (CODE_0DEBAA /
-; CODE_0DEBE7); entries $16+ run the giant-Bowser phase.
+; $12 entries are the small fight and its end, $12 the first-visit intro; $13-$15
+; are the later-visit intro, run through Bowser-room Kamek's first two handlers
+; (CODE_0DEBAA / CODE_0DEBE7); entries $16+ run the giant-Bowser phase.
 ;
 ; Baby Bowser itself is documented in docs/yi/boss-engine.md §10 Q3. The supporting
 ; cast that coordinates with this phase machine (FallingRubble $008, GiantEgg
@@ -11480,8 +11480,8 @@ DATA_0DE9F5:
 	dw $FE00,$0200
 
 ;---------------------------------------------------------------------------
-; Sprite $134 RideYoshi handler -- the cinematic where Baby Bowser is briefly
-; mounted on Yoshi during the fight intro. No Raiden equivalent.
+; Sprite $134 RideYoshi handler -- the small fight, after Bowser lands on Yoshi:
+; he sits on Yoshi's back until shaken or pounded off. No Raiden equivalent.
 ;---------------------------------------------------------------------------
 YI_NorSpr134_BabyBowser_RideYoshiRt:
 ride_yoshi_baby_bowser:
@@ -11594,8 +11594,9 @@ CODE_0DEAD2:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $08E: Kamek as he appears in the Baby Bowser room (the one who casts
-; the giant transformation). Raiden: init_bowser_room_kamek.
+; Sprite $08E: Kamek in the Baby Bowser room's first-visit intro, which ends with
+; Bowser squashing him. $048 casts the giant transformation. On a later visit this
+; Init only sets Bowser up and despawns. Raiden: init_bowser_room_kamek.
 ;---------------------------------------------------------------------------
 YI_NorSpr08E_BowserRoomKamek_Init:
 init_bowser_room_kamek:
@@ -11606,7 +11607,7 @@ init_bowser_room_kamek:
 	JSL.l CODE_spawn_sprite_active
 	STY.w $105E
 	STZ.w $105C
-	LDA.w !RAM_YI_Level_BabyBowerHasBeenVisitedBeforeFlagLo
+	LDA.w !RAM_YI_Level_BabyBowserHasBeenVisitedBeforeFlagLo
 	BEQ.b CODE_0DEB33
 	LDA.w #$0100
 	STA.w $70E2,y
@@ -11634,7 +11635,7 @@ CODE_0DEB05:
 	JML.l CODE_03A31E
 
 CODE_0DEB33:
-	INC.w !RAM_YI_Level_BabyBowerHasBeenVisitedBeforeFlagLo
+	INC.w !RAM_YI_Level_BabyBowserHasBeenVisitedBeforeFlagLo
 	LDA.w #$0150
 	STA.w $70E2,y
 	LDA.w #$077D
@@ -11658,8 +11659,7 @@ CODE_0DEB58:
 ;-------------------------------------------------------------------------
 ; DATA_bowser_room_kamek_state_ptrs -- Bowser-room Kamek per-sub-state pointer table.
 ; Indexed by $76,x (Kamek's animation/AI phase). 10 entries drive the
-; "cinematic intro" -> "throw Bowser" -> "watch fight" sequence in the
-; Baby Bowser arena.
+; first-visit intro: talk -> fly to Bowser -> squashed by him -> fly off.
 ;-------------------------------------------------------------------------
 DATA_bowser_room_kamek_state_ptrs:
 DATA_0DEB5C:
@@ -12200,10 +12200,11 @@ CODE_0DF034:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $128: Ground-shake-ripple visual in the Baby Bowser room.
+; Sprite $128: shock wave along the floor in the small Baby Bowser fight, spawned in
+; pairs by a ground pound or Bowser's landing. Hurts Yoshi and small Bowser.
 ; No standalone Raiden init label; logic flows into main_ground_shake.
 ;---------------------------------------------------------------------------
-YI_NorSpr128_GroundRippleInBabyBowerRoom_Init:
+YI_NorSpr128_GroundRippleInBabyBowserRoom_Init:
 init_ground_shake_ripple:
 ;$0DF037
 	RTL
@@ -12213,7 +12214,7 @@ init_ground_shake_ripple:
 ;---------------------------------------------------------------------------
 ; Sprite $128 main. Raiden: main_ground_shake.
 ;---------------------------------------------------------------------------
-YI_NorSpr128_GroundRippleInBabyBowerRoom_Main:
+YI_NorSpr128_GroundRippleInBabyBowserRoom_Main:
 main_ground_shake_ripple:
 ;$0DF038
 	JSR.w CODE_0DF058
@@ -12345,7 +12346,7 @@ CODE_0DF13D:
 
 CODE_0DF13F:
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,y
-	CMP.w #!Define_YI_NorSpr128_GroundRippleInBabyBowerRoom
+	CMP.w #!Define_YI_NorSpr128_GroundRippleInBabyBowserRoom
 	BNE.b CODE_0DF0DC
 	TYA
 	CMP.w $7A36,x
@@ -13110,7 +13111,7 @@ CODE_0DF8E9:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $026: Giant egg sprite that Baby Bowser produces post-fight.
+; Sprite $026: the egg Yoshi throws at giant Bowser, released by the Baron $0CD.
 ; Raiden: init_baby_bowser_egg.
 ;---------------------------------------------------------------------------
 YI_NorSpr026_BowserFightGiantEgg_Init:

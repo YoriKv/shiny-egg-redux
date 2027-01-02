@@ -32,7 +32,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -76,7 +75,7 @@ TECHNICAL = "Technical details"
 #: The cartridge RAM's label, and what choosing a size means.
 RAM_LABEL = "Cartridge &RAM:"
 RAM_TIP = (
-    "How much RAM the cartridge has for the SuperFX chip and the save files. "
+    "RAM in the cartridge, for the SuperFX chip and the save files.\n"
     "Only features and patches made for it use more than the original's."
 )
 RAM_NOTE = (
@@ -152,8 +151,7 @@ class FeaturesDialog(QDialog):
         column.addWidget(self._technical_toggle, 0, Qt.AlignmentFlag.AlignLeft)
         column.addWidget(self._technical)
         column.addStretch(1)
-        self._pane = scrolled(pane)
-        self._pane.setFrameShape(QFrame.Shape.NoFrame)
+        self._pane = scrolled(pane, frame=False)
         self._pane.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         self._ram = QComboBox()

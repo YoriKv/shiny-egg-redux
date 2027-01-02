@@ -125,7 +125,7 @@ class ScaleBar(QWidget):
 
     def _boxes(self, area: QRect) -> list[tuple[Any, QRect]]:
         """Every run and the rectangle it gets, in order. Both edges are
-        rounded from the run's own offsets, so neighbours share an edge, and
+        rounded from the run's own offsets, so neighbors share an edge, and
         a run narrower than :data:`MINIMUM_WIDTH` is widened rather than
         dropped."""
         extent = self._extent()

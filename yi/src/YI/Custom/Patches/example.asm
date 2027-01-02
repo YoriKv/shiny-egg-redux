@@ -1,6 +1,6 @@
 ; @name Example: Flutter Kick
-; @description The worked example of a patch: a flutter starts with a burst at each of Yoshi's feet, and
-; @description it pops instead of whirring. Read the file top to bottom to learn the format.
+; @description A worked example of a patch: a flutter starts with a burst at each of Yoshi's feet,
+; @description and pops instead of whirring. Read the file top to bottom to learn the format.
 ; @author Shiny Egg
 ; @category Examples
 ;

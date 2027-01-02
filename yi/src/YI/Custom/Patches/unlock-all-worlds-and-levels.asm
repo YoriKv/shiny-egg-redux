@@ -1,6 +1,6 @@
 ; @name Unlock All Worlds and Levels
-; @description Every save file, when loaded, is filled out with every item and every level unlocked, so any
-; @description world and level can be walked to on the map. A new file still plays the prologue first.
+; @description Unlocks every item and level in a save file when it is loaded, so any world and level
+; @description can be walked to on the map. A new file still plays the prologue first.
 ; @author Shiny Egg
 ; @category Cheats
 ;

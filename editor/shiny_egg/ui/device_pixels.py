@@ -2,7 +2,7 @@
 
 On a display scaled to 125% or 150% a logical pixel is 1.25 or 1.5 physical
 ones, so a whole logical zoom is not a whole physical one, and a
-nearest-neighbour blit lands its columns unevenly: 2, 1, 2, 1 wide. A
+nearest-neighbor blit lands its columns unevenly: 2, 1, 2, 1 wide. A
 :class:`Magnification` is what a requested zoom lands on instead: a whole
 ratio of physical pixels to picture pixels, ``across`` physical pixels for
 every ``per`` picture pixels, one of the two always 1. Enlarged, every picture

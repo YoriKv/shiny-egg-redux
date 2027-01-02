@@ -164,7 +164,7 @@ def level_runs(main: SymbolFile) -> list[LevelRun]:
 
 
 class FreeSpan(NamedTuple):
-    """A run of free bytes a pass labelled: its image span and its label."""
+    """A run of free bytes a pass labeled: its image span and its label."""
 
     start: int
     end: int

@@ -57,13 +57,12 @@ from shiny_egg.ui.device_pixels import Magnification
 from shiny_egg.ui.editing_kinds import Editors
 from shiny_egg.ui.hover_preview import REST_MS, HoverPreview
 from shiny_egg.ui.messages import filter_line
-from shiny_egg.ui.settings import load_bool_setting, save_bool_setting
 
 #: The item role of the text a row is filtered by.
 SOUGHT = Qt.ItemDataRole.UserRole + 1
 
 #: The last line of a row's tooltip.
-SEEK_TIP = "Shift+click to find where it is used"
+SEEK_TIP = "Shift+click to find where it is used."
 
 
 #: The third switch's words, the same in both lists.
@@ -132,15 +131,6 @@ def thumbnail(image: QImage | None, ratio: float, factor: int) -> QIcon:
         painter.end()
     box.setDevicePixelRatio(ratio)
     return QIcon(QPixmap.fromImage(box))
-
-
-def remembered_switch(text: str, tip: str, key: str) -> QCheckBox:
-    """A switch, off until it is first turned on, remembered under ``key``."""
-    switch = QCheckBox(text)
-    switch.setToolTip(tip)
-    switch.setChecked(load_bool_setting(key, False))
-    switch.toggled.connect(lambda on: save_bool_setting(key, on))
-    return switch
 
 
 class ShiftClicks(QObject):

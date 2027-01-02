@@ -45,9 +45,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
 from yi_tools import asm_lex
-from yi_tools.codegraph import NO_FALLTHROUGH, CodeGraph
+from yi_tools.codegraph import CALL_OPS, NO_FALLTHROUGH, CodeGraph
 from yi_tools.codegraph_gsu import SPLIT_DUAL
 from yi_tools.custom_sprites import read_tables
+from yi_tools.opcodes import DATA_DIRECTIVES, SUPERFX_BRANCHES
 from yi_tools.sprite_scan import (
     BRANCH_EQ,
     BRANCH_ORDER,
@@ -130,11 +131,8 @@ _KEEP_A = frozenset(
     PLX PLY PLB PLP PLD SEP REP SEC CLC SEI CLI CLD SED CLV TAX TAY TXY TYX
     TXS TCD TCS INX INY DEX DEY NOP WDM""".split()
 )
-_CALLS = frozenset({"JSL", "JSR", "JML", "JMP"})
 _PUSHES = frozenset("PHA PHX PHY PHP PHB PHD PHK PEA PEI PER".split())
 _PULLS = frozenset("PLA PLX PLY PLP PLB PLD".split())
-#: Data: code above it does not fall through into what follows.
-_DATA = frozenset({"DB", "DW", "DL", "DD"})
 _TABLE = re.compile(r"^([A-Za-z_]\w*)\s*,\s*[xyXY]$")
 
 
@@ -262,7 +260,8 @@ def _a_sources(
                     parsed
                     and parsed[1] == name
                     and (
-                        parsed[0] in BRANCH_EQ | BRANCH_ORDER | _CALLS | {"BRA", "BRL"}
+                        parsed[0]
+                        in BRANCH_EQ | BRANCH_ORDER | CALL_OPS | {"BRA", "BRL"}
                     )
                 ):
                     more = _a_sources(ctx, statements, other, seen | {name})
@@ -284,7 +283,7 @@ def _a_sources(
             if index is None:
                 return None
             continue
-        if op in NO_FALLTHROUGH or op in _DATA:
+        if op in NO_FALLTHROUGH or op in DATA_DIRECTIVES:
             if not found:
                 found = _shifted(_dispatched(ctx, statements, crossed), offsets, table)
             return found
@@ -487,9 +486,9 @@ def _init_after(ctx, statements, index, slot, inits) -> str:
         op, arg = parsed
         target = ctx.addr(arg.strip().removeprefix("#"))
         if "X" in held and target is not None:
-            if target in inits.dispatch and (op in _CALLS or op == "LDA"):
+            if target in inits.dispatch and (op in CALL_OPS or op == "LDA"):
                 return ROW_INIT
-            if target in inits.rows and (op in _CALLS or op in ("BRA", "BRL")):
+            if target in inits.rows and (op in CALL_OPS or op in ("BRA", "BRL")):
                 return STOCK_INIT
         if op in ("STA", "STZ") and STATUS_FIELD in arg:
             index_register = arg.rsplit(",", 1)[-1].strip().upper()
@@ -538,7 +537,7 @@ def _sites_65816(
             continue
         op, arg = parsed
         named = _named(labels, file, number)
-        if op in _CALLS and ctx.addr(arg) in ctx.spawns:
+        if op in CALL_OPS and ctx.addr(arg) in ctx.spawns:
             kind = SPAWN
         elif op == "STA" and reads_id(ctx, arg) and SPAWN_NAME not in named:
             kind = MORPH
@@ -562,10 +561,6 @@ def _named(labels, file: str, line: int) -> str:
 
 # ---------------------------------------------------------------------------
 # The SuperFX
-
-
-#: SuperFX branches, each followed by one delay-slot instruction.
-_GSU_BRANCHES = frozenset("BRA BGE BLT BNE BEQ BPL BMI BCC BCS BVC BVS".split())
 
 
 def _merged(states: list[list]) -> list:
@@ -638,7 +633,7 @@ def _sites_gsu(ctx: Context, file: str, spans, labels, entries) -> Iterator[Spaw
                             held_spawns[last_spawn] = replace(
                                 held_spawns[last_spawn], init=ROW_INIT
                             )
-                    if mnemonic in _GSU_BRANCHES:
+                    if mnemonic in SUPERFX_BRANCHES:
                         pending = None
                         branch = (a0 or "", mnemonic == "BRA")
                         continue

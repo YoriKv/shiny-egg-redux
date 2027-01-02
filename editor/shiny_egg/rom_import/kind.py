@@ -5,7 +5,7 @@ A kind reads its content out of any image (:meth:`Kind.read`), plans what
 importing it would do to a project (:meth:`Kind.plan`), stages that plan
 (:meth:`Kind.apply`), and says how a build differs from what the plan made
 the project hold (:meth:`Kind.compare`). Importing a kind replaces the
-project's content of that kind: afterwards each entry is the image's, or the
+project's content of that kind: afterward each entry is the image's, or the
 stock cartridge's where the plan skips it, and nothing of the project's own
 remains.
 ``docs/editor/rom-import.md`` is the design.
@@ -15,6 +15,7 @@ Qt-free.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -48,6 +49,16 @@ class Item:
 
     subject: str
     detail: str
+
+
+def overwritten[T](have: Iterable[T], stock: Iterable[T], target: Iterable[T]) -> bool:
+    """Whether the import puts ``target`` over a value of the project's own:
+    one of ``have`` that is neither ``stock``'s, the original game's, nor
+    what the import leaves."""
+    return any(
+        mine not in (held, final)
+        for mine, held, final in zip(have, stock, target, strict=True)
+    )
 
 
 @dataclass(frozen=True)

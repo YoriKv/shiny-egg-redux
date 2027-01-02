@@ -48,16 +48,16 @@ def range_note(kind: AddedKind) -> str:
     field's tooltip, and the note under a form that asks for the number
     alone."""
     return (
-        f"A hex number, {kind.spelled(kind.first)} to {kind.spelled(kind.last)}, "
-        f"that no other added {kind.format} file uses, while there is room for "
-        f"more added files. The lowest free number is filled in."
+        f"A hex number from {kind.spelled(kind.first)} to {kind.spelled(kind.last)} "
+        f"that no other added {kind.format} file uses. The lowest free number is "
+        "filled in."
     )
 
 
 ADD_TITLE = "Add a Graphics File"
 ADD_HINT = (
-    "A new graphics file, in the format of the slots that load it. Nothing "
-    "uses it until you give it to a level in Level > Level Graphics."
+    "A new graphics file, in the format of the slots that load it.\n"
+    "Nothing uses it until you choose it in Level > Level Graphics."
 )
 #: Said under the add form when the sprite shape is chosen
 #: (``docs/yi/graphics-assets.md`` §5.2).
@@ -77,19 +77,21 @@ DUPLICATE_HINT = "{name} is copied to a new file with the number typed here."
 COPY_OF = "Copy of {name}"
 DESCRIBE_TITLE = "Describe a {noun}"
 DESCRIBE_HINT = (
-    "What {name} is for, shown as its Description here and in Level > Level "
-    "Graphics. Left empty, it says only that this project added it."
+    "What {name} is for, shown in the Description column and in Level > Level "
+    "Graphics.\n"
+    "Left empty, it says only that this project added it."
 )
 ADD_TILEMAP_TITLE = "Add a Tilemap"
 ADD_TILEMAP_HINT = (
-    "A new blank tilemap for a level's Layer 2 or Layer 3. Nothing uses it "
-    "until you give it to a level in Level > Level Graphics."
+    "A new blank tilemap for a level's Layer 2 or Layer 3.\n"
+    "Nothing uses it until you choose it in Level > Level Graphics."
 )
 #: The description field's placeholder, and its tooltip.
 DESCRIPTION_PLACEHOLDER = "Optional: shown in the Description column"
 DESCRIPTION_TIP = (
-    f"What the file is for, up to {DESCRIPTION_LENGTH} characters, shown as "
-    f"its Description here and in Level > Level Graphics."
+    "What the file is for, shown in the Description column and in Level > Level "
+    "Graphics.\n"
+    f"Up to {DESCRIPTION_LENGTH} characters."
 )
 
 

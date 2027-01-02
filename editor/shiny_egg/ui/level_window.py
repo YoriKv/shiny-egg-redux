@@ -13,10 +13,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QWidget
 
 from shiny_egg import APP_NAME
-from shiny_egg.ui.messages import FEATURES, note
+from shiny_egg.ui.messages import FEATURES, note, push_button
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 
 if TYPE_CHECKING:
@@ -53,9 +53,7 @@ class LevelWindow(QDialog):
         asks for Project > Features: :attr:`feature_off` and
         :attr:`features_button`, which :meth:`_show` shows or hides."""
         self.feature_off = note(off)
-        self.features_button = QPushButton(FEATURES)
-        self.features_button.setAutoDefault(False)
-        self.features_button.clicked.connect(self.features_requested)
+        self.features_button = push_button(FEATURES, self.features_requested.emit)
         row = QHBoxLayout()
         row.addWidget(self.feature_off, 1)
         row.addWidget(self.features_button)
@@ -72,7 +70,7 @@ class LevelWindow(QDialog):
         self._show_now()
 
     def _show_now(self) -> None:
-        """Show now: a coming showing is cancelled, as this one replaces
+        """Show now: a coming showing is canceled, as this one replaces
         it."""
         self._showing.cancel()
         self._show()

@@ -49,8 +49,8 @@ from shiny_egg.graphics import after_graphics
 from shiny_egg.levels import LEVEL_FOLDER, expandable, label, level_files, stock_folder
 from shiny_egg.project import ASSETS_NAME, Project
 from shiny_egg.project_history import stock as stock_file
-from shiny_egg.stages import FONT_TABLE
-from shiny_egg.wording import plural
+from shiny_egg.strings_font import FONT_TABLE
+from shiny_egg.wording import quantity
 from yi_tools import asm_text, strings_layout
 from yi_tools.assets import EXTRACT
 from yi_tools.features import (
@@ -405,7 +405,7 @@ def over_text(found: Budget) -> str:
     """What an over budget means, lower-case: ``Bank4C is 12 bytes over its
     room; the build will refuse it until...``."""
     if found.free < 0:
-        what = f"{found.region} is {_bytes(-found.free)} over its space"
+        what = f"{found.region} is {quantity(-found.free, 'byte')} over its space"
     else:
         what = f"{found.region} does not fit: {found.problem}"
     return (
@@ -417,7 +417,3 @@ def over_text(found: Budget) -> str:
 def outgrown(level: int, found: Budget) -> str:
     """The sentence that says an edit took ``level`` past its room."""
     return f"Level {label(level)}: {over_text(found)}"
-
-
-def _bytes(count: int) -> str:
-    return f"{count:,} {plural(count, 'byte')}"

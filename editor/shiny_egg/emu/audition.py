@@ -5,7 +5,7 @@ child runs one; this one opens no cartridge. It is handed ``.spc`` files one
 at a time -- a cold-boot image the Audio window composed
 (:func:`yi_tools.spc.cold_boot`) -- and Mesen opens each as a console of its
 own: the SPC700 resumes from the file's registers over its audio RAM, the
-65816 stops at once, and the sound device plays what the DSP mixes, at the
+65816 stops immediately, and the sound device plays what the DSP mixes, at the
 console's speed.
 
 A core is built with sound at construction and a process holds one, so this

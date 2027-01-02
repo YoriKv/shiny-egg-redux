@@ -23,11 +23,12 @@ Standard library only.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from yi_tools import asm_lex
 from yi_tools.features import MSU1
 from yi_tools.paths import DEFAULTS, GAME_FOLDER, replace_file, write_overlay
 from yi_tools.sites import (
@@ -117,22 +118,6 @@ def msu_path(rom: Path) -> Path:
     return rom.with_name(f"{rom.stem}.msu")
 
 
-def owner(name: str) -> str:
-    """What the part named ``name`` holds, in a person's words, by the
-    feature that names it: ``added graphics``
-    (:func:`yi_tools.added_graphics.is_part`), ``imported songs``
-    (:func:`yi_tools.audio_songs.is_part`). :class:`ValueError` for a name
-    no feature gives a part."""
-    # Imported here: the features that lay parts out import this module.
-    from yi_tools import added_graphics, audio_songs
-
-    if added_graphics.is_part(name):
-        return added_graphics.PART_OWNER
-    if audio_songs.is_part(name):
-        return audio_songs.PART_OWNER
-    raise ValueError(f"no feature puts a part named {name!r} in the MSU-1 data file")
-
-
 #: The head of ``MSU1/Stamp.asm``, under and over a rule as the source's
 #: files have.
 _HEAD = (
@@ -144,7 +129,6 @@ _HEAD = (
     "output directory (yi_tools/msu.py); Features/Defaults/ holds the stamp "
     "of a file of no parts.",
 )
-_RULE = ";" + "#" * 109
 
 
 def fragment(stamp: bytes) -> str:
@@ -152,7 +136,7 @@ def fragment(stamp: bytes) -> str:
     assert len(stamp) == STAMP_BYTES
     head = [f";# {line}".rstrip() for line in _HEAD]
     spelled = ",".join(f"${byte:02X}" for byte in stamp)
-    return "\n".join([_RULE, *head, _RULE, "", f"\tdb {spelled}", ""])
+    return "\n".join([asm_lex.RULE, *head, asm_lex.RULE, "", f"\tdb {spelled}", ""])
 
 
 def write_stamp(output_dir: Path, laid: MsuFile | None) -> Path | None:
@@ -168,6 +152,17 @@ class MsuError(Exception):
     person."""
 
 
+def held(path: Path, act: Callable[[], object]) -> None:
+    """Run ``act`` on ``path``, :class:`MsuError` naming it when another
+    program holds it open."""
+    try:
+        act()
+    except PermissionError:
+        raise MsuError(
+            f"{path.name} is open in another program: close it and build again"
+        ) from None
+
+
 def write_beside(rom: Path, laid: MsuFile | None) -> Path | None:
     """Write ``laid`` at :func:`msu_path` of ``rom``, beside and renamed over
     it, and return the path; with none, remove a file an earlier build left
@@ -177,15 +172,13 @@ def write_beside(rom: Path, laid: MsuFile | None) -> Path | None:
     Windows keeps it from being replaced or removed: an emulator running the
     ROM does. The ROM is then this build's and the file the last one's."""
     path = msu_path(rom)
-    try:
-        if laid is None:
-            path.unlink(missing_ok=True)
-            return None
-        replace_file(path, lambda written: written.write_bytes(laid.data))
-    except PermissionError:
-        raise MsuError(
-            f"{path.name} is open in another program: close it and build again"
-        ) from None
+    if laid is None:
+        held(path, lambda: path.unlink(missing_ok=True))
+        return None
+    held(
+        path,
+        lambda: replace_file(path, lambda written: written.write_bytes(laid.data)),
+    )
     return path
 
 

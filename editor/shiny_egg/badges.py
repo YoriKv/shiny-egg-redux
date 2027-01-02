@@ -35,7 +35,7 @@ class Shape(Enum):
     #: Its content on a rounded box of its role's fill, inside a corner of
     #: its box; left out where the canvas shrinks the level.
     PILL = "pill"
-    #: One symbol in its role's colour round a dark halo, on the middle of
+    #: One symbol in its role's color around a dark halo, on the middle of
     #: its box; kept where the canvas shrinks the level, larger than the box,
     #: so it stays findable.
     MARKER = "marker"
@@ -46,7 +46,7 @@ class Shape(Enum):
 
 
 class Role(Enum):
-    """What a badge tells, which its colours say."""
+    """What a badge tells, which its colors say."""
 
     #: A variant, or a winged cloud's prize.
     VARIANT = "variant"
@@ -126,7 +126,7 @@ def spelled(text: str) -> tuple[Part, ...]:
 
 @dataclass(frozen=True)
 class Face:
-    """What a badge shows: its content and its colour role."""
+    """What a badge shows: its content and its color role."""
 
     content: tuple[Part, ...]
     role: Role

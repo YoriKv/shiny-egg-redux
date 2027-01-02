@@ -38,7 +38,7 @@ DR = 0x01  # door
 BD = 0x02  # bonus door
 TAG_SHIFT = 3
 #: The secondary tags the editor tells apart, the overlay and the sprites'
-#: neighbours, by what the game does with them (``docs/yi/superfx.md``
+#: neighbors, by what the game does with them (``docs/yi/superfx.md``
 #: §3.3.2 has all 28).
 LAVA = 0x05  # every probe: the lava death
 COIN = 0x06
@@ -49,7 +49,7 @@ SUPER_BABY_MARIO_BLOCK = 0x10  # solid while Baby Mario is Super
 DONUT_LIFT = 0x11  # stood on: a donut lift
 PIPE = 0x14
 SWITCH_COIN = 0x16  # a coin while the ! switch runs
-ICE = 0x17  # a sprite starting in it is centred in the block
+ICE = 0x17  # a sprite starting in it is centered in the block
 UNSTABLE_SNOW = 0x18  # stood on: an unstable snow platform
 HURTS_FROM_ABOVE = 0x19  # the foot probes: hurt
 ICICLE = 0x1A  # the head probes: hurt
@@ -117,7 +117,7 @@ class Fill(Enum):
 
 
 class Group(Enum):
-    """The behaviour group a cell's dotted outline names."""
+    """The behavior group a cell's dotted outline names."""
 
     PIPE = "Pipe mouth"
     BONUS_DOOR = "Bonus door"
@@ -150,7 +150,7 @@ def cell_fill(entry: bytes, entry_bits: int = 0) -> Fill | None:
 
 
 def cell_group(entry: bytes) -> Group | None:
-    """The behaviour group of a cell of page ``entry``, or ``None``."""
+    """The behavior group of a cell of page ``entry``, or ``None``."""
     shape, doors = entry[0], entry[1]
     tag = doors >> TAG_SHIFT
     if tag == PIPE:

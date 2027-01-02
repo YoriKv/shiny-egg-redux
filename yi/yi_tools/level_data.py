@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -115,6 +115,20 @@ def decode_sprite_record(raw: bytes) -> tuple[int, int, int]:
     """The sprite ID, column and row of the sprite record ``raw``."""
     low, high, x = raw
     return low | (high & 1) << 8, x, high >> 1
+
+
+def sprite_records(stream: bytes) -> Iterator[tuple[int, int, int]]:
+    """Each record of a sprite stream (:func:`decode_sprite_record`), to its
+    terminator; :class:`ValueError` once the bytes run out with none."""
+    for at in range(0, len(stream), SPRITE_RECORD_LENGTH):
+        raw = stream[at : at + SPRITE_RECORD_LENGTH]
+        if raw.startswith(SPRITE_TERMINATOR):
+            return
+        if len(raw) < SPRITE_RECORD_LENGTH:
+            break
+        yield decode_sprite_record(raw)
+    count = len(stream) // SPRITE_RECORD_LENGTH
+    raise ValueError(f"the sprite stream has no $FF $FF after {count} records")
 
 
 def encode_sprite_record(sprite: int, x: int, y: int) -> bytes:

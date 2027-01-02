@@ -205,7 +205,7 @@ class Pumped:
     #: ``width * height`` little-endian ``0xAARRGGBB`` words, which is Qt's
     #: ``Format_RGB32``; ``None`` on a heartbeat.
     pixels: bytes | None = None
-    #: Frames the run finished without the game's loop going round, since
+    #: Frames the run finished without the game's loop going around, since
     #: it began: its lag.
     lag: int = 0
     #: With a picture, or while paused, the memory the turn asked for

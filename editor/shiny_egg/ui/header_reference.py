@@ -30,7 +30,7 @@ from shiny_egg import APP_NAME
 from shiny_egg.header_catalog import FieldInfo
 from shiny_egg.header_guide import value_text
 from shiny_egg.ui.layer_stack import BAR_WIDTH, LayerStack, mode_line
-from shiny_egg.ui.messages import close_box, heading
+from shiny_egg.ui.messages import close_box, heading, scrolled
 from shiny_egg.ui.sample_levels import SampleLevels
 
 #: Cards across.
@@ -106,10 +106,7 @@ class ReferenceWindow(QDialog):
         for title in self.headings:
             title.setFixedHeight(tallest)
         self._outline(None)
-        self._scroll = scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidget(grid_page)
+        self._scroll = scroll = scrolled(grid_page, frame=False)
 
         layout = QVBoxLayout(self)
         layout.addWidget(intro)

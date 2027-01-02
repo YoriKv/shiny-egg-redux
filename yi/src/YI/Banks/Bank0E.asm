@@ -4,7 +4,7 @@
 ;# Continuation of Bank0C/0D's sprite-handler series. Notably contains:
 ;#   - Cannonball / Bomb shared handler ($00B / $060)
 ;#   - The full Goonie family: Goonie ($0E8), 3 wingless ($0E9), Goonie w/ Shy Guy ($153),
-;#     Fat Goonie ($155), Bowling Goonie ($158)
+;#     Fat Goonie ($155), Rolling Fat Goonie ($158)
 ;#   - Incoming-Chomp series ($0A6 / $0A7 / $0A8 / $0A9) -- the foreground chomp + flock
 ;#     + falling variant + projected ground shadow
 ;#   - Boo Blah ($0E2) + Boo Blah-with-Piro-Dangle composite ($0E3)
@@ -525,6 +525,9 @@ CODE_0E838C:
 
 ;---------------------------------------------------------------------------
 ; Sprite $0A6: Incoming Chomp (single). Raiden: init_incoming_chomp.
+; It stands on BG2. Its X there (CODE_0E83CC, which $0A7 shares) is worked
+; out from Layer 1's for a BG2 that moves at half the camera's speed: under
+; another BG2 X rate it stands off its cell, or off the screen.
 ;---------------------------------------------------------------------------
 YI_NorSpr0A6_IncomingChomp_Init:
 init_incoming_chomp:
@@ -2620,9 +2623,10 @@ CODE_0E93E0:
 ; Sprite $0E8: Single Goonie. Raiden: init_goonie.
 ;
 ; See docs/yi/sprites/goonies.md for the full Goonie family breakdown (~8 sprites
-; including Fat Goonie / Bowling Goonie / Skeleton Goonie tribe -- with the
+; including Fat Goonie / Rolling Fat Goonie / Skeleton Goonie tribe -- with the
 ; $153 self-retag trick that morphs back to $0E8 after spawning a Shy Guy
-; passenger, and the $0C7C flock-counter level-edge respawn loop).
+; passenger). On an odd row it is an unseen generator of single Goonies at the
+; screen's edge, which runs while the flag $0C7C is nonzero.
 ;---------------------------------------------------------------------------
 YI_NorSpr0E8_Goonie_Init:
 init_goonie:
@@ -2770,9 +2774,9 @@ CODE_0E9509:
 
 ;---------------------------------------------------------------------------
 ; DATA_goonie_state_ptrs -- Goonie per-state pointer table (7 entries).
-; Indexed by ASL of $76,x in main_goonie. Drives the Goonie flock's
-; perch / launch / fly / dive / despawn behaviour; shared by $0E8,
-; $0E9, and $153 since all three sprites JSR through this table.
+; Indexed by ASL of $76,x in main_goonie: flap / glide / end of a glide /
+; carrying Yoshi / wingless / waiting off screen / carrying the Shy Guy.
+; Shared by $0E8, $0E9 and $153.
 ;---------------------------------------------------------------------------
 DATA_goonie_state_ptrs:
 DATA_0E9510:
@@ -2908,7 +2912,7 @@ CODE_0E9608:
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
 	CMP.w #!Define_YI_NorSpr155_FatGoonie
 	BEQ.b CODE_0E9615
-	CMP.w #!Define_YI_NorSpr158_BowlingGoonie
+	CMP.w #!Define_YI_NorSpr158_RollingFatGoonie
 	BNE.b CODE_0E9623
 CODE_0E9615:
 	JSR.w CODE_0E9DC0
@@ -3483,10 +3487,10 @@ init_fat_goonie:
 	INC
 	BNE.b CODE_0E9ACD
 ;---------------------------------------------------------------------------
-; Sprite $158: Bowling Goonie (carries Bowling Ball). Raiden: init_bowling_goonie.
+; Sprite $158: Rolling Fat Goonie, a Fat Goonie without wings. Raiden: init_bowling_goonie.
 ;---------------------------------------------------------------------------
-YI_NorSpr158_BowlingGoonie_Init:
-init_bowling_goonie:
+YI_NorSpr158_RollingFatGoonie_Init:
+init_rolling_fat_goonie:
 	INC.b $18,x
 	INC.w $7402,x
 	LDY.b #$0A
@@ -3545,12 +3549,12 @@ CODE_0E9B01:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; DATA_fat_goonie_state_ptrs -- Fat Goonie / Bowling Goonie per-state pointer table
-; (11 entries, indexed by ASL of $76,x in main_fat_goonie). Drives the
-; perch / drop-shy-guy / fly / dive cycle. Shared by $155 (FatGoonie)
-; and $158 (BowlingGoonie). Note entries 4-6 alias entries 1-3 (the
-; bowling-variant uses the same handlers but enters them via a different
-; trigger path).
+; DATA_fat_goonie_state_ptrs -- Fat Goonie / Rolling Fat Goonie per-state pointer table
+; (11 entries, indexed by ASL of $76,x in main_fat_goonie): fly / floor bounce
+; ($01-$03) / ceiling bounce ($04-$06) / wall bounce ($07-$09) / roll, wingless
+; ($0A, where $158 starts). The ceiling bounce reuses the floor bounce's handlers;
+; CODE_0EA01A springs up in state $02 only. Shared by $155 (FatGoonie) and $158
+; (RollingFatGoonie).
 ;---------------------------------------------------------------------------
 DATA_fat_goonie_state_ptrs:
 DATA_0E9B1E:
@@ -3573,7 +3577,7 @@ DATA_0E9B34:
 ; Sprites $155 / $158 main (shared). Raiden: main_fat_goonie.
 ;---------------------------------------------------------------------------
 YI_NorSpr155_FatGoonie_Main:
-YI_NorSpr158_BowlingGoonie_Main:
+YI_NorSpr158_RollingFatGoonie_Main:
 main_fat_goonie:
 ;$0E9B38
 	JSR.w CODE_0E9CED
@@ -4204,8 +4208,8 @@ init_barney_bubble:
 
 ;---------------------------------------------------------------------------
 ; DATA_barney_bubble_state_ptrs -- Barney Bubble per-state pointer table (4 entries).
-; Indexed by ASL of $76,x in main_barney_bubble. Drives the bubble's
-; idle bob -> drift -> pop -> despawn cycle.
+; Indexed by ASL of $76,x in main_barney_bubble: stand, walk, squashed under
+; Yoshi (blows bubbles), spring up.
 ;---------------------------------------------------------------------------
 DATA_barney_bubble_state_ptrs:
 DATA_0EA138:
@@ -9493,7 +9497,7 @@ init_bandit_under_cover:
 	LDY.b #$16
 	STY.b $76,x
 ;---------------------------------------------------------------------------
-; Sprite $020: Bandit (the standard egg-thief). Raiden: init_bandit.
+; Sprite $020: Bandit, which steals Baby Mario. Raiden: init_bandit.
 ;---------------------------------------------------------------------------
 YI_NorSpr020_Bandit_Init:
 init_bandit:
@@ -9506,10 +9510,10 @@ CODE_0EC98C:
 
 ;---------------------------------------------------------------------------
 
-; 13-state $76,x dispatch for main_bandit -- shared by Bandit $020, RedCoinBandit $05B,
-; LeftHidingBandit $0A3, RightHidingBandit $0A4. See docs/yi/sprites/bandits.md for the
-; per-state breakdown + variant-encoding (Pattern A position-derived vs Pattern B
-; per-ID CMP-and-branch). 4-stomp kill via $78,x counter + DATA_0ECBF7 sound table.
+; 13-state $76,x dispatch for main_bandit -- shared by Bandit $020, LeftHidingBandit $0A3
+; and RightHidingBandit $0A4; RedCoinBandit $05B reuses four handlers through DATA_0ED8AB.
+; See docs/yi/sprites/bandits.md for the per-state breakdown. $78,x counts thrown hits (the
+; 6th kills, sounds in DATA_0ECBF7), $79,x stomps (the 3rd kills).
 DATA_0EC993:
 	dw CODE_0ECD8A
 	dw CODE_0ECE01
@@ -11328,7 +11332,7 @@ CODE_0ED844:
 	BRA.b CODE_0ED88C
 
 ;---------------------------------------------------------------------------
-; Sprite $05B: Red Coin Bandit (the bandit who steals a red coin instead of egg).
+; Sprite $05B: Red Coin Bandit, which carries a red coin and runs off with it.
 ; Raiden: init_coin_bandit.
 ;---------------------------------------------------------------------------
 YI_NorSpr05B_RedCoinBandit_Init:
@@ -11677,10 +11681,10 @@ CODE_0EDAF1:
 ;---------------------------------------------------------------------------
 ; Sprites $058 / $05C: Green and Pink Toady (Toadies). Raiden: init_toadie.
 ;
-; See docs/yi/sprites/misc.md §5 for the full Toady family breakdown. Pink
-; vs Green Toady is essentially identical code -- shared 6-state
-; main_toadies; the "Pink is stronger/faster" perception is just
-; palette + level placement (one $74A2 palette-frame branch differs).
+; See docs/yi/sprites/misc.md §5 for the full Toady family breakdown. The two
+; share the 6-state main_toadies and start in different halves of it: green
+; $058 (states 0-1) comes for Baby Mario at any time, pink $05C (2-5) once Yoshi
+; has lost him. Neither is faster or stronger.
 ;---------------------------------------------------------------------------
 YI_NorSpr058_GreenToady_Init:
 YI_NorSpr05C_PinkToady_Init:

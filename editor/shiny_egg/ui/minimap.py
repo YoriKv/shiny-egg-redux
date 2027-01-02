@@ -74,7 +74,7 @@ class Minimap(QWidget):
     @property
     def thumbnail_rect(self) -> QRect:
         """Where the picture is drawn: as large as fits, its shape kept,
-        centred. Empty with no picture."""
+        centered. Empty with no picture."""
         image = self._image()
         if image is None:
             return QRect()
@@ -114,7 +114,7 @@ class Minimap(QWidget):
     # -- the pointer -----------------------------------------------------------
 
     def press_at(self, pos: QPointF, button: Qt.MouseButton) -> None:
-        """A button went down at ``pos``: a left one centres the view on the
+        """A button went down at ``pos``: a left one centers the view on the
         picture pixel there."""
         if button != Qt.MouseButton.LeftButton or self._image() is None:
             return

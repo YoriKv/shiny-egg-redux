@@ -42,6 +42,7 @@ from shiny_egg.layer_area import (
     LayerArea,
     TileKey,
     changed_characters,
+    files_of,
     painted_pictures,
     surface_of,
 )
@@ -364,7 +365,7 @@ class AreaDocument(_TiledDocument):
     @property
     def files(self) -> tuple[GraphicsFile, ...]:
         """The files its tiles are from, by name."""
-        return tuple(sorted({file for file, _ in self.keys}, key=lambda f: f.name))
+        return files_of(self.keys)
 
     def read_again(self, picked: LayerArea, heading: str) -> AreaDocument:
         """The tilemap session's layer read again as ``picked``, under

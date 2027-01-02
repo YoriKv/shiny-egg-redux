@@ -129,7 +129,7 @@ DATA_autoscroller_values:
 	db $80,$6F,$08
 	db $D8,$6F,$08
 	db $FF		; end: keep the camera locked
-; $1D5's records, which nothing reads: its Init is CODE_init_horizontal_scroll_stop
+; $1D5's records, which nothing reads: its Init is CODE_init_boo_balloon_stop
 	db $0C,$70,$08
 	db $14,$6E,$08
 	db $1E,$70,$08

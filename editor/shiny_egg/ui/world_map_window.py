@@ -75,7 +75,6 @@ from shiny_egg import (
 )
 from shiny_egg import world_map_rows as rows
 from shiny_egg.asset_preview import held_graphics
-from shiny_egg.exits import ARRIVALS
 from shiny_egg.graphics import GraphicsError
 from shiny_egg.landmarks import LandmarkKey
 from shiny_egg.levels import level_ids
@@ -105,6 +104,7 @@ from shiny_egg.ui.messages import (
     push_button,
     scrolled,
 )
+from shiny_egg.ui.panel_rows import fill_arrivals
 from shiny_egg.ui.picked_cells import VALUE_ROLE, PickedCells
 from shiny_egg.ui.picture_view import ZoomBox
 from shiny_egg.ui.project_windows import ProjectWindow
@@ -133,18 +133,17 @@ from yi_tools.level_data import SLOTS_PER_WORLD, WORLDS
 
 TITLE = "World Map"
 WARNING = (
-    "Entrance and checkpoint edits reach the game at the next build; Yoshi "
-    "colors, map positions and walk points reach a test run right away."
+    "Yoshi colors, map positions and walk points show in a test run right away. "
+    "Entrances and checkpoints show after the next build."
 )
 PAGES_NOTE = (
-    "Where a restart from a middle ring begins: page k when the player's "
-    "level has Item Memory k."
+    "Where a restart from a middle ring begins: the page with the number of the "
+    "level's Item Memory."
 )
 #: The pages' note while the rings have checkpoints of their own.
 RING_PAGES_NOTE = (
-    f"With {ADVANCED_LEVEL_SETTINGS.name} on, a restart begins at the "
-    "checkpoint of the last middle ring touched, set for each ring in the "
-    "level, and not at these pages."
+    f"With {ADVANCED_LEVEL_SETTINGS.name} on, a restart begins at the last middle "
+    "ring touched, not at these pages. Set each ring's checkpoint in the level."
 )
 READING = "Reading the map's graphics..."
 #: The files the tables and the colors are read from.
@@ -174,22 +173,20 @@ COLUMNS = (
 ) = range(len(COLUMNS))
 #: What each column is, as its title's tooltip says.
 COLUMN_TIPS = {
-    PLAYS: "The level the slot plays",
-    UNLOCKS: "The slot that clearing this one unlocks on the map",
-    YOSHI: "The Yoshi color the level is played with",
+    PLAYS: "The level the slot plays.",
+    UNLOCKS: "The slot that clearing this one unlocks on the map.",
+    YOSHI: "The Yoshi color the level is played with.",
     PATH_YOSHI: (
-        "The palette of the Yoshi carrying Baby Mario on the map at this level"
+        "The color of the Yoshi carrying Baby Mario on the map at this level."
     ),
-    STANDING_YOSHI: "The look of the small Yoshi standing at the stage on the map",
+    STANDING_YOSHI: "The look of the small Yoshi standing at the stage on the map.",
     ICON_PALETTE: (
-        "The background palette row the level panel's picture is drawn in once "
-        "the stage is cleared"
+        "The palette row of the level's icon on the map, once the stage is cleared."
     ),
 }
 #: A standing Yoshi cell's tooltip in Worlds 1-5, formatted with its stage.
 SHARED_STANDING = (
-    "Worlds 1-5 share Stage {}'s standing Yoshi: setting it here sets it in "
-    "each of them"
+    "Worlds 1-5 share Stage {}'s standing Yoshi: a change here changes all of them."
 )
 #: The splitter's bands, top to bottom: the table, the selected slot's
 #: editing, and the map with its world picker.
@@ -206,7 +203,7 @@ START_WIDTH = 1180
 EDIT_ROWS = 7
 #: The narrowest Name goes: a stage name of middling length.
 NAME_WIDTH = 150
-#: The columns given more than their contents, and by how much: room round
+#: The columns given more than their contents, and by how much: room around
 #: a swatch and its name.
 WIDENED = (YOSHI, PATH_YOSHI, STANDING_YOSHI, ICON_PALETTE)
 WIDENING = 1.3
@@ -214,31 +211,34 @@ WIDENING = 1.3
 SWATCH = (30, 12)
 #: A walk point's mark: a box this many pixels each side of it.
 POINT_SIDE = 3
-#: The ring round the selected point's box, in logical pixels.
+#: The ring around the selected point's box, in logical pixels.
 HELD_RING = 2
 #: The Show box's entries: what each stage of the map shows, by its text.
 SHOWN = (("Standing Yoshis", Yoshis.STANDING), ("Path Yoshi", Yoshis.PATH))
 SHOW_TIP = (
-    "Which Yoshi the map draws at each stage: its standing Yoshi, or the Yoshi "
-    "carrying Baby Mario in the stage's Path Yoshi color"
+    "Which Yoshi the map draws at each stage:\n"
+    "• Standing Yoshis: the small Yoshi at the stage\n"
+    "• Path Yoshi: the Yoshi carrying Baby Mario, in the stage's Path Yoshi color"
 )
 #: The slot's band's section of the Yoshi's map position and walk points.
 WALK_TITLE = "Yoshi Walk Positions"
 #: Why Edit Map Tilemap is not offered yet.
-EDIT_WAITS = "Available once the map's graphics are loaded"
+EDIT_WAITS = "Available once the map's graphics are loaded."
 #: Edit Level Icons' entries: the text, the tooltip and whether the stages
-#: are drawn in the grey look.
+#: are drawn in the gray look.
 ICONS_ENTRIES = (
-    ("&Cleared", "Edit the icons in color, as the map shows a cleared level", False),
+    ("&Cleared", "Edit the icons in color, as the map shows a cleared level.", False),
     (
         "&Uncleared",
-        "Edit the icons in the gray the map shows for a level not yet "
-        "cleared; Extra and bonus icons have no gray look",
+        (
+            "Edit the gray icons of levels not yet cleared.\n"
+            "Extra and bonus icons have no gray look."
+        ),
         True,
     ),
 )
 #: Why Edit Level Icons is not offered yet.
-ICONS_WAIT = "Available once the map's graphics and colors are loaded"
+ICONS_WAIT = "Available once the map's graphics and colors are loaded."
 #: The words of a table point and a cell.
 WORD_MAX = 0xFFFF
 BYTE_MAX = 0xFF
@@ -268,20 +268,24 @@ class _PageRow:
     def __init__(self, page: int) -> None:
         self.title = QLabel(f"Page {page}")
         self.level = StillComboBox("1-Extra #10 $FF")
-        self.level.setToolTip("The level the restart loads")
-        self.x = StillSpinBox(BYTE_MAX, "The tile column the player enters at")
-        self.y = StillSpinBox(BYTE_MAX, "The tile row of the top of the player")
+        self.level.setToolTip("The level the restart loads.")
+        self.x = StillSpinBox(BYTE_MAX, "Across, in cells, where the player enters.")
+        self.y = StillSpinBox(
+            BYTE_MAX, ("Down, in cells, where the top of the player enters.")
+        )
         self.arrival = QComboBox()
-        for state, name in ARRIVALS.items():
-            self.arrival.addItem(name, state)
-        self.arrival.setToolTip("How the player arrives")
+        # Filled again for each page; now for the width it opens at.
+        fill_arrivals(self.arrival, 0)
+        self.arrival.setToolTip("How the player arrives.")
         self.x_label = QLabel("X")
         self.y_label = QLabel("Y")
         self.go = QPushButton("Go to")
+        self.go.setToolTip("Open the level at this page's position.")
         self.clear = QPushButton("Clear")
+        self.clear.setToolTip("Empty this page.")
         self.unused = QLabel("Unused")
         self.use = QPushButton("Use")
-        self.use.setToolTip("Fill this page with the slot's entrance")
+        self.use.setToolTip("Fill this page with the slot's entrance.")
         self.used_widgets = (
             self.level,
             self.x,
@@ -425,8 +429,7 @@ class WorldMapWindow(ProjectWindow):
         )
         self.view.set_zoom(START_ZOOM)
         self.zoom.set_zoom(START_ZOOM)
-        self.zoom.activated.connect(lambda at: self.view.set_zoom(ZOOM_STEPS[at]))
-        self.view.zoom_changed.connect(self.zoom.set_zoom)
+        self.zoom.drive(self.view)
         self.canvas.clicked.connect(self._clicked)
         self.canvas.drag_begun.connect(self._drag_begun)
         self.canvas.drag_moved.connect(self._drag_moved)
@@ -612,13 +615,13 @@ class WorldMapWindow(ProjectWindow):
         entrance.setContentsMargins(0, 0, 0, 0)
         self.entrance_title = heading("Entrance")
         entrance.addWidget(self.entrance_title)
-        self.entrance_x = StillSpinBox(BYTE_MAX, "The tile column the player enters at")
-        self.entrance_y = StillSpinBox(
-            BYTE_MAX, "The tile row of the top of the player"
+        self.entrance_x = StillSpinBox(
+            BYTE_MAX, ("Across, in cells, where the player enters.")
         )
-        self.go_button = QPushButton("&Go to Entrance")
-        self.go_button.setAutoDefault(False)
-        self.go_button.clicked.connect(self.go_to_entrance)
+        self.entrance_y = StillSpinBox(
+            BYTE_MAX, "Down, in cells, where the top of the player enters."
+        )
+        self.go_button = push_button("&Go to Entrance", self.go_to_entrance)
         for text, widget in (("X", self.entrance_x), ("Y", self.entrance_y)):
             entrance.addWidget(QLabel(text))
             entrance.addWidget(widget)
@@ -665,12 +668,8 @@ class WorldMapWindow(ProjectWindow):
         self.walk_row = QWidget()
         across = QHBoxLayout(self.walk_row)
         across.setContentsMargins(0, 0, 0, 0)
-        self.dot_x = StillSpinBox(
-            WORD_MAX, "Where Yoshi stands on the map at this level: x"
-        )
-        self.dot_y = StillSpinBox(
-            WORD_MAX, "Where Yoshi stands on the map at this level: y"
-        )
+        self.dot_x = StillSpinBox(WORD_MAX, "Yoshi's X on the map at this level.")
+        self.dot_y = StillSpinBox(WORD_MAX, "Yoshi's Y on the map at this level.")
         self.dot_x.valueChanged.connect(lambda _value: self._dot_typed())
         self.dot_y.valueChanged.connect(lambda _value: self._dot_typed())
         self.dot_group = _point_group("Yoshi", self.dot_x, self.dot_y)
@@ -679,20 +678,28 @@ class WorldMapWindow(ProjectWindow):
         self.walk_boxes: list[tuple[StillSpinBox, StillSpinBox]] = []
         for point in range(WALK_POINTS):
             x = StillSpinBox(
-                WORD_MAX, f"Walk point {point + 1}, which Yoshi walks after a clear: x"
+                WORD_MAX,
+                (f"The X of walk point {point + 1}, on Yoshi's way after a clear."),
             )
             y = StillSpinBox(
-                WORD_MAX, f"Walk point {point + 1}, which Yoshi walks after a clear: y"
+                WORD_MAX,
+                (f"The Y of walk point {point + 1}, on Yoshi's way after a clear."),
             )
             for box in (x, y):
                 box.valueChanged.connect(partial(self._walk_typed, point))
             group = _point_group(str(point + 1), x, y)
-            group.setToolTip(f"Walk point {point + 1}, which Yoshi walks after a clear")
+            group.setToolTip(f"Walk point {point + 1}, on Yoshi's way after a clear.")
             across.addWidget(group)
             self.walk_rows.append(group)
             self.walk_boxes.append((x, y))
-        self.add_point_button = push_button("Add &Point", self.add_point)
-        self.remove_point_button = push_button("&Remove Point", self.remove_point)
+        self.add_point_button = push_button(
+            "Add &Point", self.add_point, "Add a point at the end of Yoshi's walk."
+        )
+        self.remove_point_button = push_button(
+            "&Remove Point",
+            self.remove_point,
+            "Remove the last point of Yoshi's walk. The first one stays.",
+        )
         head_line.addWidget(self.add_point_button)
         head_line.addWidget(self.remove_point_button)
         head_line.addStretch(1)
@@ -783,14 +790,14 @@ class WorldMapWindow(ProjectWindow):
         ready = self._known is not None
         self.edit_tilemap_button.setEnabled(ready)
         self.edit_tilemap_button.setToolTip(
-            "Open this world's map in the Tilemap Editor: BG1, BG2 and BG3"
-            if ready
-            else EDIT_WAITS
+            "Open this world's map in the Tilemap Editor." if ready else EDIT_WAITS
         )
         self.edit_icons_button.setEnabled(ready)
         self.edit_icons_button.setToolTip(
-            "Open the level icons above the map, for every world, in the Pixel "
-            "Editor, in this world's colors"
+            (
+                "Open every world's level icons in the Pixel Editor, in this world's "
+                "colors."
+            )
             if ready
             else ICONS_WAIT
         )
@@ -807,7 +814,7 @@ class WorldMapWindow(ProjectWindow):
 
     def edit_icons(self, uncleared: bool) -> None:
         """Ask for the Pixel Editor on the level pictures, under the shown
-        world's map screen's colors, the stages in the grey look with
+        world's map screen's colors, the stages in the gray look with
         ``uncleared``: the tables and the files they name
         read, or why not said."""
         read = self._workspace.read_file
@@ -1097,11 +1104,7 @@ class WorldMapWindow(ProjectWindow):
         combo.blockSignals(False)
         row.x.show_value(midway.x)
         row.y.show_value(midway.y)
-        at = row.arrival.findData(midway.state)
-        if at < 0:
-            row.arrival.addItem(f"${midway.state:02X}", midway.state)
-            at = row.arrival.count() - 1
-        row.arrival.setCurrentIndex(at)
+        fill_arrivals(row.arrival, midway.state)
 
     def _relabel_pages(self) -> None:
         """Name the checkpoint pages' levels again, a nickname having
@@ -1457,7 +1460,7 @@ class WorldMapWindow(ProjectWindow):
     def go_to_entrance(self) -> None:
         entrance = self.found.entrance(self.slot)
         self._pane.reveal(
-            entrance.plays, (), (), actual=True, landmarks=[LandmarkKey(self.slot)]
+            entrance.plays, (), (), close=True, landmarks=[LandmarkKey(self.slot)]
         )
 
     def go_to_page(self, page: int) -> None:

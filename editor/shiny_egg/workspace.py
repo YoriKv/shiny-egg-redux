@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol
+from typing import Protocol, Self
 
 from shiny_egg.history import Clock
 from shiny_egg.project import Project, ProjectError
@@ -78,6 +78,11 @@ class WorkspaceView:
     #: A copy of the pending changes.
     changes: Mapping[Path, bytes | None]
 
+    @classmethod
+    def of(cls, project: Project, pending: Mapping[Path, bytes | None]) -> Self:
+        """``project`` with a copy of ``pending``, the changes not saved."""
+        return cls(project, MappingProxyType(dict(pending)))
+
     def pending(self, relative: Path) -> bool:
         """A change to the file at ``relative`` was held."""
         return relative in self.changes
@@ -94,7 +99,7 @@ class WorkspaceView:
 def saved(project: Project) -> WorkspaceView:
     """``project`` as it is saved, with nothing pending: what reads the disk
     alone, as a build does."""
-    return WorkspaceView(project, MappingProxyType({}))
+    return WorkspaceView.of(project, {})
 
 
 class Workspace:
@@ -152,7 +157,7 @@ class Workspace:
 
     def view(self) -> WorkspaceView:
         """The workspace as it stands, for a reading off the UI thread."""
-        return WorkspaceView(self._project, MappingProxyType(dict(self._pending)))
+        return WorkspaceView.of(self._project, self._pending)
 
     def stage(self, relative: Path, data: bytes | None) -> None:
         """Hold a change to one overlay file until Save: its new bytes, or

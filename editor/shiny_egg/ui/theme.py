@@ -85,7 +85,7 @@ _DARK_ROLES = {
 }
 
 # Qt derives disabled ink by darkening the text color, which on a dark surface
-# lands a shade off black. Greyed toward the surface instead.
+# lands a shade off black. Grayed toward the surface instead.
 _DARK_DISABLED_TEXT = QColor(0x7A, 0x7A, 0x7A)
 _DARK_DISABLED = {
     QPalette.ColorRole.WindowText: _DARK_DISABLED_TEXT,
@@ -164,7 +164,7 @@ def apply_theme(theme: Theme) -> None:
     ``PaletteChange`` then counts as satisfied and never arrives.
     """
     app = QApplication.instance()
-    # Before the palette is read: a platform that honours the scheme
+    # Before the palette is read: a platform that honors the scheme
     # regenerates the style's standard palette to match.
     app.styleHints().setColorScheme(
         Qt.ColorScheme.Dark if theme is Theme.DARK else Qt.ColorScheme.Light

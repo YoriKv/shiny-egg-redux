@@ -93,7 +93,7 @@ class PreviewSet(QObject):
     @property
     def drawn_set(self) -> dict[int, bytes]:
         """The set a picture is a function of: :attr:`patches` less the
-        tables no picture depends on (``preview.UNDRAWN``) and Yoshi's
+        tables no picture is loaded for (``preview.UNDRAWN``) and Yoshi's
         settings, and with the
         level settings as they were when one a picture depends on last moved
         (:attr:`~shiny_egg.settings_preview.SettingsGather.drawn`). A load

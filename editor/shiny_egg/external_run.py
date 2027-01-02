@@ -351,7 +351,7 @@ def play_level(
         process = start(executable, *_arguments(kind, executable, cart, script, port))
         with _accept(server, process, kind, connect_deadline) as connection:
             goal = "the world map" if isinstance(run, MapRun) else "the level"
-            _converse(connection, program(laid, run), kind, ENTRY_DEADLINE, goal)
+            _converse(connection, program(laid, run), kind, goal)
 
 
 def _carry_data_file(rom: Path, cart: Path, patches: dict[int, bytes]) -> None:
@@ -475,12 +475,10 @@ def _exited(kind: Kind, code: int) -> str:
     return said
 
 
-def _converse(
-    connection: socket.socket, lines: str, kind: Kind, deadline: float, goal: str
-) -> None:
+def _converse(connection: socket.socket, lines: str, kind: Kind, goal: str) -> None:
     """Send the program at the harness's first RDY, wait for its answer,
     and say goodbye."""
-    connection.settimeout(deadline)
+    connection.settimeout(ENTRY_DEADLINE)
     try:
         ready = read_frame(connection)
         if ready != b"RDY":
@@ -497,5 +495,5 @@ def _converse(
         raise ExternalError(f"{kind.value} closed before {goal} was reached.") from None
     except TimeoutError:
         raise ExternalError(
-            f"{kind.value} did not reach {goal} within {deadline:g} seconds."
+            f"{kind.value} did not reach {goal} within {ENTRY_DEADLINE:g} seconds."
         ) from None

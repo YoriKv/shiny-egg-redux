@@ -37,11 +37,9 @@ from yi_tools.level_data import (
     MINI_BATTLES,
     SLOTS,
     SLOTS_PER_WORLD,
-    SPRITE_RECORD_LENGTH,
-    SPRITE_TERMINATOR,
-    decode_sprite_record,
     pointer_offset,
     record_offsets,
+    sprite_records,
 )
 from yi_tools.rom_map import free_spans, in_bank_of, rom_offset
 from yi_tools.symbols import (
@@ -98,7 +96,7 @@ PLAY_FRAMES = 300
 ENTRANCES_PER_LEVEL = 3
 SPRITE_CELLS_PER_LEVEL = 3
 #: Frames for the attract loop: the intro plays for some 12,600 frames, the
-#: title some 4,300 before the intro comes round again.
+#: title some 4,300 before the intro comes around again.
 ATTRACT_FRAMES = 18_000
 #: Frames the title shows before the file menu is asked for.
 ATTRACT_TITLE_FRAMES = 250
@@ -284,14 +282,7 @@ def _exits(stream: bytes, properties: bytes) -> list[tuple[int, int, int, int]]:
 def sprite_cells(image: bytes, names: Mapping[str, int], level: int) -> list[Arrival]:
     """The cells of level ``level``'s sprites, in stream order."""
     stream = _stream(image, names, level, "spr")
-    cells = []
-    for at in range(0, len(stream), SPRITE_RECORD_LENGTH):
-        raw = stream[at : at + SPRITE_RECORD_LENGTH]
-        if raw[:2] == SPRITE_TERMINATOR:
-            break
-        _, x, y = decode_sprite_record(raw)
-        cells.append(Arrival(x, y, 0))
-    return cells
+    return [Arrival(x, y, 0) for _, x, y in sprite_records(stream)]
 
 
 #: ``!Define_YI_NorSpr00D_GoalRing``.
@@ -312,11 +303,7 @@ def goal_ring(
     while waiting:
         level = waiting.pop(0)
         stream = _stream(image, names, level, "spr")
-        for record in range(0, len(stream), SPRITE_RECORD_LENGTH):
-            raw = stream[record : record + SPRITE_RECORD_LENGTH]
-            if raw[:2] == SPRITE_TERMINATOR:
-                break
-            sprite, x, y = decode_sprite_record(raw)
+        for sprite, x, y in sprite_records(stream):
             if sprite == GOAL_RING:
                 return level, Arrival(x, y, 0)
         for destination, *_ in _exits(_stream(image, names, level, "obj"), properties):
@@ -587,6 +574,14 @@ class _Unit:
         return Played(merge(self.maps), self.frames, [*self.notes, f"modes {modes}"])
 
 
+def _to_copy_menu(unit: _Unit) -> None:
+    """From the title to the file select's Copy menu."""
+    unit.press("start", 120)
+    for step in ("right",) * 4:
+        unit.press(step, 40)
+    unit.press("a", 90)
+
+
 def play_unit(machine: Machine, name: str) -> Played:
     from yi_tools.emu import game
 
@@ -602,10 +597,7 @@ def play_unit(machine: Machine, name: str) -> Played:
         unit.start(None)
         game.boot_to_title(core)
         unit.run(ATTRACT_TITLE_FRAMES)
-        unit.press("start", 120)
-        for step in ("right",) * 4:
-            unit.press(step, 40)
-        unit.press("a", 90)  # Copy: the copy menu
+        _to_copy_menu(unit)
         unit.press("down", 40)
         unit.press("a", 90)  # its Erase: the erase menu
         unit.press("a", 90)  # its Menu: the file menu again
@@ -685,10 +677,7 @@ def _play_progress(unit: _Unit, name: str) -> None:
         progress.keep_save_data(core, saved)
         game.boot_to_title(core)
         unit.run(ATTRACT_TITLE_FRAMES)
-        unit.press("start", 120)
-        for step in ("right",) * 4:
-            unit.press(step, 40)
-        unit.press("a", 90)  # Copy: the copy menu, a file to copy
+        _to_copy_menu(unit)  # a file to copy
         for step in ("left",) * 4:
             unit.press(step, 40)
         unit.press("a", 90)  # file 1
@@ -864,7 +853,7 @@ class Labels:
 
 
 def free_offsets(rom: Path) -> list[tuple[int, int]]:
-    """The image ranges of the build's labelled free-byte runs, both passes'."""
+    """The image ranges of the build's labeled free-byte runs, both passes'."""
     main, superfx = (load_symbol_file(path) for path in symbol_files(rom))
     return [(span.start, span.end) for span in free_spans(main, superfx)]
 
@@ -873,7 +862,7 @@ def unread_leads(
     coverage: bytes, free: list[tuple[int, int]], minimum: int
 ) -> list[tuple[int, int]]:
     """Runs of at least ``minimum`` bytes neither read nor executed, with the
-    labelled free runs cut out of them."""
+    labeled free runs cut out of them."""
     leads = []
     for start, end in untouched_runs(coverage):
         pieces = [(start, end)]

@@ -5,8 +5,8 @@ drawn under, the row it opens under, its row in the list, and the footer.
 fact about a file: ``docs/editor/graphics.md``). The rows come from three
 places, in this order: the current level (its CGRAM, sixteen rows of sixteen,
 or BG3's eight groups of four for a 2bpp file), the project's palette
-catalogue (:func:`shiny_egg.palettes.catalogue`), and the grey ramp, which is
-always there. A catalogue entry's row loads into the end of its CGRAM row, as
+catalog (:func:`shiny_egg.palettes.catalogue`), and the gray ramp, which is
+always there. A catalog entry's row loads into the end of its CGRAM row, as
 every in-level slot does (fifteen colors into 1-15, four into 12-15), so it is
 placed there with black before it. Each color carries the blob offset it is
 loaded from, where it has one, so a pen drawn in it can be changed there.
@@ -32,12 +32,12 @@ from shiny_egg.palette_map import COLORS, ROW
 from shiny_egg.palettes import Family
 from shiny_egg.project import Project
 from shiny_egg.text_search import holds_words
-from shiny_egg.wording import DATA_FILE, bytes_used, plural
+from shiny_egg.wording import DATA_FILE, bytes_used, quantity
 from yi_tools.packed import Room
 
-#: The heading of the grey ramp, and its row's name.
+#: The heading of the gray ramp, and its row's name.
 GREY = "Gray ramp"
-#: The catalogue's families that are no CGRAM rows a tile is drawn under: a
+#: The catalog's families that are no CGRAM rows a tile is drawn under: a
 #: color each, and a gradient's keyframes.
 NOT_ROWS = frozenset({palettes.BACKDROP_FAMILY, palettes.GRADIENT_FAMILY})
 #: The colors a 2bpp group has, and the groups BG3 reads in Mode 1.
@@ -58,9 +58,9 @@ DEFAULT_ROWS = (
 )
 #: A 4bpp file none of them names: a background row.
 BACKGROUND_ROW = 4
-#: Which catalogue palettes Automatic draws a 4bpp file under with no current
+#: Which catalog palettes Automatic draws a 4bpp file under with no current
 #: level, by the first of these that names it: the header field that selects
-#: them, whose ``$00`` is taken, found by the title the palette catalogue gives
+#: them, whose ``$00`` is taken, found by the title the palette catalog gives
 #: it (the field's label, :func:`shiny_egg.palettes.catalogue`). World 6's BG1
 #: takes BG1's: its own entries are told apart only by a suffix in words.
 CATALOGUE_GUESSES = (
@@ -159,7 +159,7 @@ def level_rows(
 def catalogue_rows(
     file: GraphicsFile, families: Sequence[Family], blob: bytes
 ) -> list[PaletteRow]:
-    """Every row of the palette catalogue's entries ``file`` can be drawn
+    """Every row of the palette catalog's entries ``file`` can be drawn
     under, as ``blob`` holds them, each under its family's title. A row is
     placed at the end of sixteen; a 4bpp file takes the rows of fifteen or
     more, a 2bpp one each whole group of four of any row (its color 0 the
@@ -218,8 +218,8 @@ def palette_rows(
     blob: bytes,
 ) -> list[PaletteRow]:
     """Every row ``file`` can be drawn under: ``level``'s, given as its
-    heading, its CGRAM colors and their blob offsets, then the catalogue's,
-    then the grey ramp."""
+    heading, its CGRAM colors and their blob offsets, then the catalog's,
+    then the gray ramp."""
     rows = [] if level is None else level_rows(file, level[1], level[2], level[0])
     rows += catalogue_rows(file, families, blob)
     rows.append(grey_row(file))
@@ -230,7 +230,7 @@ def rows_for(
     file: GraphicsFile, colors: WorkspaceColors, current: LevelCurrent | None
 ) -> list[PaletteRow]:
     """Every row ``file`` can be drawn under, with ``current`` the current level
-    and ``colors`` the palette catalogue as the workspace reads it."""
+    and ``colors`` the palette catalog as the workspace reads it."""
     return palette_rows(file, current_colors(current), colors.families, colors.blob)
 
 
@@ -240,7 +240,7 @@ def used_rows(
     """The rows of ``rows`` (:func:`palette_rows`) ``file`` is drawn with in
     the current level, in their order, each with how many of its characters
     are: the level's rows its ``used`` palettes name
-    (:func:`shiny_egg.graphics_source.level_usage`), and each catalogue row
+    (:func:`shiny_egg.graphics_source.usage`), and each catalog row
     whose colors are loaded where one of those rows' are, every color with a
     blob offset at that offset, counted as that level row."""
     level = {}
@@ -279,12 +279,12 @@ def automatic_row(
 
     With a current level, the level's row ``file`` is drawn with the most in
     it, the lower on a tie, by its ``used`` palettes
-    (:func:`shiny_egg.graphics_source.level_usage`); where it draws none of
+    (:func:`shiny_egg.graphics_source.usage`); where it draws none of
     the file, a 2bpp file's first BG3 group, a 4bpp file's row by what names
     it (:data:`DEFAULT_ROWS`). Without one, the first palette (``$00``) the
-    matching header field selects in the catalogue
+    matching header field selects in the catalog
     (:data:`CATALOGUE_GUESSES`). A Mode 7 file, with a current level or not,
-    under its scene's palette (:data:`MODE7_GUESSES`). Grey for the 1bpp and
+    under its scene's palette (:data:`MODE7_GUESSES`). Gray for the 1bpp and
     SuperFX layouts and wherever nothing matches."""
     if file.layout is MODE7:
         return _mode7_row(file, rows)
@@ -453,8 +453,7 @@ def room_text(room: Room, in_file: int | None = None) -> str:
     if room.over > 0:
         line = f"{line}: too big to build"
     if in_file is not None:
-        held = f"{in_file:,} {plural(in_file, 'byte')}"
-        line = f"{line}; added files: {held} in the {DATA_FILE}"
+        line = f"{line}; added files: {quantity(in_file, 'byte')} in the {DATA_FILE}"
     return line
 
 
@@ -466,7 +465,7 @@ def room_tip(room: Room) -> str:
     hint = (
         "shrink or revert an edit"
         if room.expandable
-        else "switch on Expandable graphics in Project > Features, or shrink "
-        "or revert an edit"
+        else "turn on Expandable graphics in Project > Features, or shrink or revert "
+        "an edit"
     )
     return f"Too big to build. To make them fit, {hint}."

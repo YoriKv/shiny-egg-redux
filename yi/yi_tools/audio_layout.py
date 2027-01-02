@@ -750,7 +750,7 @@ def _pack(
     buffer: tuple[int, int] | None,
     entry: int,
     row: int,
-    silenced: Sequence[int] = (),
+    silenced: Sequence[int],
 ) -> tuple[list[Piece], tuple[Held, ...], tuple[tuple[int, int], ...]]:
     """Every write of ``members`` placed in ``runs``, those of them the runs
     hold, and each song ID's phrase list; with ``silenced``,

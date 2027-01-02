@@ -56,9 +56,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import tempfile
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -68,15 +66,29 @@ from pathlib import Path
 from yi_tools import asm_lex, codegraph_state
 from yi_tools.build_outputs import output_path
 from yi_tools.codegraph_gsu import (
-    BRANCH_OPS,
-    DATA_DIRECTIVES,
     HEX_ONLY,
     SPLIT_DUAL,
     GsuAccess,
     reg,
     track_gsu_indirect,
 )
-from yi_tools.paths import BUILD_DIR, GAME_FOLDER, GLOBAL_FOLDER, SRC_DIR
+from yi_tools.opcodes import (
+    BRANCHES,
+    CALLS,
+    DATA_DIRECTIVES,
+    INSTRUCTIONS,
+    JUMPS,
+    MODIFIES,
+    STACK_RELATIVE,
+    STORES,
+)
+from yi_tools.paths import (
+    BUILD_DIR,
+    GAME_FOLDER,
+    GLOBAL_FOLDER,
+    SRC_DIR,
+    publish,
+)
 from yi_tools.symbols import (
     SUPERFX_FOLDER,
     SymbolFile,
@@ -107,9 +119,12 @@ from yi_tools.symbols_memory import (
 #: it with no version to remember.
 ANALYSIS_MODULES = (
     "asm_expr",
+    "asm_lex",
     "codegraph",
     "codegraph_gsu",
     "codegraph_state",
+    "opcodes",
+    "symbol_lines",
     "symbols",
     "symbols_memory",
 )
@@ -120,27 +135,11 @@ ANALYSIS_MODULES = (
 SCAN_FOLDERS = (GAME_FOLDER, GLOBAL_FOLDER)
 SKIP_FOLDERS = (f"{GAME_FOLDER}/SPC700",)
 
-CALL_OPS = frozenset("JSL JSR JML JMP".split())
+CALL_OPS = CALLS | JUMPS
 READ_OPS = frozenset("LDA LDX LDY CMP CPX CPY BIT AND ORA EOR ADC SBC PEI".split())
-WRITE_OPS = frozenset("STA STX STY STZ".split())
-RMW_OPS = frozenset("INC DEC ASL LSR ROL ROR TSB TRB".split())
 NO_FALLTHROUGH = frozenset("RTS RTL RTI JMP JML BRA BRL".split())
 #: Directives that end a routine: the bytes after them are not code.
 FLOW_BREAK_DIRECTIVES = DATA_DIRECTIVES | {"INCBIN", "ORG"}
-#: Every mnemonic of the two CPUs. A line starting with one emits bytes, which
-#: is what decides whether an ``if`` arm the build did not map was skipped.
-INSTRUCTIONS = frozenset(
-    "ADC AND ASL BCC BCS BEQ BIT BMI BNE BPL BRA BRK BRL BVC BVS CLC CLD CLI CLV "
-    "CMP COP CPX CPY DEC DEX DEY EOR INC INX INY JML JMP JSL JSR LDA LDX LDY LSR "
-    "MVN MVP NOP ORA PEA PEI PER PHA PHB PHD PHK PHP PHX PHY PLA PLB PLD PLP PLX "
-    "PLY REP ROL ROR RTI RTL RTS SBC SEC SED SEI SEP STA STP STX STY STZ TAX TAY "
-    "TCD TCS TDC TRB TSB TSC TSX TXA TXS TXY TYA TYX WAI WDM XBA XCE "
-    "ADD ALT1 ALT2 ALT3 ASR BGE BIC BLT CACHE CMODE COLOR DIV2 FMULT FROM GETB "
-    "GETBH GETBL GETBS GETC HIB IBT IWT LDB LDW LEA LINK LJMP LM LMS LMULT LOB "
-    "LOOP MERGE MOVE MOVES MULT NOT OR PLOT RAMB ROMB RPIX SBK SEX SM SMS STB STOP "
-    "STW SUB SWAP TO UMULT WITH XOR".split()
-)
-
 _LABEL_LINE = re.compile(r"^([A-Za-z_]\w*)\s*:(?!:)\s*(.*)$")
 #: asar's sublabel, ``.Name:`` under the label above, ``..Name:`` under the
 #: sublabel above: ``Parent_Name`` in the symbol files.
@@ -158,7 +157,6 @@ _PAREN = re.compile(r"\((.*)\)")
 _CONDITIONAL = re.compile(r"^(if|elseif|else|endif)\b", re.IGNORECASE)
 _NAMESPACE = re.compile(r"^\s*namespace\s+(\w+)\s*$", re.IGNORECASE)
 _NAME_ONLY = re.compile(r"[A-Za-z_][\w.]*")
-_STACK_RELATIVE = re.compile(r",\s*[sS]\s*\)?(?:\s*,\s*[yY])?\s*$")
 _MACRO = re.compile(r"^macro\s+(\w+)\s*\(([^)]*)\)", re.IGNORECASE)
 _ENDMACRO = re.compile(r"^endmacro\b", re.IGNORECASE)
 _INVOCATION = re.compile(r"^%(\w+)\s*\((.*)\)\s*$")
@@ -367,7 +365,7 @@ class CodeGraph:
                 row["f"], row["l"], row["e"] = rec.file, rec.line, rec.end
             if rec.code:
                 row["c"] = 1
-            for key in _LIST_FIELDS + _STATE_FIELDS:
+            for key in (*_LIST_FIELDS, "unknown_dp", "unknown_dbr"):
                 if value := getattr(rec, key):
                     row[key] = value
             for key in ("dbr", "dp"):
@@ -460,6 +458,8 @@ def first_word(body: str) -> str:
 
 
 def emits_bytes(body: str) -> bool:
+    """Whether the line starts with a mnemonic or a data directive, which is
+    what decides whether an ``if`` arm the build did not map was skipped."""
     word = first_word(body)
     return word in INSTRUCTIONS or word in DATA_DIRECTIVES
 
@@ -635,7 +635,7 @@ class _Analyser:
             return self._cache[key]
         dbr, dp = state if state is not None else (None, None)
         inner = operand.strip()
-        if _STACK_RELATIVE.search(inner):
+        if STACK_RELATIVE.search(inner):
             # The stack's: where it is is not known here.
             result = _Operand([], [], False, None, None)
             self._cache[key] = result
@@ -748,7 +748,7 @@ class _Analyser:
             if "!" in operand or operand.startswith(("(", "[")):
                 # Through a pointer or a RAM trampoline: a read of it.
                 access("r", None)
-        elif mnem in BRANCH_OPS:
+        elif mnem in BRANCHES:
             target = self._call_target(operand)
             if target:
                 facts.jumps.add(target)
@@ -763,9 +763,9 @@ class _Analyser:
             self._gsu_static(operand, facts, "r" if mnem in ("LM", "LMS") else "w")
         elif not gsu and mnem in READ_OPS:
             access("r", state)
-        elif not gsu and mnem in WRITE_OPS:
+        elif not gsu and mnem in STORES:
             access("w", state)
-        elif not gsu and mnem in RMW_OPS:
+        elif not gsu and mnem in MODIFIES:
             access("m", state)
         if mnem in INSTRUCTIONS or mnem in DATA_DIRECTIVES:
             # Not an assembler check (``assert``): it names a label, and
@@ -1043,7 +1043,7 @@ def _state_op(
         return None
     operand = (m.group(3) or "").strip()
     target = None
-    if mnem in CALL_OPS or mnem in BRANCH_OPS:
+    if mnem in CALL_OPS or mnem in BRANCHES:
         if _NAME_ONLY.fullmatch(operand):
             target = operand
         elif operand.startswith("!"):
@@ -1106,7 +1106,7 @@ def _line_states(
             operand = (m.group(3) or "").strip() if m else ""
             skip = (
                 operand
-                if (mnem in CALL_OPS or mnem in BRANCH_OPS)
+                if (mnem in CALL_OPS or mnem in BRANCHES)
                 and _NAME_ONLY.fullmatch(operand)
                 else None
             )
@@ -1267,9 +1267,9 @@ def build_graph(
             continue
         branch_targets: dict[str, list[int]] = {}
         for number, body in enumerate(bodies, 1):
-            if body and first_word(body) in BRANCH_OPS:
-                m = _OP.match(body)
-                t = _IDENT.search((m.group(3) or "") if m else "")
+            m = _OP.match(body) if body else None
+            if m and m.group(1).upper() in BRANCHES:
+                t = _IDENT.search(m.group(3) or "")
                 if t:
                     branch_targets.setdefault(t.group(1), []).append(number)
 
@@ -1370,7 +1370,7 @@ def build_graph(
             # starts[0] is the nearest label line at or above this one.
             label = credit[starts[0]]
             graph.sites += _sites(here, label, where, own, table, memory)
-            if starts and starts[0] == number:
+            if starts[0] == number:
                 snaps[number] = accum.copy()
                 starts.pop(0)
         by_addr: dict[int, Facts] = {}
@@ -1496,9 +1496,6 @@ def load_graph(
         on_progress,
         sources,
     )
-    # Written aside and moved into place: another query may be reading it.
-    fd, part = tempfile.mkstemp(prefix=f".{cache.name}.", dir=cache.parent)
-    with os.fdopen(fd, "w", encoding="utf-8") as file:
-        json.dump({"key": key, "graph": graph.to_json()}, file)
-    os.replace(part, cache)
+    # Another query may be reading it.
+    publish(cache, json.dumps({"key": key, "graph": graph.to_json()}).encode("utf-8"))
     return graph

@@ -53,8 +53,6 @@ ESA = 0x6D
 VOL_L, VOL_R, ADSR1, ADSR2, GAIN = 0x00, 0x01, 0x05, 0x06, 0x07
 #: The FIR coefficients, C0-C7.
 FIR = tuple(0x0F + 0x10 * n for n in range(8))
-#: The chunk kinds whose bytes are the engine's code.
-CODE_KINDS = ("engine code", "SFX data and code")
 
 #: Store opcodes whose operand ends in the port: ``MOV !abs,A/X/Y``.
 _ABSOLUTE = {0xC5, 0xC9, 0xCC}
@@ -112,7 +110,7 @@ def code_ranges(tables: audio.Tables) -> list[tuple[int, int]]:
     return [
         (chunk.dest, chunk.end)
         for chunk in engine.chunks
-        if tables.kind(engine, chunk) in CODE_KINDS
+        if tables.kind(engine, chunk) in audio.CODE_KINDS
     ]
 
 

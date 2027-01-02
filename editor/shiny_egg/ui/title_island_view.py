@@ -66,7 +66,7 @@ from yi_tools.features import ADVANCED_TITLE_SCREEN_SETTINGS
 
 type Make = Callable[[Callable[[Path], bytes]], Texts]
 
-#: Room round the map for the pictures that rise above it: left and right,
+#: Room around the map for the pictures that rise above it: left and right,
 #: and above.
 SIDE = 32
 ABOVE = 96
@@ -202,15 +202,20 @@ class IslandEditor(QObject):
         self.add_button = push_button(
             "A&dd Object",
             self.add_object,
-            "Add a copy of the selected object, or an object of type 1 at the "
-            "center, last in the world's list",
+            (
+                "Add an object, last in the world's list.\n"
+                "• With one selected: a copy of it\n"
+                "• With none selected: type 1, at the center"
+            ),
         )
         controls.addWidget(self.add_button)
         self.delete_button = push_button(
             "Delete Object",
             self.delete_object,
-            "Delete the selected object (Delete); the first 16 and the worlds' "
-            "castles stay",
+            (
+                "Delete the selected object (Delete).\n"
+                "The first 16 objects and the worlds' castles cannot be deleted."
+            ),
         )
         controls.addWidget(self.delete_button)
         self.zoom = ZoomBox(ZOOM_STEPS)
@@ -231,8 +236,7 @@ class IslandEditor(QObject):
         self.canvas.hovered.connect(self._hovered)
         self.view.installEventFilter(self)
         self.zoom.set_zoom(self.canvas.zoom)
-        self.zoom.activated.connect(lambda at: self.view.set_zoom(ZOOM_STEPS[at]))
-        self.view.zoom_changed.connect(self.zoom.set_zoom)
+        self.zoom.drive(self.view)
 
         self.side = QWidget()
         side = QVBoxLayout(self.side)
@@ -241,25 +245,25 @@ class IslandEditor(QObject):
         self.version_box.addItems(VERSION_NAMES)
         self.version_box.activated.connect(self._version_chosen)
         world.addRow("Version", self.version_box)
-        self.angle_box = StillSpinBox(0xFF, "The angle the island starts at")
+        self.angle_box = StillSpinBox(0xFF, "The angle the island starts at.")
         self.angle_box.valueChanged.connect(self._angle_typed)
         world.addRow("Start angle", self.angle_box)
-        self.yoshi_x = signed_box("Where Yoshi stands: x")
-        self.yoshi_y = signed_box("Where Yoshi stands: y")
+        self.yoshi_x = signed_box("Yoshi's X on the island.")
+        self.yoshi_y = signed_box("Yoshi's Y on the island.")
         for box in (self.yoshi_x, self.yoshi_y):
             box.valueChanged.connect(lambda _v: self._yoshi_typed())
         world.addRow("Yoshi", pair(self.yoshi_x, self.yoshi_y))
-        self.flag_x = signed_box("Where the world's flag stands once it is cleared: x")
-        self.flag_y = signed_box("Where the world's flag stands once it is cleared: y")
+        self.flag_x = signed_box("The world flag's X, once the world is cleared.")
+        self.flag_y = signed_box("The world flag's Y, once the world is cleared.")
         for box in (self.flag_x, self.flag_y):
             box.valueChanged.connect(lambda _v: self._flag_typed())
         world.addRow("Flag", pair(self.flag_x, self.flag_y))
         self.castle_label = WrappedLabel()
         self.castle_label.setToolTip(
-            "The object the world's clearing hides on the later worlds' titles"
+            "The castle, hidden on the later worlds' titles once this world is cleared."
         )
         self.use_button = push_button(
-            "&Use Selected", self.use_selected, "Make the selected object the castle"
+            "&Use Selected", self.use_selected, ("Make the selected object the castle.")
         )
         castle = QHBoxLayout()
         castle.addWidget(self.castle_label, 1)
@@ -288,11 +292,13 @@ class IslandEditor(QObject):
 
         selected = section(side, "Selected object")
         self.type_box = QComboBox()
-        self.type_box.setToolTip("What the object draws: 0 nothing")
+        self.type_box.setToolTip("What the object draws. Type 0 draws nothing.")
         self.type_box.activated.connect(lambda _at: self._record_typed())
-        self.x_box = signed_box("The object's x on the island: east is up")
-        self.y_box = signed_box("The object's y on the island: north is up")
-        self.height_box = signed_box("How far above the island the object is drawn")
+        self.x_box = signed_box("The object's X on the island. Higher is farther east.")
+        self.y_box = signed_box(
+            "The object's Y on the island. Higher is farther north."
+        )
+        self.height_box = signed_box("How far above the island the object is drawn.")
         self.x_box.valueChanged.connect(lambda _v: self._point_typed())
         self.y_box.valueChanged.connect(lambda _v: self._point_typed())
         self.height_box.valueChanged.connect(lambda _v: self._record_typed())
@@ -504,15 +510,18 @@ class IslandEditor(QObject):
         self.delete_button.setEnabled(found is not None and self.selected is not None)
         self.cleared_box.setEnabled(world == island.FINAL_WORLD)
         self.cleared_box.setToolTip(
-            "Show World 6 once 6-8 is cleared: its castle hidden, its flag waving"
+            "Show World 6 once 6-8 is cleared: its castle hidden, its flag waving."
             if world == island.FINAL_WORLD
-            else "Only World 6's title shows 6-8 cleared"
+            else "Only World 6's title shows 6-8 cleared."
         )
         self.version_box.setEnabled(found is not None and self.versions_on)
         self.version_box.setToolTip(
-            "Whether the world's title shows the day island or the night one"
+            "Whether the world's title shows the day island or the night one."
             if self.versions_on
-            else f"Needs {ADVANCED_TITLE_SCREEN_SETTINGS.name}, in Project > Features"
+            else (
+                f"Turn on {ADVANCED_TITLE_SCREEN_SETTINGS.name} in Project > "
+                "Features to choose the version."
+            )
         )
         if found is None:
             return
@@ -535,7 +544,7 @@ class IslandEditor(QObject):
             "World 6's title" if world == island.FINAL_WORLD else "the worlds after it"
         )
         self.flag_x.setToolTip(
-            f"Where World {world}'s flag stands on {shown} once it is cleared: x"
+            f"The X of World {world}'s flag on {shown}, once it is cleared."
         )
 
     def _record(self) -> island.Record | None:
@@ -589,7 +598,7 @@ class IslandEditor(QObject):
 
     def _taken_at(self, pixel: tuple[int, int]) -> int | None:
         """The record a click at ``pixel`` selects: the one under the
-        selected, round to the top (:func:`~shiny_egg.marks.next_in_stack`)."""
+        selected, around to the top (:func:`~shiny_egg.marks.next_in_stack`)."""
         stack = self._stack(pixel)
         return next_in_stack(stack, {self.selected}) if stack else None
 

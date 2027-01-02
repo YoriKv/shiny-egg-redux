@@ -5,11 +5,11 @@
 ;# This bank (with Bank13) implements the YI "object realiser" -- the routines that consume the
 ;# per-level object stream (variable-width records in the .bin level files) and stamp Map16 tile
 ;# indices into the live level-data buffer at !RAM_YI_Level_LevelDataBuffer ($7F:8000, a word per
-;# Map16 cell, 512 bytes per screen, 64 screens per level).
+;# Map16 cell, 512 bytes per page, 64 pages: a screen stamped on is given one).
 ;#
 ;# Caller pipeline (verified by cross-referencing Bank01.asm and Bank10.asm):
 ;#
-;#   Bank01 game-mode 0E handler at $01:B084  reads ROM-side level pointer table:
+;#   Bank01 game-mode 0C handler at $01:B084  reads ROM-side level pointer table:
 ;#       LDA YI_LevelDataPtrsAndEntranceData_Ptrs,x  ->  !RAM_YI_Level_LevelDataPtr* ($000032-34)
 ;#   Bank01 then JSL's $00:BA24 / $00:BDA2 / $01:D5B3 / etc. which eventually call
 ;#       Bank10 CODE_unpack_level_header (UnpackLevelHeader) and CODE_unpack_header_then_load_objects (LoadLevelData).
@@ -25,8 +25,7 @@
 ;#   $12:8000-$12:81FD   DATA_extended_object_init_ptrs -- EXTENDED-object init pointer table.
 ;#                       Indexed by the EXTENDED-object ID byte (the byte that follows the leading
 ;#                       $00 marker in a 4-byte extended-object record: $00, YYYYXXXX, yyyyxxxx, ext-ID).
-;#                       Entries 0..255 (~190 active, ~50 zero-padded mid-table for unused slots,
-;#                       then 4 final entries at $1280F8). Each entry is `dw CODE_xxx-$01` for the
+;#                       255 entries, $00-$FE, of which 26, $E1-$FA, are zero. Each entry is `dw CODE_xxx-$01` for the
 ;#                       standard 65816 indirect-RTS dispatch (`RTL` from Bank10 pops PC = pulled
 ;#                       value + 1).  Verified caller: Bank10 CODE_108C13.
 ;#   $12:81FE-$12:83EB   DATA_standard_object_init_ptrs -- STANDARD-object init pointer table.
@@ -44,34 +43,35 @@
 ;#                       NOT the master object-stream parser (that lives in Bank10 at $108B5D).
 ;#                       This walker is invoked BY per-object init handlers (and by other walker
 ;#                       entrypoints in this bank) when a SINGLE object needs to expand into a
-;#                       rectangle of Map16 cells. The walker iterates $19 rows x $2A cols using
+;#                       rectangle of Map16 cells. The walker iterates $2A cols x $2E rows, a
+;#                       column at a time, using
 ;#                       the zero-page contract documented in detail at CODE_object_stream_walk, calling
 ;#                       CODE_get_current_map16_tile to fetch the current tile then dispatching back to handlers
-;#                       at $1F/$22/$25 / $21/$24/$27 (per-row / per-col handler pointers stashed
+;#                       at $22 / $1F / $25 (even columns, odd columns, rows from $19 on; pointers
 ;#                       in zero-page) to decide each cell's Map16 ID.
 ;#   $12:86C9-$12:86D4   DATA_walker_cell_byte_delta/CD/D1 -- 3 little 2-entry word tables used by the walker
 ;#                       for column-step bookkeeping (column-pitch, page-wrap mask, X delta).
-;#   $12:86D5-$12:86FC   CODE_walker_rewind_nibble -- "rewind to start of current row" helper used by the
-;#                       walker when a multi-row object wraps.
+;#   $12:86D5-$12:86FC   CODE_walker_apply_slope -- moves the top of a sloped object by $17 rows
+;#                       between columns.
 ;#   $12:86FD-$12:8826   MAP16 FETCH PRIMITIVES (Raidenthequick-documented):
-;#                         CODE_get_current_map16_tile  CODE_get_current_map16_tile    (reads $1B/$1C, JSL-target from
-;#                                                                 walker)
+;#                         CODE_get_current_map16_tile  CODE_get_current_map16_tile    (reads $1B/$1C; JSR)
 ;#                         CODE_get_map16_above  CODE_get_map16_above            (reads $0E/$0F + $2C)
 ;#                         CODE_get_map16_below  CODE_get_map16_below
 ;#                         CODE_get_map16_left  CODE_get_map16_left
 ;#                         CODE_get_map16_right  CODE_get_map16_right
-;#                       All five share the convention: low byte = nibble-interleaved sub-screen
-;#                       coords, high byte = nibble-interleaved screen coords, with the per-row
-;#                       pitch read from the table at WRAM $6CA9 (the row-base lookup).
+;#                       All five share the convention: low byte = yyyyxxxx, the cell in its
+;#                       screen, high byte = YYYYXXXX, the screen. The four directional ones read
+;#                       the screen's page as the high byte of a word at $6CA9,x, which is $6CAA,x.
 ;#                       Output: X = absolute byte index into !RAM_YI_Level_LevelDataBuffer.
 ;#                       Called extensively from Bank13 handlers (114 JSL.l sites total:
 ;#                       44 above + 42 below + 15 left + 13 right) and Bank12 (26 sites).
 ;#   $12:8824-$12:8874   CODE_resolve_screen_page -- "resolve screen-index to LevelDataBuffer offset", and
 ;#                       CODE_resolve_screen_find_free_page/CODE_resolve_screen_claim -- "allocate a new screen page when an unmapped
 ;#                       cell is touched" (a search for a free page from `!RAM_YI_Level_ScreenPageCursor`, over `$0D4E,y`; `$6CAA,x`).
-;#                       Called by every get_map16_* primitive.
-;#   $12:8875-$12:8886   CODE_prng -- 8-bit pseudo-random number generator (LSR of software
-;#                       latch + ADC of H/V counter). Called extensively (~50 JSL sites in
+;#                       Called by CODE_get_current_map16_tile and CODE_walker_alloc_or_keep_page
+;#                       only: the directional primitives read page 0 for a screen without one.
+;#   $12:8875-$12:8886   CODE_prng -- 8-bit pseudo-random number generator (the live H
+;#                       counter + V counter + a carry from the latch read). Called extensively (~50 JSL sites in
 ;#                       Bank13 to randomise grass/floor decoration variants; ~12 sites in
 ;#                       Bank12; plus a couple of Bank01 callers in non-level game logic).
 ;#   $12:8887-$12:8890   DATA_default_handler_extents -- 10-byte tile-orientation lookup used by CODE_extobj_handler_default_00_09.
@@ -97,31 +97,31 @@
 ;#   $0E, $0F     working Map16 position (yyyyxxxx / YYYYXXXX) -- copied from $1B/$1C
 ;#                inside handlers before they call CODE_get_map16_above/below/left/right.
 ;#   $12          current tile's Map16 ID (set by CODE_get_current_map16_tile, read by walker dispatch)
-;#   $14          per-row accumulator (slope advance)
+;#   $14          rows of screens crossed within the column, times $10; added to $1C
 ;#   $15          object ID (standard) OR extended-object byte (set by Bank10 parser)
-;#   $17          per-row pitch (slope step per row)
-;#   $19          rows-to-walk count (set by handler via $2E? -- contradicts $2E usage below;
-;#                actual relation: $2A = col-extent, $2E = row-extent, $19 = end-of-rows compare).
+;#   $17          rows the object's top moves per column (a slope), applied while $9B is not 0
+;#   $19          the row from which the third handler ($25) is called
 ;#   $1B, $1C     current Map16 cell coords (low = yyyyxxxx, the cell in its screen;
 ;#                high = YYYYXXXX, the screen). Initial values set by Bank10
 ;#                parser at CODE_108BAF from stream bytes 2 and 1 respectively.
 ;#   $1D          absolute byte offset into !RAM_YI_Level_LevelDataBuffer (set by CODE_get_current_map16_tile).
-;#   $1F/$21      per-col handler pointer for left  / right halves of object (alternating cells)
-;#   $22/$24      per-col handler pointer ditto
-;#   $25/$27      per-row handler pointer
+;#   $1F-$21      handler pointer for rows above $19 in odd columns
+;#   $22-$24      handler pointer for rows above $19 in even columns
+;#   $25-$27      handler pointer for rows from $19 on, in every column
 ;#   $28          column counter (inside object; the walker's outer loop)
 ;#   $2A          column extent (number of cols, signed; negative means object grows to the left)
-;#   $2B          screen-page hi-nibble carry for row stepping
+;#   $2B          read as a word by the fetch primitives, for $2C's high nibble (screens down)
 ;#   $2C          row counter (inside object; the inner loop, down one column)
 ;#   $2E          row extent (signed; negative means object grows upward)
 ;#   $32-$34      !RAM_YI_Level_LevelDataPtr* -- ROM-side pointer to current level's object blob
 ;#   !RAM_YI_Level_ObjectStreamOffsetLo  advanced by Bank10 on each stream read
-;#   $9B          flag scratch ("non-zero = we hit a screen-wrap and must rewind")
+;#   $9B          non-zero, set by a per-cell handler: apply $17 at the column's end, and add it
+;#                to $2E too unless negative
 ;#   !RAM_YI_Level_ScreenPagesGiven
 ;#   !RAM_YI_Level_ScreenPageCursor  where the search for a free page starts
 ;#   $0D4E,y      page Y taken: non-zero once given (page 0's stays 0)
 ;#   $6CAA,x      per-screen page mapping (X = screen # 0..127)
-;#   $6CA9        per-screen LevelDataBuffer offset table (CODE_get_map16_above family reads $6CA9,x)
+;#   $6CA9,x      the same table, read as a word so that the page is the high byte (CODE_get_map16_above family)
 ;#
 ;# Cross-references:
 ;#   Raidenthequick bank12.asm        -- documents the 5 Map16 fetch primitives at $1286FD/719/75D/
@@ -173,7 +173,7 @@ macro YIBank12Macros(StartBank, EndBank)
 ;   - Entries $E1-$FA are $0000: a record of one would return into
 ;     $12:0001, work RAM through the low mirror. No shipped level places one.
 ;   - Entries $FB-$FE are the screen-table actions (CODE_extobj_FB_share_screen_page
-;     to CODE_extobj_FE_set_babymario_float_limit). The table ends after $FE: entry $FF
+;     to CODE_extobj_FE_set_scroll_stop). The table ends after $FE: entry $FF
 ;     is the first word of DATA_standard_object_init_ptrs, so extended $FF runs
 ;     CODE_extobj_FF_free_screen_page.
 ; See also: ys_bgsc0.asm (extended-object dispatch parallel).
@@ -190,14 +190,14 @@ DATA_extended_object_init_ptrs:                                           ; desc
 	dw CODE_extobj_handler_default_00_09-$01
 	dw CODE_extobj_handler_default_00_09-$01
 	dw CODE_extobj_handler_default_00_09-$01
-	dw CODE_extobj_handler_single_tile_variant_2-$01
-	dw CODE_extobj_handler_single_tile_variant_2-$01
-	dw CODE_extobj_handler_single_tile_variant_3-$01
+	dw CODE_extobj_handler_2x2_stamp-$01
+	dw CODE_extobj_handler_2x2_stamp-$01
+	dw CODE_extobj_handler_2x4_stamp-$01
 	dw CODE_extobj_handler_8x16_block-$01
 	dw CODE_extobj_handler_8x16_block-$01
 	dw CODE_extobj_handler_single_cell_dispatch-$01
 	dw CODE_extobj_handler_16x32_block-$01
-	dw CODE_extobj_handler_1x1_block-$01
+	dw CODE_extobj_handler_2x1_block-$01
 	dw CODE_extobj_handler_pair_dispatch-$01
 	dw CODE_extobj_handler_pair_dispatch-$01
 	dw CODE_extobj_handler_slope_pair-$01
@@ -434,7 +434,7 @@ DATA_extended_object_init_ptrs:                                           ; desc
 	dw CODE_extobj_FB_share_screen_page-$01
 	dw CODE_extobj_FC_vestigial_noop-$01
 	dw CODE_extobj_FD_clear_map16_cell-$01
-	dw CODE_extobj_FE_set_babymario_float_limit-$01
+	dw CODE_extobj_FE_set_scroll_stop-$01
 
 ;=========================================================================
 ; DATA_standard_object_init_ptrs -- STANDARD-OBJECT INIT POINTER TABLE
@@ -843,7 +843,7 @@ endif
 ;                the object's anchor).
 ;   $1C          high byte of current Map16 cell coords (YYYYXXXX, the
 ;                screen).
-;   $19          rows-to-walk count (top-of-loop compare target).
+;   $19          the row from which the third handler ($25) is called.
 ;   $2A          column extent ($28 reaching $2A ends the outer, column
 ;                loop; set by Bank10 from the width byte for width-mode-0
 ;                objects, or by the init handler).
@@ -851,27 +851,28 @@ endif
 ;                column;
 ;                set by Bank10 from the height byte for width-mode-2
 ;                objects, or by the init handler).
-;   $1F, $20     low/high(-1) of per-COLUMN handler for ODD-X cells,
-;                set by init handler.
-;   $21          bank byte of per-COLUMN handler for ODD-X cells.
-;   $22, $23     low/high(-1) of per-COLUMN handler for EVEN-X cells.
-;   $24          bank byte of per-COLUMN handler for EVEN-X cells.
-;   $25, $26     low/high(-1) of per-ROW handler (used at row boundary).
-;   $27          bank byte of per-ROW handler.
-;   $17          per-row slope advance (added to $14 on each row step).
+;   $1F, $20     low/high(-1) of the handler for rows above $19 in ODD
+;                columns ($28), set by init handler.
+;   $21          its bank byte.
+;   $22, $23     low/high(-1) of the handler for rows above $19 in EVEN
+;                columns.
+;   $24          its bank byte.
+;   $25, $26     low/high(-1) of the handler for rows from $19 on.
+;   $27          its bank byte.
+;   $17          rows the object's top moves per column (a slope).
 ;
 ; ZERO-PAGE STATE (mutated by walker):
 ;   $00, $02     scratch (16-bit temps for Map16 math)
 ;   $12          current cell's Map16 ID (latched by CODE_get_current_map16_tile).
-;   $14          per-column accumulator (slope advance carry).
+;   $14          rows of screens crossed within the column, times $10.
 ;   $1D          current cell's byte index into !RAM_YI_Level_LevelDataBuffer
 ;                (latched by CODE_get_current_map16_tile; handler reads/writes
 ;                LevelDataBuffer,X with X=$1D).
 ;   $28          column counter (0..$2A-1, signed; $2A<0 walks left).
-;   $2B          screen-page hi-nibble carry for row stepping.
 ;   $2C          row counter (0..$2E-1, signed; $2E<0 walks up).
-;   $9B          "rewound" flag (non-zero -> the walker has wrapped to a
-;                new screen and CODE_walker_rewind_nibble must rewind $1B's nibbles).
+;   $9B          cleared at the start; a per-cell handler sets it to have
+;                CODE_walker_apply_slope apply $17 at the column's end.
+;                Unless negative, $17 is added to $2E too.
 ;
 ; OUTPUTS
 ;   The walker writes Map16 IDs into !RAM_YI_Level_LevelDataBuffer at
@@ -881,13 +882,13 @@ endif
 ;   page from the cursor up.
 ;
 ; CONTROL FLOW SUMMARY
-;   Outer loop  (CODE_walker_per_row_setup):  one pass per column ($28); fetch
+;   Outer loop  (CODE_walker_per_column_setup):  one pass per column ($28); fetch
 ;                               the column's top cell. The inner loop steps
 ;                               $2C down the column.
 ;   Cell visit  (CODE_walker_visit_cell):  test which of 3 handler pointers to call
-;                               (per-row at row-end via $27/$25, per-col
-;                               EVEN at even $28 via $24/$22, per-col ODD
-;                               otherwise via $21/$1F). All 3 dispatch
+;                               (rows from $19 on via $27/$25, above it
+;                               even $28 via $24/$22, odd $28 via
+;                               $21/$1F). All 3 dispatch
 ;                               via the PHK/PEA-PHB-PHA-RTL pattern that
 ;                               returns to CODE_walker_post_handler.
 ;   Post-visit  (CODE_walker_post_handler):  advance row counter $2C (with sign-flip
@@ -895,9 +896,9 @@ endif
 ;                               compute next cell's byte index via
 ;                               DATA_walker_cell_byte_delta/CD/D1 + CODE_resolve_screen_page, write
 ;                               its Map16 ID to $12, loop.
-;   Column end  (CODE_walker_row_wrap):  reset $2C, advance $28, apply slope
-;                               advance to $1B's screen byte, optionally
-;                               JSR CODE_walker_rewind_nibble to rewind nibble carry,
+;   Column end  (CODE_walker_column_end):  reset $2C, advance $28, step $1B/$1C
+;                               to the next column, apply the slope by
+;                               CODE_walker_apply_slope if $9B is set,
 ;                               loop or RTS.
 ;
 ; CALLERS
@@ -908,9 +909,9 @@ CODE_1285EC:
 CODE_object_stream_walk:                                         ; descriptive alias
 	STZ.b $28                                                 ; \ initialise column counter
 	STZ.b $2C                                                 ; / and row counter to zero
-	STZ.b $9B                                                 ; clear "rewound" flag
+	STZ.b $9B                                                 ; no slope step asked for yet
 CODE_1285F2:
-CODE_walker_per_row_setup:                                       ; descriptive alias
+CODE_walker_per_column_setup:                                       ; run once per column
 	SEP.b #$30
 	STZ.b $14                                                 ; reset per-column accumulator
 	JSR.w CODE_get_current_map16_tile                                         ; fetch current tile -> X=$1D, $12=mapID
@@ -922,16 +923,16 @@ CODE_walker_visit_cell:                                          ; descriptive a
 	PEA.w CODE_walker_post_handler-$01                                     ; / via PHK/PEA-RTL pattern
 	LDA.b $2C
 	CMP.b $19
-	BCC.b CODE_walker_dispatch_even_col                                         ; if $2C < $19: not at row-end yet
-; --- PER-ROW dispatch: row boundary reached, call per-row handler ($25/$27)
-	LDX.b $27                                                 ; bank byte of row handler
+	BCC.b CODE_walker_dispatch_even_col                                         ; $2C < $19: a handler by column parity
+; --- Rows from $19 on: call the $25/$27 handler
+	LDX.b $27                                                 ; its bank byte
 	PHX                                                       ; \ PHX/PHX/PLB sets DB to handler bank
 	PHX                                                       ; /
 	PLB
-	LDA.b $25                                                 ; per-row handler ptr-1
+	LDA.b $25                                                 ; its ptr-1
 	PHA
 	SEP.b #$20
-	RTL                                                       ; tail-call into per-row handler
+	RTL                                                       ; tail-call into it
 
 CODE_128612:
 CODE_walker_dispatch_even_col:                                   ; descriptive alias
@@ -970,36 +971,36 @@ CODE_walker_post_handler:                                        ; descriptive a
 	DEC.b $2C                                                 ; $2E < 0: object grows up; $2C--
 	INY                                                       ; \ Y = 2 -> "step up" entry in DATA tables
 	INY                                                       ; /
-	BRA.b CODE_walker_check_row_end
+	BRA.b CODE_walker_check_column_end
 
 CODE_128640:
 	INC.b $2C                                                 ; standard case: step down/right
 CODE_128642:
-CODE_walker_check_row_end:                                       ; descriptive alias
+CODE_walker_check_column_end:                                       ; descriptive alias
 	LDA.b $2C
 	CMP.b $2E
-	BEQ.b CODE_walker_row_wrap                                         ; row counter hit extent -> wrap row
+	BEQ.b CODE_walker_column_end                                         ; row counter hit extent -> column done
 	LDA.b $1D                                                 ; \ next cell byte index =
 	CLC                                                       ; |   $1D + DATA_walker_cell_byte_delta[Y]
 	ADC.w DATA_walker_cell_byte_delta,y                                       ; /   (Y=0: +$20 down; Y=2: -$20 up)
 	TAX
-	BIT.w #$FE00                                              ; check overflow into new screen page
+	BIT.w #$FE00                                              ; in page 0: resolve the screen anew
 	BEQ.b CODE_walker_alloc_or_keep_page
 	AND.w #$01E0
 	CMP.w DATA_walker_page_wrap_mask,y                                       ; compare against page-wrap mask
-	BNE.b CODE_walker_latch_next_cell                                         ; no page wrap -- just store, loop
+	BNE.b CODE_walker_latch_next_cell                                         ; still in the same screen -- just store, loop
 CODE_12865C:
 CODE_walker_alloc_or_keep_page:                                  ; descriptive alias
 	TXA
 	AND.w #$01FF
 	STA.b $00                                                 ; partial offset within screen
 	SEP.b #$20
-	LDA.b $14                                                 ; \ apply slope advance to $1C high-byte
-	CLC                                                       ; |   $14 += DATA_walker_slope_advance[Y]
-	ADC.w DATA_walker_slope_advance,y                                       ; |
+	LDA.b $14                                                 ; \ one screen down or up
+	CLC                                                       ; |   $14 += DATA_walker_screen_step[Y]
+	ADC.w DATA_walker_screen_step,y                                       ; |
 	STA.b $14                                                 ; /
 	CLC
-	ADC.b $1C                                                 ; X = screen index from $1C + slope advance
+	ADC.b $1C                                                 ; X = screen: $1C + the screens crossed
 	TAX
 	SEP.b #$10
 	JSR.w CODE_resolve_screen_page                                         ; resolve screen -> LevelDataBuffer offset
@@ -1011,16 +1012,16 @@ CODE_walker_latch_next_cell:                                     ; descriptive a
 	JMP.w CODE_walker_visit_cell                                         ; back to dispatch
 
 CODE_128680:
-CODE_walker_row_wrap:                                            ; descriptive alias
+CODE_walker_column_end:                                            ; the end of a column
 	LDA.b $1B
-	AND.w #$F0F0                                              ; keep just the screen-coord nibbles
+	AND.w #$F0F0                                              ; keep the two Y nibbles
 	STA.b $00
 	STZ.b $2C                                                 ; reset row counter for next column
 	LDA.b $2A
 	BPL.b CODE_walker_step_right                                         ; $2A >= 0: walk right
 	DEC.b $28                                                 ; $2A < 0: walk left; $28--
 	LDA.b $1B
-	AND.w #$0F0F                                              ; keep just the sub-screen nibbles
+	AND.w #$0F0F                                              ; keep the two X nibbles
 	DEC                                                       ; sub-screen-X--
 	BRA.b CODE_1286A2
 
@@ -1028,7 +1029,7 @@ CODE_128697:
 CODE_walker_step_right:                                          ; descriptive alias
 	INC.b $28                                                 ; $28++ (column advance)
 	LDA.b $1B
-	AND.w #$0F0F                                              ; isolate sub-screen X
+	AND.w #$0F0F                                              ; keep the two X nibbles
 	ORA.w #$00F0                                              ; \ trick to make X-wrap propagate
 	INC                                                       ; /   into screen-X nibble on next AND
 CODE_1286A2:
@@ -1040,7 +1041,7 @@ CODE_1286A2:
 	BEQ.b CODE_1286C6
 	LDA.b $9B
 	BEQ.b CODE_1286C3
-	JSR.w CODE_walker_rewind_nibble
+	JSR.w CODE_walker_apply_slope
 	LDA.b $9B
 	BMI.b CODE_1286C3
 	LDA.b $2E
@@ -1049,14 +1050,13 @@ CODE_1286A2:
 	STA.b $2E
 	BEQ.b CODE_1286C6
 CODE_1286C3:
-	JMP.w CODE_walker_per_row_setup
+	JMP.w CODE_walker_per_column_setup
 
 CODE_1286C6:
 	SEP.b #$30
 	RTS
 
-; --- Walker step-direction tables (indexed by Y = 0 for "step right/down",
-;     Y = 2 for "step left/up"). Used by CODE_walker_post_handler at $12862F.
+; --- Walker step-direction tables (indexed by Y = 0 for down, Y = 2 for up). Used by CODE_walker_post_handler at $12862F.
 DATA_1286C9:
 DATA_walker_cell_byte_delta:                                     ; descriptive alias
 	dw $0020,$FFE0                                            ; +32 bytes / -32 bytes (one Map16 row in buffer)
@@ -1066,20 +1066,19 @@ DATA_walker_page_wrap_mask:                                      ; descriptive a
 	dw $0000,$01E0                                            ; "row at top of new page" / "row at bottom"
 
 DATA_1286D1:
-DATA_walker_slope_advance:                                       ; descriptive alias
-	dw $0010,$00F0                                            ; +16 / +240 (slope $14 carry per Y direction)
+DATA_walker_screen_step:                                       ; the step to the screen below or above
+	dw $0010,$00F0                                            ; +1 / -1 row of screens, in $1C's high nibble
 
 ;-------------------------------------------------------------------------
-; CODE_walker_rewind_nibble -- "rewind nibble carry" helper used by row-wrap path.
-; Called by CODE_walker_step_right when $9B indicates a screen wrap happened.
-; Re-normalises $1B's nibble interleaving by subtracting the cumulative
-; slope advance ($17) from the screen-X nibble portion.
+; CODE_walker_apply_slope -- the slope step between two columns.
+; Called at a column's end while $9B is not 0;
+; moves $1B/$1C up by $17 rows (down if negative), the X nibbles kept.
 ;
-; INPUTS:  $17 (per-row slope), $1B (current Map16 cell coords)
+; INPUTS:  $17 (rows per column), $1B (current Map16 cell coords)
 ; OUTPUTS: $1B updated; $00/$02 trashed
 ;-------------------------------------------------------------------------
 CODE_1286D5:
-CODE_walker_rewind_nibble:                                       ; descriptive alias
+CODE_walker_apply_slope:                                       ; descriptive alias
 	LDA.b $17
 	AND.w #$0F00
 	STA.b $02
@@ -1107,10 +1106,12 @@ CODE_walker_rewind_nibble:                                       ; descriptive a
 ; See also: ys_bgsc2.asm (cell-fetch helpers in the parallel BG-scene engine).
 ;
 ; These resolve a Map16 grid cell coordinate (nibble-interleaved across two
-; bytes: low = xxxxyyyy sub-screen, high = XXXXYYYY screen page) to:
+; bytes: low = yyyyxxxx, the cell in its screen, high = YYYYXXXX, the
+; screen) to:
 ;   - X register: byte offset into !RAM_YI_Level_LevelDataBuffer ($7F8000)
+; and, for the current tile only:
 ;   - $1D: same byte offset (cached for the walker)
-;   - $12: the Map16 ID byte currently stored at that offset
+;   - $12: the Map16 ID currently stored at that offset
 ;
 ; The four directional variants (above/below/left/right) take their input
 ; from $0E/$0F (NOT $1B/$1C) so a handler can probe neighbouring cells
@@ -1118,12 +1119,12 @@ CODE_walker_rewind_nibble:                                       ; descriptive a
 ; called as: LDA $1B; STA $0E; JSL CODE_get_map16_above  (probe cell directly above).
 ;
 ; The 4 directional routines are RTL-callable (used by Bank13 handlers via
-; JSL.l). The current-tile routine is RTS-only (called only by the intra-
-; object walker via JSR.w).
+; JSL.l). The current-tile routine is RTS-only (called by the walker
+; and by the single-cell init handlers, via JSR.w).
 ;
-; All 5 routines internally call CODE_resolve_screen_page to resolve the screen-page
-; index to a LevelDataBuffer offset, giving the screen the first free page
-; from the cursor up if it has none.
+; Only the current-tile routine calls CODE_resolve_screen_page, which gives
+; a screen without a page the first free one from the cursor up. The four
+; directional ones read page 0 for such a screen.
 ;=========================================================================
 
 ;-------------------------------------------------------------------------
@@ -1131,16 +1132,15 @@ CODE_walker_rewind_nibble:                                       ; descriptive a
 ; Fetch the Map16 number at the position in $1B/$1C and possibly reserve
 ; a screen page if unmapped.
 ;
-; INPUTS:  $1B  low byte  (xxxxyyyy sub-screen coord pair, nibble-
-;                          interleaved; current cell's local position)
-;          $1C  high byte (XXXXYYYY screen-page coord pair)
+; INPUTS:  $1B  low byte  (yyyyxxxx, the cell in its screen)
+;          $1C  high byte (YYYYXXXX, the screen)
 ;
 ; OUTPUTS: X    byte index in !RAM_YI_Level_LevelDataBuffer
 ;          $12  Map16 ID currently stored at that index
 ;          $1D  same as X (cached)
 ;
 ; MODIFIES: $00 (low half of $1B << 1), processor M/X widths returned 8-bit.
-; CALLERS:  Bank12 walker (CODE_walker_per_row_setup), and ~25 per-object init handlers
+; CALLERS:  Bank12 walker (CODE_walker_per_column_setup), and ~25 per-object init handlers
 ;           in Bank12 (single-tile dispatch wrappers like CODE_extobj_handler_single_cell_dispatch,
 ;           CODE_extobj_handler_stake_single, CODE_extobj_handler_special_coin, CODE_extobj_handler_wall_decal_family, etc.).
 ;-------------------------------------------------------------------------
@@ -1164,10 +1164,10 @@ CODE_get_current_map16_tile:                                     ; descriptive a
 ; CODE_get_map16_above -- Get Map16 above current.
 ; Step Y up by 1 within the column relative to the position in $0E/$0F.
 ;
-; INPUTS:  $0E  low byte  (xxxxyyyy sub-screen pair; e.g. set via LDA $1B / STA $0E)
-;          $0F  high byte (XXXXYYYY screen-page pair; e.g. set via LDA $1C / STA $0F)
-;          $2C  Y offset within the column (added to the local Y before stepping up)
-;          $2B  high carry (preserves screen-page-X across step)
+; INPUTS:  $0E  low byte  (yyyyxxxx, the cell in its screen; e.g. set via LDA $1B / STA $0E)
+;          $0F  high byte (YYYYXXXX, the screen; the same store in 16-bit mode)
+;          $2C  rows down the column (added before stepping up); its high nibble,
+;               read by the word at $2B, is the screens down
 ;
 ; OUTPUTS: X    byte index in !RAM_YI_Level_LevelDataBuffer for the cell above
 ;          (caller typically follows with LDA $7F8000,x to read the tile)
@@ -1176,8 +1176,9 @@ CODE_get_current_map16_tile:                                     ; descriptive a
 ; CALLERS:  Bank13 per-object handlers (~30 JSL.l call sites looking up
 ;           "what's the tile above the cell I'm stamping?", e.g. slope
 ;           continuation, ledge-top decoration).
-; HELPERS:  Reads the per-screen LevelDataBuffer base offset from $6CA9,x
-;           (the row-base table; populated by CODE_resolve_screen_page).
+; HELPERS:  Reads the screen's page as the high byte of the word at $6CA9,x,
+;           which is !EXRAM_YI_Level_ScreenIDTable's byte $6CAA,x. A screen
+;           without a page reads page 0 and is given none.
 ;-------------------------------------------------------------------------
 CODE_128719:
 CODE_get_map16_above:                                            ; descriptive alias
@@ -1451,9 +1452,9 @@ CODE_128874:
 ;-------------------------------------------------------------------------
 ; CODE_prng -- 8-bit pseudo-random number generator.
 ;
-; Reads the HV-counter software latch (bumped on every CPU clock), shifts
-; it right one bit (discards LSB to add a tiny amount of decorrelation),
-; reads the live H-counter and adds the live V-counter. The result in A
+; Reads the HV-counter software latch, which latches both counters, and
+; returns H-counter + V-counter + bit 0 of what the latch read returned,
+; which LSR leaves in the carry. The result in A
 ; is "random enough" for cosmetic decisions like which grass-stalk variant
 ; to stamp on top of a floor tile.
 ;
@@ -1532,7 +1533,7 @@ CODE_extobj_handler_default_00_09:                               ; descriptive a
 	JMP.w CODE_walker_setup_trampoline
 
 CODE_1288AE:
-CODE_extobj_handler_single_tile_variant_2:           ; ext-obj IDs $0A-$0B: single-tile stamp variant 2 (per-orientation cell)
+CODE_extobj_handler_2x2_stamp:           ; ext-obj IDs $0A-$0B: 2x2 stamp, one of two by $15 bit 0
 	REP.b #$20
 	INC.b $2A
 	INC.b $2E
@@ -1545,7 +1546,7 @@ CODE_extobj_handler_single_tile_variant_2:           ; ext-obj IDs $0A-$0B: sing
 	JMP.w CODE_walker_setup_trampoline
 
 CODE_1288C4:
-CODE_extobj_handler_single_tile_variant_3:           ; ext-obj ID $0C: single-tile stamp variant 3 (4-row column)
+CODE_extobj_handler_2x4_stamp:           ; ext-obj ID $0C: 2 columns x 4 rows
 	REP.b #$20
 	INC.b $2A
 	LDA.w #$0004
@@ -1588,7 +1589,7 @@ CODE_extobj_handler_16x32_block:                     ; ext-obj ID $10: 16x32 blo
 	JMP.w CODE_walker_setup_trampoline
 
 CODE_12890E:
-CODE_extobj_handler_1x1_block:                       ; ext-obj ID $11: 1x1 block (minimal stamp)
+CODE_extobj_handler_2x1_block:                       ; ext-obj ID $11: 2 columns x 1 row
 	REP.b #$20
 	LDA.w #$0001
 	STA.b $2E
@@ -2821,14 +2822,15 @@ CODE_extobj_FD_clear_map16_cell:
 	SEP.b #$30
 	RTL
 
-; Ext-object $FE: set bit 7 ($80) on $6CAA,$1C, the per-screen page-cache
-; byte. Bit 7 is independent of the page number (masked off via AND #$3F);
-; it flags "treat this screen as not page-allocated" and is read only by the
-; Baby Mario float limiter (CODE_06C281) -- which zeroes the lost-Baby
-; bubble's speed so it cannot drift into this screen -- and a minor SuperFX
-; render gate (CODE_0EFE7F). Scroll and screen-exit code ignore bit 7.
+; Ext-object $FE: make the record's screen a scroll stop, by setting bit 7
+; ($80) of its byte in !EXRAM_YI_Level_ScreenIDTable; the page, bits 0-5,
+; stays. FXCODE_0994D7 tests bit 7 for
+; the screens at the view's four corners and moves the camera back by
+; DATA_0994A7. CODE_06C281 stops the lost-Baby bubble off screen on such a
+; screen, and CODE_0EFE7F does not bring Fishin' Lakitu in over one. A
+; screen without a page is a stop already; being given one clears the bit.
 CODE_129186:
-CODE_extobj_FE_set_babymario_float_limit:
+CODE_extobj_FE_set_scroll_stop:
 	LDX.b $1C
 	LDA.w $6CAA,x
 	ORA.b #$80
@@ -5552,7 +5554,7 @@ DATA_moving_stone_3d_amplitudes:                                     ; 4-entry s
 	db $20,$40,$E0,$C0
 
 CODE_12A350:
-CODE_init_moving_stone_3d:                                     ; Init for objects $F0-$F3 (Moving 3D stone: slow/quick x normal/reverse). Builds a 6-byte {leftTileX, topTileY, $2A-1 (width-1), $2E-1 (height-1), amplitude} record and registers it in the 3D-object render table OPTMovingObjectTable at $70:449E (6-byte stride; scans for a free slot, caps at the 20th). The amplitude byte is DATA_moving_stone_3d_amplitudes[$15&$0F] (signed; sign = oscillation direction). Sets $15=$8000, derives $A1 parity, then stamps the column via CODE_stone_3d_stamp. The registered entry is animated by the SuperFX 3D renderer CODE_02C1F4 (shared with Nep-Enut, sprite $A5).
+CODE_init_moving_stone_3d:                                     ; Init for objects $F0-$F3 (Moving 3D stone: slow/quick x normal/reverse). Builds a 6-byte {leftTileX, topTileY, $2A-1 (width-1), $2E-1 (height-1), amplitude} record and registers it in the 3D-object render table OPTMovingObjectTable at $70:449E (6-byte stride; scans for a free slot, caps at the 20th). The amplitude byte is DATA_moving_stone_3d_amplitudes[$15&$0F] (signed; sign = oscillation direction). Sets $15=$8000, derives $A1 parity, then stamps the column via CODE_stone_3d_stamp. FXCODE_089DCE (CODE_opt_moving_platforms) reads it each frame and moves the columns over it.
 	LDA.b $1B
 	PHA
 	LSR
@@ -5668,9 +5670,9 @@ CODE_init_decoration_overlay:                                     ; Init for obj
 ;               sub-table to use)
 ;
 ; ENTRY POINTS:
-;   CODE_walker_setup_trampoline  -- standard entry, ALSO clears $17 (per-row slope=0)
+;   CODE_walker_setup_trampoline  -- standard entry, ALSO clears $17 (no slope)
 ;   CODE_walker_setup_keep_slope  -- entry for handlers that need a non-zero slope (e.g.
-;                   diagonal-slope objects; they STZ $17 themselves to
+;                   diagonal-slope objects; they set $17 themselves to
 ;                   their slope step before jumping here)
 ;
 ; OUTPUTS: After the walker finishes its rectangle traversal it returns
@@ -5684,12 +5686,12 @@ CODE_12A3DD:
 CODE_walker_setup_keep_slope:                                    ; descriptive alias
 	STX.b $24                                                 ; \ all 3 bank-byte slots same:
 	STX.b $21                                                 ; |   $21 (odd-col), $24 (even-col),
-	STX.b $27                                                 ; /   $27 (row)
+	STX.b $27                                                 ; /   $27 (rows from $19 on)
 	REP.b #$10
 	STA.b $22                                                 ; \ all 3 ptr-1 slots same:
 	STA.b $1F                                                 ; |   $1F (odd-col), $22 (even-col),
-	STA.b $25                                                 ; /   $25 (row)
-	LDA.w #$7FFF                                              ; \ rows-to-walk = "essentially infinite";
+	STA.b $25                                                 ; /   $25 (rows from $19 on)
+	LDA.w #$7FFF                                              ; \ no row reaches $19: the third slot is unused;
 	STA.b $19                                                 ; / walker terminates via $2C==$2E
 	JSR.w CODE_object_stream_walk                                         ; -> intra-object walker
 	SEP.b #$30

@@ -1,6 +1,6 @@
 ;#############################################################################################################
 ;# WRAM_LevelTemplateSlots.asm -- per-tileset Map16-ID template slots used by Bank13 cell-stamp
-;#                                handlers for shape detection / fill ($0019DA-$001DFC).
+;#                                handlers for shape detection / fill ($0019DA-$001DFF).
 ;#
 ;# Populated at level-load time by init_per_tileset_template_slots (Bank10 CODE_109257),
 ;# which walks DATA_per_tileset_template_table (Bank4C DATA_4CD61A). For each record:
@@ -89,9 +89,8 @@
 ;       CODE_bg_floor_subbody picks an alternate anchor based on the
 ;       column-parity byte $28 and a tile-self check, so adjacent floor
 ;       cells visually align without producing a seam at the boundary.
-;   Random-variant bounds ($1CF4/F6, slots $31/$32)
-;       CODE_bg_floor_random short-circuits if the current tile is already
-;       in the random-variant range; otherwise picks one of 8 grass tiles.
+;   Tiles the random fill keeps ($1CF4/F6, slots $31/$32)
+;       CODE_bg_floor_random leaves a cell holding either value alone.
 ;-----------------------------------------------------------------------------
 
 !RAM_YI_Level_TileTpl_FlatFloor_PageAnchor = $001C92		; family page anchor (slot $00)
@@ -105,8 +104,8 @@
 !RAM_YI_Level_TileTpl_FlatFloor_Row3RightLo = $001CC4		; slot $19; FLOOR1DT[3] body row 3 R
 !RAM_YI_Level_TileTpl_FlatFloor_NoSeamCheckA = $001CD4		; slot $21; CODE_bg_floor_subbody $28!=0 path tile-self check
 !RAM_YI_Level_TileTpl_FlatFloor_NoSeamCheckB = $001CD6		; slot $22; CODE_bg_floor_subbody $28=0  path tile-self check
-!RAM_YI_Level_TileTpl_FlatFloor_RndBoundA = $001CF4		; slot $31; CODE_bg_floor_random lower bound
-!RAM_YI_Level_TileTpl_FlatFloor_RndBoundB = $001CF6		; slot $32; CODE_bg_floor_random upper bound
+!RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileA = $001CF4		; slot $31; CODE_bg_floor_random leaves a cell holding it alone
+!RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileB = $001CF6		; slot $32; the same
 !RAM_YI_Level_TileTpl_FlatFloor_NoSeamAnchorA = $001CFE		; slot $36; CODE_bg_floor_subbody alt anchor for NoSeamCheckA match
 !RAM_YI_Level_TileTpl_FlatFloor_NoSeamAnchorB = $001D00		; slot $37; CODE_bg_floor_subbody alt anchor for NoSeamCheckB match
 
@@ -128,7 +127,7 @@
 !RAM_YI_Level_TileTpl_FlatFloor_RndSelfMarkB = $001CCC		; slot $1D
 
 ;-----------------------------------------------------------------------------
-; Trailing template families ($001D12-$001DFC). Heavy use of family $6800
+; Trailing template families ($001D12-$001DFF). Heavy use of family $6800
 ; at $001D8A (20-slot family); other families are smaller. Specific
 ; sub-slot semantics not yet mapped.
 ;-----------------------------------------------------------------------------

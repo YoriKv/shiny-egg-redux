@@ -47,6 +47,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from yi_tools.paths import publish
+
 INIT = "__init__.py"
 
 #: The import roots, repository-relative, in the order a name resolves: each
@@ -123,13 +125,7 @@ class Sources:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps({"format": SOURCES_FORMAT, "files": self._used})
-        fd, part = tempfile.mkstemp(dir=self.path.parent, suffix=".part")
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            out.write(text)
-        try:
-            os.replace(part, self.path)
-        except PermissionError:  # Windows: another run is reading it
-            os.unlink(part)
+        publish(self.path, text.encode("utf-8"))
 
     def _load(self) -> dict[str, list]:
         try:

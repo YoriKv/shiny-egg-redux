@@ -45,7 +45,7 @@ from shiny_egg.ui.messages import (
 )
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.yoshi_fields import GroundTables, ValuesForm
-from shiny_egg.wording import and_list
+from shiny_egg.wording import levels_named
 from shiny_egg.workspace import Workspace
 from yi_tools.features import ADVANCED_LEVEL_YOSHI_SETTINGS
 from yi_tools.yoshi_modes import (
@@ -64,16 +64,15 @@ UNITS = (
     "negative. A change plays in the next test run."
 )
 OFF = (
-    f"Making more modes, and choosing one for a level, needs "
-    f"{ADVANCED_LEVEL_YOSHI_SETTINGS.name}. Default can be changed without it."
+    f"Turn on {ADVANCED_LEVEL_YOSHI_SETTINGS.name} in Project > Features to make "
+    "more modes and choose one for a level. Default can be changed without it."
 )
 GAME_ABOUT = (
-    "These act on every level, whatever its Yoshi mode. No feature is needed to "
-    "change them. " + UNITS
+    "These act on every level, whatever its Yoshi mode, and need no feature. " + UNITS
 )
 GROUND_ABOUT = (
-    "The ground tables act on every level and on every form that reads them, the "
-    "Car and Super Baby Mario included."
+    "These act on every level and on every form that reads them, the Car and Super "
+    "Baby Mario included."
 )
 SHARED = (
     "Gravity here also moves Super Baby Mario, the Train and the Submarine, "
@@ -85,9 +84,8 @@ NO_FLUTTER = (
 )
 #: What the level intro runs on (:mod:`shiny_egg.ui.intro_check`).
 INTRO = (
-    "A level entered from the world map starts with Yoshi jumping onto its "
-    "entrance, which uses {settings}. A change to these is tried in 1-1, with a "
-    "warning if he misses the entrance."
+    "Entering a level from the world map, Yoshi jumps onto its entrance. The jump "
+    "uses {settings}. Changing these tries it in 1-1 and warns you if he misses."
 )
 MODE_INTRO = INTRO.format(
     settings="Default's Gravity, jump held and Fall speed limit, whatever mode the "
@@ -97,8 +95,8 @@ GROUND_INTRO = INTRO.format(
     settings="Max speed, Coast speed and Friction on flat Normal ground"
 )
 COST = (
-    "The added modes take {size} bytes of the free space in bank $0F, which "
-    "patches and level settings also use."
+    "The added modes take {size} bytes of free space, which patches and level "
+    "settings also use."
 )
 USED_BY_DEFAULT = "Used by every level that names no other mode."
 USED_BY = "Used by {levels}."
@@ -164,9 +162,9 @@ class YoshiWindow(ProjectWindow):
         )
         self.list.currentRowChanged.connect(lambda _row: self._show_mode())
         self.list.itemChanged.connect(self._renamed)
-        self.new_button = push_button("&New", self.add_mode, "Add a copy of Default")
+        self.new_button = push_button("&New", self.add_mode, "Add a copy of Default.")
         self.duplicate_button = push_button(
-            "D&uplicate", self.duplicate_mode, "Add a copy of the selected mode"
+            "D&uplicate", self.duplicate_mode, "Add a copy of the selected mode."
         )
         self.rename_button = push_button("&Rename", self.rename_mode)
         self.delete_button = push_button("&Delete", self.delete_mode)
@@ -196,7 +194,7 @@ class YoshiWindow(ProjectWindow):
         self.reset_button = push_button(
             "Reset &Mode...",
             self.reset_mode,
-            "Every setting of this mode back to the original game's",
+            "Reset every setting of this mode to the original game's.",
         )
         right = QVBoxLayout()
         right.addWidget(self.used)
@@ -224,7 +222,7 @@ class YoshiWindow(ProjectWindow):
         self.reset_game_button = push_button(
             "&Reset Whole Game...",
             self.reset_game,
-            "Every setting of these tabs back to the original game's",
+            "Reset every setting of these tabs to the original game's.",
         )
         settings = QTabWidget()
         settings.addTab(ground, "Ground")
@@ -334,7 +332,7 @@ class YoshiWindow(ProjectWindow):
             levels = model.levels_in(self._workspace, self.number)
         except LevelSettingsError as error:
             return str(error)
-        return USED_BY.format(levels=_named(levels)) if levels else UNUSED
+        return USED_BY.format(levels=levels_named(levels)) if levels else UNUSED
 
     # -- the edits -----------------------------------------------------------------
 
@@ -432,8 +430,8 @@ class YoshiWindow(ProjectWindow):
             return
         if levels and not self._confirm(
             f"Delete the Yoshi mode {name}?",
-            f"It is used by {_named(levels)}. {'They' if len(levels) > 1 else 'It'} "
-            f"will use {DEFAULT_NAME}.",
+            f"It is used by {levels_named(levels)}. "
+            f"{'They' if len(levels) > 1 else 'It'} will use {DEFAULT_NAME}.",
             "Delete",
         ):
             return
@@ -461,15 +459,3 @@ class YoshiWindow(ProjectWindow):
                 lambda: model.with_game(self._workspace, self._stock_game),
                 RESET_GAME_STEP,
             )
-
-
-#: The most levels named one by one.
-NAMED = 12
-
-
-def _named(levels: list[int]) -> str:
-    """``levels`` in a sentence, those past :data:`NAMED` counted."""
-    shown = [f"${level:02X}" for level in levels[:NAMED]]
-    if len(levels) > NAMED:
-        shown.append(f"{len(levels) - NAMED} more")
-    return f"{'level' if len(levels) == 1 else 'levels'} {and_list(shown)}"

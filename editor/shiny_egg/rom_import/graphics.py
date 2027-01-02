@@ -42,7 +42,7 @@ project's as they are; the cartridge's files import all the same.
 stock cartridge's, one the image's data does not decode for and a dead
 slot's put back a project's edit of it; a changed one lands unless the
 project holds it already. A graphics file lands as the overlay's indexed PNG, under
-the palette of the picture it replaces or the grey ramp; a tilemap as its
+the palette of the picture it replaces or the gray ramp; a tilemap as its
 raw bytes. Expandable graphics is asked for when the compressed files would
 not fit the cartridge's run, by the compile step's own rule (:func:`room`):
 the kind's own as the image has them, every other as the project holds it
@@ -89,7 +89,7 @@ from shiny_egg.project import ASSETS_NAME, TARGET, Project
 from shiny_egg.rom_import.identify import identity
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.tilemap_catalog import RAW, added_tilemap
-from shiny_egg.wording import plural, quantity
+from shiny_egg.wording import ids, plural, quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools import lz2, lz16
 from yi_tools.added_graphics import (
@@ -208,7 +208,7 @@ def _mode7() -> frozenset[PurePosixPath]:
 
 def is_graphics(relative: PurePosixPath) -> bool:
     """Whether the file at ``relative``, in the assets root, is a graphics
-    file, as the graphics catalogue lists them, rather than a tilemap."""
+    file, as the graphics catalog lists them, rather than a tilemap."""
     return relative.parts[0] == "Graphics" or relative in _mode7()
 
 
@@ -820,7 +820,7 @@ class _Kind:
         mine: Files = theirs.content  # type: ignore[assignment]
         cartridge: Files = stock.content  # type: ignore[assignment]
         gone = frozenset(one.path for one in left_out(view.project))
-        # A dead file the build leaves out is in no catalogue, and the
+        # A dead file the build leaves out is in no catalog, and the
         # project cannot hold an edit of it.
         for relative in sorted(self._dead() - gone):
             held = [path for path in self._paths(view, relative) if view.holds(path)]
@@ -900,7 +900,7 @@ class _Kind:
                 continue
             if isinstance(data, str):
                 data = stock.files[relative]  # type: ignore[attr-defined]
-            other = built.files.get(relative)  # type: ignore[attr-defined]
+            other = built.files[relative]  # type: ignore[attr-defined]
             if isinstance(other, str):
                 out.append(
                     f"{named[relative]}: the built cartridge's cannot be read: {other}"
@@ -1068,8 +1068,7 @@ class Graphics(_Kind):
             files.append(mine)
             holders = []
             if levels:
-                named = ", ".join(f"${level:02X}" for level in levels)
-                holders.append(f"{plural(len(levels), 'level')} {named}")
+                holders.append(f"{plural(len(levels), 'level')} {ids(levels)}")
             if sprites:
                 holders.append(
                     f"{plural(len(sprites), 'custom sprite')} {said_sprites(sprites)}"
@@ -1144,7 +1143,7 @@ def _added_held(view: WorkspaceView, one: AddedFile) -> list[Path]:
 
 def _palette(view: WorkspaceView, file: GraphicsFile) -> list[Color]:
     """The palette a picture is written under: that of the picture it
-    replaces, else the grey ramp."""
+    replaces, else the gray ramp."""
     if view.holds(file.picture_relative):
         try:
             hint = read_png(view.read_file(file.picture_relative)).palette
@@ -1175,7 +1174,7 @@ def needs(
     owns: Callable[[PurePosixPath], bool],
     theirs: Mapping[PurePosixPath, bytes | str],
     stock: Mapping[PurePosixPath, bytes | str],
-    added: Mapping[Packed, bytes] | None = None,
+    added: Mapping[Packed, bytes] | None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The features the import of ``theirs``, the files of the kind that
     ``owns`` them, needs that the project as ``view`` reads it has off, and

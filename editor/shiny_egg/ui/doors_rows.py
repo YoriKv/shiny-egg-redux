@@ -37,14 +37,15 @@ from yi_tools.level_data import built_levels
 
 OVERRIDE = "Override door exits"
 OVERRIDE_TIP = (
-    "Give this level its own exits for the numbered doors, for every Rotating"
-    " Doors sprite in it. Unchecked, the doors lead where the original game's do."
+    "Where the numbered doors lead, for every Rotating Doors sprite in this level:\n"
+    "• Checked: to this level's own exits, set below\n"
+    "• Unchecked: where the original game's do"
 )
 #: The disabled check box's tooltip: with the feature off, and with no ROM to
 #: read the game's exits from.
 OFF_TIP = (
-    f"Turn on {ADVANCED_LEVEL_SETTINGS.name} in Project > Features to choose where"
-    " the doors lead in this level."
+    f"Turn on {ADVANCED_LEVEL_SETTINGS.name} in Project > Features to choose where "
+    "the doors lead."
 )
 UNBUILT_TIP = "Build the project first."
 GO = "Go"

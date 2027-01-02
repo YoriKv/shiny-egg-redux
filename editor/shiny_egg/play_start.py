@@ -7,7 +7,7 @@ enters through, which is the top of the two cells the player arrives in
 project and level in the preference store as :func:`to_text` leaves it, never
 in the level. The indicator is the player as the game draws him standing
 there, captured from the person's ROM (:mod:`shiny_egg.emu.player`); until
-that art has arrived, an outline round the two cells his body covers.
+that art has arrived, an outline around the two cells his body covers.
 ``docs/editor/canvas.md`` "The test start".
 
 Qt-free.
@@ -68,15 +68,10 @@ class Start:
     def cell(self) -> Cell:
         return self.x, self.y
 
-    @property
-    def feet(self) -> Cell:
-        """The cell the player's feet are in."""
-        return self.x + FEET[0], self.y + FEET[1]
-
     def placed(self, art: SpriteArt | None) -> tuple[int, int, Raster]:
         """The indicator: the picture pixel of its top-left corner, and its
         picture. ``art`` is the player's, placed from the start's cell as the
-        game draws him there; without it, the outline round the cells his
+        game draws him there; without it, the outline around the cells his
         body covers, the start's and the feet's."""
         x, y = self.x * CELL_SIDE, self.y * CELL_SIDE
         if art is None:
@@ -111,7 +106,7 @@ def from_text(text: str) -> Start | None:
 
 @cache
 def outline() -> Raster:
-    """A pixel-wide :data:`OUTLINE` round the start's cell and the feet's.
+    """A pixel-wide :data:`OUTLINE` around the start's cell and the feet's.
     Shared: it is never written to."""
     width, height = CELL_SIDE, (FEET[1] + 1) * CELL_SIDE
     raster = Raster.blank(width, height)

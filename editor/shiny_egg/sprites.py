@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE
+from shiny_egg.objects import StreamError
 from yi_tools.level_data import (
     SPRITE_RECORD_LENGTH,
     SPRITE_TERMINATOR,
@@ -25,15 +26,6 @@ from yi_tools.level_data import (
 MOST_ID = 0x1FF
 #: The record a sprite ``$1FF`` on the last row would be: the terminator.
 _ENDING = (MOST_ID, CELLS_TALL - 1)
-
-
-class StreamError(ValueError):
-    """The bytes are not a sprite stream."""
-
-    def __init__(self, offset: int, reason: str) -> None:
-        super().__init__(f"offset {offset}: {reason}")
-        self.offset = offset
-        self.reason = reason
 
 
 class SpriteError(ValueError):

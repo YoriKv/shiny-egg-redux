@@ -328,11 +328,11 @@ STAGED_INPUTS = (ADDED_RECORDS, RECORDS, title_tiles.GRAPHICS)
 @dataclass(frozen=True)
 class Sources:
     """What drawing a tilemap reads besides the files, read once: the
-    tilemap and graphics catalogues, the loaders' tables, the palette tables,
+    tilemap and graphics catalogs, the loaders' tables, the palette tables,
     every saved level's header fields, and the graphics and tilemaps settings
     a load of each level lays over them
     (:func:`shiny_egg.level_settings.every_loaded_graphics`,
-    :func:`~shiny_egg.level_settings.every_loaded_tilemaps`), the catalogues'
+    :func:`~shiny_egg.level_settings.every_loaded_tilemaps`), the catalogs'
     added files and the settings as the workspace has them; the title's
     scenes carry what the tile slots load (:attr:`title`). Read again
     (:func:`sources_in`) when the project's source, extraction, features or
@@ -691,7 +691,7 @@ def _tilemap(
 ) -> TilemapFile:
     """The tilemap of a program entry no listed graphics file has
     (:func:`_entries`): refused by name where no listed tilemap has it
-    either, as where the catalogues were read otherwise than the scene."""
+    either, as where the catalogs were read otherwise than the scene."""
     number = scene.byte(entry.number)
     name = tilemap_name(number)
     if entry.lz16 or name not in named:

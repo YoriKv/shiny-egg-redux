@@ -66,7 +66,7 @@ from shiny_egg.tilemap_layers import EditRequest
 from shiny_egg.tilemap_rows import AUTOMATIC
 from shiny_egg.tilemaps import STAGED_INPUTS, Sources, sources_in
 from shiny_egg.ui.color_change import ColorChange
-from shiny_egg.ui.messages import confirm, push_button, scrolled
+from shiny_egg.ui.messages import push_button, scrolled
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.render import raster_to_image
 from shiny_egg.ui.swatch_grid import SwatchGrid
@@ -97,9 +97,9 @@ COLORS = (
     ("Objects", palettes.TITLE_OBJECTS, palettes.TITLE_OBJECTS_FINAL),
 )
 #: Why the Edit buttons wait.
-EDIT_WAITS = "Available once the title's graphics are loaded"
+EDIT_WAITS = "Available once the title's graphics are loaded."
 #: Test Title Screen's tooltip once it is offered.
-TEST_TIP = "Play the shown world's title in the test window"
+TEST_TIP = "Play the shown world's title in the test window."
 #: The window's size to begin with, as far as the screen allows: the
 #: screen, the flat island and the tabs side by side at :data:`START_ZOOM`.
 START_SIZE = (1560, 900)
@@ -211,7 +211,7 @@ class TitleScreenWindow(ProjectWindow):
         self.edit_colors_button = QPushButton("Edit C&olors")
         self.edit_colors_button.setAutoDefault(False)
         self.edit_colors_button.setToolTip(
-            "Open the shown version's colors in Project > Palettes"
+            "Open the shown version's colors in Project > Palettes."
         )
         self.colors_menu = QMenu(self.edit_colors_button)
         for at, (text, *_entries) in enumerate(COLORS):
@@ -539,11 +539,12 @@ class TitleScreenWindow(ProjectWindow):
                 if world == island.FINAL_WORLD
                 else ""
             )
+            + "."
         )
         self.test_cleared_row.setText(f"After World {world} Is Cleared")
         self.test_cleared_row.setToolTip(
-            f"Play the island after World {world} is cleared in the test window: "
-            "Yoshi's walk, the castle's explosion and the flag"
+            f"Play the island after World {world} is cleared, in the test window: "
+            "Yoshi's walk, the castle's explosion and the flag."
         )
 
     def test(self, cleared: bool) -> None:
@@ -672,12 +673,14 @@ class TitleScreenWindow(ProjectWindow):
     def revert_island(self) -> None:
         """Every title island table back to the original game's, once asked:
         one step."""
-        if not confirm(
-            self,
+        if not self._confirm(
             "Revert the title island?",
-            "Every object, slot, castle, start angle, Yoshi position, walk, "
-            "version and extra tile file goes back to the original game's, as one "
-            "step.",
+            (
+                "These go back to the original game's, as one step:\n"
+                "• Objects, slots and castles\n"
+                "• Start angles, Yoshi positions and walks\n"
+                "• Versions and extra tile files"
+            ),
             "Revert Island",
         ):
             return

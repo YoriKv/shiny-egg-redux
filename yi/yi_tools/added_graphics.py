@@ -49,6 +49,7 @@ from yi_tools.assets import AssetError, Sizes
 from yi_tools.features import EXPANDABLE_GRAPHICS, MSU1
 from yi_tools.msu import FILE_ROW, MsuFile, Part, lay_out
 from yi_tools.paths import DEFAULTS, GAME_FOLDER, write_overlay
+from yi_tools.project_file import read_shipped
 from yi_tools.sites import (
     JML,
     JSL,
@@ -85,11 +86,9 @@ ROW_BYTES = 3
 #: A row is a file row by :data:`yi_tools.msu.FILE_ROW`: the run of
 #: compressed streams is in banks ``$40``-``$5F``.
 
-#: Each file's offset in the MSU-1 data file, as the include path names it
-#: and as a source tree holds it, none; and a build's include root for its
-#: own (:func:`write_offsets`).
+#: Each file's offset in the MSU-1 data file, as the include path names it,
+#: and a build's include root for its own (:func:`write_offsets`).
 OFFSETS = PurePosixPath("AddedGraphics/Offsets.asm")
-DEFAULT_OFFSETS = PurePosixPath(GAME_FOLDER, DEFAULTS) / OFFSETS
 OFFSETS_DIR = ".added-graphics"
 #: The rows the kinds together may take: the patch freespace after the LZ16
 #: table, 342 bytes (``%PATCH_FREESPACE($06FEAA, 342, $FF)`` in
@@ -501,7 +500,8 @@ def part_name(one: AddedFile) -> str:
     return one.raw_relative.as_posix()
 
 
-#: What the parts of added files hold, as :func:`yi_tools.msu.owner` says it.
+#: What the parts of added files hold, as the editor's memory map says
+#: it.
 PART_OWNER = "added graphics"
 
 
@@ -675,12 +675,7 @@ def read(src_dir: Path) -> tuple[AddedFile, ...]:
     write. The source ships the file, so a tree without it is refused by
     name."""
     path = src_dir / RECORDS
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        raise AddedGraphicsError(
-            f"{path} is missing: the source ships it, holding no file"
-        ) from None
+    text = read_shipped(path, AddedGraphicsError, ", holding no file")
     try:
         return parse(text)
     except AddedGraphicsError as error:

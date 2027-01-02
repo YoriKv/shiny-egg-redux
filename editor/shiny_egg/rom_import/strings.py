@@ -54,7 +54,6 @@ from pathlib import Path
 from shiny_egg import strings as model
 from shiny_egg import strings_budget, strings_scenes, strings_screens
 from shiny_egg.level_budget import read_level_data, read_scene_data
-from shiny_egg.project_history import put
 from shiny_egg.rom_import import strings_read
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
 from shiny_egg.rom_import.strings_read import Strings
@@ -103,7 +102,7 @@ class Payload:
     against the cartridge for."""
 
     edits: Mapping[Path, list[Edit]]
-    unchecked: frozenset[str] = frozenset()
+    unchecked: frozenset[str]
 
 
 def _refused(data: bytes, decode, markup, parse) -> str:
@@ -618,7 +617,7 @@ class StringsKind:
         payload: Payload = plan.payload  # type: ignore[assignment]
         for document, steps in payload.edits.items():
             text = workspace.read_file(document).decode("utf-8")
-            put(workspace, document, _made(text, steps).encode("utf-8"))
+            workspace.put(document, _made(text, steps).encode("utf-8"))
 
     def compare(
         self, theirs: object, stock: object, built: object, plan: KindPlan

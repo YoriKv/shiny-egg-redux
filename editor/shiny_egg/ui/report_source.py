@@ -128,7 +128,7 @@ class ReportSource(QObject):
 
     def refresh(self) -> None:
         """Read the level again, while watched and with a workspace: a coming
-        reading is cancelled, as this one replaces it."""
+        reading is canceled, as this one replaces it."""
         self._following.cancel()
         if not self._watchers or self._workspace is None:
             return

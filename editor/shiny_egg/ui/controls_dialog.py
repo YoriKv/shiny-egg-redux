@@ -75,9 +75,9 @@ PAD_ICONS: dict[Buttons, PadIcon] = {
 }
 
 NOTE = (
-    "These control the game in the test window. Import copies the keyboard "
-    "and controller bindings for SNES controller port 1 from a MesenCE "
-    "settings.json."
+    "These control the game in the test window.\n"
+    "Import copies the keyboard and controller bindings for SNES controller port 1 "
+    "from MesenCE's settings.json."
 )
 
 
@@ -104,7 +104,7 @@ def save(found: Bindings, *, deadzone_step: int, source: str) -> None:
 
 class ControlsDialog(SettingsDialog):
     """The twelve buttons and what holds each. It edits a set of its own and
-    stores it on OK, so an import looked at and cancelled changes nothing."""
+    stores it on OK, so an import looked at and canceled changes nothing."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -205,7 +205,7 @@ class ControlsDialog(SettingsDialog):
             self.import_from(chosen)
 
     def _pick(self, start: str) -> Path | None:
-        """The file to import, or ``None`` if the chooser was cancelled. A
+        """The file to import, or ``None`` if the chooser was canceled. A
         method so the tests can replace it."""
         chosen, _ = QFileDialog.getOpenFileName(
             self, f"{APP_NAME} - Import MesenCE Controls", start, mesen_config.FILTER

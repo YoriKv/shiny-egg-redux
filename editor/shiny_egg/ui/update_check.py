@@ -170,13 +170,10 @@ class UpdateCheck(QObject):
         standing = release.standing(current, archive_name())
         if not self._asked and standing is not Standing.NEWER:
             return
-        if standing is Standing.CURRENT:
-            box = self._inform(
-                f"{APP_NAME} is up to date.", f"Current version: {version_text(current)}."
-            )
-            self._show(box)
-            return
         detail = f"Current version: {version_text(current)}."
+        if standing is Standing.CURRENT:
+            self._show(self._inform(f"{APP_NAME} is up to date.", detail))
+            return
         if standing is Standing.NOT_READY:
             detail += (
                 " The download for this computer is not there yet: it is added "

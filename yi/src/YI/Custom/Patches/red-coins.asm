@@ -1,10 +1,10 @@
 ; @name Red Coins
-; @description Red coins are always drawn in the palette the game gives them only once hidden items are
-; @description revealed, so they no longer pass for yellow coins. From Trisma's No Crying, Improved SFX and
-; @description Red Coins.
+; @description Red coins always look red. In the original game they pass for yellow coins until
+; @description hidden items are revealed.
 ; @author Trisma
 ; @category Cosmetic
 ;
+; From Trisma's No Crying, Improved SFX and Red Coins.
 ; https://www.romhacking.net/hacks/3945/
 ;
 ; A red coin's init, CODE_0CEA10, takes its OAM palette from DATA_0CE9FE (the palette << 1) by two

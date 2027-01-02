@@ -55,28 +55,26 @@ from yi_tools.msu_music import RATE
 #: What Play is, on an AddmusicK song that can be heard on the Imported Songs
 #: tab.
 HEARD_ALONE = (
-    "Play is the song alone; a slot's Play in the Song Sets tab is how it "
-    "sounds in the game."
+    "Play is the song alone. To hear it as in the game, use a slot's Play in the "
+    "Song Sets tab."
 )
 #: Echo choices: as written, none, or a cap on the delay.
 ECHO_CHOICES = (AS_WRITTEN, NO_ECHO, *ECHO_DELAYS)
 _ECHO_START, _ECHO_END = echo_buffer(1, 0xFF)
 #: On a slot's Echo.
 ECHO_TIP = (
-    "Lower the echo to free audio memory: each step of delay takes "
+    "Lower the echo to free audio memory. Each step of delay takes "
     f"{_ECHO_END - _ECHO_START:,} bytes."
 )
 LOOP_TIP = f"Where the track repeats from, in samples ({RATE:,} a second)."
 VOLUME_TIP = f"From {VOLUMES[0]} (silent) to {VOLUMES[-1]} (full)."
 SAMPLES_TIP = "The song's folder in the project has a copy of each sample it plays."
 #: Locate Missing Samples...'s tooltip while the song lacks some.
-LOCATE_SAMPLES_TIP = (
-    "Copy the samples the song lacks from a folder into the song's folder."
-)
+LOCATE_SAMPLES_TIP = "Copy the samples the song lacks from a folder you choose."
 #: On a song set's Downsample samples to fit.
 DOWNSAMPLE_TIP = (
-    "When the song set does not fit, lower the quality of its songs' largest "
-    "samples until it does. A song set that fits is left as it is."
+    "If the song set does not fit, lower the quality of its songs' largest samples "
+    "until it does."
 )
 
 #: Where the SMW samples folder this machine has is remembered: editor-wide,
@@ -202,7 +200,7 @@ def _trial_text(trial: Trial, built: dict | None) -> str:
     if trial.alone:
         return (
             f"Ready: {trial.track.name} is an {TRACK_TYPE}, which takes no audio "
-            "memory, and the sound chip keeps its stock songs."
+            "memory. The stock songs still play."
         )
     if trial.unmeasured is Unmeasured.UNREADABLE:
         return "Ready. Not checked that it fits: the last build's audio cannot be read."
@@ -308,9 +306,7 @@ def fit_columns(tree: QTreeWidget, spare: int | None = None) -> None:
             tree.resizeColumnToContents(column)
 
 
-def room_title(
-    row: audio.RoomRow, owner: str | None = None, replaced: str | None = None
-) -> str:
+def room_title(row: audio.RoomRow, owner: str | None, replaced: str | None) -> str:
     """The line over a sound set's audio memory: its name, the project's
     song set it is the own row of where ``owner`` names it, those
     that replaced a stock row where ``replaced`` names them, and the bytes a

@@ -15,7 +15,7 @@
 ;#   $0F:8CFC-$0F:8E48  Sprite $040 -- Baby Luigi (intro/outro cutscene actor)
 ;#   $0F:8E49-$0F:8F69  Sprite $067 -- Rock-Revealed Hidden Winged Cloud
 ;#   $0F:8F65-$0F:8FBA  Sprite $191 -- Bird
-;#   $0F:90A4-$0F:90DE  Sprite $087 -- Mock-Up Laid Egg (red 1-up egg)
+;#   $0F:90A4-$0F:90DE  Sprite $087 -- Red 1-up Egg
 ;#   $0F:90E5-$0F:9171  Sprite $163 -- Bouncing (Green) Needlenose
 ;#   $0F:9172-$0F:9408  Sprite $1AC -- Small Frog
 ;#   $0F:9409-$0F:96EE  Sprite $161 -- Bonus reward item (defeat-all-enemies room)
@@ -251,8 +251,8 @@ CODE_0F8134:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $00F init -- "BONUS" / "BONUS CHALLENGE" sign sprite seen on the
-; world map and bonus-room entry. Raiden: init_BONUS.
+; Sprite $00F init -- the "BONUS" sign, spawned by the goal ring when a bonus
+; is won, before the Bonus Challenge. Raiden: init_BONUS.
 ;---------------------------------------------------------------------------
 YI_NorSpr00F_BonusChallengeSign_Init:
 init_BONUS:
@@ -460,9 +460,8 @@ DATA_0F836C:
 ; Sprite $181 init -- Crazee Dayzee (the cheerful walking flower).
 ; Raiden: init_crazee_dayzee. See also: ys_enmy.asm + ys_enmy2..14 family.
 ;
-; See docs/yi/sprites/misc.md §3 for the full Crazee Dayzee write-up (3-state
-; walk/pivot/launch-bubble cycle, $0212 happy-notes ambient emote every 32
-; frames, head-bop dance reaction).
+; See docs/yi/sprites/misc.md §3 for the full Crazee Dayzee write-up: walk, turn
+; and blow a bubble, with the note $212 as it walks; a stomp defeats it.
 ;---------------------------------------------------------------------------
 YI_NorSpr181_CrazeeDayzee_Init:
 init_crazee_dayzee:
@@ -810,7 +809,7 @@ CODE_0F85FC:
 	RTS
 
 ;---------------------------------------------------------------------------
-; Sprite $181 stomp -- Crazee Dayzee head-bop reaction.
+; Sprite $181 stomp -- a stomp defeats it (ambient $210).
 ; Raiden: head_bop_crazee_daisy.
 ;---------------------------------------------------------------------------
 YI_NorSpr181_CrazeeDayzee_StompRt:
@@ -1622,7 +1621,8 @@ DATA_0F8B32:
 	dw $0800,$F800
 
 ;---------------------------------------------------------------------------
-; Sprite $165 init -- Nipper Spore (the projectile spat by Nipper Plant).
+; Sprite $165 init -- Nipper Spore, from the spore generator
+; (CODE_main_spore_gen): drifts down and becomes a Nipper Plant.
 ; Raiden: init_nipper_spore.
 ;---------------------------------------------------------------------------
 YI_NorSpr165_NipperSpore_Init:
@@ -1650,7 +1650,7 @@ init_nipper_spore:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $164 init -- Nipper Plant (rooted enemy that spits spores).
+; Sprite $164 init -- Nipper Plant: hops along the ground; it spits nothing.
 ; Raiden: init_nipper_plant.
 ;
 ; See docs/yi/sprites/piranhas.md for the full Piranha family. Note the
@@ -2357,10 +2357,10 @@ CODE_0F90BE:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $087 init -- Red 1-up egg "mock-up" sprite (decorative laid egg).
+; Sprite $087 init -- Red 1-up Egg, laid after swallowing an Inflating Balloon $08B.
 ; Raiden: init_red_1up_egg.
 ;---------------------------------------------------------------------------
-YI_NorSpr087_MockUpLaidEgg_Init:
+YI_NorSpr087_Red1upEgg_Init:
 init_red_1up_egg:
 ;$0F90BF
 	RTL
@@ -2368,9 +2368,10 @@ init_red_1up_egg:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $087 main -- Red 1-up egg per-frame. Raiden: main_red_1up_egg.
+; Sprite $087 main -- falls, then bursts into a 1-up sixteen frames after landing.
+; Raiden: main_red_1up_egg.
 ;---------------------------------------------------------------------------
-YI_NorSpr087_MockUpLaidEgg_Main:
+YI_NorSpr087_Red1upEgg_Main:
 main_red_1up_egg:
 ;$0F90C0
 	JSL.l CODE_03AF23
@@ -2750,7 +2751,7 @@ endif
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $0D3 init -- Giant/Large Milde (the splitable purple blob).
+; Sprite $0D3 init -- Giant/Large Milde, half of a split Marching Milde $0D2.
 ; Raiden: init_giant_milde.
 ;---------------------------------------------------------------------------
 YI_NorSpr0D3_LargeMilde_Init:
@@ -2770,8 +2771,9 @@ CODE_0F9332:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $0D3 main + stomp -- Giant Milde per-frame and stomp reaction
-; (stomp on Giant Milde splits it into Medium Mildes).
+; Sprite $0D3 main + stomp -- Giant Milde per-frame and stomp reaction: a plain
+; jump makes it wobble, a ground pound ($60D4, CODE_0F97EE) splits it into two
+; Medium Mildes $0D4.
 ; Raiden: main_giant_milde.
 ;---------------------------------------------------------------------------
 YI_NorSpr0D3_LargeMilde_Main:
@@ -3387,7 +3389,8 @@ init_large_milde:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $0D4 main + stomp -- Medium Milde per-frame and stomp reaction.
+; Sprite $0D4 main + stomp -- Medium Milde per-frame and stomp reaction: a ground
+; pound (CODE_0F98F2) splits it into four Mildes $108.
 ; Raiden: main_large_milde.
 ;---------------------------------------------------------------------------
 YI_NorSpr0D4_MediumMilde_Main:
@@ -3768,23 +3771,21 @@ CODE_0F9BC9:
 ; in Bank0D, plus the variant-encoding via $7402/$7A36 seeding).
 ;
 ; INPUTS:
-;   M=16 X=16 (sprite-init contract). DBR set to bank $0F by sprite-init trampoline.
+;   A 16-bit, X/Y 8-bit. DBR set to bank $0F by sprite-init trampoline.
 ;   X = sprite-slot index (`!RAM_YI_Level_NorSpr_*[X]` per-slot fields).
-;   $7E:021A = current level ID (determines whether to fire boss-fanfare sound).
-;   $7E:7400,x already = $003C (sprite ID stamped by sprite-spawn handler).
+;   !RAM_YI_Level_CurrentLevelFromMapLo picks whether the fort's palette is loaded.
 ; OUTPUTS:
-;   $7E:7542,x := 0 (X-velocity cleared); $7E:7720,x := $0018 (Y-acceleration).
-;   $7E:6FA2,x := $2280 (SuperFX render-slot priority + tile-allocation flags).
-;   $7E:106C/$7E:1072/$7E:1073 := 0 (scratch counters cleared).
-;   $7E:7182,x += $0010 (Y-offset so sprite spawns inside the lava bowl).
-;   $7E:1064 := $0058 (target X for chase AI); $7E:7A96,x := $0040 (intro timer).
-;   $7E:7402,x := $0015 (hp = 21 head-bops to defeat).
-;   If level == TapTapTheRedNosesFort: queues SoundID $42 via CODE_0CE5D6 (boss-fanfare).
+;   $7542,x := 0 (Y acceleration); $7720,x := $0018 (vertical collision offset).
+;   $6FA2,x := $2280 (terrain and class flags).
+;   $106C / $1072 / $1073 := 0 (walk counter, spin speed, spin angle).
+;   $7182,x += $0010 (16 px lower).
+;   $1064 := $0058 (starting size, small; $FF is full); $7A96,x := $0040 (intro timer).
+;   $7402,x := $0015 (animation frame). The boss has no hit points: only lava kills it.
+;   If level == TapTapTheRedNosesFort: CODE_0CE5D6 loads the boss palette, Y = $42.
 ; MODIFIES: A (16-bit), Y; X preserved (sprite-slot index).
 ; CALLERS:
-;   Bank10 sprite-spawn handler -- via the per-sprite init-pointer table
-;   (sprite ID $03C). Spawned via sprite-stream records in fort-6-4 (Tap-Tap's
-;   castle) and in test/overworld variants (the tiny Tap-Tap enemy).
+;   DATA_sprite_inits (Bank03), sprite ID $03C. In any level but the fort,
+;   CODE_tap_tap_state_intro_idle skips the intro and starts him at full size.
 ;-------------------------------------------------------------------------
 YI_NorSpr03C_TapTapTheRedNose_Init:
 init_tap_tap_the_red_nose:
@@ -3825,14 +3826,15 @@ CODE_0F9C57:
 ; Raiden: main_tap_tap_the_red_nose.
 ;
 ; INPUTS:
-;   M=16 X=16 (sprite-main contract); DBR=$0F (set by trampoline).
+;   A 16-bit, X/Y 8-bit; DBR=$0F (set by trampoline).
 ;   X = sprite-slot index.
 ;   !EXRAM_YI_Level_NorSpr_LiquidState,x = $18 once the boss is in lava
 ;     (written by the SuperFX's CODE_0AD401).
 ;   $7E:105F = current AI state index (0..$11), advanced by state handlers.
 ;   $7E:1060/1061/1069 = timer countdowns (decremented at top of tick).
-;   $7E:1074 = parity bit derived from animation counter.
-;   $7E:1015 = death-flag (negative => skip dispatch, branch to CODE_0F9DB6).
+;   $7E:1074 = was on the floor last frame.
+;   !RAM_YI_Level_KamekSpellHandshake: positive holds the state (CODE_0F9DB6),
+;     zero or negative runs it.
 ; OUTPUTS:
 ;   Each tick performs animation, gravity, contact, sound, and AI dispatch:
 ;     - In lava (LiquidState == $18): plays SoundID $7A (HurtNepEnut), queues
@@ -3843,21 +3845,21 @@ CODE_0F9C57:
 ;     and OAM tiles all updated per state handler.
 ; MODIFIES: A, Y, X (saved/restored via TXY/TYX); DP $00..$0F.
 ; CALLERS:
-;   Bank10 sprite-main handler -- via per-sprite main-pointer table.
+;   DATA_sprite_mains (Bank03), sprite ID $03C.
 ;
 ; State machine (DATA_tap_tap_state_ptr, 18 entries):
-;   $00 init (tiny, doing nothing)            $0A knocked back from egg hit
-;   $01 intro: Kamek talking                  $0B initially being egg hit
-;   $02 intro: hops up, grows, rotates        $0C falling from egg hit in air
-;   $03 intro: centers + falls down           $0D hobbling off-balance after egg hit
+;   $00 waits; in the fort, calls Kamek       $0A strong hit: slides away spinning
+;   $01 intro: Kamek is done, hops up         $0B weak hit
+;   $02 intro: grows, rotates                 $0C lies, then gets up
+;   $03 intro: falls down                     $0D teeters at a ledge
 ;   $04 intro: pauses                         $0E dying: sinking in lava
 ;   $05 walks forward                         $0F dying: rising in lava (mouth open/close)
 ;   $06 turns around                          $10 dying: submerging completely
-;   $07 prepare to jump                       $11 dead: final explosion -> JML CODE_03A31E (despawn)
+;   $07 prepare to jump                       $11 dead: waits, then CODE_despawn_sprite_free_slot
 ;   $08 jumping
 ;   $09 landed from jump
-; Damage routing: $0A..$0D are entered by CODE_raphael_egg_hit_test (hit-test) when an egg
-; collides; $0E is entered by the lava check after the dispatch.
+; Damage routing: CODE_tap_tap_egg_hit_test enters $0A or $0B, which lead on to
+; $0C or $0D; $0E is entered by the lava check after the dispatch.
 ;-------------------------------------------------------------------------
 YI_NorSpr03C_TapTapTheRedNose_Main:
 main_tap_tap_the_red_nose:
@@ -3866,7 +3868,7 @@ main_tap_tap_the_red_nose:
 	JSR.w CODE_tap_tap_pre_dispatch_oam_setup
 	REP.b #$20
 	JSL.l CODE_03AF23
-	JSR.w CODE_tap_tap_state_dispatch
+	JSR.w CODE_tap_tap_draw
 	SEP.b #$20
 	JSR.w CODE_0F9CA2
 	LDA.w !EXRAM_YI_Level_NorSpr_LiquidState|!EXRAMBankMirror,x
@@ -4010,7 +4012,7 @@ CODE_0F9D9B:
 	RTS
 
 CODE_0F9D9F:
-	JSR.w CODE_raphael_egg_hit_test
+	JSR.w CODE_hurt_yoshi_on_contact
 	TXY
 	REP.b #$20
 	LDA.w $1015
@@ -4036,12 +4038,12 @@ CODE_0F9DBE:
 	STA.w $6FA3,x
 	RTS
 
-; Tap-Tap the Red Nose state pointer table, indexed by ($16,x)*2.
+; Tap-Tap the Red Nose state pointer table, indexed by $105F doubled.
 ; Raiden: DATA_tap_tap_state_ptr. 18 entries:
-;   $00 init (tiny, doing nothing)            $0A knocked back from egg hit
-;   $01 intro: Kamek talking                  $0B initially being egg hit
-;   $02 intro: hops up, grows, rotates        $0C falling from egg hit in air
-;   $03 intro: centers + falls down           $0D hobbling off-balance after egg hit
+;   $00 waits; in the fort, calls Kamek       $0A strong hit: slides away spinning
+;   $01 intro: Kamek is done, hops up         $0B weak hit
+;   $02 intro: grows, rotates                 $0C lies, then gets up
+;   $03 intro: falls down                     $0D teeters at a ledge
 ;   $04 intro: pauses                         $0E dying: sinking in lava
 ;   $05 walks forward                         $0F dying: rising in lava (mouth open/close)
 ;   $06 turns around                          $10 dying: submerging completely
@@ -4107,7 +4109,7 @@ CODE_0F9E36:
 	RTS
 
 CODE_0F9E37:
-CODE_tap_tap_state_intro_kamek_talking:              ; state $01 -- frozen while Kamek delivers his quip
+CODE_tap_tap_state_intro_kamek_talking:              ; state $01 -- Kamek is done talking: hops up
 	TYX
 	REP.b #$20
 	LDA.w $7A96,x
@@ -4144,7 +4146,7 @@ CODE_tap_tap_state_intro_grow_and_rotate:            ; state $02 -- hops up, gro
 	STA.w $7041,x
 	LDA.b #$12
 	STA.w $1063
-	JSR.w CODE_tap_tap_state_dispatch
+	JSR.w CODE_tap_tap_draw
 CODE_0F9E85:
 	BRA.b CODE_0F9EC5
 
@@ -4228,7 +4230,7 @@ DATA_0F9F18:
 	db $1F
 
 CODE_0F9F29:
-CODE_tap_tap_state_ai_walk_forward:                  ; state $05 -- chases player X via $1064
+CODE_tap_tap_state_ai_walk_forward:                  ; state $05 -- walks the way he faces; turns when Yoshi is behind, jumps at a wall, a ledge or Yoshi in reach
 	TYX
 	LDA.b #$40
 	STA.w $7542,x
@@ -4315,7 +4317,7 @@ CODE_0F9FD3:
 	RTS
 
 CODE_0F9FD4:
-CODE_tap_tap_state_ai_turn_around:                   ; state $06 -- turns around when X overshoots / edge hit
+CODE_tap_tap_state_ai_turn_around:                   ; state $06 -- turns around, Yoshi being behind
 	TYX
 	LDA.b #$40
 	STA.w $7542,x
@@ -4468,7 +4470,7 @@ CODE_0FA146:
 	RTS
 
 CODE_0FA14D:
-CODE_tap_tap_state_damaged_knockback:                ; state $0A -- knocked back from egg hit
+CODE_tap_tap_state_damaged_knockback:                ; state $0A -- strong egg hit: slides away spinning
 	TYX
 	LDA.b #$40
 	STA.w $7542,x
@@ -4508,7 +4510,7 @@ DATA_0FA18F:
 	db $12,$12,$12,$12,$12,$12,$12,$12,$FF
 
 CODE_0FA1B8:
-CODE_tap_tap_state_damaged_egg_impact:               ; state $0B -- initial egg-hit impact frame
+CODE_tap_tap_state_damaged_egg_impact:               ; state $0B -- weak egg hit
 	TYX
 	LDA.b #$40
 	STA.w $7542,x
@@ -4536,7 +4538,7 @@ DATA_0FA22C:
 	dw $0000,$0000
 
 CODE_0FA230:
-CODE_tap_tap_state_damaged_falling_air:              ; state $0C -- falling after egg hit in air
+CODE_tap_tap_state_damaged_falling_air:              ; state $0C -- lies, then gets up
 	TYX
 	LDA.b #$40
 	STA.w $7542,x
@@ -4594,7 +4596,7 @@ DATA_0FA312:
 	dw $0100,$FF00,$0100
 
 CODE_0FA318:
-CODE_tap_tap_state_damaged_hobble:                   ; state $0D -- hobbling off-balance after egg hit
+CODE_tap_tap_state_damaged_hobble:                   ; state $0D -- teeters at a ledge
 	TYX
 	LDA.w $6FA3,x
 	AND.b #$FC
@@ -4766,7 +4768,7 @@ DATA_0FA4AA:
 	dw $0030,$0030,$0030,$0030,$0030,$0030,$0030,$0030
 
 CODE_0FA4CA:
-CODE_tap_tap_spawn_lava_splash:                      ; spawns 30 lava-splash ambient sprites ($1C7) on tap-tap death
+CODE_tap_tap_spawn_lava_splash:                      ; spawns 16 lava-splash ambient sprites ($1C7) on tap-tap death
 	REP.b #$20
 	LDA.w $70E2,x
 	STA.b $00
@@ -5050,8 +5052,9 @@ CODE_0FA6D0:
 DATA_0FA6D3:
 	dw FXDATA_550000+$4081,FXDATA_550000+$40A1,FXDATA_550000+$6081,FXDATA_550000+$60A1
 
+; Draws the boss. CODE_0F9D9F dispatches the states.
 CODE_0FA6DB:
-CODE_tap_tap_state_dispatch:                         ; main combat dispatch: $105F * 2 -> JMP (DATA_tap_tap_state_ptr,x)
+CODE_tap_tap_draw:                         ; body and limbs on alternate frames, rotated by $105D/$105E + $1073, scaled by $1064
 	REP.b #$20
 	LDA.w $7402,x
 	BNE.b CODE_0FA71A
@@ -5175,7 +5178,7 @@ DATA_0FA8C8:
 	db $00
 
 CODE_0FA8E9:
-CODE_tap_tap_pre_dispatch_oam_setup:                 ; sets up sprite OAM frame index from $1063 before state dispatch
+CODE_tap_tap_pre_dispatch_oam_setup:                 ; lays out the OAM for animation frame $1063
 	LDA.w $7402,x
 	BEQ.b CODE_0FA8EF
 CODE_0FA8EE:
@@ -5602,7 +5605,7 @@ CODE_0FAC0F:
 	BCC.b CODE_0FAC4C
 	INC.w $7A38,x
 CODE_0FAC4C:
-	JSR.w CODE_raphael_egg_hit_test
+	JSR.w CODE_hurt_yoshi_on_contact
 	REP.b #$20
 	RTL
 
@@ -5618,7 +5621,7 @@ DATA_0FAC5D:
 	dw $FFF0,$0010
 
 CODE_0FAC61:
-CODE_raphael_spawn_spark_volley:                     ; fires 3 spark sprites ($05A) per attack via spawn-secondary helper
+CODE_raphael_spawn_spark_volley:                     ; fires 6 sparks ($05A), three each way
 	SEP.b #$20
 	LDA.w $1062
 	PHA
@@ -5704,25 +5707,21 @@ CODE_0FAD1C:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Sprite $00C init -- Raphael the Raven boss (W6 castle).
+; Sprite $00C init -- Raphael the Raven boss (5-8 castle).
 ; Raiden: init_raphael. See also: ys_boss2.asm. See docs/yi/boss-engine.md §7.1.
 ; Delegates to a shared sub at CODE_raphael_seed_init which seeds:
-;   - 4 Raphael-specific SRAM tracks ($60A8/B4/B5 spark-spawn flags, $0CF9 GSU counter)
-;   - $7402,x = $0001 (alive-flag for branching in main); $18,x = 0 (init phase=0)
-;   - Moon-stomp camera mode setup if header LevelMode==9.
+;   - before the arena: scale $1064/$1065, angle $105E, animation frame
+;     $7402,x = 4, and $60C4 and $7A36,x cleared
+;   - in the arena (level mode 9, the moon): the setup at CODE_0FB0FD
 ;
 ; INPUTS:
-;   M=16 X=16 (sprite-init contract). DBR=$0F.
-;   X = sprite-slot index. Sprite ID $00C stamped in $7E:7400,x.
-;   $7E:0146 (!RAM_YI_Level_LevelHeaderLevelModeLo) = 9 in 5-8 (Raphael's castle).
+;   A 16-bit, X/Y 8-bit. DBR=$0F. X = sprite-slot index.
+;   !RAM_YI_Level_LevelHeaderLevelModeLo = 9 in the arena, not in the room before it.
 ; OUTPUTS:
-;   Per-slot scratch initialized as documented above (via CODE_raphael_seed_init).
-;   $7E:1015 cleared (alive flag). State byte $18,x = 0 (entering init-phase state $00).
-;   Player-state hint at $7E:60A8 / $7E:60B4 cleared so spark spawns can fire later.
-; MODIFIES: A, Y (16-bit each), DP $00..$0F; X preserved.
+;   As above.
+; MODIFIES: A; X preserved.
 ; CALLERS:
-;   Bank10 sprite-spawn handler -- via per-sprite init-pointer table (sprite ID $00C).
-;   Only spawned in 5-8 RaphaelTheRavensCastle level via sprite-stream records.
+;   DATA_sprite_inits (Bank03), sprite ID $00C.
 ;-------------------------------------------------------------------------
 YI_NorSpr00C_RaphaelTheRaven_Init:
 init_raphael:
@@ -5740,29 +5739,30 @@ DATA_0FAD23:
 ; See also: ys_boss2.asm. See docs/yi/boss-engine.md §7.1 for the Mode-7 details.
 ;
 ; INPUTS:
-;   M=16 X=16; DBR=$0F. X = sprite-slot index.
-;   $7E:0146 (!RAM_YI_Level_LevelHeaderLevelModeLo) -- value $0009 means we're
-;     in the moon-stomp camera; routes through CODE_raphael_set_rotation_player_pos (Raphael camera tick).
-;   $7E:7402,x = alive-flag (0 = init phase, !=0 = combat AI).
-;   $7E:1015 = death-state flag (negative => skip dispatch).
+;   A 16-bit, X/Y 8-bit; DBR=$0F. X = sprite-slot index.
+;   !RAM_YI_Level_LevelHeaderLevelModeLo -- 9 in the arena, the moon, which
+;     CODE_raphael_set_rotation_player_pos turns each frame.
+;   $7402,x = animation frame; 0 is the big scaled picture.
+;   !RAM_YI_Level_KamekSpellHandshake: positive holds the pre-fight state,
+;     zero or negative runs it (CODE_0FAE12).
 ;   $7E:0030 = global frame counter (used as random source for animation/flicker).
-;   $7E:1060 / $7E:1064 / $7E:1065 / $7E:1066 = state-machine timers.
-;   $7E:105F = current state index (0..$14 in combat, 0..$09 in pre-fight).
+;   $7E:1060 / $7E:1061 = timers; $7E:1064 / $7E:1065 = X and Y scale.
+;   $7E:105F = state in the arena ($00-$14); $18,x = state before it ($00-$09).
 ;   $7E:105C/$7E:105D/$7E:1063 = Raphael's polar coordinates (angle/radius) on the moon.
 ;   FX-blob constant tables: DATA_0FAD23 (scaling pairs), DATA_0FADC0.
 ; OUTPUTS:
 ;   Each tick:
-;     - If init phase ($7402,x == 0): seeds SuperFX R3/R5/R6/R11/R12/R13 and kicks
+;     - If $7402,x == 0: seeds SuperFX R3/R5/R6/R11/R12/R13 and kicks
 ;       FXCODE_088B49 (Raphael rotate-scale render).
-;     - Else: calls CODE_0FADC4 (SuperFX FX-blob 088205) for the combat render.
+;     - Else: calls CODE_0FADC4 (FXCODE_088205), the 32x32 picture.
 ;     - Calls CODE_03AF23 (hit-test + egg-collide), then:
-;       - LevelMode==9: CODE_raphael_main_state_dispatch_outer (moon-camera AI), dispatches via DATA_raphael_main_ptr.
+;       - LevelMode==9: CODE_raphael_main_state_dispatch_outer (the fight), dispatches via DATA_raphael_main_ptr.
 ;       - Else: CODE_0FAE12 (intro-cinematic AI), dispatches via DATA_raphael_init_ptr.
 ;   Per-state handlers update $105C/$105D (Raphael polar pos), $105F (state),
-;     timers, spark-spawn flags ($60A8/$60B4 lower bits), and OAM tiles.
+;     timers, and Yoshi's speed in the cutscenes ($60A8/$60B4).
 ; MODIFIES: A, Y; X preserved across dispatch via TXY/TYX pairs.
 ; CALLERS:
-;   Bank10 sprite-main handler -- per-sprite main-pointer table.
+;   DATA_sprite_mains (Bank03), sprite ID $00C.
 ;
 ; The two state machines are documented at their respective ptr tables below:
 ;   DATA_raphael_init_ptr -- 10 entries for pre-fight cinematic.
@@ -6212,7 +6212,7 @@ CODE_raphael_state_init_wait_yoshi_offscreen:        ; state $09 -- stop, wait f
 	RTS
 
 CODE_0FB0B6:
-CODE_raphael_seed_init:                              ; delegate from raphael Init: clears spark flags + GSU counter, arms SuperFX
+CODE_raphael_seed_init:                              ; all of Raphael's Init: one setup before the arena, one in it
 	REP.b #$20
 	JSL.l CODE_03ADFE
 	SEP.b #$20
@@ -6279,7 +6279,7 @@ CODE_0FB13D:
 	RTS
 
 CODE_0FB14B:
-CODE_raphael_main_state_dispatch_outer:              ; combat-Main: $76,x doubled -> JSR (DATA_raphael_main_ptr,x)
+CODE_raphael_main_state_dispatch_outer:              ; the arena's per-frame work around CODE_raphael_main_state_dispatch ($76,x is the palette fade level)
 	SEP.b #$20
 	LDA.w $1068
 	CMP.b #$80
@@ -6408,8 +6408,9 @@ CODE_0FB236:
 CODE_0FB242:
 	RTS
 
+; Hurts Yoshi on contact (CODE_03A858). Tap-Tap and the spark $05A use it.
 CODE_0FB243:
-CODE_raphael_egg_hit_test:                           ; intra-bank hit test; routes accepted hits into damage states $0A..$0D
+CODE_hurt_yoshi_on_contact:                           ; hurts Yoshi when he touches the sprite
 	REP.b #$20
 	LDY.w $7D36,x
 	BPL.b CODE_0FB24E
@@ -6484,8 +6485,10 @@ DATA_raphael_main_ptr:                               ; Raiden alias
 	dw CODE_raphael_state_main_death_constellation_fade_in
 	dw CODE_raphael_state_main_done_wait_for_exit
 
+; $0D07 is set when a stake is pounded through. It counts if Raphael is over the
+; stake's far end: state $0B, or $0D on the last hit.
 CODE_0FB2AC:
-CODE_raphael_main_state_dispatch:                    ; combat selector with $0D07 egg-hit gate + $105D angle damage check
+CODE_raphael_main_state_dispatch:                    ; the stake hit test, then DATA_raphael_main_ptr by $105F
 	LDA.w $0D07
 	BEQ.b CODE_0FB311
 	STZ.w $0D07
@@ -8025,8 +8028,8 @@ CODE_0FBEB2:
 ; Raiden: CODE_gm07_cutscene. See also: ys_game.asm.
 ;
 ; The cutscene engine driven here is:
-;   - $1405/$1406 is a 24-bit timer counting down per tick (DEC $1405 below).
-;   - When the timer hits 0, OR a Start/Select button is pressed
+;   - $1405/$1406 is a 16-bit timer counting down per tick (DEC $1405 below).
+;   - When the timer hits 0, OR A, B, X, Y or Start is down
 ;     ($35 & $C0) | ($36 & $D0), advance to the next game mode (INC
 ;     !RAM_YI_Global_CurrentGameMode), queue the "fade music" SPC command
 ;     once (gated on !RAM_YI_Cutscene_TitleSong sentinel), and exit early.
@@ -8040,11 +8043,11 @@ CODE_0FBEB2:
 ;
 ; INPUTS:
 ;   M=8 X=8 (forced via SEP at top).
-;   $7E:1405/$1406 = 24-bit countdown timer (set to $3100 by gm05).
-;   $7E:0035/0036 = controller mirrors (Start/Select skip handling).
+;   $7E:1405/$1406 = 16-bit countdown timer (set to $3100 by gm05).
+;   $7E:0035/0036 = controller mirrors (the skip buttons).
 ;   $7E:012B = music-fade-armed sentinel.
 ; OUTPUTS:
-;   On timeout / Start+Select: INC !RAM_YI_Global_CurrentGameMode -> $08 (fade-out).
+;   On timeout / a skip button: INC !RAM_YI_Global_CurrentGameMode -> $08 (fade-out).
 ;   On normal frame: cutscene script ticked (CODE_cutscene_script_tick + DATA_0FCF2D timeline),
 ;     SuperFX FX-blob 089067 / 08B1EF kicked to render OAM.
 ; MODIFIES: A, X, Y, DP $00..$0F.

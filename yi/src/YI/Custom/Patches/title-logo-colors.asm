@@ -1,7 +1,6 @@
 ; @name Title Logo Colors
-; @description Recolors the small "SUPER MARIO" line of the title-screen logo in red, yellow and green.
-; @description Only each cell's color changes; the letters stay. Edit the palette digit of each line to
-; @description recolor it: 0 green, 2 red, 3 yellow.
+; @description Recolors the small "SUPER MARIO" line of the title logo in red, yellow and green. To
+; @description choose other colors, edit the palette digit of each line: 0 green, 2 red, 3 yellow.
 ; @author Shiny Egg
 ; @category Cosmetic
 ;

@@ -34,9 +34,9 @@ from shiny_egg.ui.catalog_panel import (
     SEEK_TIP,
     SOUGHT,
     CatalogPanel,
-    remembered_switch,
 )
 from shiny_egg.ui.editing_kinds import Editors
+from shiny_egg.ui.messages import remembered_switch
 from shiny_egg.uses import Target
 
 #: Where the switches are remembered.
@@ -49,14 +49,14 @@ class ObjectPanel(CatalogPanel):
     def __init__(self, editors: Editors, parent: QWidget | None = None) -> None:
         in_tileset = remembered_switch(
             "In this tileset",
-            "Only objects whose graphics are in the level's BG1 tileset",
+            "Only objects whose graphics are in the level's BG1 tileset.",
             IN_TILESET_KEY,
         )
         used = remembered_switch(
-            "Used in this level", "Only the objects the level places", USED_KEY
+            "Used in this level", "Only objects the level places.", USED_KEY
         )
         exits = remembered_switch(
-            EXITS_SWITCH, "Only the objects that start a screen exit", EXITS_KEY
+            EXITS_SWITCH, "Only objects that start a screen exit.", EXITS_KEY
         )
         super().__init__(
             editors, "Filter by name, ID or category", in_tileset, used, exits, parent

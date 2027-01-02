@@ -102,19 +102,26 @@ def play_key(warm_key: bytes) -> bytes:
     return keyed_file.key(warm_key, b"play %d" % PLAY_VERSION)
 
 
+def _read(path: Path, magic: bytes, key: bytes, what: str) -> tuple[bytes | None, str]:
+    """The body of ``path``, a ``what`` under ``magic``, when it is whole and
+    made under ``key``; else ``None`` and why."""
+    body, miss = keyed_file.read(path, magic, key)
+    if miss is Miss.MISSING:
+        return None, f"no {what} in {path.name}"
+    if isinstance(miss, OSError):
+        return None, f"the {what} could not be read ({miss})"
+    if miss is Miss.DAMAGED:
+        return None, f"the {what} in {path.name} is damaged"
+    if miss is Miss.OTHER_KEY:
+        return None, f"the {what} in {path.name} was made under another key"
+    return body, f"the {what} from {path.name}"
+
+
 def read(path: Path, key: bytes) -> tuple[Warm | None, str]:
     """The warm state a file holds, when it is whole and made under ``key``;
     else ``None`` and why."""
-    body, miss = keyed_file.read(path, _MAGIC, key)
-    if miss is Miss.MISSING:
-        return None, f"no warm state in {path.name}"
-    if isinstance(miss, OSError):
-        return None, f"the warm state could not be read ({miss})"
-    if miss is Miss.DAMAGED:
-        return None, f"the warm state in {path.name} is damaged"
-    if miss is Miss.OTHER_KEY:
-        return None, f"the warm state in {path.name} was made under another key"
-    return _decode(zlib.decompress(body)), f"the warm state from {path.name}"
+    body, said = _read(path, _MAGIC, key, "warm state")
+    return None if body is None else _decode(zlib.decompress(body)), said
 
 
 def write(path: Path, key: bytes, warm: Warm) -> str:
@@ -127,16 +134,7 @@ def write(path: Path, key: bytes, warm: Warm) -> str:
 def read_play(path: Path, key: bytes) -> tuple[bytes | None, str]:
     """The playing machine a file holds, when it is whole and made under
     ``key``; else ``None`` and why."""
-    body, miss = keyed_file.read(path, _PLAY_MAGIC, key)
-    if miss is Miss.MISSING:
-        return None, f"no playing machine in {path.name}"
-    if isinstance(miss, OSError):
-        return None, f"the playing machine could not be read ({miss})"
-    if miss is Miss.DAMAGED:
-        return None, f"the playing machine in {path.name} is damaged"
-    if miss is Miss.OTHER_KEY:
-        return None, f"the playing machine in {path.name} was made under another key"
-    return body, f"the playing machine from {path.name}"
+    return _read(path, _PLAY_MAGIC, key, "playing machine")
 
 
 def write_play(path: Path, key: bytes, state: bytes) -> str:

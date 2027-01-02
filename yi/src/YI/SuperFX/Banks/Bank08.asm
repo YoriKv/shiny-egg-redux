@@ -5,8 +5,7 @@
 ;#
 ;#   - Rendering: rotation/zoom/Mode-7 effects (title screen, intro Kamek, bosses,
 ;#     world-map island animation, message-window polygon).
-;#   - Math: COS/SIN/LCOS/LSIN tables (16-bit and 8-bit slow-attack subpixel
-;#     variants) used by every transform routine.
+;#   - Math: COS/SIN/LCOS/LSIN tables (16-bit and 8-bit) used by every transform routine.
 ;#   - Decompression: the LC_LZ2-style decompressor invoked by 65816 LoadGraphics
 ;#     paths. (Cart + framework misname this format "lz1"; verified 2026-05-26
 ;#     it's LC_LZ2 — see CODE_lz2_decompress block comment below.)
@@ -25,10 +24,10 @@
 ;#
 ;# Contents at a glance (high-confidence; SuperFX address = SNES PC offset for $08-$3F):
 ;#   $08:8000 CODE_chip_entry              -- stub stop/nop landing pad
-;#   $08:8002 CODE_message_window_polygon  -- message-window polygon transform;
-;#                                       one of the most heavily called routines (~57 entries)
-;#   $08:8040 CODE_chr_rotzoom_init        -- character rotation/zoom setup (matrix math + bitmap walk)
-;#   $08:8112 CODE_chr_rotzoom_render      -- per-pixel sampler/rasteriser tail of the above
+;#   $08:8002 CODE_message_window_polygon  -- the open message box's window edges
+;#   $08:8040 CODE_message_window_turning        -- the message box's window edges while it turns open:
+;#                                       turns and scales the corners
+;#   $08:8112 CODE_message_window_turning_edges      -- fills in the edges between them
 ;#   $08:8205..$08:A8FF               -- ~17 tile/char transform variants
 ;#                                       (16/32/64-px ROTZOOM/ZOOM_XY/centered/16-color family).
 ;#                                       Each is one entry in the routine pointer table.
@@ -37,19 +36,19 @@
 ;#                                       Outputs: R10 = post-decompress dst end.
 ;#                                       Constants (R5=$03FF, R6=$1F, R7=$00E0, R8=$FF),
 ;#                                       multi-branch dispatch on the 2-bit upper nibble.
-;#   $08:AA5F CODE_hookbill_mode7_init     -- Initialises Mode-7 tilemap entries for Hookbill
-;#                                       the Koopa's shell and giant Baby Bowser. Reads
-;#                                       from $7000, writes $6800 16-byte stride.
-;#   $08:AB90 DATA_wavy_effect_map         -- Wavy-text amplitude table (8 bytes of $08 +
-;#                                       2 bytes of $10).
-;#   $08:AB98 DATA_m_cos / DATA_cos_table       -- 65-entry 16-bit cosine table covering 1/4 turn
-;#                                       (256 angle units).
-;#   $08:AC18 DATA_m_sin / DATA_sin_table       -- 256-entry 16-bit sine table covering one full
-;#                                       turn. SIN[a] == COS[a-64].
-;#   $08:AE18 DATA_lcos_table              -- 64-entry 8-bit cosine (LSB only).
-;#   $08:AE58 DATA_lsin_table              -- 256-entry 8-bit sine.
-;#   $08:AF58 DATA_lcos_s_table            -- Slower-attack 8-bit sine/cosine with longer flat
-;#                                       regions near peaks.
+;#   $08:AA5F CODE_mode7_cpc_unpack_gsu    -- Unpacks the Mode 7 characters of Hookbill the
+;#                                       Koopa and giant Baby Bowser, $7000 to $6800,
+;#                                       a byte a pixel.
+;#   $08:AB90 DATA_wavy_effect_map         -- Wave amplitude table (6 bytes of $08, 2 of $10).
+;#   $08:AB98 DATA_m_cos / DATA_cos_table       -- 64-entry 16-bit cosine, 1/4 turn of 256 steps,
+;#                                       running on into the sine for the rest.
+;#   $08:AC18 DATA_m_sin / DATA_sin_table       -- 256-entry 16-bit negated sine, one full
+;#                                       turn. SIN[a] == COS[a+64].
+;#   $08:AE18 DATA_lcos_table              -- 64-entry 8-bit cosine ($40 = 1), running on.
+;#   $08:AE58 DATA_lsin_table              -- 256-entry 8-bit negated sine.
+;#   $08:AF58 DATA_lcos_512_table            -- The 8-bit pair in 512 steps a turn: 128-byte
+;#                                       quarter cosine, then 512-byte negated sine
+;#                                       (DATA_lsin_512_table).
 ;#   $08:B1D8 CODE_oam_clear               -- Routine that initialises the OAM buffer to $00.
 ;#   $08:B1EF CODE_oam_init_table          -- Builds 16 "off-screen" OAM entries at $700200.
 ;#   $08:B289..$08:F05F               -- Per-effect rasteriser + boss-specific helpers
@@ -76,22 +75,20 @@ CODE_chip_entry:                         ; landing-pad stub (chip-init shape)
 	STOP : NOP
 
 ;---------------------------------------------------------------------------
-; CODE_message_window_polygon -- transforms the rotating/scaling message-window mask.
+; CODE_message_window_polygon -- the color window of the open message box,
+; 160 x 96 pixels.
 ;
-; INPUTS (inferred):
-;   R1 = X rotation angle           R4 = scale factor (zoom)
-;   R2 = Y coord                    R5 = center X
-;   R3 = Y identifier                R6 = ID Y
+; INPUTS:
+;   R5 = center X                   R6 = center Y
 ;
-; OUTPUTS: writes HDMA window-mask buffer at $7E2400.
+; OUTPUTS: the left and right edge of each line, as HDMA data at $70:3A02.
 ;
-; This is one of the most frequently dispatched SuperFX routines -- 57 of the
-; first ~70 routine-table entries are message-window-polygon-family transforms.
-; Heavy use of the LMULT, HIB, SEX, AND chain for fixed-point matrix math.
+; Launched by CODE_01E078 (Bank01), which launches CODE_088040 instead while the
+; box turns, and copies the data to $7E56D0.
 ;---------------------------------------------------------------------------
 
 CODE_088002:
-CODE_message_window_polygon:             ; rotating message-window polygon transform
+CODE_message_window_polygon:             ; the open message box's window edges
 	IBT R9, #$30
 	FROM R6
 	TO R12
@@ -134,17 +131,15 @@ CODE_08801A:
 	STW (R0)
 	LOOP : ADD R7
 ;---------------------------------------------------------------------------
-; CODE_chr_rotzoom_init -- character (small bitmap) rotation/zoom transform setup.
-; Reads 3-axis rotation source bytes from DATA_08AE18 (LCOS) and DATA_08AE58 (LSIN),
-; builds a 9-entry 8-bit rotation matrix via SEX/HIB chain, then dispatches into
-; CODE_chr_rotzoom_render. The same "stash R4-R6 -> read LCOS/LSIN -> matrix multiply"
-; preamble repeats for ~16 of the 16/32/64-px ROTZOOM/ZOOM_XY/centered/16-color
-; variants; they differ in destination stride, source bitmap size, and
-; whether they re-fetch CACHE between rows.
+; CODE_message_window_turning -- the message box's color window while it turns open.
+; Reads the sines and cosines of the angles R1 to R3 from DATA_08AE18 (LCOS) and
+; DATA_08AE58 (LSIN), builds the 8-bit rotation matrix, turns the four corners of
+; DATA_0881FD, scales them by the zoom R4 and by their depth around the center
+; R5 (X) / R6 (Y), and runs on into CODE_message_window_turning_edges.
 ;---------------------------------------------------------------------------
 
 CODE_088040:
-CODE_chr_rotzoom_init:                   ; character rotation/zoom family setup
+CODE_message_window_turning:                   ; the turning message box: turns and scales its corners
 	SMS ($48), R4
 	SMS ($4A), R5
 	SMS ($4C), R6
@@ -319,8 +314,9 @@ CODE_chr_rotzoom_init:                   ; character rotation/zoom family setup
 	DEC R11
 	DEC R11
 	SMS ($58), R11
+; Fills in the window edges between the corners, line by line, at $70:3A02.
 CODE_088112:
-CODE_chr_rotzoom_render:                 ; per-pixel sampler/rasteriser tail of CODE_chr_rotzoom_init
+CODE_message_window_turning_edges:                 ; the turning message box: its edge on each line
 	IBT R1, #$00
 	MOVE R3, R1
 	TO R2
@@ -7938,7 +7934,7 @@ CODE_sin_lookup:                         ; R0 := DATA_sin_table[R0 & $FF]  (16-b
 
 ;---------------------------------------------------------------------------
 ; CODE_cos_lookup -- 16-bit cosine LINK trampoline. Same shape as CODE_sin_lookup but
-; sources from DATA_cos_table ($08:AB98, 65-entry 1/4-turn). Caller uses
+; sources from DATA_cos_table (1/4 turn, running on into the sine). Caller uses
 ; `LINK #4 / IWT R15, #CODE_cos_lookup` with R0 = angle.
 ;---------------------------------------------------------------------------
 
@@ -7955,16 +7951,16 @@ CODE_cos_lookup:                         ; R0 := DATA_cos_table[R0 & $FF]  (16-b
 	JMP R11 : NOP
 
 ; -- TRIG / WAVE DATA TABLES --
-; All four sin/cos tables sit contiguously here at $08:AB98 - $08:B157.
+; The sin/cos tables sit contiguously here, up to CODE_oam_clear.
 ; The 8-bit variants are stored as packed dw pairs ($XXYY = byte-at-i+1
 ; / byte-at-i), so a SuperFX LDB(R0) reads them one byte at a time.
 
 DATA_08AB90:
-DATA_wavy_effect_map:                    ; wavy-text amplitude lookup (10 bytes)
+DATA_wavy_effect_map:                    ; wave amplitudes (8 bytes)
 	dw $0808,$0808,$0808,$1010
 
 DATA_08AB98:
-DATA_m_cos:                              ; 16-bit cosine, 65 entries (1/4 turn)
+DATA_m_cos:                              ; 16-bit cosine, 64 entries (1/4 turn), running on into the sine
 DATA_cos_table:                          ; alias
 	dw $0100
 
@@ -7979,7 +7975,7 @@ DATA_08AB9A:
 	dw $002C,$0026,$001F,$0019,$0013,$000D,$0006
 
 DATA_08AC18:
-DATA_m_sin:                              ; 16-bit sine, 256 entries (full turn). SIN[a] == COS[a-64]
+DATA_m_sin:                              ; 16-bit negated sine, 256 entries (full turn). SIN[a] == COS[a+64]
 DATA_sin_table:                          ; alias
 	dw $0000,$FFFA,$FFF3,$FFED,$FFE7,$FFE1,$FFDA,$FFD4
 	dw $FFCE,$FFC8,$FFC2,$FFBC,$FFB6,$FFB0,$FFAA,$FFA4
@@ -8015,14 +8011,14 @@ DATA_sin_table:                          ; alias
 	dw $0032,$002C,$0026,$001F,$0019,$0013,$000D,$0006
 
 DATA_08AE18:
-DATA_lcos_table:                         ; 8-bit cosine, 64 entries, packed dw
+DATA_lcos_table:                         ; 8-bit cosine, 64 entries, packed dw, running on into the sine
 	dw $4040,$4040,$4040,$3F3F,$3E3F,$3E3E,$3D3D,$3C3C
 	dw $3B3B,$393A,$3838,$3637,$3435,$3233,$3031,$2E2F
 	dw $2C2D,$2A2B,$2729,$2526,$2224,$2021,$1D1E,$1A1B
 	dw $1718,$1416,$1113,$0E10,$0B0C,$0809,$0506,$0203
 
 DATA_08AE58:
-DATA_lsin_table:                         ; 8-bit sine, 256 entries, packed dw
+DATA_lsin_table:                         ; 8-bit negated sine, 256 entries, packed dw
 	dw $FE00,$FBFD,$F8FA,$F5F7,$F2F4,$EFF0,$ECED,$E9EA
 	dw $E6E8,$E3E5,$E0E2,$DEDF,$DBDC,$D9DA,$D6D7,$D4D5
 	dw $D2D3,$D0D1,$CECF,$CCCD,$CACB,$C8C9,$C7C8,$C5C6
@@ -8041,8 +8037,7 @@ DATA_lsin_table:                         ; 8-bit sine, 256 entries, packed dw
 	dw $1718,$1416,$1113,$0E10,$0B0C,$0809,$0506,$0203
 
 DATA_08AF58:
-DATA_lcos_s_table:                       ; slow-attack 8-bit cosine, flatter peaks
-DATA_lsin_s_table:                       ; slow-attack 8-bit sine follows at $08:B058 (same 256-byte pair, sin variant)
+DATA_lcos_512_table:                       ; 8-bit cosine, 128 entries (1/4 turn of 512 steps), for the egg-aiming cursor (CODE_0BE463)
 	dw $4040,$4040,$4040,$4040,$4040,$3F40,$3F3F,$3F3F
 	dw $3F3F,$3E3E,$3E3E,$3D3E,$3D3D,$3D3D,$3C3C,$3B3C
 	dw $3B3B,$3A3B,$3A3A,$3939,$3838,$3738,$3637,$3636
@@ -8051,6 +8046,7 @@ DATA_lsin_s_table:                       ; slow-attack 8-bit sine follows at $08
 	dw $2324,$2222,$2021,$1F20,$1D1E,$1C1D,$1B1B,$191A
 	dw $1818,$1617,$1516,$1314,$1213,$1011,$0F10,$0D0E
 	dw $0C0C,$0A0B,$0909,$0708,$0506,$0405,$0203,$0102
+DATA_lsin_512_table:                     ; the negated sine of the same turn, 512 entries
 	dw $FF00,$FEFE,$FCFD,$FBFB,$F9FA,$F7F8,$F6F7,$F4F5
 	dw $F3F4,$F1F2,$F0F0,$EEEF,$EDED,$EBEC,$EAEA,$E8E9
 	dw $E7E8,$E5E6,$E4E5,$E3E3,$E1E2,$E0E0,$DEDF,$DDDE

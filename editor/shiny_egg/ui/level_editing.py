@@ -153,7 +153,7 @@ LABEL_ROWS = 4
 REST_MS = 50
 
 #: How many times an edit the loader left the grid at is shifted back
-#: towards it before it is left as it is.
+#: toward it before it is left as it is.
 PULL_LIMIT = 8
 
 #: Said when an area pick is taken in hand.
@@ -322,11 +322,14 @@ class LevelEditor(QObject):
     #: setting is the window's, for every tab.
     editing_asked = Signal(object, object)
     #: A warp was followed: the level it leads to and the picture pixel to
-    #: centre there, as ``(level, (x, y))``.
+    #: center there, as ``(level, (x, y))``.
     follow_asked = Signal(int, object)
     #: An arrival marker was followed: the level its warp is in and the
     #: screen its exit is on.
     source_asked = Signal(int, int)
+    #: The view is to jump to a sprite of this level and select it: its index
+    #: in the sprite stream.
+    sprite_asked = Signal(int)
     #: A warp from another level, the :class:`Warp` given, is to have the
     #: :class:`~shiny_egg.objects.ScreenExit` given, as a step of the
     #: project's history called the ``str``.
@@ -403,7 +406,7 @@ class LevelEditor(QObject):
         self._lock_said = False
         #: What the screen exits' labels name a level by.
         self._names = LevelNames()
-        #: The last picture's snapshot, which the sprites' behaviour probes
+        #: The last picture's snapshot, which the sprites' behavior probes
         #: read (:meth:`show_load`).
         self._terrain: LevelSnapshot | None = None
         #: The object records' uids in the stream that snapshot was taken
@@ -668,16 +671,18 @@ class LevelEditor(QObject):
         art: Sequence[SpriteArt | None],
         basis: Basis,
         changed: Mapping[int, InEffect],
+        bg2_rates: bytes,
     ) -> None:
         """Take what the game drew over ``basis``, with ``changed`` in effect
-        at the records it names by index, for the sprite records of
-        ``document`` at the first indexes of ``wanted``, one an entry of
-        ``art``: a record still in the document is drawn by its art from
-        here on, or by its glyph where it drew nothing. A part that brings
-        back the art already shown redraws nothing."""
+        at the records it names by index and BG2 at ``bg2_rates``, for
+        the sprite records of ``document`` at the first indexes of
+        ``wanted``, one an entry of ``art``: a record still in the document
+        is drawn by its art from here on, or by its glyph where it drew
+        nothing. A part that brings back the art already shown redraws
+        nothing."""
         sent = [document.sprites[index] for index in wanted]
         by_uid = {document.sprites[index].uid: one for index, one in changed.items()}
-        if self.art_plan.took(sent, art, basis, by_uid):
+        if self.art_plan.took(sent, art, basis, by_uid, bg2_rates):
             self._resting = None
             self._redraw()
             self.sprites_changed.emit()
@@ -768,7 +773,7 @@ class LevelEditor(QObject):
         return covers(sprite, self.art_plan.art(PlacedSprite(uid, sprite)))
 
     def box(self, uid: int) -> Box:
-        """What ``uid`` is outlined round, in picture pixels: a sprite's
+        """What ``uid`` is outlined around, in picture pixels: a sprite's
         cover, the box of an object's cells, a screen exit's screen."""
         document = self.document
         if uid in document.sprite_uids:
@@ -793,7 +798,7 @@ class LevelEditor(QObject):
         """Take a load's answer for the document: the cells its footprints
         say each record stamped, in stream order, the records, by index, its
         picture shows nothing of, and the snapshot as the terrain the
-        sprites' behaviour is measured on from here on. A load that stopped
+        sprites' behavior is measured on from here on. A load that stopped
         at a record off the grid has no footprint for it or for those after
         it."""
         uids = self.document.uids
@@ -1029,7 +1034,7 @@ class LevelEditor(QObject):
     def pull_in(self, record: int) -> bool:
         """The loader left the grid at the document's record ``record``. If
         the last edit put it there, shift what that edit touched a step back
-        towards the grid, inside the same undo step, and answer ``True``:
+        toward the grid, inside the same undo step, and answer ``True``:
         the document is another one. ``False`` when it is not the edit's
         doing or shifting has not helped."""
         before = self.document
@@ -1490,7 +1495,7 @@ class LevelEditor(QObject):
         return self._label_under_pointer("landmark") if key is None else key
 
     def follow(self, uid: int) -> None:
-        """Go where warp ``uid`` leads: its level, centred on the two cells
+        """Go where warp ``uid`` leads: its level, centered on the two cells
         the player lands in. A mini-battle leads to no level."""
         item = self.document.exit(uid)
         if item.is_battle:
@@ -1821,11 +1826,15 @@ class LevelEditor(QObject):
 
     def show_in_world_map(self, key: LandmarkKey) -> None:
         """Open Project > World Map on the slot of the landmark ``key``
-        names; for a ring's checkpoint, select its ring."""
+        names; for a ring's checkpoint, go to its ring."""
         if key.ring is None:
             self.world_map_asked.emit(key.slot)
             return
-        self.select([key.ring])
+        self.go_to_sprite(key.ring)
+
+    def go_to_sprite(self, uid: int) -> None:
+        """Jump to sprite ``uid`` of this level and select it."""
+        self.sprite_asked.emit(self.document.sprite_uids.index(uid))
 
     # -- the autoscroll tracks ---------------------------------------------------
 
@@ -2107,9 +2116,9 @@ class LevelEditor(QObject):
         self.play_asked.emit(PlayFrom(sprite.id, cell=(sprite.x, sprite.y)))
 
     def select_track_sprite(self) -> None:
-        """Select the sprite record the checkpoint selected's track is drawn
+        """Go to the sprite record the checkpoint selected's track is drawn
         from, turning Sprite Editing on where it is off."""
-        self.reveal({self.track_uid})
+        self.go_to_sprite(self.track_uid)
 
     def _remember_track(self) -> None:
         """Remember the autoscroller selected as the record its track's
@@ -2177,7 +2186,7 @@ class LevelEditor(QObject):
             placed.sprite for placed in document.sprites if triggers(placed.sprite)
         ]
         if exit_uid is not None:
-            label = self._labels.get(("exit", exit_uid))
+            label = self._labels["exit", exit_uid]
             screen = document.exit(exit_uid).screen
             for uid in (*document.uids, *document.sprite_uids):
                 item = document.item(uid)
@@ -2199,7 +2208,7 @@ class LevelEditor(QObject):
                 None,
             )
             if found is not None:
-                label = self._labels.get(("exit", found))
+                label = self._labels["exit", found]
                 segments.append(Segment(label, middle(self.outline(uid)[0])))
         for uid, mark in ring_links(
             self._selection, self.selected_landmark, self.landmarks_drawn()
@@ -2773,7 +2782,7 @@ class LevelEditor(QObject):
         A sprite's box is what it covers. An object's is the span its sizes
         declare, :func:`nominal`, one cell on an axis it has no size for:
         what it stamps is no measure of it, as that changes with the records
-        round it (``docs/editor/editing.md``). The wedge is in the corner of
+        around it (``docs/editor/editing.md``). The wedge is in the corner of
         its cell that a size grows from: right of a width that grows left,
         below a height that grows up."""
         if item is None:
@@ -2802,7 +2811,7 @@ class LevelEditor(QObject):
         return sprite_behavior.marks(sprite, self._terrain)
 
     def _behaviour_drawing(self) -> Drawing:
-        """The behaviour marks of the selected sprites while Sprite
+        """The behavior marks of the selected sprites while Sprite
         Editing is on, carried with a drag, and of the sprites in hand
         where they would land."""
         document, gesture = self.document, self._gesture
@@ -2816,7 +2825,7 @@ class LevelEditor(QObject):
         held += (item for item in self.landing if isinstance(item, LevelSprite))
         return drawing(mark for sprite in held for mark in self.behaviour(sprite))
 
-    # -- the neighbours ----------------------------------------------------------
+    # -- the neighbors -----------------------------------------------------------
 
     def needs(self, uid: int) -> tuple[Need, ...]:
         """What sprite ``uid`` needs beside it, judged on the last picture
@@ -2907,7 +2916,7 @@ class LevelEditor(QObject):
     def _outlines(
         self, records: Iterable[tuple[int, Item]], step: Cell = (0, 0)
     ) -> list[Mark]:
-        """One grey mark round ``records``, each box and wedge ``step``
+        """One gray mark around ``records``, each box and wedge ``step``
         cells along."""
         by = _pixels(step)
         edges: list[Edge] = []

@@ -15,13 +15,15 @@ import json
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from shiny_egg.emu import changed_files, warm_cache
 from shiny_egg.emu.art_cache import ArtCache, art_key
 from shiny_egg.emu.warm_cache import Warm
+from shiny_egg.header import SCROLL_RATE, fields
 from shiny_egg.level import CELL_SIDE, page_offset
 from shiny_egg.level_snapshot import CELLS_TALL, CELLS_WIDE
 from shiny_egg.project import BUILD_STATE
@@ -32,18 +34,26 @@ from shiny_egg.run_layout import (
     sprite_records,
     stock_sprites,
 )
-from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
+from shiny_egg.sprite_art import (
+    BUILT_RATES,
+    NO_CHANGES,
+    SCROLLED_BY_BG2,
+    InEffect,
+    SpriteArt,
+)
 from shiny_egg.sprite_compose import OamPiece, compose, layer_raster
 from yi_tools import rom_map
-from yi_tools.emu import coverage, game, objects, sprite_capture
+from yi_tools.emu import coverage, game, objects, ram, sprite_capture
 from yi_tools.emu.core import MesenCore
 from yi_tools.level_data import (
     FIRST_SPECIAL_SPRITE,
+    HEADER_LENGTH,
     MAX_SPRITE_RECORDS,
     SPRITE_RECORD_LENGTH,
     SPRITE_TERMINATOR,
     encode_sprite_record,
 )
+from yi_tools.scroll_settings import BG2_X, BG2_Y, STILL, TABLES, WORD
 from yi_tools.symbols import SymbolTable
 
 #: Frames the game may take from a warm state to its first frame of play.
@@ -79,7 +89,7 @@ SECOND_CAPTURES = (
         True,
     ),
 )
-#: Where a record that left at once on screen is spawned again, in order: its
+#: Where a record that left immediately on screen is spawned again, in order: its
 #: cell's top-left pixel off the screen's left edge, then off its right, where
 #: ``CODE_check_newspr_xoffset``'s columns spawn a record the camera scrolls
 #: to. A Gusty facing right (``YI_NorSpr0E6_Gusty_Init``) lives only off the
@@ -109,6 +119,21 @@ ART_WINDOW = 8
 #: over between that stream's parts (the header alone, and the header with
 #: a sprite's companions).
 READY_KEPT = 3
+#: The tables of BG2's rates, in the order a request's ``bg2_rates`` has their
+#: words, and where the game keeps the position each makes: the SuperFX's
+#: result, and the copy of it in work RAM.
+BG2_RATES = (
+    (
+        TABLES[BG2_X].label,
+        ram.gsuram("EXRAM_YI_Global_Layer2XPosLo"),
+        ram.wram("RAM_YI_Global_Layer2XPosLo"),
+    ),
+    (
+        TABLES[BG2_Y].label,
+        ram.gsuram("EXRAM_YI_Global_Layer2YPosLo"),
+        ram.wram("RAM_YI_Global_Layer2YPosLo"),
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -129,9 +154,9 @@ class _Ready:
     #: The patch set shown, as :func:`~shiny_egg.emu.session.patch_digest`:
     #: empty for none.
     patches: bytes
-    #: Each record's key, made once, by the record and what a changer put in
-    #: effect at it.
-    keys: dict[tuple[sprite_capture.Record, InEffect | None], bytes] = field(
+    #: Each record's key, made once, by the record, what a changer put in
+    #: effect at it and BG2's rates.
+    keys: dict[tuple[sprite_capture.Record, InEffect | None, bytes], bytes] = field(
         default_factory=dict, compare=False, repr=False
     )
     #: The machine with other files in its sprite slots or another sprite
@@ -146,25 +171,30 @@ class _Ready:
         return self.asked[2]
 
     def key(
-        self, record: sprite_capture.Record, changed: InEffect | None = None
+        self,
+        record: sprite_capture.Record,
+        changed: InEffect | None = None,
+        bg2_rates: bytes = BUILT_RATES,
     ) -> bytes:
         """A record's art key: the level, world, entrance (where, and the
         ROM's records it spawned) and header, the record, the Map16 words
-        round its cell, and the patch set shown when there is one, so an
+        around its cell, and the patch set shown when there is one, so an
         art of a patched ROM is never one of the built ROM's; and ``changed``,
         the files and the palette a changer put in effect where they are not
-        the level's own, whose palette is in its header. Not the seed: the
+        the level's own, whose palette is in its header; and ``bg2_rates``, BG2's
+        rates where they are not the ROM's. Not the seed: the
         decorations it draws are cells, and the capture's own numbers
         are the record's. Not the level's exits: nothing in a capture leaves
         by one."""
-        key = self.keys.get((record, changed))
+        key = self.keys.get((record, changed, bg2_rates))
         if key is None:
-            key = self.keys[record, changed] = art_key(
+            key = self.keys[record, changed, bg2_rates] = art_key(
                 self.level,
                 record.sprite.to_bytes(2, "little") + bytes((record.x, record.y)),
                 _window(self.tilemap, self.screens, record.x, record.y),
                 *((self.patches,) if self.patches else ()),
                 *((changed.files, bytes((changed.palette,))) if changed else ()),
+                *((bg2_rates,) if bg2_rates else ()),
             )
         return key
 
@@ -225,7 +255,7 @@ class ArtCapture:
     def close(self) -> None:
         """Write the arts not yet written."""
         if self._arts.unsaved:
-            _say(self._arts.save())
+            say(self._arts.save())
 
     def show(self, patches: bytes) -> None:
         """Another patch set is shown, as its digest: drop every machine
@@ -249,6 +279,7 @@ class ArtCapture:
         sprites: bytes,
         wanted: Sequence[int],
         changed: Mapping[int, InEffect] = NO_CHANGES,
+        bg2_rates: bytes = BUILT_RATES,
     ) -> tuple[SpriteArt | None, ...]:
         """What the game draws for records of the sprite stream ``sprites``
         that ``wanted`` names, in its order, each spawned alone in the level
@@ -256,7 +287,9 @@ class ArtCapture:
         for a special sprite. ``changed`` has what is in effect at each
         record of the stream, by index, where a Sprite Graphics Changer makes
         it other than the level's own: the record is captured with that. One
-        whose own file the ROM was built without draws nothing.
+        whose own file the ROM was built without draws nothing. ``bg2_rates`` has
+        BG2's X and Y rates of the level's scroll setting where they are not
+        the ROM's: a record of :data:`SCROLLED_BY_BG2` is captured under them.
 
         Answers the first of ``wanted`` at least, and stops before an
         uncached record once the request has run :data:`PART_BOUND`: the
@@ -280,13 +313,20 @@ class ArtCapture:
         core = self._core
         placed = False
         arts = []
+
+        def key_of(index: int) -> bytes:
+            record = records[index]
+            return ready.key(
+                record, changed.get(index), self._rates_of(record.sprite, bg2_rates)
+            )
+
         for index in wanted:
             record = records[index]
             if record.sprite >= FIRST_SPECIAL_SPRITE:
                 arts.append(None)
                 continue
             held = changed.get(index)
-            key = ready.key(record, held)
+            key = key_of(index)
             if key not in self._arts:
                 if arts and time.perf_counter() - started >= PART_BOUND:
                     break
@@ -301,15 +341,18 @@ class ArtCapture:
                     machine, absent = self._changed(ready, held)
                 drawn = None
                 if not absent or self._own_file(record.sprite) not in absent:
-                    drawn = self._draw(records, index, machine)
+                    with self._scrolled(
+                        machine, self._rates_of(record.sprite, bg2_rates)
+                    ) as machine:
+                        drawn = self._draw(records, index, machine)
                 self._arts.put(key, drawn)
             arts.append(self._arts.get(key))
         if placed and all(
-            ready.key(record, changed.get(index)) in self._arts
+            key_of(index) in self._arts
             for index, record in enumerate(records)
             if record.sprite < FIRST_SPECIAL_SPRITE
         ):
-            _say(self._arts.save())
+            say(self._arts.save())
         return tuple(arts)
 
     def _changed(
@@ -327,6 +370,44 @@ class ArtCapture:
             held = ready.changed[changed] = self._core.snapshot(), absent
         state, absent = held
         return replace(ready, state=state), absent
+
+    def _rates_of(self, sprite: int, bg2_rates: bytes) -> bytes:
+        """``bg2_rates`` where sprite ``sprite``'s art depends on it."""
+        return bg2_rates if self._stock(sprite) in SCROLLED_BY_BG2 else BUILT_RATES
+
+    @contextmanager
+    def _scrolled(self, ready: _Ready, bg2_rates: bytes) -> Iterator[_Ready]:
+        """``ready`` to capture from with BG2 at ``bg2_rates``, in
+        the mapped ROM over those of the level's setting until the capture is
+        done; ``ready`` itself for none. The game works BG2's position out of
+        them anew each frame, before the sprites run, but for an axis whose
+        rate is :data:`STILL`, which it does not write: that one is put where
+        a level's load leaves it, at 0, since the machine was made under the
+        ROM's own."""
+        if not bg2_rates:
+            yield ready
+            return
+        core, names = self._core, self._symbols.names
+        bits = rom_map.table(
+            self._image, names, "DATA_header_bit_length", "CODE_unpack_level_header"
+        )
+        setting = fields(ready.stream[:HEADER_LENGTH], bits)[SCROLL_RATE]
+        words = [bg2_rates[at : at + WORD] for at in range(0, len(bg2_rates), WORD)]
+        core.restore(ready.state)
+        places = []
+        for (label, *positions), word in zip(BG2_RATES, words, strict=True):
+            places.append(rom_map.rom_offset(names[label]) + setting * WORD)
+            if int.from_bytes(word, "little") == STILL:
+                for memory, at in zip(("gsuram", "wram"), positions, strict=True):
+                    core.write_word(memory, at, 0)
+        built = [core.read("rom", at, WORD) for at in places]
+        try:
+            for at, word in zip(places, words, strict=True):
+                core.write("rom", at, word)
+            yield replace(ready, state=core.snapshot())
+        finally:
+            for at, word in zip(places, built, strict=True):
+                core.write("rom", at, word)
 
     def _own_file(self, sprite: int) -> int:
         return changed_files.own_file(self._core, self._symbols.names, sprite)
@@ -401,12 +482,12 @@ class ArtCapture:
         state = None
         if kept is not None:
             state, why = warm_cache.read_play(*kept[:2])
-            _say(f"level ${level:02X}: {why}")
+            say(f"level ${level:02X}: {why}")
         if state is None:
             state = self._run_to_play(level, warm)
             if kept is not None and kept[2]:
                 written = warm_cache.write_play(*kept[:2], state)
-                _say(f"level ${level:02X}: {written}")
+                say(f"level ${level:02X}: {written}")
         self._play[level] = (warm, state)
         return state
 
@@ -436,7 +517,7 @@ class ArtCapture:
           tried by difference, not given the long run: that starts as the
           capture did and hangs where it did.
         - A record that shows nothing then is tried by each of
-          :data:`SECOND_CAPTURES`; one that left at once, spawned off each
+          :data:`SECOND_CAPTURES`; one that left immediately, spawned off each
           of :data:`EDGE_CELLS` and given :data:`LONG_RUN`, that art on its
           cell; one that neither left nor was tried by difference already,
           by difference; last, as :data:`OPEN_AIR`, hidden.
@@ -623,7 +704,7 @@ def built_bases(rom: Path) -> dict[int, int | None]:
     return {int(stem, 16): base for stem, base in held.items()}
 
 
-def _say(text: str) -> None:
+def say(text: str) -> None:
     """A line for the supervisor's log, which reads this child's stderr."""
     print(text, file=sys.stderr, flush=True)
 
@@ -642,7 +723,7 @@ def _window(tilemap: bytes, screens: bytes, x: int, y: int) -> bytes:
 
 
 def _on_cell(art: SpriteArt) -> SpriteArt:
-    """``art`` centred on its record's cell."""
+    """``art`` centered on its record's cell."""
     raster = art.raster
     return replace(
         art, x=(CELL_SIDE - raster.width) // 2, y=(CELL_SIDE - raster.height) // 2

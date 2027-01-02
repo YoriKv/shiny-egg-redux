@@ -108,7 +108,7 @@ def deadzone_step(ratio: float) -> int:
 def read(path: Path) -> MesenInput:
     """Read ``path`` for port 1's bindings. :class:`MesenConfigError` for
     anything that is not a configuration binding something on a SNES port 1:
-    importing nothing would look the same afterwards."""
+    importing nothing would look the same afterward."""
     try:
         # utf-8-sig: Mesen writes a byte order mark.
         text = path.read_text(encoding="utf-8-sig")

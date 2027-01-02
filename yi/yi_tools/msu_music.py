@@ -70,7 +70,7 @@ from yi_tools.custom_songs import (
     track_slot,
 )
 from yi_tools.features import MSU1_MUSIC
-from yi_tools.msu import MsuError
+from yi_tools.msu import held
 from yi_tools.paths import DEFAULTS, GAME_FOLDER, replace_file, write_overlay
 from yi_tools.sites import (
     JSL,
@@ -153,9 +153,9 @@ def _table(src_dir: Path, file: PurePosixPath, label: str) -> bytes:
     path = src_dir / file
     found = asm_lex.table(path.read_text(encoding="utf-8"), label, "db")
     values = [asm_lex.number(written) for written in found or ()]
-    if not values or any(value is None for value in values):
+    if not values or None in values:
         raise ValueError(f"{path} has no {label} of numbers")
-    return bytes(value for value in values if value is not None)
+    return bytes(values)
 
 
 def entry_songs(src_dir: Path) -> bytes:
@@ -339,7 +339,7 @@ def fragment(found: Sequence[Track]) -> str:
     volumes = [by[s][0].song.volume if s in by else 0 for s in COLUMNS]
     ducked = [volume * DUCK_LEVEL // DUCK_BASE for volume in volumes]
     lines = [
-        _RULE,
+        asm_lex.RULE,
         ";# MSU1Music/Tracks.asm -- the song ID a setting's track plays in place "
         "of, and the track, a column per",
         ";# setting $00-$3F.",
@@ -348,24 +348,21 @@ def fragment(found: Sequence[Track]) -> str:
         "with tracks writes its own into its",
         ";# output directory (yi_tools/msu_music.py); Features/Defaults/ holds "
         "this one with none.",
-        _RULE,
+        asm_lex.RULE,
         "",
         "MSU1Music_Songs:",
-        *_rows("db", songs),
+        *asm_lex.db_rows(songs),
         "MSU1Music_Tracks:",
-        *_rows("db", numbers),
+        *asm_lex.db_rows(numbers),
         "MSU1Music_Controls:",
-        *_rows("db", controls),
+        *asm_lex.db_rows(controls),
         "MSU1Music_Levels:",
-        *_rows("db", (*volumes, *ducked)),
+        *asm_lex.db_rows([*volumes, *ducked]),
         "MSU1Music_Steps:",
-        *_rows("dw", [(v << 8) // FADE_FRAMES for v in volumes]),
+        *asm_lex.dw_rows([(v << 8) // FADE_FRAMES for v in volumes]),
         "",
     ]
     return "\n".join(lines)
-
-
-_RULE = ";" + "#" * 109
 
 
 def _by_setting(found: Sequence[Track]) -> dict[int, tuple[Track, Play]]:
@@ -383,16 +380,6 @@ def _entries(found: Sequence[Track]) -> dict[int, Entries]:
         for play in track.plays
         if play.entries is not None
     }
-
-
-def _rows(directive: str, values: Sequence[int]) -> list[str]:
-    """``values`` as lines of ``directive``, ``db`` or ``dw``, sixteen a
-    line."""
-    digits = 2 if directive == "db" else 4
-    return [
-        f"\t{directive} " + ",".join(f"${v:0{digits}X}" for v in values[at : at + 16])
-        for at in range(0, len(values), 16)
-    ]
 
 
 #: The defines :func:`settings_fragment` writes, each beside the
@@ -430,7 +417,7 @@ def settings_fragment(found: Sequence[Track], stock: Mapping[str, int]) -> str:
     otherwise; and of each added setting a track has them on."""
     by = _entries(found)
     lines = [
-        _RULE,
+        asm_lex.RULE,
         ";# MSU1Music/Settings.asm -- the row and entry song of settings "
         "$0E and $0F with MSU-1 music on:",
         ";# for a song set of a track alone on one, a stock setting's row and entry "
@@ -447,7 +434,7 @@ def settings_fragment(found: Sequence[Track], stock: Mapping[str, int]) -> str:
         ";# DATA_spc_block_set_indexes (Banks/Bank00.asm) and DATA_01B24B "
         "(Banks/Bank01.asm) read these for the two",
         ";# settings' entries.",
-        _RULE,
+        asm_lex.RULE,
         "",
     ]
     for name, attribute in SETTINGS_DEFINES:
@@ -505,7 +492,7 @@ def _read_record(rom: Path) -> dict[str, dict]:
 
 def _write_record(rom: Path, record: Mapping[str, dict]) -> None:
     path = record_path(rom)
-    _held(path, lambda: _write_or_remove(path, record))
+    held(path, lambda: _write_or_remove(path, record))
 
 
 def _write_or_remove(path: Path, record: Mapping[str, dict]) -> None:
@@ -514,17 +501,6 @@ def _write_or_remove(path: Path, record: Mapping[str, dict]) -> None:
         return
     text = json.dumps(record, indent=1, sort_keys=True) + "\n"
     replace_file(path, lambda written: written.write_text(text, encoding="utf-8"))
-
-
-def _held(path: Path, act) -> None:
-    """Run ``act`` on ``path``, :class:`MsuError` naming it when another
-    program holds it open."""
-    try:
-        act()
-    except PermissionError:
-        raise MsuError(
-            f"{path.name} is open in another program: close it and build again"
-        ) from None
 
 
 def _made_from(entry: Mapping, source: Path) -> bool:
@@ -570,7 +546,7 @@ def write_pcm(track: Track, samples: Iterable[bytes]) -> Path:
                 file.write(block)
                 total += len(block)
 
-    _held(track.path, lambda: replace_file(track.path, write))
+    held(track.path, lambda: replace_file(track.path, write))
     if total % FRAME_BYTES:
         track.path.unlink()
         raise ValueError(f"{total:,} bytes of samples are not whole stereo frames")
@@ -601,7 +577,7 @@ def set_loop(track: Track) -> None:
         with track.path.open("r+b") as file:
             file.write(track.header)
 
-    _held(track.path, write)
+    held(track.path, write)
     rom = track.rom
     record = _read_record(rom)
     record[str(track.number)]["pcm"] = _stamp(track.path)
@@ -760,11 +736,11 @@ def _renumber(
     for number in moved:
         path = pcm_path(rom, number)
         aside = path.with_name(f".{path.name}.moving")
-        _held(path, lambda path=path, aside=aside: os.replace(path, aside))
+        held(path, lambda path=path, aside=aside: os.replace(path, aside))
         staged[number] = aside
     entries = {number: record.pop(str(number)) for number in moved}
     for number, track in moved.items():
-        _held(
+        held(
             track.path,
             lambda aside=staged[number], to=track.path: os.replace(aside, to),
         )
@@ -774,7 +750,7 @@ def _renumber(
     for path in rom.parent.glob(f"{glob_escape(rom.stem)}-*.pcm"):
         named = _TRACK_FILE.fullmatch(path.name)
         if named and named[1] == rom.stem and int(named[2]) not in numbers:
-            _held(path, lambda path=path: path.unlink())
+            held(path, lambda path=path: path.unlink())
     record = {key: value for key, value in record.items() if int(key) in numbers}
     _write_record(rom, record)
 

@@ -82,7 +82,7 @@ def backdrop(cgram: bytes) -> QColor:
 
 def raster_to_image(raster: Raster) -> QImage:
     """``raster`` as an image over the same bytes: nothing is copied, a pixel
-    written to the raster afterwards is the image's, and the image keeps the
+    written to the raster afterward is the image's, and the image keeps the
     bytes alive.
 
     The premultiplied format, which paints without a conversion: a raster's

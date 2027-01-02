@@ -63,7 +63,7 @@ WORDS = range(0x10000)
 
 
 class StreamError(ValueError):
-    """The bytes are not an object stream."""
+    """The bytes are not an object stream, or not a sprite stream."""
 
     def __init__(self, offset: int, reason: str) -> None:
         super().__init__(f"offset {offset}: {reason}")
@@ -333,11 +333,6 @@ class ScreenExit:
     def return_level(self) -> int:
         """The level a mini-battle returns the player to."""
         return self.b4
-
-    @property
-    def return_cell(self) -> tuple[int, int]:
-        """The cell a mini-battle returns the player to."""
-        return self.b2, self.b3
 
     # -- changing -------------------------------------------------------------
 

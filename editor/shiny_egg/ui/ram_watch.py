@@ -31,8 +31,7 @@ from shiny_egg.ram_places import ROW_BYTES, ROWS, NotAPlace, Place, place, rows,
 COLUMNS = ("Place", "Address", "Value")
 #: Under the SuperFX's registers.
 SUPERFX_NOTE = (
-    "Read at the end of each frame, or where the game is paused: where the "
-    "SuperFX last stopped, not work in progress."
+    "Where the SuperFX last stopped, read at the end of each frame or while paused."
 )
 
 
@@ -60,6 +59,9 @@ class RamWatch(QDockWidget):
         self.watch_entry.setPlaceholderText("RAM define or address")
         self.watch_entry.returnPressed.connect(self.add_watch)
         self.width_choice = QComboBox()
+        self.width_choice.setToolTip(
+            "How much to read at the address: one byte or two."
+        )
         self.width_choice.addItem("8-bit", False)
         self.width_choice.addItem("16-bit", True)
         add = QPushButton("&Add")

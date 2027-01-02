@@ -3,7 +3,7 @@ levels.
 
 The rows of Project > Levels: every level :func:`shiny_egg.levels.level_ids`
 lists, from the project as Save would leave it (``Workspace.read_file``), so
-a staged change shows at once. A level's bytes are its own two files'; its
+a staged change shows immediately. A level's bytes are its own two files'; its
 home is the run its files are in (:func:`yi_tools.level_layout.home_runs`),
 and with Expandable levels on the build's own planner says whether it moves
 to another run or a tail. The sizes and the totals are
@@ -92,7 +92,7 @@ class LevelRow:
     home: tuple[str, ...]
     #: Where the plan moves its files to, another run by its name and a tail
     #: by its bank's: Expandable levels only.
-    moved: tuple[str, ...] = ()
+    moved: tuple[str, ...]
 
     @property
     def total(self) -> int:
@@ -111,7 +111,7 @@ class Usage:
     room: int
     #: Why Expandable levels' plan cannot place the level data; ``""`` when it
     #: can, and always with the feature off.
-    problem: str = ""
+    problem: str
 
     @property
     def free(self) -> int:
@@ -231,8 +231,7 @@ def delete(workspace: Workspace, levels: Iterable[int]) -> None:
     raises :class:`LevelsLocked`, and nothing is staged."""
     if not expandable(workspace.project):
         raise LevelsLocked(
-            f"Deleting a level needs {EXPANDABLE_LEVELS.name} on: switch it on "
-            "in Project > Features."
+            f"Turn on {EXPANDABLE_LEVELS.name} in Project > Features to delete levels."
         )
     levels = tuple(levels)
     before = _contents(workspace, levels)
@@ -251,14 +250,38 @@ def restore(workspace: Workspace, levels: Iterable[int]) -> None:
     """Stage each of ``levels`` back to the cartridge's: both its files as
     their stock files, and none of
     :data:`~shiny_egg.level_settings.FILE_FIELDS`, one step called "Revert
-    Level" or "Revert Levels"."""
-    _put_back(workspace, tuple(levels), "Revert")
+    Level" or "Revert Levels". A stock file of no bytes, as the empty slots'
+    are, raises :class:`LevelsLocked` with Expandable levels off: only that
+    feature's build places one. A level with no stock file is one the editor
+    never makes, and raises."""
+    levels = tuple(levels)
+    project = workspace.project
+    stocks = {
+        path: stock(project, path) for level in levels for path in level_files(level)
+    }
+    for path, data in stocks.items():
+        if data is None:
+            raise ValueError(f"{path.as_posix()} has no stock file to restore")
+        if not data and not expandable(project):
+            raise LevelsLocked(
+                f"{path.name} is empty in the original game. Turn on "
+                f"{EXPANDABLE_LEVELS.name} in Project > Features to restore it."
+            )
+    changed = [level for level in levels if differs_from_stock(workspace, level)]
+    before = _contents(workspace, levels)
+    before[RECORDS] = workspace.read_file(RECORDS)
+    for path, data in stocks.items():
+        workspace.put(path, data)
+    for level in changed:
+        if holds_file_settings(workspace, level):
+            workspace.put(RECORDS, without_file_settings(workspace, level))
+    _record(workspace, levels, changed, before, "Revert")
 
 
 def revert(workspace: Workspace, level: int) -> None:
     """:func:`restore` of ``level`` alone, as Level > Revert Level: one step
     called "Revert Level"."""
-    _put_back(workspace, (level,), "Revert")
+    restore(workspace, (level,))
 
 
 def duplicate_refusal(workspace: Workspace, source: int, target: int | None) -> str:
@@ -281,9 +304,9 @@ def duplicate_refusal(workspace: Workspace, source: int, target: int | None) -> 
     ):
         if path.name in unread and workspace.read_file(copied) != stock(project, path):
             return (
-                f"Without {reading_feature(target).name}, the copied {noun} "
-                f"would not reach the game in level {label(target)}: switch it "
-                "on in Project > Features."
+                f"Turn on {reading_feature(target).name} in Project > Features to "
+                f"copy the {noun} into level {label(target)}: without it the game "
+                "does not load them."
             )
     return ""
 
@@ -309,37 +332,6 @@ def duplicate(workspace: Workspace, source: int, target: int) -> None:
     for path, data in copies.items():
         workspace.put(path, data)
     record_files(workspace, before, DUPLICATE_LABEL, (target,))
-
-
-def _put_back(workspace: Workspace, levels: tuple[int, ...], verb: str) -> None:
-    """Stage both files of each of ``levels`` as their stock files, and the
-    level settings without their
-    :data:`~shiny_egg.level_settings.FILE_FIELDS`, one step called ``verb``. A
-    stock file of no bytes, as the empty slots' are, raises
-    :class:`LevelsLocked` with Expandable levels off: only that feature's
-    build places one. A level with no stock file is one the editor never
-    makes, and raises."""
-    project = workspace.project
-    stocks = {
-        path: stock(project, path) for level in levels for path in level_files(level)
-    }
-    for path, data in stocks.items():
-        if data is None:
-            raise ValueError(f"{path.as_posix()} has no stock file to restore")
-        if not data and not expandable(project):
-            raise LevelsLocked(
-                f"{path.name} is empty in the original game: restoring it "
-                "needs Expandable levels on"
-            )
-    changed = [level for level in levels if differs_from_stock(workspace, level)]
-    before = _contents(workspace, levels)
-    before[RECORDS] = workspace.read_file(RECORDS)
-    for path, data in stocks.items():
-        workspace.put(path, data)
-    for level in changed:
-        if holds_file_settings(workspace, level):
-            workspace.put(RECORDS, without_file_settings(workspace, level))
-    _record(workspace, levels, changed, before, verb)
 
 
 def _contents(workspace: Workspace, levels: tuple[int, ...]) -> dict[Path, bytes]:

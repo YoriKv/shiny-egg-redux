@@ -13,10 +13,10 @@ A copy from before bases were recorded has none. For a file of
 none shipped, kept among the resources; any other takes the stock file as it
 stands.
 
-A file of :data:`WRITTEN_WHOLE` shares no line with the stock file: it is left
-as it is, and takes the new stock file as its base.
+A file of :data:`WRITTEN_WHOLE` holds the editor's own text, not an edited
+stock file: it is left as it is, and takes the new stock file as its base.
 
-A file both changed in the same lines is left as it is and reported: no
+A file whose same line's code both changed is left as it is and reported: no
 conflict markers are written, since a copy with them would not assemble and
 would read as the project's own edit.
 
@@ -32,7 +32,13 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from shiny_egg import resources
+from shiny_egg.preview import (
+    AUTOSCROLL_CHECKPOINTS,
+    AUTOSCROLL_STARTS,
+    AUTOSCROLL_TAIL,
+)
 from shiny_egg.project import SOURCE_ROOTS, Project, write_atomic
+from yi_tools import added_graphics, advanced_level_settings, asm_lex, custom_tiles
 from yi_tools.yoshi_modes import MODES
 
 #: The last release that recorded no base, and the source files changed since
@@ -45,10 +51,21 @@ RELEASED = frozenset(
         Path("YI/SuperFX/Banks/Bank09.asm"),
     }
 )
-#: The source files whose copy an edit writes whole, the stock file's comment
-#: not in it (:func:`yi_tools.yoshi_modes.fragment`): nothing of a changed
-#: stock file is the copy's to take.
-WRITTEN_WHOLE = frozenset({Path(MODES)})
+#: The source files whose copy an edit writes whole, the stock file's comments
+#: not in it (each format's ``fragment`` in :mod:`yi_tools`,
+#: :func:`shiny_egg.autoscroll.written`): nothing of a changed stock file is
+#: the copy's to take.
+WRITTEN_WHOLE = frozenset(
+    {
+        Path(MODES),
+        Path(added_graphics.RECORDS),
+        Path(advanced_level_settings.SOURCE_RECORDS),
+        Path(custom_tiles.RECORDS),
+        AUTOSCROLL_STARTS.path,
+        AUTOSCROLL_CHECKPOINTS.path,
+        AUTOSCROLL_TAIL.path,
+    }
+)
 
 
 def released(relative: Path) -> bytes | None:
@@ -67,8 +84,9 @@ _Sync = tuple[int, int, int, int, int, int]
 def merge3(base: bytes, ours: bytes, theirs: bytes) -> bytes | None:
     """``ours`` and ``theirs``, each derived from ``base``, merged by line:
     where only one changed a stretch of lines, that one's lines; where both
-    changed it the same way, those lines. ``None`` where both changed a
-    stretch differently. Lines keep their own endings."""
+    changed it the same way, those lines; where both changed it differently
+    and kept its count of lines, each line merged (:func:`_line`). ``None``
+    where that cannot be. Lines keep their own endings."""
     old = base.splitlines(keepends=True)
     one = ours.splitlines(keepends=True)
     other = theirs.splitlines(keepends=True)
@@ -80,15 +98,44 @@ def merge3(base: bytes, ours: bytes, theirs: bytes) -> bytes | None:
         was = old[at_base:base_start]
         mine = one[at_ours:ours_start]
         yours = other[at_theirs:theirs_start]
-        if mine == yours or yours == was:
-            merged += mine
-        elif mine == was:
-            merged += yours
-        else:
-            return None
+        stretch = _side(was, mine, yours)
+        if stretch is None:
+            if not len(was) == len(mine) == len(yours):
+                return None
+            stretch = []
+            for lines in zip(was, mine, yours, strict=True):
+                line = _line(*lines)
+                if line is None:
+                    return None
+                stretch.append(line)
+        merged += stretch
         merged += old[base_start:base_end]
         at_base, at_ours, at_theirs = base_end, ours_end, theirs_end
     return b"".join(merged)
+
+
+def _side[T](was: T, mine: T, yours: T) -> T | None:
+    """The side that changed ``was``, either where both did the same way;
+    ``None`` where they changed it differently."""
+    if mine == yours or yours == was:
+        return mine
+    return yours if mine == was else None
+
+
+def _line(was: bytes, mine: bytes, yours: bytes) -> bytes | None:
+    """A line's code merged, with ``yours``'s comment: an edit in the editor
+    changes a value and never the comment beside it. ``None`` where both
+    changed the code differently."""
+    code = _side(_parts(was)[0], _parts(mine)[0], _parts(yours)[0])
+    return None if code is None else code + _parts(yours)[1]
+
+
+def _parts(line: bytes) -> tuple[bytes, bytes]:
+    """``line``'s code, and the rest: the space after it, its comment and its
+    ending."""
+    # Latin-1 is a character a byte, whatever the comment holds.
+    code = len(asm_lex.code(line.decode("latin-1")).rstrip())
+    return line[:code], line[code:]
 
 
 def _syncs(
@@ -169,7 +216,7 @@ def update(project: Project) -> Updated:
         if relative.parts[0] not in SOURCE_ROOTS:
             continue
         base = project.base(relative)
-        stock_path = project.roots[relative.parts[0]].joinpath(*relative.parts[1:])
+        stock_path = project.stock_path(relative)
         if not stock_path.is_file():
             if base.is_file():
                 conflicts.append((relative, Conflict.STOCK_GONE))

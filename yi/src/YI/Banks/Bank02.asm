@@ -7,8 +7,8 @@ macro YIBank02Macros(StartBank, EndBank)
 ;# Contents at a glance (by SNES address; everything is normal-sprite Init/Main code unless noted):
 ;#   $02:8000-$02:8047  Yoshi color assignment lookup (per-level color, 12 bytes/world * 8 worlds)
 ;#   $02:8048-$02:808B  GSU/SuperFX setup helper for compressed-graphic decode requests
-;#   $02:808C-$02:80B6  Roger flame spawn helper (CODE_02808C / CODE_0280AC)
-;#   $02:80B7-$02:8228  Falling Wall (sprite $036) -- BG3 wall that crumbles
+;#   $02:808C-$02:80B6  Puff spawn helpers (CODE_02808C / CODE_0280AC)
+;#   $02:80B7-$02:8228  Falling Wall (sprite $036) -- BG3 wall that falls flat and rises again
 ;#   $02:8262-$02:848A  Roger family shared state machine + draw/animation routines
 ;#   $02:848B-$02:85F8  Roger's Pot (sprite $034) + the pre-Roger pottery animation
 ;#   $02:85FA-$02:867F  Roger the Potted Ghost (sprite $035) main state machine
@@ -24,10 +24,10 @@ macro YIBank02Macros(StartBank, EndBank)
 ;#   $02:AE61-$02:B528  Key (sprite $027) + the door/boss-door family ($001, $012, $04E, $093, $0CA, $131)
 ;#   $02:B529-$02:BC93  Teleport (sprite $084) + Goal Ring (sprite $00D) + Yoshi-at-Goal (sprite $08C)
 ;#   $02:BC94-$02:CA76  Hit Super-Baby-Mario block (sprite $004) and the 5 Grinder monkey variants ($1A5-$1A9)
-;#   $02:CA77-$02:D300  Nep-Enut (sprite $0A5) boss / Gargantua Blargg shared underwater boss code
+;#   $02:CA77-$02:D300  Nep-Enut / Gargantua Blargg (sprite $0A5)
 ;#   $02:D301-$02:D9A2  Prince Froggy (sprite $045) boss state machine
-;#   $02:D9A3-$02:DBD0  Giant Shyguy red/green (sprites $042/$043) + Stomach Acid (sprite $13B)
-;#   $02:DBD1-$02:E155  Sluggy the Unshaven (sprite $0D7) boss + Kamek-shrinks-Sluggy cinematic
+;#   $02:D9A3-$02:DBD0  Giant Shyguy red/green (sprites $043/$044) + Stomach Acid (sprite $13B)
+;#   $02:DBD1-$02:E155  Sluggy the Unshaven (sprite $0D7) boss + Kamek-enlarges-Sluggy cinematic
 ;#   $02:E156-$02:E289  Pipe / vertical+horizontal entrances (sprites $042 vert, $0D0/$0D1/$147)
 ;#   $02:E28A-$02:E490  Key-from-Boss (sprite $014) + Boss Explosion (sprite $013) + Lava Log (sprite $000)
 ;#   $02:E491-$02:F71F  Naval Piranha (sprite $171) boss + its buds (sprite $172) and vines (sprite $002)
@@ -101,9 +101,8 @@ CODE_028048:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_02808C: Helper that spawns ambient sprite $1D4 (Roger's flame trail dust)
-; and copies the caller's screen position into the new ambient slot.
-; Used by Roger/Potted-Ghost flame to leave behind a particle effect.
+; CODE_02808C: Helper that spawns the puff !Define_YI_AmbSpr1D4 at the caller's
+; position.  Used by CODE_spr_state_turn_into_sprite and the morph bubbles.
 ; Inputs: X = current sprite slot.  Outputs: Y = new ambient slot index.
 ;-------------------------------------------------------------------------
 CODE_02808C:
@@ -151,9 +150,10 @@ DATA_028129:
 
 ;-------------------------------------------------------------------------
 ; Init handler for the (BG3) Falling Wall sprite (sprite ID $036).
-; Used as the crumbling wall that drops on Yoshi in castle rooms.
+; The wall falls over flat and rises again for as long as it is on screen;
+; only one is active at a time ($0CB2, CODE_028183).
 ; see also: ys_enmy13.asm.  Raidenthequick: init_falling_wall.
-; Caller: %ROUTINE_YI_NorSpr_Init dispatcher.  M=16, X=16.  DBR will be set inside.
+; Caller: %ROUTINE_YI_NorSpr_Init dispatcher.  M=16, X=8.
 ; Special case: when BG1 tileset = $0A (uses dark palette set), tweaks OAM YXPPCCCT bit 2.
 ;-------------------------------------------------------------------------
 YI_NorSpr036_FallingWall_Init:
@@ -239,7 +239,9 @@ DATA_028204:
 
 ;-------------------------------------------------------------------------
 ; Main handler for Falling Wall (sprite $036).
-; Sequenced sub-state held in $7A96,x; layer/scroll commit via $7E40.
+; $0CB4 is the state: 0 standing, 1 falling, 3 rising.  $7E40's low byte is
+; the angle (0 upright, $C0 flat), $7A36,x the turning speed and $7A96,x the
+; wait before the next fall or rise.
 ; Raidenthequick: main_falling_wall.
 ;-------------------------------------------------------------------------
 YI_NorSpr036_FallingWall_Main:
@@ -1802,8 +1804,8 @@ main_unused_4D:                                 ; Raidenthequick: main_unused_4D
 
 ;-------------------------------------------------------------------------
 ; Init handler for Middle Ring (sprite $04F) -- the in-level checkpoint.
-; Raidenthequick: init_middle_ring.  When passed, transforms_enemies (sub
-; at $029417 region) is invoked to morph nearby Shyguys etc.
+; Raidenthequick: init_middle_ring.  Despawns if the item memory says it was
+; passed (CODE_03D406).
 ;-------------------------------------------------------------------------
 YI_NorSpr04F_MiddleRing_Init:
 init_middle_ring:                               ; Raidenthequick: init_middle_ring
@@ -1818,8 +1820,10 @@ init_middle_ring:                               ; Raidenthequick: init_middle_ri
 ;-------------------------------------------------------------------------
 ; Main handler for Middle Ring (sprite $04F).
 ; Uses FXCODE_08D3F9 (SuperFX) to draw the sparkle/ring animation.
-; Hit-tests Yoshi (Yoshi center +-32px X, +-56/+-40px Y); on contact
-; arms the checkpoint flag at $7400,x.  Raidenthequick: main_middle_ring.
+; While Yoshi is out of reach, $7400,x keeps the side he is on ($77C2,x);
+; when he is in the ring and that side has changed, he has passed it.  After
+; the star count-up CODE_029507 saves the level state.
+; Raidenthequick: main_middle_ring.
 ;-------------------------------------------------------------------------
 YI_NorSpr04F_MiddleRing_Main:
 main_middle_ring:                               ; Raidenthequick: main_middle_ring
@@ -2463,8 +2467,8 @@ CODE_029888:
 	RTL
 
 ;-------------------------------------------------------------------------
-; Init for the standard Super Star (sprite $088) -- the powerup that triggers
-; the Super Baby Mario form (10s timer).  Shares its draw with $059.
+; Init for the standard Super Star (sprite $088), whose touch turns the player
+; into Super Baby Mario. Shares its draw with $059.
 ; Raidenthequick: init_super_star.
 ;-------------------------------------------------------------------------
 YI_NorSpr088_SuperStar_Init:
@@ -2510,7 +2514,8 @@ CODE_0298F3:
 ;-------------------------------------------------------------------------
 ; Shared Main for both Super Star variants (sprites $059, $088).
 ; State machine: $18,x indexes DATA_super_star_state_ptr -> [CODE_super_star_state_00_idle_pickup, CODE_super_star_state_01_transform_to_super_baby_mario].
-; Activates Super Baby Mario form on Yoshi-collision and plays sound $30.
+; $088 needs Baby Mario on Yoshi's back and no fire or icy watermelon in his
+; mouth. The form lasts $0200 frames, and a second star extends it.
 ; Raidenthequick: main_super_star.
 ;-------------------------------------------------------------------------
 YI_NorSpr059_StationarySuperStar_Main:
@@ -2524,7 +2529,7 @@ main_super_star:                                ; Raidenthequick: main_super_sta
 	JMP.w (DATA_super_star_state_ptr,x)
 
 DATA_0298FC:
-DATA_super_star_state_ptr:                             ; 2-entry $76,x sub-state dispatch
+DATA_super_star_state_ptr:                             ; 2-entry dispatch, indexed by $18,x
 	dw CODE_super_star_state_00_idle_pickup                                ;  0: idle, watch for Yoshi pickup
 	dw CODE_super_star_state_01_transform_to_super_baby_mario                                ;  1: collected, transform-to-SuperBabyMario timer
 
@@ -2943,8 +2948,10 @@ main_chomp_signboard:                           ; Raidenthequick: main_chomp_sig
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Falling Rock Platform (sprite $0DE) -- a stone slab that drops on a timer
-; once Yoshi gets near.  Shares core logic with stones $137-$13A below.
+; Falling Rock Platform (sprite $0DE) -- a slab made of the level's own
+; falling-floor cells (FXCODE_0ACD1E measures them), which it clears one a
+; frame; it then shakes and falls on a timer, wherever Yoshi is.  Shares
+; CODE_029DF6 (drawing) and CODE_03D05D (contact) with stones $137-$13A below.
 ; Raidenthequick: init_falling_rock / main_falling_rock_common.
 ;-------------------------------------------------------------------------
 YI_NorSpr0DE_FallingRockPlatform_Init:
@@ -2995,7 +3002,7 @@ CODE_029CAE:
 ;---------------------------------------------------------------------------
 
 YI_NorSpr0DE_FallingRockPlatform_Main:
-main_falling_rock_common:                       ; Raidenthequick: main_falling_rock_common
+main_falling_rock:                       ; Raidenthequick: main_falling_rock_common
 ;$029CEB
 	JSR.w CODE_029DF6
 	LDA.b $18,x
@@ -3106,8 +3113,9 @@ CODE_029DC6:
 
 ;---------------------------------------------------------------------------
 
+; The Map16 tiles a landed stone leaves (CODE_029F33).
 DATA_029DCA:
-	dw !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,$7901,$7902,$7909,$790A,$790B,$7903,$7904
+	dw $7900,$7901,$7902,$7909,$790A,$790B,$7903,$7904
 	dw $7905,$0000,$0000,$0000,$0000,$0000,$0000,$0000
 	dw $7906,$7907,$7908,$0000,$0000,$0000
 
@@ -3163,12 +3171,10 @@ DATA_029E4D:
 ; See docs/yi/sprites/hazards.md §5 for the full falling-stones breakdown.
 ; The hitbox encoding $30/$60/$90 literally means "3/6/9 tiles" --
 ; sprite-ID arithmetic picks one of four (X-width, Y-width) pairs
-; from DATA_029E45 / DATA_029E4D. Bonus: $0DE FallingRockPlatform
-; (main_chomp_signboard init) ALSO shares this Main body byte-identically;
-; only its Init differs (probes floor via SuperFX rather than
-; per-variant table lookup). And the rock subtly homes in on Yoshi
-; during the last 80 frames before falling -- a $14 LSR BCC gate at
-; main_falling_rock_common+$C4..+$D8 nudges X toward Yoshi once $7A96,x < $50.
+; from DATA_029E45 / DATA_029E4D.  A stone falls from the moment it spawns,
+; with no trigger; on solid ground it writes itself into the level as terrain,
+; one cell a frame (CODE_029F33), and frees its slot.  $0DE
+; FallingRockPlatform shares only CODE_029DF6 and the contact with it.
 ;-------------------------------------------------------------------------
 YI_NorSpr137_3x6FallingStone_Init:
 YI_NorSpr138_3x3FallingStone_Init:
@@ -3490,9 +3496,10 @@ CODE_02A099:
 ;                init_closed_door / CODE_init_door.
 ;
 ; See docs/yi/sprites/misc.md §1 for the full Door family breakdown (6 sprites
-; sharing main_door, plus the inverted-polarity key-flag check between $04E
-; permanent-lock and $131 flow-lock, and the $0CA Big Boss Door double-wide
-; FX tilemap).
+; sharing main_door).  The two locked doors read the same item-memory bit the
+; same way (CODE_03D3F8): while it is clear both are locked; once it is set $04E
+; becomes $001, which stays shut, and $131 becomes the plain door $093.  $0CA is
+; twice the size in both directions.
 ;-------------------------------------------------------------------------
 YI_NorSpr0CA_BigBossDoor_Init:
 init_boss_door_bowser:                          ; Raidenthequick: init_boss_door_bowser
@@ -3776,9 +3783,9 @@ DATA_02A328:
 	dw $0040,$0020,$0040,$0000
 
 ;-------------------------------------------------------------------------
-; Shared Main for all door variants.  Branches on door state to play the
-; open animation, fade the screen, and trigger the screen-exit when Yoshi
-; walks into the open doorway.  Raidenthequick: main_door.
+; Shared Main for all door variants. Branches on door state to play the
+; open animation, fade the screen, and take the screen exit when the player
+; presses Up in the doorway. Raidenthequick: main_door.
 ;-------------------------------------------------------------------------
 YI_NorSpr001_ClosedDoor_Main:
 YI_NorSpr012_BossDoor_Main:
@@ -4037,8 +4044,9 @@ CODE_02A4F4:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Teleport Sprite (sprite $084) -- invisible trigger that warps Yoshi to
-; the screen-exit pointed to by the level header.
+; Teleport Sprite (sprite $084) -- invisible. Touched by Yoshi with Baby Mario
+; on his back, or transformed, it takes the exit of the screen Yoshi is on
+; (CODE_02A4B5).
 ; Raidenthequick: init_teleport_sprite / main_teleport_sprite.
 ;-------------------------------------------------------------------------
 YI_NorSpr084_TeleportSprite_Init:
@@ -4544,6 +4552,9 @@ CODE_02A916:
 CODE_02A981:
 	RTS
 
+; Called on a boss's defeat: stops the music, raises $0B59 and $0B7B, then, like
+; the goal, turns the trail's items into coins (DATA_goal_award_per_item_ptr)
+; and the enemies on screen too (CODE_0294B7, morph ID $FFFF).
 CODE_02A982:
 	LDA.w #!Define_YI_MusicID_StopMusicCommand
 	STA.w !RAM_YI_Global_PlayMusicLo
@@ -4574,17 +4585,17 @@ CODE_02A9AE:
 
 DATA_02A9B7:
 DATA_goal_award_per_item_ptr:                          ; 10-entry table, indexed by (SpriteID - $022)
-                                                  ; visualises each collected item with a bouncing demo
-	dw CODE_goal_award_flashing_egg                                ;  $022 FlashingEgg (spawn replacement + arc)
-	dw CODE_02A981                                ;  $023 RedEgg (RTS, no demo)
-	dw CODE_02A981                                ;  $024 YellowEgg (RTS, no demo)
-	dw CODE_02A981                                ;  $025 GreenEgg (RTS, no demo)
-	dw CODE_goal_award_giant_egg_trio                                ;  $026 BowserFightGiantEgg (3-egg arc)
-	dw CODE_goal_award_key                                ;  $027 Key (clear-key + arc)
-	dw CODE_goal_award_huffin_puffin                                ;  $028 HuffinPuffin (boost upward)
-	dw CODE_02A981                                ;  $029 GiantEgg (RTS, unused)
-	dw CODE_goal_award_giant_egg_trio                                ;  $02A RedGiantEgg (3-egg arc)
-	dw CODE_goal_award_giant_egg_trio                                ;  $02B GreenGiantEgg (3-egg arc)
+                                                  ; turns each item on Yoshi's trail into coins
+	dw CODE_goal_award_flashing_egg                                ;  $022 FlashingEgg (a red coin)
+	dw CODE_02A981                                ;  $023 RedEgg (nothing)
+	dw CODE_02A981                                ;  $024 YellowEgg (nothing)
+	dw CODE_02A981                                ;  $025 GreenEgg (nothing)
+	dw CODE_goal_award_giant_egg_trio                                ;  $026 BowserFightGiantEgg (4 coins)
+	dw CODE_goal_award_key                                ;  $027 Key (a coin)
+	dw CODE_goal_award_huffin_puffin                                ;  $028 HuffinPuffin (hops off the trail)
+	dw CODE_02A981                                ;  $029 YoshiAsEgg (nothing)
+	dw CODE_goal_award_giant_egg_trio                                ;  $02A RedGiantEgg (4 coins)
+	dw CODE_goal_award_giant_egg_trio                                ;  $02B GreenGiantEgg (4 coins)
 
 CODE_02A9CB:
 CODE_goal_award_flashing_egg:
@@ -4895,8 +4906,8 @@ CODE_02AC5F:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Yoshi at Goal (sprite $08C) -- the static sprite that draws Yoshi
-; standing/cheering during the post-goal score tally.
+; Yoshi at Goal (sprite $08C) -- the Yoshi who threw Baby Mario, left
+; hopping where he stood until the goal ring despawns him.
 ; Raidenthequick: init_yoshi_at_goal / main_yoshi_at_goal.
 ;-------------------------------------------------------------------------
 YI_NorSpr08C_YoshiAtGoal_Init:
@@ -5047,19 +5058,18 @@ DATA_02AD8C:
 ;-------------------------------------------------------------------------
 ; Grinder monkey family inits (sprites $1A5-$1A9):
 ;   $1A5 -- runs away when Yoshi approaches
-;   $1A6 -- carries a watermelon, drops it when hit
-;   $1A7 -- hangs from a vine, throws bombs / needlenoses
-;   $1A8 -- thieves a coin if Yoshi gets close
-;   $1A9 -- hangs from a vine and spits seeds
+;   $1A6 -- carries a watermelon and spits seeds
+;   $1A7 -- sits on a tree, drops bombs / needlenoses
+;   $1A8 -- steals Baby Mario and runs
+;   $1A9 -- sits on a tree and spits seeds
 ; All share the Main block (CODE below).
 ; Raidenthequick: init_grinder_runs_away / _spits_seeds / etc.
 ;
 ; See docs/yi/sprites/misc.md §6 for the full Grinder/Monkey family. The
 ; variant dispatch uses $701900,x-byte indexing with a -$02 table
-; offset; a 6th entry ($0C) is the shared death-pose handler -- so any
-; Grinder's death rewrites its variant byte to $0C, letting all
-; variants share one dying animation while preserving variant identity
-; during alive states.
+; offset; the 6th entry ($0C) is a stunned monkey of any variant: a stomp
+; rewrites the byte to $0C, and it gets up and flees.  One that loses what it
+; carries becomes $02.
 ;-------------------------------------------------------------------------
 YI_NorSpr1A5_RunAwayMonkey_Init:
 init_grinder_runs_away:                         ; Raidenthequick: init_grinder_runs_away
@@ -5191,7 +5201,7 @@ CODE_02AE61:
 
 ;---------------------------------------------------------------------------
 
-YI_NorSpr1A8_TheifMonkey_Init:
+YI_NorSpr1A8_ThiefMonkey_Init:
 init_grinder_grabs_baby_mario:                  ; Raidenthequick: init_grinder_grabs_baby_mario
 ;$02AE70
 	LDA.w #$0008
@@ -5282,7 +5292,7 @@ CODE_02AF10:
 YI_NorSpr1A5_RunAwayMonkey_Main:
 YI_NorSpr1A6_MonkeyWithWatermelon_Main:
 YI_NorSpr1A7_HangingMonkeyThrowingBombsOrNeedlenoses_Main:
-YI_NorSpr1A8_TheifMonkey_Main:
+YI_NorSpr1A8_ThiefMonkey_Main:
 YI_NorSpr1A9_HangingMonkeySpittingSeeds_Main:
 main_grinder_common:                            ; Raidenthequick: main_grinder_common
 ;$02AF11
@@ -5352,7 +5362,7 @@ CODE_02AFA5:
 	STA.w $7402,x
 	TXY
 	LDX.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,y
-	JSR.w (DATA_grinder_airborne_ptr-$02,x)
+	JSR.w (DATA_grinder_swimming_ptr-$02,x)
 	BRA.b CODE_02AFEA
 
 CODE_02AFB4:
@@ -5407,18 +5417,19 @@ DATA_grinder_main_ptr:                                 ; 6-entry per-variant Mai
 	dw CODE_grinder_main_run_away                                ;  $02 RunAwayMonkey ($1A5)
 	dw CODE_grinder_main_watermelon                                ;  $04 MonkeyWithWatermelon ($1A6)
 	dw CODE_grinder_main_hanging_throw                                ;  $06 HangingMonkeyThrowing ($1A7)
-	dw CODE_grinder_main_theif                                ;  $08 TheifMonkey ($1A8)
+	dw CODE_grinder_main_grabs_baby_mario                                ;  $08 ThiefMonkey ($1A8)
 	dw CODE_grinder_main_hanging_spit_seeds                                ;  $0A HangingMonkeySpittingSeeds ($1A9)
-	dw CODE_grinder_main_death_pose                                ;  $0C death-pose dispatch (shared)
+	dw CODE_grinder_main_stunned                                ;  $0C stunned (any of the five)
 
 DATA_02B024:
-DATA_grinder_airborne_ptr:                             ; 6-entry per-variant airborne handler
-	dw CODE_grinder_airborne_run_away                                ;  $02 RunAwayMonkey
-	dw CODE_grinder_airborne_watermelon                                ;  $04 MonkeyWithWatermelon (RTS stub)
-	dw CODE_grinder_airborne_hanging_noop                                ;  $06 HangingMonkeyThrowing
-	dw CODE_grinder_airborne_theif                                ;  $08 TheifMonkey
-	dw CODE_grinder_airborne_hanging_noop                                ;  $0A HangingMonkeySpittingSeeds (shared $06)
-	dw CODE_grinder_airborne_death_pose                                ;  $0C death-pose airborne
+; Swimming: $76,x set, in liquid and off the ground.
+DATA_grinder_swimming_ptr:                             ; 6-entry per-variant swimming handler
+	dw CODE_grinder_swimming_run_away                                ;  $02 RunAwayMonkey
+	dw CODE_grinder_swimming_watermelon                                ;  $04 MonkeyWithWatermelon
+	dw CODE_grinder_swimming_hanging_noop                                ;  $06 HangingMonkeyThrowing (RTS stub)
+	dw CODE_grinder_swimming_grabs_baby_mario                                ;  $08 ThiefMonkey
+	dw CODE_grinder_swimming_hanging_noop                                ;  $0A HangingMonkeySpittingSeeds (shared $06)
+	dw CODE_grinder_swimming_stunned                                ;  $0C stunned
 
 ;---------------------------------------------------------------------------
 
@@ -5430,7 +5441,7 @@ DATA_02B03F:
 	db $FE,$FF,$FE,$FF,$FD,$FF,$03,$00,$02,$00,$02,$00
 
 CODE_02B05A:
-CODE_grinder_main_death_pose:                          ; shared death-anim countdown via DATA_02B030 frames
+CODE_grinder_main_stunned:                          ; lies and gets up through the DATA_02B030 frames ($7A38,x counts down), then flees and climbs
 	TYX
 	LDY.w $7A38,x
 	BEQ.b CODE_02B098
@@ -5983,7 +5994,7 @@ DATA_02B46E:
 	dw $0010,$0020,$0008,$0018
 
 CODE_02B476:
-CODE_grinder_main_watermelon:                          ; $1A6 MonkeyWithWatermelon -- throws melon at Yoshi
+CODE_grinder_main_watermelon:                          ; $1A6 MonkeyWithWatermelon -- backs away or climbs when Yoshi is near, else spits seeds at him
 	TYX
 	JSR.w CODE_02B7D1
 	LDY.b $18,x
@@ -6699,7 +6710,7 @@ DATA_02BA7D:
 	dw $FE80,$0180
 
 CODE_02BA81:
-CODE_grinder_main_theif:                               ; $1A8 TheifMonkey -- steals coin then runs
+CODE_grinder_main_grabs_baby_mario:                               ; $1A8 ThiefMonkey -- steals Baby Mario, then runs
 	TYX
 	LDY.b $78,x
 	BEQ.b CODE_02BA89
@@ -7157,7 +7168,7 @@ DATA_02BDFE:
 	dw $FF80,$0080
 
 CODE_02BE02:
-CODE_grinder_airborne_run_away:                        ; $1A5 airborne -- ground-impact recovery
+CODE_grinder_swimming_run_away:                        ; $1A5 swimming -- flees Yoshi, leaps out at a wall
 	TYX
 CODE_02BE03:
 	JSR.w CODE_02B259
@@ -7221,7 +7232,7 @@ CODE_02BE69:
 	BRA.b CODE_02BE53
 
 CODE_02BE80:
-CODE_grinder_airborne_watermelon:                      ; $1A6 airborne -- drops melon then re-enters ground
+CODE_grinder_swimming_watermelon:                      ; $1A6 swimming -- as $1A5, or as a $02 monkey once the melon is gone
 	TYX
 	JSR.w CODE_02B7D1
 	JMP.w CODE_02BE03
@@ -7229,14 +7240,14 @@ CODE_grinder_airborne_watermelon:                      ; $1A6 airborne -- drops 
 ;---------------------------------------------------------------------------
 
 CODE_02BE87:
-CODE_grinder_airborne_hanging_noop:                    ; $1A7/$1A9 airborne -- hanging variants RTS stub
+CODE_grinder_swimming_hanging_noop:                    ; $1A7/$1A9 -- RTS stub
 	TYX
 	RTS
 
 ;---------------------------------------------------------------------------
 
 CODE_02BE89:
-CODE_grinder_airborne_theif:                           ; $1A8 airborne -- escape arc with stolen coin
+CODE_grinder_swimming_grabs_baby_mario:                           ; $1A8 swimming -- after Baby Mario, or away from Yoshi with him
 	TYX
 	LDY.b $78,x
 	BNE.b CODE_02BEB2
@@ -7272,7 +7283,7 @@ CODE_02BEC6:
 ;---------------------------------------------------------------------------
 
 CODE_02BEC9:
-CODE_grinder_airborne_death_pose:                      ; airborne death-anim tail
+CODE_grinder_swimming_stunned:                      ; stunned, swimming: $7A38,x counts down, then flees
 	TYX
 	LDY.w $7A38,x
 	BEQ.b CODE_02BEFD
@@ -7303,9 +7314,14 @@ CODE_02BEFD:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Nep-Enut / Gargantua Blargg (sprite $0A5) -- the underwater boss from
-; World 2 (Nep-Enut) and World 6 (Gargantua Blargg).  Same code, different
-; palette + tileset.  See also: ys_boss1.asm.  Raidenthequick: init_nep_enut.
+; Nep-Enut / Gargantua Blargg (sprite $0A5) -- a blob that follows Yoshi along
+; the surface of water or lava and rears up at him. Same code; the column's
+; parity picks the palette, blue Nep-Enut (even) or red Gargantua Blargg (odd).
+; The body is the level's Layer 3, shaped line by line by HDMA (CODE_02C1F4),
+; in colors 1-3; the eyebrows, eyes and teeth are OAM pieces of its own, the
+; same in both. There is one Layer 3, so of two on screen the one whose Main
+; runs last, the lower slot, gives the body its shape and its color.
+; Not a boss. See also: ys_boss1.asm. Raidenthequick: init_nep_enut.
 ;-------------------------------------------------------------------------
 YI_NorSpr0A5_NepEnut_Init:
 init_nep_enut:                                  ; Raidenthequick: init_nep_enut
@@ -7446,7 +7462,7 @@ CODE_02C055:
 	STA.w $7A38,x
 	TYX
 	JSL.l CODE_kill_sprite_by_hit_special_cases
-CODE_02C06B:
+CODE_02C06B:                                    ; the body's colors 1-3, every frame: white 4 frames in 8 while $7AF6,x counts down a hit, else blue, or a red that cycles over 32 frames
 	LDY.b #$20
 	LDA.w $7AF6,x
 	AND.w #$0004
@@ -7459,7 +7475,7 @@ CODE_02C06B:
 CODE_02C07E:
 	LDA.w DATA_02BF09,y
 	STA.l YI_Global_PaletteMirror[$01].LowByte
-	STA.l $702D6E
+	STA.l $702D6E                               ; the fade base's copy of the same color
 	LDA.w DATA_02BF2B,y
 	STA.l YI_Global_PaletteMirror[$02].LowByte
 	STA.l $702D70
@@ -7470,14 +7486,14 @@ CODE_02C07E:
 
 DATA_02C0A0:
 DATA_nep_enut_state_ptr:                               ; 2-entry $18,x sub-state dispatch
-	dw CODE_nep_enut_state_00_idle_drift                                ;  0: idle drift, periodic facing flip
-	dw CODE_nep_enut_state_01_charge_spit                                ;  1: charge / projectile spit
+	dw CODE_nep_enut_state_00_follow_yoshi                                ;  0: follow Yoshi along the surface
+	dw CODE_nep_enut_state_01_rear_up_and_chase                                ;  1: rear up and chase him
 
 DATA_02C0A4:
 	dw $FE00,$0200
 
 CODE_02C0A8:
-CODE_nep_enut_state_00_idle_drift:
+CODE_nep_enut_state_00_follow_yoshi:
 	TYX
 	LDA.w $7A98,x
 	BNE.b CODE_02C0C3
@@ -7557,7 +7573,7 @@ DATA_02C13D:
 	dw $FF00,$0100
 
 CODE_02C141:
-CODE_nep_enut_state_01_charge_spit:
+CODE_nep_enut_state_01_rear_up_and_chase:
 	TYX
 	LDY.b $76,x
 	CPY.b #$04
@@ -7875,9 +7891,12 @@ DATA_02C7D4:
 	dw $00C9,$E9C6,$D9D9,$C6E9,$C900,$C618,$D928,$E93B
 
 ;-------------------------------------------------------------------------
-; Prince Froggy (sprite $045) -- World 3-4 fort boss.  Yoshi is swallowed and
-; fights from inside the stomach (sprite $13B Stomach Acid is the hazard).
-; See also: ys_boss2.asm.  Raidenthequick: init_prince_froggy.
+; Prince Froggy (sprite $045) -- World 3-4 fort boss, by its cell:
+; in an even column the fight in his stomach,
+; with Stomach Acid $13B as the hazard; in an odd one it spawns Frog Pirate $017
+; and despawns, in an even row for the scene before the fight, where the frog
+; swallows Yoshi, and in an odd row for the one after it.
+; See also: ys_boss2.asm. Raidenthequick: init_prince_froggy.
 ;-------------------------------------------------------------------------
 YI_NorSpr045_PrinceFroggy_Init:
 init_prince_froggy:                             ; Raidenthequick: init_prince_froggy
@@ -8788,8 +8807,10 @@ DATA_02CF6E:
 	dw $FFA0,$0060
 
 ;-------------------------------------------------------------------------
-; Giant Shyguy red (sprite ID $043) and green (sprite ID $044).  Mini-boss
-; enemies that swallow Yoshi when stomped.  Shared Init for both colors.
+; Giant Shyguy red (sprite ID $043) and green (sprite ID $044).  Each
+; passes through terrain for $28 frames under a slow fall limit, then falls and
+; walks once it lands.  Shared Init for both colors: slow fall limit, random
+; facing.
 ;
 ; NOTE: the two template labels below carry a historical mis-numbering --
 ; their suffixes read "_042_" / "_043_" but the actual DATA_sprite_inits
@@ -8914,7 +8935,7 @@ CODE_02D03E:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Stomach Acid (sprite $13B) -- the rising acid hazard inside Prince Froggy.
+; Stomach Acid (sprite $13B) -- the drops that fall inside Prince Froggy.
 ; Raidenthequick: init_froggy_stomach_acid / main_froggy_stomach_acid.
 ;-------------------------------------------------------------------------
 YI_NorSpr13B_StomachAcid_Init:
@@ -9027,8 +9048,9 @@ CODE_02D0D9:
 
 ;---------------------------------------------------------------------------
 
-; Sluggy palette gradient tables.  Each row is the BGR-15 color ramp used while
-; Sluggy "wakes up" (Kamek-shrink cinematic flickers between these two ramps).
+; Sluggy's outlines: 16 points each, signed X then signed Y, up his left side,
+; over the top and down the right.  FXCODE_0A8F57 scales one by $76,x; the first
+; is his fighting shape, the second his fall's (FXCODE_0A90FF).
 DATA_02D109:
 	dw $3898,$3898,$28A3,$18A7,$08AA,$F8AC,$E8AD,$D8B0
 	dw $C8B2,$B8B8,$A0C8,$95E6,$A41C,$0C40,$3870,$3870
@@ -9038,11 +9060,11 @@ DATA_02D129:
 	dw $B8B8,$A0C8,$95E6,$A41C,$0C40,$3870,$3870,$3808
 
 ;-------------------------------------------------------------------------
-; Sluggy the Unshaven (sprite $0D7) -- World 2-4 castle boss.  Kamek
+; Sluggy the Unshaven (sprite $0D7) -- the 5-4 fort's boss.  Kamek
 ; enlarges a small "Pakkun"/slime into a giant elongated body that the
 ; SuperFX chip stretch-animates while it lurches across the floor.  This
-; Init runs once on spawn: copies a palette gradient (DATA_02D109) into
-; CGRAM mirror $702E2E, primes Sluggy's body shape state and clears the
+; Init runs once on spawn: copies his outline (DATA_02D109) to $7049C7 and his
+; palette (DATA_5FE54E) to $702E2E and the CGRAM mirror, and clears the
 ; hitbox-offset words ($7B56/$7B58).  Combat-state byte lives at $18,x;
 ; the dispatch table is at DATA_sluggy_state_ptr (used by the Main below).
 ; see also: ys_boss1.asm. See docs/yi/boss-engine.md.
@@ -9098,21 +9120,21 @@ DATA_02D191:
 ;   1 = Kamek-enlarge cinematic ($76,x ramps 0 -> $0100 driving body scale)
 ;   2 = Combat lurch/sway + egg-hit accept (4 hits before defeat)
 ;   3 = Defeat: body deflates + explosion spawn
-;   4 = Post-defeat: body falls + JSL CODE_despawn_sprite_free_slot to boss closer
+;   4 = Post-defeat: body falls, then the boss explosion and the slot is freed
 ;
 ; Kamek arrival cinematic (state 0, see CODE_sluggy_state_arrival below):
 ;   - Triggered when Yoshi walks within $70 px of the unhatched Sluggy egg.
-;   - Plays MusicFade, spawns Kamek (sprite $48) at Sluggy's position via
+;   - Plays MusicFade, spawns Kamek (normal sprite $048) at Sluggy's position via
 ;     CODE_spawn_sprite_init, arms $7A96 = $80 (Kamek-floats-in timer).
-;   - At halfway through ($7A96 == $40), starts boss music ID $09.
+;   - At the timer's last frame ($7A96 == 1), starts boss music ID $09.
 ;   - At $7A96 == 0, sets $6FA2 bit-0 (Kamek-done flag; Sluggy has no terrain
 ;     collision, so it reuses the terrain point-set index bits of $6FA2 as state).
 ;   - Plays CastleAboutToExplode rumble (sound $87), bumps Sluggy X by +10px,
-;     primes the SuperFX palette ramp (DATA_02D109) via JSR CODE_sluggy_run_enlarge_gsu,
+;     scales his outline (DATA_02D109) via JSR CODE_sluggy_run_enlarge_gsu,
 ;     INCs $18,x to advance to state 1 (enlarge).
 ;
 ; Post-state logic in Main (the code after the dispatch call):
-;   - GSU output $601A non-zero -> pull player into Sluggy body (chomp).
+;   - GSU output $601A non-zero -> push Yoshi back, out of his body.
 ;   - $6014 non-zero -> nudge eggs away from Sluggy (X-push).
 ;   - States 0..2 only: check linked egg slot; if hit, transition into
 ;     egg-impact handling (CODE_02D213 onwards).
@@ -9334,7 +9356,7 @@ DATA_sluggy_pre_enlarge_anim_timers:
 ; CODE_sluggy_state_arrival (state 0): pre-fight idle.
 ; Waits until Yoshi walks close enough ($7C16 horiz distance < $0070), then:
 ;   1. Fades the music out: !RAM_YI_Global_PlayMusicLo = $F1.
-;   2. Spawns Kamek (sprite $48) above Sluggy at his X/Y.
+;   2. Spawns Kamek (normal sprite $048) at Sluggy's X/Y.
 ;   3. Sets a $80-frame countdown ($7A96,x) -- the "Kamek floating in" phase.
 ; Once $6FA2,x bit-0 is set (signal from the Kamek-finished-shrink/enlarge
 ; helper at the SuperFX side), advances to state 1 via INC $18,x and starts
@@ -9357,7 +9379,7 @@ CODE_sluggy_state_arrival:
 	STA.w !RAM_YI_Global_PlayMusicLo
 	LDA.w #$0080                                ; $80-frame "Kamek floats in" timer
 	STA.w $7A96,x
-	LDA.w #$0048                                ; spawn Kamek (ambient $48)
+	LDA.w #$0048                                ; spawn Kamek (normal sprite $048)
 	JSL.l CODE_spawn_sprite_init
 	BCC.b CODE_sluggy_idle_animate                           ; spawn failed: skip pos copy
 	LDA.w $70E2,x                               ; copy Sluggy's X to Kamek slot
@@ -9379,8 +9401,8 @@ CODE_sluggy_idle_animate:
 	PLA                                         ; discard JSR return -> RTL out of Main entirely
 	RTL
 
-; Cutscene-active path: tick down $7A96 (Kamek-floats-in timer); when
-; halfway, kick off boss music ID $09.  When timer hits 0, jiggle anim
+; Cutscene-active path: tick down $7A96 (Kamek-floats-in timer); at
+; 1, kick off boss music ID $09.  When timer hits 0, jiggle anim
 ; frame and on overflow set $6FA2 bit-0 to signal Kamek-done -> next frame
 ; the dispatch above transitions to state 1.
 CODE_02D35A:
@@ -9410,8 +9432,8 @@ CODE_02D389:
 
 ; Kamek-done branch (from state 0 entry via $6FA2 bit-0): runs once the
 ; arrival flag flips.  Plays Splash2 sound + the "Castle about to explode"
-; cinematic sound, sets pre-enlarge anim, then JSR CODE_sluggy_run_enlarge_gsu (the SuperFX
-; palette ramp routine used by state 1) and bumps Sluggy X by $0A px to
+; cinematic sound, sets pre-enlarge anim, then JSR CODE_sluggy_run_enlarge_gsu (the
+; outline-scaling routine used by state 1) and bumps Sluggy X by $0A px to
 ; ready the enlarge animation centred-on-body.  INC $18,x transitions to
 ; state 1 (CODE_sluggy_state_enlarge).
 CODE_02D38B:
@@ -9468,7 +9490,7 @@ CODE_02D3C2:
 	REP.b #$20
 	LDA.w #$0018                                ; init combat sub-state byte $76,x
 	STA.b $76,x
-	JSR.w CODE_sluggy_run_enlarge_gsu                           ; prime SuperFX palette ramp via FXCODE_0A8F57
+	JSR.w CODE_sluggy_run_enlarge_gsu                           ; scale the outline via FXCODE_0A8F57
 	LDA.w $70E2,x
 	CLC
 	ADC.w #$000A                                ; recentre by +10px
@@ -9503,7 +9525,7 @@ DATA_sluggy_egg_hit_cooldowns:
 ; CODE_sluggy_state_enlarge (state 1): Kamek's "Magikoopa enlarge" cinematic.
 ; Ramps a body-scale counter $76,x from 0 -> $0100 in steps of +1 each
 ; frame; that scale gets pumped through SuperFX FXCODE_0A8F57 along with
-; the palette gradient at DATA_02D109 to produce the stretching body
+; the outline at DATA_02D109 to produce the stretching body
 ; animation.  $7049C8 (low byte) returns the current body height; the
 ; sprite Y is locked to the stashed baseline ($701902,x) minus that height
 ; so Sluggy's feet stay planted while his head rises.
@@ -9529,10 +9551,10 @@ CODE_sluggy_run_enlarge_gsu:
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo     ; GSU R6 = scale
 	LDA.w #DATA_02D109>>16
 	STA.w !REGISTER_SuperFX_R0_DefaultSourceOrDestinationLo
-	LDA.w #DATA_02D109                          ; bank-relative ptr to palette ramp
+	LDA.w #DATA_02D109                          ; bank-relative ptr to the outline
 	STA.w !REGISTER_SuperFX_R14_GETGamePakROMAddressPtrLo
 	LDX.b #FXCODE_0A8F57>>16
-	LDA.w #FXCODE_0A8F57                        ; GSU: body-enlarge with palette ramp
+	LDA.w #FXCODE_0A8F57                        ; GSU: scale the outline
 	JSL.l !RAM_YI_Global_BeginSuperFXProcessingRt
 	LDX.b $12
 	LDA.l $7049C8                               ; GSU output: current body height
@@ -9618,8 +9640,8 @@ DATA_sluggy_hit_base_offset:
 ;   - Egg-hit detection: if linked sprite ($7D36,x) is an egg (status $10
 ;     and $7D38 non-zero) and inside arena, call CODE_kill_sprite_by_hit_special_cases (kill linked
 ;     sprite), play HurtBoss sfx, INC $7A38,x.  After 4 hits ($7A38 == 4),
-;     INC $18,x advances to state 3 (defeat) and re-primes the body-scale
-;     ramp via DATA_02D109.
+;     INC $18,x advances to state 3 (defeat) and restores the
+;     outline DATA_02D109.
 ;-------------------------------------------------------------------------
 CODE_02D4D7:
 CODE_sluggy_state_combat:
@@ -9751,16 +9773,15 @@ CODE_sluggy_combat_check_egg:
 	DEC
 	ASL
 	TAX
-; Post-egg-hit ramp init: copies DATA_02D109 (palette gradient) into the
-; SuperFX scratch ring at $704C76 to flash the body during the i-frames
-; after a hit lands.
+; Copies the outline DATA_02D109 to $704C76, the shape FXCODE_0A8FBB moves the
+; current outline toward.
 CODE_02D5DA:
-CODE_sluggy_combat_copy_ramp:
+CODE_sluggy_combat_copy_outline:
 	LDA.w DATA_02D109,x
 	STA.l $704C76,x
 	DEX
 	DEX
-	BPL.b CODE_sluggy_combat_copy_ramp
+	BPL.b CODE_sluggy_combat_copy_outline
 	LDX.b $12
 CODE_02D5E7:
 CODE_sluggy_combat_arm_iframes:
@@ -9902,15 +9923,15 @@ CODE_sluggy_draw_body_at_scale:
 ;       $78,x = $1000  (horizontal-roll progress)
 ;       $76,x = $0100  (body-scale to feed GSU)
 ;       $75E0,x = 0    (Y-velocity)
-;       Kick FXCODE_0A8F57 with DATA_02D129 (alt palette ramp) so the
-;       body re-flips its color gradient.
+;       Kick FXCODE_0A8F57 with DATA_02D129 (the falling
+;       outline).
 ; Phase B (cooldown == 0 -- per-frame roll):
 ;   - Decrement $78,x by 8 (or 4 when above ramp threshold).  Floor at 0.
 ;   - On non-zero roll, scale $76,x = $78 / 16 and render via FXCODE_0A90FF.
 ;   - On roll == 0 (CODE_sluggy_fall_settle): if Sluggy hasn't hit floor ($7682 < $E0),
 ;     give Y-velocity $200 and return; once floor hit, JSL CODE_02E19C
-;     (boss-fade screen helper) + JSL CODE_despawn_sprite_free_slot (boss-closer cinematic
-;     hand-off), clear SubScreen, drop HDMA channels $18, and PLA/RTL out
+;     (spawns the boss explosion) + JSL CODE_despawn_sprite_free_slot (frees
+;     Sluggy's slot), clear SubScreen, drop HDMA channels $18, and PLA/RTL out
 ;     of the Sluggy slot entirely (terminates the entire boss frame).
 ;-------------------------------------------------------------------------
 CODE_02D6CE:
@@ -9931,10 +9952,10 @@ CODE_sluggy_state_fall:
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
 	LDA.w #DATA_02D129>>16
 	STA.w !REGISTER_SuperFX_R0_DefaultSourceOrDestinationLo
-	LDA.w #DATA_02D129                          ; alt-palette gradient
+	LDA.w #DATA_02D129                          ; the falling outline
 	STA.w !REGISTER_SuperFX_R14_GETGamePakROMAddressPtrLo
 	LDX.b #FXCODE_0A8F57>>16
-	LDA.w #FXCODE_0A8F57                        ; GSU: body-enlarge w/ new gradient
+	LDA.w #FXCODE_0A8F57                        ; GSU: scale the outline
 	JSL.l !RAM_YI_Global_BeginSuperFXProcessingRt
 	LDX.b $12
 CODE_02D708:
@@ -9980,7 +10001,7 @@ CODE_02D73E:
 	LDX.b $12
 	RTS
 
-; Roll done: drop to floor, then trigger boss closer.
+; Roll done: drop to floor, then the boss explosion.
 CODE_02D756:
 CODE_sluggy_fall_settle:
 	LDA.w $7682,x                               ; current Y-screen
@@ -9996,8 +10017,8 @@ CODE_sluggy_fall_close_boss:
 	STA.b $00                                   ; arg0 = X
 	LDA.w $7182,x
 	STA.b $02                                   ; arg1 = Y
-	JSL.l CODE_02E19C                           ; boss-fade screen helper
-	JSL.l CODE_despawn_sprite_free_slot                           ; boss closer: queue closer-wall, despawn
+	JSL.l CODE_02E19C                           ; spawn the boss explosion $013
+	JSL.l CODE_despawn_sprite_free_slot                           ; free Sluggy's slot
 	STZ.w !RAM_YI_Global_SubScreenLayers
 	LDA.w #$0018
 	TRB.w !RAM_YI_Global_HDMAEnable             ; drop HDMA channels 3,4
@@ -10163,11 +10184,10 @@ CODE_02D8C7:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Vertical Pipe Entrance (sprite $042 -- the duplicate-of-Giant-Shyguy ID
-; resolved by the level-data context) and Secret Pipe (sprite $0D1).
-; Both Inits set the contact flag bit $0008 on $70E2 and seed the entrance
-; cooldown to 1.  The Main below uses $7D36 (player-state pointer) to
-; detect "Yoshi is pressing down on the mouth tile".
+; Vertical Pipe Entrance (sprite $042) and Secret Pipe Entrance (sprite $0D1).
+; The shared Init moves it 8 pixels right, onto the middle of the pipe, and
+; makes its box one pixel. The Main below enters the pipe when Yoshi presses
+; Down on its mouth; $0D1 reaches it only while the ! switch runs.
 ; see also: ys_enmy8.asm (pipe-entrance sprites).
 ;-------------------------------------------------------------------------
 YI_NorSpr042_VerticalPipeEntrance_Init:
@@ -10908,10 +10928,11 @@ CODE_02DF52:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Boss-explosion (sprite $013): the white flash + popping sounds played when
-; a boss reaches 0 HP.  Init just plays SoundID $74 and seeds a 2048-tick
-; despawn counter; Main cycles flash colors (DATA_02DF68) every few frames
-; following the duration table DATA_02DF70.
+; Boss-explosion (sprite $013): two bursts growing from a beaten boss.  Init
+; plays SoundID $74 and sets the burst's growth speed $7A38,x to $0800; Main
+; slows it by $40 a frame, to $0100, and adds it to the size $18,x.
+; DATA_02DF70 is the fade step added to $76,x; the next burst starts once that
+; is $0100.  $7A96,x, which the spawner sets, times what follows.
 ; see also: ys_enmy5.asm.
 ;-------------------------------------------------------------------------
 YI_NorSpr013_BossExplosion_Init:
@@ -11175,6 +11196,9 @@ CODE_02E195:
 
 ;---------------------------------------------------------------------------
 
+; Spawns the boss explosion $013 at ($00, $02) and freezes Yoshi.  CODE_02E19C is
+; a mid boss's (score screen after it), CODE_02E1A3 a castle boss's (key after
+; it), CODE_02E1A6 the same with the length, in A, of the caller's choice.
 CODE_02E19C:
 	LDA.w #$0200
 	LDX.b #$00
@@ -11561,13 +11585,13 @@ DATA_02E490:
 ;
 ; Init:
 ;   - $1072 = X (slot index)         -- boss-slot pointer for buds/vines.
-;   - $7A36,x = $01FF                -- visible-tiles bitmap (all on).
-;   - $701900,x = $01FF              -- body-extension counter (all extended).
-;   - $1068 = $001C                  -- HP (28 hits), used by retract math.
+;   - $7A36,x = $01FF                -- body scale on one axis ($01FF = full).
+;   - $701900,x = $01FF              -- body scale on the other axis.
+;   - $1068 = $001C                  -- body length, for FXCODE_08A062.
 ;   - $78,x = $0006                  -- tongue-extend progress.
 ;   - $106E -= 1                     -- player-target sign accumulator.
 ;   - $76,x = 1                      -- combat sub-state (intro idle).
-;   - $1082 = 3                      -- remaining bud-spawn cap counter.
+;   - $1082 = 3                      -- HP.
 ;   - $70E2,x = $0388                -- park at centre of arena (X pixel).
 ;   - $1074 = parent Y (cached as perch baseline for state $02 rise).
 ;   - $7182,x += $0060               -- drop Y by ~96 px (start below floor).
@@ -11575,7 +11599,7 @@ DATA_02E490:
 ;   - $1070 = $FFC0                  -- Mode-7 angle / body rotation default.
 ;   - Spawns a child Piranha Plant (sprite $066) at $0388,$0780 to act as
 ;     the chomp graphic; child slot index stashed in $108A so the intro can
-;     watch for "Yoshi eats the plant" trigger via $7019D6 == $10.
+;     watch for a thrown sprite hitting it ($7019D6 == $10).
 ;   - $105A = 0                      -- "setup committed" gate (0,1,2 -> intro).
 ;   - Copies a 30-byte palette gradient from $702E8C into mirror $E0
 ;     (15 BGR-15 colors) for body shading.
@@ -11592,14 +11616,9 @@ DATA_02E490:
 ;   still holds both; the unused slot's $7019D6 == 0 acts as the "idle"
 ;   marker.
 ;
-; Vine-depth threshold logic (DATA_naval_pir_vine_state_ptr -- vine main-dispatch):
-;   Vines look at the boss's "stalk depth" word $7019D6,$1072 every frame
-;   and dispatch via DATA_naval_pir_vine_state_ptr based on:
-;     depth < $1C  -> retract states (vine pulls back into floor)
-;     depth = $1F  AND both buds idle -> extend (vine emerges)
-;     depth >= $20 -> extend states (vine fully out)
-;   This synchronises all vines to the bud-spawn-list chain via a single
-;   global word.  See "Vine Main" block comment below for full table.
+; The vines read the boss's state, $7019D6 of slot $1072 (its own $76,x), every
+;   frame: below $1C they run their own states, in $1C-$1E they freeze, and
+;   from $20 (the defeat) they go to the perch.  See "Vine Main" below.
 ; see also: ys_boss2.asm.
 ;-------------------------------------------------------------------------
 YI_NorSpr171_NavalPiranha_Init:
@@ -11675,12 +11694,13 @@ CODE_02E526:
 ; pointers).  All handlers RTS; the Main wrapper handles RTL.  38 entries
 ; ($00..$25); ~16 unique handlers (several states reuse the "munch oscillate"
 ; handler CODE_naval_pir_state_munch_osc or the "retract home" handlers CODE_naval_pir_state_retract_far/CODE_naval_pir_state_return_home).
-; A negative $18,x short-circuits the table entirely (defeat post-state -- see
-; Main below).
+; CODE_02E6C3 flips $18,x each time it draws; a frame with it negative skips the
+; table.
 ;
 ; Combat pattern: states $02..$0B form the "rise + tongue lunge + retract"
 ; combat loop.  States $0F..$15 are the lateral-strike variant.  States $17
-; onwards form the death cinematic.  Bud-spawn check happens in state $00.
+; and $18 follow a sweep into the arena's wall; $20 onwards are the
+; defeat.  Bud-spawn check happens in state $00.
 ;
 ;   $00 CODE_naval_pir_state_bud_spawn_check  CODE_naval_pir_state_bud_spawn_check  decides which bud-spawn or
 ;                                                     lunge to perform next
@@ -11695,7 +11715,7 @@ CODE_02E526:
 ;   $09 CODE_naval_pir_state_tongue_lunge     CODE_naval_pir_state_tongue_lunge  lunge: spawn 3 projectile sprites ($165)
 ;   $0A CODE_naval_pir_state_lunge_settle     CODE_naval_pir_state_lunge_settle  settle frame timer after lunge
 ;   $0B CODE_naval_pir_state_munch_osc        CODE_naval_pir_state_munch_osc  (re-entry)
-;   $0C CODE_naval_pir_state_watch_buds       CODE_naval_pir_state_watch_buds  wait for buds to retract, advance to $1A
+;   $0C CODE_naval_pir_state_watch_buds       CODE_naval_pir_state_watch_buds  wait for both buds to be idle, back to $00
 ;   $0D CODE_naval_pir_state_return_home      CODE_naval_pir_state_return_home  glide back to home position
 ;   $0E CODE_naval_pir_state_sweep            CODE_naval_pir_state_sweep  sideways sweep across arena
 ;   $0F CODE_naval_pir_state_decel_x          CODE_naval_pir_state_decel_x  brake X-velocity
@@ -11706,34 +11726,34 @@ CODE_02E526:
 ;   $14 CODE_naval_pir_state_munch_osc        CODE_naval_pir_state_munch_osc  (re-entry)
 ;   $15 CODE_naval_pir_state_return_home      CODE_naval_pir_state_return_home
 ;   $16 CODE_naval_pir_state_sweep            CODE_naval_pir_state_sweep
-;   $17 CODE_naval_pir_state_defeat_grow      CODE_naval_pir_state_defeat_grow  defeat phase 1: head balloon-grows
-;   $18 CODE_naval_pir_state_defeat_push      CODE_naval_pir_state_defeat_push  defeat phase 2: lateral push at climax
+;   $17 CODE_naval_pir_state_wall_flatten      CODE_naval_pir_state_wall_flatten  flattened against the wall
+;   $18 CODE_naval_pir_state_wall_spring_back      CODE_naval_pir_state_wall_spring_back  springs back to full size
 ;   $19 CODE_naval_pir_state_munch_osc        CODE_naval_pir_state_munch_osc  (post-sweep oscillate)
-;   $1A CODE_naval_pir_state_post_hit_flash   CODE_naval_pir_state_post_hit_flash  flash + i-frames after egg-hit
-;   $1B CODE_naval_pir_state_anim_cycle       CODE_naval_pir_state_anim_cycle  short anim sub-cycle (mouth taunt)
+;   $1A CODE_naval_pir_state_turn_start   CODE_naval_pir_state_turn_start  close the mouth, to turn to Yoshi
+;   $1B CODE_naval_pir_state_anim_cycle       CODE_naval_pir_state_anim_cycle  turn round, then the state in $107A
 ;   $1C CODE_naval_pir_state_retract_far      CODE_naval_pir_state_retract_far
 ;   $1D CODE_naval_pir_state_chomp            CODE_naval_pir_state_chomp
 ;   $1E CODE_naval_pir_state_bud_second_wave  CODE_naval_pir_state_bud_second_wave  spawn second bud wave / re-extend
 ;   $1F CODE_naval_pir_state_return_home      CODE_naval_pir_state_return_home
 ;   $20 CODE_naval_pir_state_retract_far      CODE_naval_pir_state_retract_far
 ;   $21 CODE_naval_pir_state_chomp            CODE_naval_pir_state_chomp
-;   $22 CODE_naval_pir_state_defeat_explode   CODE_naval_pir_state_defeat_explode  defeat: queue SuperFX boss-explode + sfx
+;   $22 CODE_naval_pir_state_defeat_explode   CODE_naval_pir_state_defeat_explode  defeat: spawn the boss explosion
 ;   $23 CODE_naval_pir_state_defeat_pulse     CODE_naval_pir_state_defeat_pulse  defeat: pulsing scale + palette swap
 ;   $24 CODE_naval_pir_state_defeat_debris    CODE_naval_pir_state_defeat_debris  defeat: spawn ambient debris ($1E6, $222)
-;   $25 CODE_naval_pir_state_defeat_finish    CODE_naval_pir_state_defeat_finish  defeat: PLA/JML to boss closer (03A32E)
+;   $25 CODE_naval_pir_state_defeat_finish    CODE_naval_pir_state_defeat_finish  defeat: free the boss's slot
 DATA_02E533:
 DATA_naval_piranha_state_ptr:
 	dw CODE_naval_pir_state_bud_spawn_check,CODE_naval_pir_state_intro,CODE_naval_pir_state_rise,CODE_naval_pir_state_munch_osc,CODE_naval_pir_state_retract_far,CODE_naval_pir_state_chomp,CODE_naval_pir_state_munch_osc,CODE_naval_pir_state_retract_near
 	dw CODE_naval_pir_state_tongue_extend,CODE_naval_pir_state_tongue_lunge,CODE_naval_pir_state_lunge_settle,CODE_naval_pir_state_munch_osc,CODE_naval_pir_state_watch_buds,CODE_naval_pir_state_return_home,CODE_naval_pir_state_sweep,CODE_naval_pir_state_decel_x
-	dw CODE_naval_pir_state_lateral_lunge,CODE_naval_pir_state_munch_osc,CODE_naval_pir_state_retract_far,CODE_naval_pir_state_chomp,CODE_naval_pir_state_munch_osc,CODE_naval_pir_state_return_home,CODE_naval_pir_state_sweep,CODE_naval_pir_state_defeat_grow
-	dw CODE_naval_pir_state_defeat_push,CODE_naval_pir_state_munch_osc,CODE_naval_pir_state_post_hit_flash,CODE_naval_pir_state_anim_cycle,CODE_naval_pir_state_retract_far,CODE_naval_pir_state_chomp,CODE_naval_pir_state_bud_second_wave,CODE_naval_pir_state_return_home
+	dw CODE_naval_pir_state_lateral_lunge,CODE_naval_pir_state_munch_osc,CODE_naval_pir_state_retract_far,CODE_naval_pir_state_chomp,CODE_naval_pir_state_munch_osc,CODE_naval_pir_state_return_home,CODE_naval_pir_state_sweep,CODE_naval_pir_state_wall_flatten
+	dw CODE_naval_pir_state_wall_spring_back,CODE_naval_pir_state_munch_osc,CODE_naval_pir_state_turn_start,CODE_naval_pir_state_anim_cycle,CODE_naval_pir_state_retract_far,CODE_naval_pir_state_chomp,CODE_naval_pir_state_bud_second_wave,CODE_naval_pir_state_return_home
 	dw CODE_naval_pir_state_retract_far,CODE_naval_pir_state_chomp,CODE_naval_pir_state_defeat_explode,CODE_naval_pir_state_defeat_pulse,CODE_naval_pir_state_defeat_debris,CODE_naval_pir_state_defeat_finish
 
 ;-------------------------------------------------------------------------
 ; Naval Piranha Main: per-frame state machine driven by $76,x (sub-state
 ; index) through the DATA_naval_piranha_state_ptr pointer table (38 entries: roar / swallow
 ; / bite / spit / bud-spawn / vine-extend / hurt-flash / defeat / ...).
-; A negative $18,x signals "defeat-cinematic" and short-circuits the
+; A negative $18,x (every other drawn frame) skips the
 ; dispatch.  After the sub-state runs, control falls into CODE_02E68E for
 ; the shared per-frame OAM + hitbox update.
 ; see also: ys_boss2.asm.
@@ -11744,7 +11764,7 @@ main_naval_piranha:                             ; Raidenthequick: main_naval_pir
 	JSR.w CODE_naval_pir_body_oam_setup                           ; body OAM + SuperFX setup
 	JSL.l CODE_03AF23                           ; shared sprite housekeeping
 	LDY.b $18,x
-	BMI.b CODE_02E5AB                           ; $18,x negative: skip dispatch (defeat post-state)
+	BMI.b CODE_02E5AB                           ; $18,x negative: skip dispatch this frame
 	TXY
 	LDA.b $76,x                                 ; combat state byte
 	ASL
@@ -11795,13 +11815,13 @@ CODE_02E5E0:
 ; Piranha Main frame.  Builds OAM body sprites via SuperFX FXCODE_08A062
 ; (driven by DATA_02FC39 -> DATA_02FCxx OAM tile-block layouts).  Inputs
 ; loaded into GSU scratch regs $6000..$601E from per-slot WRAM words:
-;   $6000 = $1068 (boss HP-derived shape)
-;   $6002 = $7A38 (body-bias)
+;   $6000 = $1068 (body length)
+;   $6002 = $7A38 (body bend angle)
 ;   $6004 = $106A (body chord-X)
 ;   $6006 = $106C (body chord-Y)
 ;   $6008 = $1070 (body angle/rotation)
-;   $600A = $7A36 / 2 (visible-tiles bitmap)
-;   $600C = $701900 / 2 (body-extension counter)
+;   $600A = $7A36 / 2 (body scale, one axis)
+;   $600C = $701900 / 2 (body scale, other axis)
 ;   $601E = $1084 (debris-spawn frame counter)
 ; Returns chord-X/Y in $0C/$0E for downstream sprite-collision checks.
 ;-------------------------------------------------------------------------
@@ -11958,18 +11978,18 @@ CODE_02E760:
 ; status $10 (egg) with the kill-flag at $7D38 set.  If so:
 ;   - If $7AF8 (already-flashing) is set, jump to CODE_02E81A (just kill egg).
 ;   - Else compare X-relative to $7CD6 against $106E (player-target sign);
-;     gate on current state: only states $0E..$10 and $16..$18 take hits.
-;   - On accepted hit: zero X/Y vel, set $7AF8 = -1 (flash), arm $1086 RNG
-;     to DATA_naval_pir_init_phase_bias[$1082-1], clear $0CE8 (combat timer), decrement $1082
-;     (bud-cap counter).  When $1082 reaches 0 -> defeat sequence:
-;       - JSL CODE_02A982 screen-shake
+;     gate on current state: states $0E..$10 and $16..$18 take no hits.
+;   - On accepted hit: zero X/Y vel, set $7AF8 = -1 (flash), load the attack
+;     list $1086 from DATA_naval_pir_init_phase_bias[$1082-1], clear $0CE8 (combat timer), decrement $1082
+;     (HP).  When $1082 reaches 0 -> defeat sequence:
+;       - JSL CODE_02A982 (music off, coins)
 ;       - play BossDefeated sfx
-;       - $00 = $0F, $02 = $20 (advance to state $20)
-;     Else (still has buds):
+;       - $00 = $0F (bud state), $02 = $20 (advance to state $20)
+;     Else:
 ;       - play HurtBoss sfx
-;       - $00 = $0E (bud-state cache), $02 = $1C (advance to state $1C)
+;       - $00 = $0E (bud state: frozen), $02 = $1C (advance to state $1C)
 ;   - Cache both buds' $7019D6 into $107C/$107E (for second-wave restore),
-;     overwrite buds' $7019D6 with new bud-state $00, advance boss state.
+;     write $00 to both buds' $7019D6 and $02 to the boss's state.
 ;-------------------------------------------------------------------------
 CODE_02E761:
 CODE_naval_pir_egg_collision:
@@ -12186,16 +12206,15 @@ CODE_02E8FA:
 ; Naval Piranha facing-X-speed magnitudes (Y = 0 face left, 2 face right).
 DATA_02E8FB:
 DATA_naval_pir_xspeed_facing:
-                             dw $0080            ; (also indexed off DATA_naval_pir_xspeed_facing-$01 sometimes)
+                             dw $0080
 
 DATA_02E8FD:
 DATA_naval_pir_init_phase_bias:
-                             dw $FF80            ; initial $1086 phase counter (3-byte field below)
+                             dw $FF80            ; read as DATA_naval_pir_xspeed_facing's second word; the $1086 seeds below are indexed from here
 
-; Three combat-phase RNG seeds.  $1086 is set to one of these at bud-clear
-; time depending on $1082 (remaining-bud-cap counter).  The 16-bit value is
-; rotated bit-by-bit each frame in state $00 to drive bud-spawn / lunge /
-; sweep decisions.
+; Attack lists for 1, 2 and 3 HP ($1082).  $1086 is loaded with one on a hit,
+; and again when it runs out; state $00 takes two bits of it, from the low
+; end, for each attack.
 DATA_02E8FF:
 DATA_naval_pir_phase_seeds:
                              dw $6D65,$D8ED,$62D9
@@ -12203,17 +12222,15 @@ DATA_naval_pir_phase_seeds:
 ;-------------------------------------------------------------------------
 ; CODE_naval_pir_state_bud_spawn_check ($76,x = $00): "what to do next" decision
 ; gate.  Runs only when buds have all retracted ($7019D6 == 0 for both buds
-; in $1076 and $1078).  The 16-bit RNG $1086 is consumed 2 bits per cycle via
-; SEC/ROR to pick one of four outcomes:
-;   - bit shifted to carry=1, bit-1 = 1 -> state $0D bud-spawn LEFT
-;   - bit shifted to carry=1, bit-1 = 0 -> state $15 bud-spawn RIGHT
-;   - bit shifted to carry=0, bit-1 = 0 -> state $0C bud-watch (waits)
-;   - bit shifted to carry=0, bit-1 = 1 -> state $07 short-retract + tongue lunge
-; The full $1086 word is seeded from DATA_naval_pir_init_phase_bias[$1082 * 2] when it reaches
-; $FFFF (exhausted).  $1082 is the remaining-bud-cap counter (starts at 3),
-; so the live indices are $1082=3 -> $62D9, $1082=2 -> $D8ED, $1082=1 -> $6D65;
-; the $1082=0 slot ($FF80 at DATA_naval_pir_init_phase_bias itself) is unreachable -- the defeat
-; branch skips RNG.
+; in $1076 and $1078).  The attack list $1086 is consumed 2 bits at a time via
+; SEC/ROR, the low bit first, to pick one of four:
+;   0, 0 -> state $0C watch_buds (the buds attack)
+;   0, 1 -> state $07 short-retract + tongue lunge
+;   1, 0 -> state $15 return home, then sweep to the wall
+;   1, 1 -> state $0D return home, then sweep + lateral lunge
+; The ones shifted in make the word $FFFF when it runs out; it is then reloaded
+; from DATA_naval_pir_init_phase_bias[$1082 * 2], $1082 being the HP:
+; 3 -> $62D9, 2 -> $D8ED, 1 -> $6D65.
 ;-------------------------------------------------------------------------
 CODE_02E905:
 CODE_naval_pir_state_bud_spawn_check:
@@ -12234,7 +12251,7 @@ CODE_naval_pir_check_cooldown:
 CODE_02E91F:
 	JMP.w CODE_naval_pir_idle_anim                           ; animate eye + mouth, no state change
 
-; Both buds at rest ($7019D6 == 0) -- pick next action via $1086 RNG bits.
+; Both buds at rest ($7019D6 == 0) -- pick the next attack from $1086.
 CODE_02E922:
 CODE_naval_pir_decide_action:
 	LDY.w $1076                                 ; slot-index of bud 0
@@ -12242,25 +12259,25 @@ CODE_naval_pir_decide_action:
 	LDY.w $1078                                 ; slot-index of bud 1
 	ORA.w !EXRAM_YI_Level_NorSpr_GenericTable7019D6|!EXRAMBankMirror,y  ; OR bud 1 state
 	BNE.b CODE_02E91F                           ; either bud non-zero: keep waiting
-	LDA.w $1086                                 ; RNG accumulator
-	INC                                         ; reached -1 sentinel?
-	BNE.b CODE_naval_pir_rng_dispatch
-	LDA.w $1082                                 ; bud-cap remaining (3 -> 0)
+	LDA.w $1086                                 ; attack list
+	INC                                         ; run out ($FFFF)?
+	BNE.b CODE_naval_pir_next_attack
+	LDA.w $1082                                 ; HP
 	ASL
 	TAY
-	LDA.w DATA_naval_pir_init_phase_bias,y                         ; reseed RNG from phase table
+	LDA.w DATA_naval_pir_init_phase_bias,y                         ; reload the list for this HP
 	STA.w $1086
 CODE_02E941:
-CODE_naval_pir_rng_dispatch:
+CODE_naval_pir_next_attack:
 	LDA.w $1086
 	SEC
 	ROR
-	BCC.b CODE_naval_pir_pick_lunge_or_watch                           ; bit-0 was 0: tongue-lunge / lateral branch
-	LDY.b #$0D                                  ; bit-0 was 1: bud-spawn LEFT default
+	BCC.b CODE_naval_pir_pick_lunge_or_watch                           ; first bit 0: watch_buds or tongue lunge
+	LDY.b #$0D                                  ; 1, 1: state $0D
 	SEC
-	ROR                                         ; sample bit-1
+	ROR                                         ; second bit
 	BCS.b CODE_naval_pir_kick_bud_emerge
-	LDY.b #$15                                  ; bit-1 set: bud-spawn RIGHT instead
+	LDY.b #$15                                  ; 1, 0: state $15
 CODE_02E950:
 CODE_naval_pir_kick_bud_emerge:
 	STY.b $76,x                                 ; commit new state ($0D or $15)
@@ -12285,11 +12302,11 @@ CODE_naval_pir_arm_buds:
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701976|!EXRAMBankMirror,y
 	RTS
 
-; RNG bit-0 = 0 branch: pick between watch-buds path and tongue-lunge path.
+; First bit 0: the second picks watch_buds (0) or the tongue lunge (1).
 CODE_02E985:
 CODE_naval_pir_pick_lunge_or_watch:
 	SEC
-	ROR                                         ; sample bit-1
+	ROR                                         ; second bit
 	BCS.b CODE_naval_pir_kick_tongue_lunge
 	STA.w $1086
 	LDA.w #$04C0                                ; arm timer $0CE8 (combat-loop pause)
@@ -12308,7 +12325,7 @@ CODE_naval_pir_pick_lunge_or_watch:
 	STA.w $7A96,y                               ; arm bud 1 cooldown
 	RTS
 
-; RNG bit-0+bit-1 = 11: tongue-lunge branch (state $07).
+; Bits 0, 1: tongue-lunge branch (state $07).
 CODE_02E9B4:
 CODE_naval_pir_kick_tongue_lunge:
 	STA.w $1086
@@ -12327,12 +12344,12 @@ CODE_naval_pir_idle_anim:
 CODE_02E9C9:
 CODE_naval_pir_idle_anim_mouth:
 	JSR.w CODE_naval_pir_tick_mouth                           ; tick mouth anim ($79,x), maybe Munch sfx
-	LDY.w $77C2,x                               ; collision-with-egg flag
+	LDY.w $77C2,x                               ; side Yoshi is on
 	TYA
-	CMP.w $7400,x                               ; same as facing? (= egg from opposite side)
+	CMP.w $7400,x                               ; facing him?
 	BEQ.b CODE_02E9DC
 	STZ.w $107A
-	LDY.b #$1A                                  ; egg-hit -> state $1A flash + i-frames
+	LDY.b #$1A                                  ; no -> state $1A, turn round
 	STY.b $76,x
 CODE_02E9DC:
 	RTS
@@ -12394,17 +12411,16 @@ CODE_02EA2B:
 ;-------------------------------------------------------------------------
 ; CODE_naval_pir_state_intro ($76,x = $01): per-frame intro / pre-Yoshi-here gate.
 ; While $105A < 2 (Yoshi hasn't done both setup steps yet):
-;   - Watches child piranha-plant slot $108A.  If the player chomps it
-;     (status == $10), it triggers the "real" Naval Piranha intro cinematic:
-;     player locked to cutscene, spawn ambient sprite $53 (Naval Piranha
-;     head-pop debris), shove it offscreen with X-vel $FC00, JSL CODE_02A982
-;     (the screen-shake helper), then PLA/JML CODE_despawn_sprite_free_slot to end the
-;     piranha-plant slot.  (After this, the boss slot itself takes over.)
+;   - Watches child piranha-plant slot $108A.  If a thrown sprite hits it
+;     (its state == $10), the fight is skipped: player locked to cutscene,
+;     spawn the Kamek who says "Oh, my!" (normal sprite $053) off the right edge
+;     flying left at X-vel $FC00, JSL CODE_02A982 (music off, coins), then
+;     PLA/JML CODE_despawn_sprite_free_slot to free the boss's own slot.
 ;   - Otherwise, when player has scrolled within $02B0 of Boss room edge,
 ;     starts the boss-room music transition (writes $0C23).
 ; When $105A >= 2 (player committed to fight): JSL CODE_03D5E4 (Naval
 ; Piranha HUD/HDMA setup, which reserves every dynamic slot), take dynamic slot 0, JSR CODE_naval_pir_spawn_buds_and_vines (spawn buds + vines),
-; arm $76,x = $02 (rise), seed RNG with $62D9, set $74A2,x for body-render.
+; arm $76,x = $02 (rise), load the 3-HP attack list $62D9, set $74A2,x for body-render.
 ;-------------------------------------------------------------------------
 CODE_02EA2C:
 CODE_naval_pir_state_intro:
@@ -12414,13 +12430,13 @@ CODE_naval_pir_state_intro:
 	BPL.b CODE_naval_pir_intro_commit
 	LDY.w $108A                                 ; child piranha-plant slot
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable7019D6|!EXRAMBankMirror,y
-	CMP.w #$0010                                ; chomped by Yoshi?
+	CMP.w #$0010                                ; hit by a thrown sprite?
 	BNE.b CODE_naval_pir_intro_approach_gate
 	LDA.w #!Define_YI_PlayerState02_InCutscene
 	STA.w !EXRAM_YI_Player_CurrentStateLo|!EXRAMBankMirror
 	LDA.w $70E2,y
 	STA.b $00
-	LDA.w #$0053                                ; spawn AmbSpr $53 (Naval debris)
+	LDA.w #$0053                                ; spawn KamekSayingOhMy (normal sprite $053)
 	JSL.l CODE_spawn_sprite_active
 	LDA.w $6094                                 ; +$0140 px right of camera
 	CLC
@@ -12430,16 +12446,16 @@ CODE_naval_pir_state_intro:
 	CLC
 	ADC.w #$0040
 	STA.w $7182,y
-	LDA.w #$FC00                                ; fling debris left
+	LDA.w #$FC00                                ; flying left
 	STA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,y
 	LDA.w #$0010
 	STA.w $7540,y
 	LDA.b $00
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable7019D8|!EXRAMBankMirror,y
-	JSL.l CODE_02A982                           ; screen-shake helper
+	JSL.l CODE_02A982                           ; music off, coins
 	STZ.w $7ECC
 	PLA                                         ; pop boss Main's return -> RTL
-	JML.l CODE_despawn_sprite_free_slot                           ; queue boss closer, despawn
+	JML.l CODE_despawn_sprite_free_slot                           ; free the boss's slot: no fight
 
 ; Approach gate: when player has scrolled within $02B0 of boss-room edge,
 ; trigger boss-music transition.
@@ -12467,7 +12483,7 @@ CODE_naval_pir_intro_commit:
 	STA.w $7A96,x
 	LDA.w #$0002
 	STA.b $76,x                                 ; -> state $02 rise
-	LDA.w #$62D9                                ; seed RNG
+	LDA.w #$62D9                                ; attack list for 3 HP
 	STA.w $1086
 	LDA.w #$0001
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
@@ -12591,7 +12607,7 @@ DATA_naval_pir_pos_delta_1:
 ;
 ; Otherwise: every frame, move three trackable values toward defaults:
 ;   $1070 (Mode-7 angle / body rotation) -> $FFC0  (step $04 via DATA_naval_pir_pos_delta_4)
-;   $1068 (boss HP-scaled body shape)     -> $0023 (step $01 via DATA_naval_pir_pos_delta_1)
+;   $1068 (body length)                   -> $0023 (step $01 via DATA_naval_pir_pos_delta_1)
 ;   $7A38 (body-bias for OAM)             -> 0     (step $04, AND $01FE)
 ; Also raise sprite if below perch ($7182 < $1074).
 ;
@@ -12599,8 +12615,8 @@ DATA_naval_pir_pos_delta_1:
 ; its target.  When all 4 conditions hit ($00 == 0 by underflow):
 ;   - state $11: $76,x -> $12 (retract_far)
 ;   - state $03: arm $7A96 = $40 and $76,x -> $04 (retract_far via INC)
-;   - state $06: clear cutscene flags ($0C1E and player state)
-;   - others   : INC $76,x to advance to next state
+;   - state $06: clear cutscene flags ($0C1E and player state), then as others
+;   - others   : $701902 = 3, $76,x -> $00 (bud_spawn_check)
 ;-------------------------------------------------------------------------
 CODE_02EB54:
 CODE_naval_pir_state_munch_osc:
@@ -12744,7 +12760,7 @@ CODE_02EC40:
 ;   CODE_naval_pir_state_retract_far (states $04/$12/$1C/$20): near retract, target $7A38 = $01C0
 ; Each frame moves three trackable values back toward neutral:
 ;   $1070 += $08  clamped to <= $FFE0  (body angle/rotation toward 0)
-;   $1068 = ($1068 + $0026 + 1) / 2    (HP-scaled body shape averaging)
+;   $1068 = ($1068 + $0026 + 1) / 2    (body length averaging)
 ;   $7A38 -= $0010 AND $01FE clamped >= $02  (body depth toward target)
 ; On full settle ($00 -> 0): clear $16, write $701902 = 4 (or 1 for state
 ; $20 / $0C for state $04), INC $76,x to next state.
@@ -12950,7 +12966,7 @@ CODE_02ED83:
 ; CODE_naval_pir_state_watch_buds ($76,x = $0C): idle gate -- wait until both
 ; buds are fully retracted ($7019D6,$1076 == 0 and same for $1078).  When
 ; clear: clear $701902, zero $76,x (back to bud-spawn-check $00).  Else
-; tick idle anim and check for egg-hit (jumps to state $1A).
+; tick idle anim and, with Yoshi behind, turn round (state $1A).
 ;-------------------------------------------------------------------------
 CODE_02ED84:
 CODE_naval_pir_state_watch_buds:
@@ -12969,14 +12985,14 @@ CODE_02ED9C:
 CODE_naval_pir_watch_buds_anim:
 	JSR.w CODE_naval_pir_tick_eye                           ; tick eye anim
 	JSR.w CODE_naval_pir_tick_mouth                           ; tick mouth anim
-	LDY.w $77C2,x                               ; egg-hit flag
+	LDY.w $77C2,x                               ; side Yoshi is on
 	TYA
 	CMP.w $7400,x
 	BEQ.b CODE_02EDB4
-	LDY.b #$0C                                  ; on-hit: remember to return to state $0C
+	LDY.b #$0C                                  ; come back to state $0C after the turn
 	STY.w $107A
 	LDY.b #$1A
-	STY.b $76,x                                 ; -> state $1A post_hit_flash
+	STY.b $76,x                                 ; -> state $1A, turn round
 CODE_02EDB4:
 	RTS
 
@@ -13238,9 +13254,9 @@ DATA_naval_pir_sweep_targets:
 	dw $0080,$00B0,$FFF0,$FFE0,$FFE8,$FFD0,$0010,$0040
 	dw $0080,$00B0,$FFF0,$FFE0,$FFE8,$FFD0
 
-; Post-defeat sweep X-vels (Y = facing: 0 -> $0100 right, 2 -> $FF00 left).
+; X-vels back from a slow sweep's end (Y = facing: 0 -> $0100 right, 2 -> $FF00 left).
 DATA_02EF82:
-DATA_naval_pir_post_defeat_xvel:
+DATA_naval_pir_sweep_end_xvel:
                                dw $0100,$FF00
 
 ;-------------------------------------------------------------------------
@@ -13297,9 +13313,9 @@ CODE_naval_pir_sweep_check_bounds:
 ;   - state $0F (decel_x via CODE_02EDD1)
 ;   - state $0E/$16 (sweep via fall-through)
 ; When the body crosses the target X, snap to target, set $78,x = 6
-; (back to RNG/anim init), pick the post-defeat or sweep-end X-vel from
-; DATA_naval_pir_post_defeat_xvel, and either advance to next state (sweep) or trigger
-; explosion sfx (CODE_naval_pir_trigger_explosion).
+; (back to RNG/anim init), and by the speed: below $0100 drift back at
+; DATA_naval_pir_sweep_end_xvel in state $19, else hit the wall
+; (CODE_naval_pir_hit_wall).
 ;-------------------------------------------------------------------------
 CODE_02EFD3:
 CODE_naval_pir_advance_toward_target:
@@ -13320,11 +13336,11 @@ CODE_naval_pir_advance_toward_target:
 	CLC
 	ADC.w #$0100
 	CMP.w #$0200
-	BCS.b CODE_naval_pir_trigger_explosion
+	BCS.b CODE_naval_pir_hit_wall
 	LDA.w #$0040
 	STA.w $7A96,x
 	LDY.w $7400,x
-	LDA.w DATA_naval_pir_post_defeat_xvel,y
+	LDA.w DATA_naval_pir_sweep_end_xvel,y
 	STA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	LDA.w #$0008
 	STA.w $7540,x
@@ -13333,10 +13349,10 @@ CODE_naval_pir_advance_toward_target:
 CODE_02F014:
 	RTS
 
-; Trigger-explosion path: snap to target, play Explosion sfx, queue screen
-; shake $61C8 = $20, force state $17 defeat_grow.
+; The boss hits the wall: stop, play Explosion sfx, screen shake $61C8 = $20,
+; state $17.
 CODE_02F015:
-CODE_naval_pir_trigger_explosion:
+CODE_naval_pir_hit_wall:
 	STZ.w $7540,x
 	STZ.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	LDA.w #!Define_YI_SoundID47_Explosion
@@ -13344,37 +13360,38 @@ CODE_naval_pir_trigger_explosion:
 	LDA.w #$0020
 	STA.w $61C8                                 ; screen-shake duration
 	LDY.b #$17
-	STY.b $76,x                                 ; -> state $17 defeat_grow
+	STY.b $76,x                                 ; -> state $17, flattened
 	RTS
 
 ;-------------------------------------------------------------------------
-; CODE_naval_pir_state_defeat_grow ($76,x = $17): head balloon-grows during
-; defeat.  Each frame:
-;   - Decrease $7A36 by $60 (shrink first), then floor at $0140 (max grow).
-;   - Send $7A36/2 to GSU R6, kick FXCODE_0B86B6 (the balloon-radius
-;     calculator); R0 output is the chord-X delta.
-;   - Re-center $70E2 by chord-X offset using DATA_naval_pir_sweep_targets anchor for facing.
-; INC $76,x when balloon reaches max -> state $18 defeat_push.
+; CODE_naval_pir_state_wall_flatten ($76,x = $17): the boss is flattened
+; against the wall it swept into.  Each frame:
+;   - Decrease the scale $7A36 by $60, to $0140.
+;   - Send $7A36/2 to GSU R6, kick FXCODE_0B86B6; R0 output is the scaled half
+;     width.
+;   - Keep the body's edge at the wall: $70E2 from it and the facing's
+;     DATA_naval_pir_sweep_targets.
+; INC $76,x at $0140 -> state $18.
 ;-------------------------------------------------------------------------
 CODE_02F02D:
-CODE_naval_pir_state_defeat_grow:
+CODE_naval_pir_state_wall_flatten:
 	TYX
-	LDA.w $7A36,x                               ; balloon-radius counter
+	LDA.w $7A36,x                               ; body scale
 	SEC
 	SBC.w #$0060
-	CMP.w #$0140                                ; cap at $0140
-	BPL.b CODE_naval_pir_defeat_run_balloon_gsu
-	INC.b $76,x                                 ; -> state $18 defeat_push
+	CMP.w #$0140                                ; floor at $0140
+	BPL.b CODE_naval_pir_wall_scale_width
+	INC.b $76,x                                 ; -> state $18, spring back
 	LDA.w #$0140
 CODE_02F03F:
-CODE_naval_pir_defeat_run_balloon_gsu:
+CODE_naval_pir_wall_scale_width:
 	STA.w $7A36,x
 	LSR
 	STA.w !REGISTER_SuperFX_R6_MultiplierLo
 	LDA.w #$0018
 	STA.w !REGISTER_SuperFX_R0_DefaultSourceOrDestinationLo
 	LDX.b #FXCODE_0B86B6>>16
-	LDA.w #FXCODE_0B86B6                        ; GSU: balloon radius math
+	LDA.w #FXCODE_0B86B6                        ; GSU: scale the half width
 	JSL.l !RAM_YI_Global_BeginSuperFXProcessingRt
 	LDX.b $12
 	LDA.w #$0018
@@ -13391,27 +13408,27 @@ CODE_02F067:
 	STA.w $70E2,x                               ; recenter X
 	RTS
 
-; Defeat-push X-vels (Y = facing: 0 -> $0200 right, 2 -> $FE00 left).
+; X-vels off the wall (Y = facing: 0 -> $0200 right, 2 -> $FE00 left).
 DATA_02F070:
-DATA_naval_pir_defeat_push_xvel:
+DATA_naval_pir_wall_spring_xvel:
                                dw $0200,$FE00
 
 ;-------------------------------------------------------------------------
-; CODE_naval_pir_state_defeat_push ($76,x = $18): adds another $40 to the
-; balloon radius beyond $0140 until it hits $01FF (full size).  At that
-; point, set facing-X-vel, arm bow-string $7540 = $10, cool $40 frames,
-; INC $76,x to state $19 (munch_osc one final time before sweep).
+; CODE_naval_pir_state_wall_spring_back ($76,x = $18): springs back off the wall,
+; the scale $7A36 growing by $40 a frame to $01FF (full size).  At
+; full size, set facing-X-vel, arm bow-string
+; $7540 = $10, cool $40 frames, INC $76,x to state $19 (munch_osc, then $00).
 ;-------------------------------------------------------------------------
 CODE_02F074:
-CODE_naval_pir_state_defeat_push:
+CODE_naval_pir_state_wall_spring_back:
 	TYX
 	LDA.w $7A36,x
 	CLC
 	ADC.w #$0040                                ; expand by $40/frame
 	CMP.w #$01FF
-	BMI.b CODE_naval_pir_defeat_run_balloon_gsu                           ; not full yet: rerun balloon GSU
+	BMI.b CODE_naval_pir_wall_scale_width                           ; not full yet: scale and redraw
 	LDY.w $7400,x
-	LDA.w DATA_naval_pir_defeat_push_xvel,y
+	LDA.w DATA_naval_pir_wall_spring_xvel,y
 	STA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	LDA.w #$0010
 	STA.w $7540,x
@@ -13419,18 +13436,17 @@ CODE_naval_pir_state_defeat_push:
 	ASL                                         ; * 4
 	STA.w $7A96,x                               ; cool $40 frames
 	INC.b $76,x                                 ; -> state $19 munch_osc
-	LDA.w #$01FF                                ; fix balloon at full
-	BRA.b CODE_naval_pir_defeat_run_balloon_gsu
+	LDA.w #$01FF                                ; full size
+	BRA.b CODE_naval_pir_wall_scale_width
 
 ;-------------------------------------------------------------------------
-; CODE_naval_pir_state_post_hit_flash ($76,x = $1A): runs after every egg-hit.
-; Tick-down $78,x (flash counter); when 0, initialise $7A98 = 3, $78,x = 4,
-; INC $76,x to state $1B anim_cycle.  Continues running mouth/eye anim
-; sub-cycle every other frame.  Also runs the standard mouth tick on hit
-; (CODE_naval_pir_tick_mouth) so the mouth stays animated during invincibility.
+; CODE_naval_pir_state_turn_start ($76,x = $1A): begins a turn round,
+; entered from states $00 and $0C when Yoshi is behind the boss.
+; Steps the eye ($78,x) and mouth ($79,x) animations until the
+; eye's ends, then sets $7A98 = 3, $78,x = 4 and INC $76,x to state $1B.
 ;-------------------------------------------------------------------------
 CODE_02F09C:
-CODE_naval_pir_state_post_hit_flash:
+CODE_naval_pir_state_turn_start:
 	TYX
 	LDA.b $78,x
 	BNE.b CODE_02F0AF
@@ -13476,27 +13492,27 @@ CODE_02F0E9:
 CODE_02F0EF:
 	RTS
 
-; Per-frame anim/pose tables for the post-hit "shake head + flip facing"
-; sub-cycle in state $1B.  Indexed by $16,x stepping 2..A by +2.
+; Per-frame anim/pose tables for the turn in state $1B.  Indexed by $16,x
+; stepping 2..A by +2.
 DATA_02F0F0:
-DATA_naval_pir_shake_anim:
+DATA_naval_pir_turn_anim:
                              dw $0604,$0605,$0605,$0604,$0003
 
 DATA_02F0FA:
-DATA_naval_pir_shake_angle:
+DATA_naval_pir_turn_angle:
                              dw $FFB0,$FFA8,$FFA8,$FFB0,$FFC0
 
 DATA_02F104:
-DATA_naval_pir_shake_body:
+DATA_naval_pir_turn_body:
                              dw $0024,$0020,$0020,$0024,$0024
 
 ;-------------------------------------------------------------------------
-; CODE_naval_pir_state_anim_cycle ($76,x = $1B): post-hit "shake head" sub-cycle.
+; CODE_naval_pir_state_anim_cycle ($76,x = $1B): the boss turns round.
 ; Walks $16,x from 2 to $0A by +2 each cooldown tick, writing one row of
-; DATA_naval_pir_shake_anim/F0FA/F104 to $78,x/$1070/$1068.  At index $06 (mid-cycle),
-; flip facing ($7400 EOR $02) so the boss shakes side-to-side.  When index
+; DATA_naval_pir_turn_anim/_angle/_body to $78,x/$1070/$1068.  At index $06 (mid-cycle),
+; flip facing ($7400 EOR $02).  When index
 ; reaches $0C, EOR-flip the player-target $106E, clear $78 and $16, then
-; load $76,x from $107A (resume-state stashed in state $0C / $1A above).
+; load $76,x from $107A (the state to resume, set by states $00 and $0C).
 ;-------------------------------------------------------------------------
 CODE_02F10E:
 CODE_naval_pir_state_anim_cycle:
@@ -13519,12 +13535,12 @@ CODE_naval_pir_state_anim_cycle:
 
 CODE_02F131:
 CODE_naval_pir_anim_cycle_step:
-	LDA.w DATA_naval_pir_shake_anim-$02,y                     ; -2 because Y starts at 2
+	LDA.w DATA_naval_pir_turn_anim-$02,y                     ; -2 because Y starts at 2
 	STA.b $78,x
-	LDA.w DATA_naval_pir_shake_angle-$02,y
+	LDA.w DATA_naval_pir_turn_angle-$02,y
 	STA.w $1070                                 ; commit body angle
-	LDA.w DATA_naval_pir_shake_body-$02,y
-	STA.w $1068                                 ; commit body shape
+	LDA.w DATA_naval_pir_turn_body-$02,y
+	STA.w $1068                                 ; commit body length
 	CPY.b #$06                                  ; mid-cycle: flip facing
 	BNE.b CODE_02F14F
 	LDA.w $7400,x
@@ -13619,8 +13635,8 @@ CODE_02F1DE:
 
 ;-------------------------------------------------------------------------
 ; CODE_naval_pir_state_defeat_explode ($76,x = $22): single-frame defeat trigger.
-; Calls CODE_02E1A6 with X/Y derived from body offset + parent pos, sound
-; ID $0340 (BossDefeated cinematic).  Arms $7A96 = $80 cool-down.
+; Calls CODE_02E1A6 with X/Y derived from body offset + parent pos, to spawn
+; the boss explosion $013 with a length of $0340 frames.  Arms $7A96 = $80 cool-down.
 ; INC $76,x -> state $23 defeat_pulse.
 ;-------------------------------------------------------------------------
 CODE_02F1DF:
@@ -13636,7 +13652,7 @@ CODE_naval_pir_state_defeat_explode:
 	CLC
 	ADC.w $7182,x
 	STA.b $02
-	LDA.w #$0340                                ; BossDefeated cinematic ID
+	LDA.w #$0340                                ; the explosion's length
 	JSL.l CODE_02E1A6
 	LDA.w #$0080
 	STA.w $7A96,x
@@ -13807,17 +13823,16 @@ CODE_02F30F:
 ;-------------------------------------------------------------------------
 ; CODE_naval_pir_state_defeat_finish ($76,x = $25): wait for debris cooldown
 ; ($7A96) to drain, then pop the boss Main's return address and JML to
-; CODE_despawn_sprite_free_slot (the universal boss closer cinematic).  This is the only
-; state that exits via JML (rather than RTS); it terminates the slot.
+; CODE_despawn_sprite_free_slot, which frees the boss's slot.
 ;-------------------------------------------------------------------------
 CODE_02F310:
 CODE_naval_pir_state_defeat_finish:
 	TYX
 	LDA.w $7A96,x
 	BNE.b CODE_02F30F                           ; still cooling: RTS via fall-through
-	STZ.w $7ECC                                 ; clear pause flag (post-defeat)
+	STZ.w $7ECC                                 ; free every dynamic tile slot
 	PLA                                         ; pop Main's return -> RTL out of frame
-	JML.l CODE_despawn_sprite_free_slot                           ; boss closer
+	JML.l CODE_despawn_sprite_free_slot                           ; free the boss's slot
 
 ;-------------------------------------------------------------------------
 ; CODE_naval_pir_spawn_debris_chunk: spawn one AmbSpr $222 (small
@@ -14086,8 +14101,8 @@ CODE_02F4E3:
 ; to perch.  When anim frame reaches $12 (full open mouth), advance:
 ;   - If $0CE8 (combat-loop timer) non-zero: state $0D (idle_at_boss re-entry)
 ;   - Else: INC $76,x to state $02 seek_to_boss
-; While in state $01, also continuously check the boss's stalk-depth
-; ($7019D6,$1072): when it becomes 0, reset bud state to $00 (retract done).
+; While in state $01, also check the boss's state ($7019D6 of slot $1072):
+; once it is $00, go to state $00 too.
 CODE_02F4E4:
 CODE_bud_state_emerge:
 	TYX
@@ -14102,9 +14117,9 @@ CODE_02F4F3:
 	CPY.b #$01                                  ; specifically state $01?
 	BNE.b CODE_bud_emerge_check_advance
 	LDY.w $1072                                 ; boss slot
-	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable7019D6|!EXRAMBankMirror,y  ; boss stalk-depth
+	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable7019D6|!EXRAMBankMirror,y  ; boss's state
 	BNE.b CODE_02F506
-	STZ.b $76,x                                 ; boss retracted: bud retracts too
+	STZ.b $76,x                                 ; boss in state $00: bud idle too
 CODE_02F506:
 	RTS
 
@@ -14675,10 +14690,10 @@ CODE_02F8FC:
 ;-------------------------------------------------------------------------
 ; Naval Piranha Vines (sprite $002): the snaking vines/stalks that wrap
 ; the boss arena.  Init is a no-op (no per-vine setup needed; all
-; positioning is driven by the parent boss state).  Main mirrors the
-; boss's animation byte each frame and uses the boss's "stalk depth"
-; counter ($7019D6) to choose between extend (depth >= $1C) and retract
-; (depth < $1C) sub-states from DATA_naval_pir_vine_state_ptr.
+; positioning is driven by the parent boss state).  Main copies the
+; boss's OAM attribute $7042 each frame and lets the boss's state (its $76,x,
+; read as $7019D6) decide whether the vine runs its own states
+; (DATA_naval_pir_vine_state_ptr), freezes or goes to the perch.
 ; see also: ys_boss2.asm. See docs/yi/boss-engine.md.
 ;-------------------------------------------------------------------------
 YI_NorSpr002_NavalPiranhaVines_Init:
@@ -14689,15 +14704,8 @@ init_naval_piranha_stalk:                       ; Raidenthequick: init_naval_pir
 ;---------------------------------------------------------------------------
 
 ; Naval Piranha vine main-dispatch.  Indexed by vine $76,x doubled.
-; 7 entries.  Vine "stalk depth" lives at $7019D6,$1072 (the boss's slot)
-; and is the single global synchronising all vines:
-;
-;   depth $00..$1B  -> retract phase (vine sucks back into floor)
-;   depth $1F + both buds idle -> "extend trigger" (vine pops out)
-;   depth $20..    -> extend phase (vine fully exposed, attacks bud)
-;
-; Within each phase, the vine's own $76,x walks 0,1,2,3 to step through
-; emerge/sweep/return.  Most entries reuse retracted-state handlers.
+; 7 entries.  Skipped while the boss's state ($7019D6 of slot $1072) freezes the
+; vines; see Vine Main below.
 ;
 ;   $00 CODE_vine_state_emerge        CODE_vine_state_emerge  initial emergence pose
 ;   $01 vine_state_sweep_check   CODE_02FB78  watch player; if hit, sweep
@@ -14715,24 +14723,22 @@ DATA_02F90C:
 DATA_naval_pir_vine_yvel_selector:
                                  dw $0000,$0040,$FFC0
 
-; Vine Main: mirrors animation byte from boss (slot @ $1072 in $7042) and
-; uses the boss's "stalk depth" word ($7019D6,y) to choose between extend
-; states (>= 28) and retract states (< 28).
-;
-; Full per-frame flow:
-;   1. Copy boss's $7042 -> vine's $7042 (sync animation visibility).
+; Vine Main.  Full per-frame flow:
+;   1. Copy boss's $7042 -> vine's $7042 (same palette and priority).
 ;   2. JSR CODE_02F9CC (push 8000h marker bytes into SuperFX scratch
 ;      buffer based on $7A38 count).
 ;   3. JSL CODE_03AF23 (shared sprite housekeeping).
-;   4. Branch on boss stalk-depth ($7019D6,$1072):
-;        < $1C       -> retract: reload $7542 from $78,x and zero velocities
-;        = $1F + buds idle -> wait at perch with $0000 Y-vel
-;        $20..       -> extend: pick Y-vel from DATA_naval_pir_vine_yvel_selector, arm timer 4
+;   4. Branch on the boss's state ($7019D6 of slot $1072, its $76,x):
+;        < $1C, or $1F with a bud active -> run; $7542 back from $78,x
+;        $1C..$1E, or $1F with both buds idle -> freeze: $7542 kept in $78,x,
+;                       speeds 0, and nothing below runs
+;        $20.. (defeat) -> own state $02, Y-vel toward the perch $1074 from
+;                       DATA_naval_pir_vine_yvel_selector
 ;   5. Dispatch via DATA_naval_pir_vine_state_ptr[$76,x doubled].
 ;   6. Tick anim (CODE_02F9F3), check hit (CODE_02FA09), clamp X to arena
 ;      bounds (CODE_02FA19).
-;   7. If boss in defeat-pulse range ($000E or $0016..$0018), enable
-;      flash via $75E2 = $0100 and $7542 = $10..$1F.
+;   7. If the boss sweeps or is at the wall ($0E or $16..$18), set the target
+;      Y speed $75E2 = $0100 and a random $7542 = $10..$1F.
 YI_NorSpr002_NavalPiranhaVines_Main:
 main_naval_piranha_stalk:                       ; Raidenthequick: main_naval_piranha_stalk
 ;$02F912

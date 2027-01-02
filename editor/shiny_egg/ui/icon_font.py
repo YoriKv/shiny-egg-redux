@@ -93,7 +93,7 @@ def icon_font_family(of: type = Icon) -> str:
 
 
 def icon_mask(icon: AnyIcon, box: QSize) -> QPixmap:
-    """``icon`` as white ink on transparency, fitted and centred in ``box``
+    """``icon`` as white ink on transparency, fitted and centered in ``box``
     device pixels. Empty when the face does not map the codepoint."""
     mask = QPixmap(box)
     mask.fill(Qt.GlobalColor.transparent)
@@ -209,7 +209,7 @@ def swatch_icon(
 
 @lru_cache(maxsize=256)
 def icon_path(icon: Icon, side: float, mirrored: bool) -> QPainterPath:
-    """``icon`` solid, as an outline fitted and centred in a ``side`` square
+    """``icon`` solid, as an outline fitted and centered in a ``side`` square
     at the origin, mirrored across where ``mirrored``: a canvas badge's mark,
     painted antialiased at any size. Fitted by the outline's own bounds,
     which are exact where a raster's are not. Empty when the face does not

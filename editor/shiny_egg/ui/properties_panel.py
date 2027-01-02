@@ -84,8 +84,9 @@ from shiny_egg.sprite_facts import (
 )
 from shiny_egg.sprite_variants import variant
 from shiny_egg.sprites import LevelSprite
-from shiny_egg.stages import FONT_TABLE, ROTATING_DOORS
+from shiny_egg.stages import ROTATING_DOORS
 from shiny_egg.strings import DOCUMENT as TEXT_DOCUMENT
+from shiny_egg.strings_font import FONT_TABLE
 from shiny_egg.ui.autoscroll_page import CheckpointPage, TrackRows
 from shiny_egg.ui.changer_rows import ChangerRows
 from shiny_egg.ui.doors_rows import DoorsRows
@@ -165,9 +166,9 @@ class SizeBox(QSpinBox):
         return state, text, position
 
 
-#: Over a sprite's catalog notes, which are the disassembly's and not a
-#: description for placing it: shown when asked for.
-NOTES = "Disassembly notes"
+#: Over a sprite's catalog description, for the person placing it: shown when
+#: asked for.
+NOTES = "Description"
 
 #: The panel's width as it asks the dock for it, in average characters: the
 #: dock keeps one width whatever is selected, and the text wraps to it.
@@ -261,7 +262,7 @@ class PropertiesPanel(QScrollArea):
         self.width_box = spin_box("", self._resized, SizeBox)
         self.height_box = spin_box("", self._resized, SizeBox)
         self.index_box = spin_box(
-            "The drawing order: a higher index is drawn over a lower one.",
+            "The drawing order: higher is drawn over lower.",
             self._reindexed,
         )
         self.raw = _raw_bytes("The object's bytes, as the level file stores them.")
@@ -271,27 +272,27 @@ class PropertiesPanel(QScrollArea):
         self.tile_box.setRange(0, 0xFFFF)
         self.tile_box.setKeyboardTracking(False)
         self.tile_box.setToolTip(
-            "The tile this object fills every cell with: its page, then the"
-            " tile. Custom tiles are on pages $A8 and up."
+            "The tile this object fills every cell with: its page, then the tile.\n"
+            "Custom tiles are on pages $A8 and up."
         )
         self.tile_box.valueChanged.connect(lambda _value: self._retiled())
         #: The size of the pattern a record that carries one places: the tile
         #: pattern's. Its words are Raw's, and Level > Custom Tiles makes one.
         self.pattern = WrappedLabel()
         self.pattern.setToolTip(
-            "The pattern's size in cells, width by height: a larger object"
-            " repeats it. Level > Custom Tiles makes one from selected tiles."
+            "The pattern's size in cells, width by height. A larger object repeats "
+            "it.\n"
+            "To make one from selected tiles, use Level > Custom Tiles."
         )
         self.object_family = _family_combo(
-            "Which version of this object this is; another choice changes its ID."
+            "This object's version. Another choice changes its ID."
         )
         self.object_family.activated.connect(lambda _row: self._object_family_changed())
         self.id.setToolTip(
             "Which object this is. To place another, pick it in the object list."
         )
         self.type.setToolTip(
-            "Standard objects have a width and height; extended objects have a"
-            " fixed size."
+            "• Standard: has a width and height\n• Extended: has a fixed size"
         )
         self._build_sprite()
         self._build_exit()
@@ -320,8 +321,8 @@ class PropertiesPanel(QScrollArea):
         #: What the object's cells are to the player, on the last picture.
         self.object_collision = WrappedLabel()
         self.object_collision.setToolTip(
-            "How this object's tiles act for the player, as View > Collision"
-            " shows them; tiles a later object covers are left out."
+            "How this object's tiles act for the player.\n"
+            "Tiles a later object covers are left out."
         )
         self.one.setLayout(column(form, self.object_collision, self.description))
 
@@ -353,7 +354,7 @@ class PropertiesPanel(QScrollArea):
         self.sprite_description = WrappedLabel()
         self.sprite_notes = disclosure(
             NOTES,
-            "Show the disassembly's technical notes on this sprite.",
+            "Show what this sprite does.",
             self.sprite_description,
         )
         self.sprite_id_box = spin_box(
@@ -362,12 +363,10 @@ class PropertiesPanel(QScrollArea):
             lambda: HexBox(SPRITE_ID_DIGITS),
         )
         self.sprite_family = _family_combo(
-            "Which version of this sprite this is; another choice changes its ID."
+            "This sprite's version. Another choice changes its ID."
         )
         self.sprite_family.activated.connect(lambda _row: self._sprite_family_changed())
-        number_tip = (
-            "Which version of this sprite this is; another value changes its ID."
-        )
+        number_tip = "This sprite's version. Another value changes its ID."
         self.sprite_number = spin_box(
             number_tip, self._sprite_number_changed, lambda: HexBox(1)
         )
@@ -387,27 +386,28 @@ class PropertiesPanel(QScrollArea):
         self.sprite_y_box = spin_box("Down, in cells from the level's top edge.", moved)
         self.sprite_index = WrappedLabel()
         self.sprite_index.setToolTip(
-            "The sprite's position in the level's sprite list: the game"
-            " remembers defeated sprites by it."
+            "The sprite's place in the level's sprite list.\n"
+            "The game remembers defeated sprites by it."
         )
         self.sprite_raw = _raw_bytes(
             "The sprite's bytes, as the level's sprite file stores them."
         )
         self.sprite_variant = WrappedLabel()
         self.sprite_variant.setToolTip(
-            "What this sprite does or carries depends on whether its X and Y are"
-            " even or odd: moving it one cell can change it."
+            "What this sprite does or carries here.\n"
+            "It depends on whether X and Y are even or odd: moving it one cell can "
+            "change it."
         )
         self.sprite_does = WrappedLabel()
         self.sprite_does.setToolTip(
-            "What this sprite brings into the level or where it takes Yoshi;"
-            " the level shows this in place of its number."
+            "What this sprite brings into the level, or where it takes Yoshi.\n"
+            "The level shows this in place of its number."
         )
         self.sprite_cap = WrappedLabel()
         self.sprite_cap.setToolTip(
-            "How many sprites of this group the game allows: past a placement"
-            " cap the extras do not work; past an alive limit a new one waits"
-            " until another is gone."
+            "How many sprites of this group the game allows:\n"
+            "• Past a placement cap, the extras do not work\n"
+            "• Past an alive limit, a new one waits until another is gone"
         )
         self.sprite_cell = pair(self.sprite_x_box, self.sprite_y_box)
         form = form_layout()
@@ -425,17 +425,17 @@ class PropertiesPanel(QScrollArea):
         ):
             form.addRow(text, field)
         self.sprite_form = form
-        #: What the sprite does where it is, in words: its behaviour marks.
+        #: What the sprite does where it is, in words: its behavior marks.
         self.sprite_behaviour = WrappedLabel()
         self.sprite_behaviour.setToolTip(
-            "What this sprite does where it is placed; the level shows it"
-            " around the sprite while it is selected."
+            "What this sprite does where it is placed.\n"
+            "The level shows it around the sprite while it is selected."
         )
         #: What the sprite needs beside it, a line each, met or missing.
         self.sprite_needs = WrappedLabel()
         self.sprite_needs.setToolTip(
-            "What this sprite needs placed near it, and whether the level has"
-            " it; lines link them while the sprite is selected."
+            "What this sprite needs near it, and whether the level has it.\n"
+            "Lines link them while the sprite is selected."
         )
         #: What the sprite does that its bytes do not say, worked out from
         #: the level (:mod:`shiny_egg.sprite_facts`).
@@ -927,8 +927,10 @@ class PropertiesPanel(QScrollArea):
         if mark.is_entrance:
             _fill_map_arrivals(self.landmark_state, mark.map_arrival)
             self.landmark_state.setToolTip(
-                "How the player arrives when entering the level from the world"
-                " map, at every entrance: an Advanced level setting."
+                (
+                    "How the player arrives from the world map, at every entrance.\n"
+                    "An Advanced level setting."
+                )
                 if mark.arrival_set
                 else f"Turn on {ADVANCED_LEVEL_SETTINGS.name} in Project > Features"
                 " to choose how the player arrives from the world map."
@@ -936,8 +938,10 @@ class PropertiesPanel(QScrollArea):
         else:
             fill_arrivals(self.landmark_state, mark.state)
             self.landmark_state.setToolTip(
-                "How the player arrives at the ring's checkpoint: an Advanced"
-                " level setting."
+                (
+                    "How the player arrives at the ring's checkpoint.\n"
+                    "An Advanced level setting."
+                )
                 if ring
                 else "How the player arrives at the checkpoint. Changes the stage"
                 " on the world map."
@@ -951,6 +955,7 @@ class PropertiesPanel(QScrollArea):
         self.name.setText(info.name)
         self.category.setText(info.category.capitalize())
         self.description.setText(info.description)
+        self.description.setVisible(bool(info.description))
         self.type.setText("Extended" if item.extended else "Standard")
         self.id.setText(f"${item.id:02X}")
         _show_family(self.object_form, self.object_family, object_families.family(item))
@@ -995,14 +1000,15 @@ class PropertiesPanel(QScrollArea):
         elif unsigned:
             show_value(box, size, *size_range(unsigned=True))
             box.setToolTip(
-                f"The {name} in cells, {onward} from the object's position. Under"
-                " BG1 tileset $02 a width never reaches left."
+                f"The {name} in cells, {onward} from the object's position.\n"
+                "Under BG1 tileset $02 a width never reaches left."
             )
         else:
             show_value(box, size, *size_range())
             box.setToolTip(
-                f"The {name} in cells: 1 and up reach {onward} from the object's"
-                f" position, -2 and below reach {back}."
+                f"The {name} in cells from the object's position:\n"
+                f"• 1 and up reach {onward}\n"
+                f"• -2 and below reach {back}"
             )
 
     # -- editing -------------------------------------------------------------

@@ -47,10 +47,10 @@
 !Define_YI_GameMode2A = $002A	; Bonus-game loader: one-shot setup for the post-level bonus game. Decompresses bonus-game gfx, palette, primes DMA queue, spawns Baby-Mario sprite, dispatches into the per-variant init via DATA_109C74, advances to $2B.
 !Define_YI_GameMode2B = $002B	; Fade between bonus-game loader ($2A) and bonus-game main ($2C) (shared gm_fade_screen_in_out).
 !Define_YI_GameMode2C = $002C	; Bonus-game main: per-frame driver for the post-level bonus game (Flip Cards / Match Cards / Slot Machine / Drawing Lots / Scratch & Match / Roulette). Dispatches via DATA_bonus_game_tick_ptrs by CurrentBonusGame.
-!Define_YI_GameMode2D = $002D	; Fade between bonus-game main ($2C) and bandit-minigame init ($2E) (shared gm_fade_screen_in_out).
-!Define_YI_GameMode2E = $002E	; Bandit minigame loader (gather-coins / pop-balloons / watermelon-spit): dispatches via DATA_bandit_minigame_init_ptrs by !RAM_YI_Level_BanditMinigameLo, sets CurrentGameMode := $2F to enter the shared in-level pipeline for the minigame.
+!Define_YI_GameMode2D = $002D	; Fade into the mini-battle loader ($2E), from the bonus game ($2C) or the world map's mini-battle menu (shared gm_fade_screen_in_out).
+!Define_YI_GameMode2E = $002E	; Mini-battle loader (gather-coins / pop-balloons / watermelon-spit): dispatches via DATA_bandit_minigame_init_ptrs by !RAM_YI_Level_BanditMinigameLo, sets CurrentGameMode := $2F to enter the shared in-level pipeline for the minigame.
 !Define_YI_GameMode2F = $002F	; Fade between bandit-minigame loader ($2E) and miniboss-battle main ($30) (shared gm_fade_screen_in_out).
-!Define_YI_GameMode30 = $0030	; Miniboss / mini-battle main tick: dispatches into per-variant tick via DATA_mini_battle_main_ptrs by !RAM_YI_Level_BanditMinigameLo. Handles message-box ticks via CODE_01DE5A first if open.
+!Define_YI_GameMode30 = $0030	; Mini-battle main tick: dispatches into per-variant tick via DATA_mini_battle_main_ptrs by !RAM_YI_Level_BanditMinigameLo. Handles message-box ticks via CODE_01DE5A first if open.
 !Define_YI_GameMode31 = $0031	; Post-boss fade-to-score: 11-entry sub-state machine (DATA_01E291) drives the score-screen reveal (window-expand, score tilemap, time-bonus, stars/coins/flowers, high-score). On state $16 sets CurrentGameMode := $10.
 !Define_YI_GameMode32 = $0032	; Fade-in for midring-restart path: shared gm_fade_screen_in_out reached from gm11 or gm15 when a middle ring was touched; transitions into the midring restart prompt loader at $33.
 !Define_YI_GameMode33 = $0033	; Midring-restart prompt load: one-shot setup for "RESTART FROM MID-RING?" screen. Initialises palette/OAM, loads BG3 tilemap via queue index $1E, arms IRQ, advances to $34.

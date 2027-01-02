@@ -59,7 +59,7 @@
 ;# PER-TILESET MAP16-ID TEMPLATE SLOTS (WRAM): bank-$13 handlers extensively compare $12
 ;# (current tile) against fixed WRAM addresses $1C92, $1CA0, $1CA2, $1CAC, $1CAE, $1CB6,
 ;# $1CB8, $1CBA, $1CBC, $1CC2, $1CC4, $1CCA, $1CCC, $1CD4, $1CD6, $1CE4, $1CE8, $1CEA,
-;# $1CF4, $1CF6, etc. These are slots in a sparse WRAM template table (~$19DA-$1DFC),
+;# $1CF4, $1CF6, etc. These are slots in a sparse WRAM template table ($19DA-$1DFF),
 ;# populated at level-load time by CODE_init_per_tileset_template_slots (Bank10
 ;# CODE_init_per_tileset_template_slots), driven by the level header's BG1 tileset byte
 ;# (!RAM_YI_Level_LevelHeaderBG1TilesetLo).
@@ -84,7 +84,7 @@
 ;#            (referenced literally as `dw !RAM_YI_Level_TileTpl_FloorRow0_LeftLo, $1C5E` in DATA_floor0_tiles
 ;#            and DATA_floor1_tiles: handlers DEREFERENCE these slot
 ;#            addresses to fetch the per-tileset Map16 ID).
-;#   $1BE0 -- 50-slot "$1B00" family used as the "this object's own page"
+;#   $1BE0 -- 50-slot "$1D00" family used as the "this object's own page"
 ;#            check in big/wide-floor edge handlers.
 ;#
 ;# Zero-page contract (same as Bank $12's walker):
@@ -92,7 +92,7 @@
 ;#   $1B/$1C        = current Map16 position (set by walker)
 ;#   $12            = current tile's Map16 number
 ;#   $1D            = current Map16 index in !RAM_YI_Level_LevelDataBuffer
-;#   $2A, $2C/$2E   = column counter / row counter / row-extent
+;#   $28/$2A, $2C/$2E = column counter / extent, row counter / extent
 ;#   $15            = per-object orientation byte (init handler set it)
 ;#
 ;# Helper routines called extensively across this bank (counts are JSL.l
@@ -299,9 +299,8 @@ DATA_1380AC:
 
 ;-------------------------------------------------------------------------
 ; CODE_bg_floor_random -- CODE_bg_floor_random: random-grass floor variant picker.
-; Parallels ys_bgsc1.asm. Probes the current tile against the
-; floor-edge templates ($1CF4/$1CF6, $1CD4/$1CE8 bounds); if it's already
-; inside a known floor shape, leaves it alone (jumps to RTL). Otherwise
+; Parallels ys_bgsc1.asm. Leaves a cell alone that holds the value of slot
+; $1CF4 or $1CF6, or one from slot $1CD4's up to below slot $1CE8's. Otherwise
 ; picks one of 8 random-grass variants from DATA_floor_random_grass_8way_pool weighted by the
 ; random byte from CODE_prng.
 ;-------------------------------------------------------------------------
@@ -309,9 +308,9 @@ CODE_1380B4:
 CODE_bg_floor_random:                                            ; descriptive alias
 	REP.b #$30
 	LDA.b $12
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundA
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileA
 	BEQ.b CODE_13811E
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundB
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileB
 	BEQ.b CODE_13811E
 	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_NoSeamCheckA
 	BCC.b CODE_1380CC
@@ -7116,9 +7115,9 @@ CODE_13BC2A:
 	BEQ.b CODE_13BC4E
 	CMP.w $1CF2
 	BEQ.b CODE_13BC4E
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundA
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileA
 	BEQ.b CODE_13BC4E
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundB
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileB
 	BEQ.b CODE_13BC4E
 	CMP.w $1CF8
 	BEQ.b CODE_13BC4E
@@ -7245,9 +7244,9 @@ CODE_13BD37:
 	BEQ.b CODE_13BD5B
 	CMP.w $1CF2
 	BEQ.b CODE_13BD5B
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundA
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileA
 	BEQ.b CODE_13BD5B
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundB
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileB
 	BEQ.b CODE_13BD5B
 	CMP.w $1CF8
 	BEQ.b CODE_13BD5B
@@ -7325,9 +7324,9 @@ CODE_13BDA7:
 	ORA.b $00
 	TAY
 	LDA.b $12
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundA
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileA
 	BEQ.b CODE_tunnel_floor_slope_v0_exit
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundB
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileB
 	BEQ.b CODE_tunnel_floor_slope_v0_exit
 	LDA.w DATA_13BDF7,y
 	TAY
@@ -7393,9 +7392,9 @@ CODE_13BE2E:
 	LDA.w #$0001
 	STA.b $9B
 	LDA.b $12
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundA
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileA
 	BEQ.b CODE_tunnel_floor_slope_v1_exit
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundB
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileB
 	BEQ.b CODE_tunnel_floor_slope_v1_exit
 	LDA.w DATA_13BE70,y
 	TAY
@@ -7464,9 +7463,9 @@ CODE_13BEA4:
 	LDA.w #$0001
 	STA.b $9B
 	LDA.b $12
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundA
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileA
 	BEQ.b CODE_tunnel_floor_slope_v2_exit
-	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndBoundB
+	CMP.w !RAM_YI_Level_TileTpl_FlatFloor_RndKeepTileB
 	BEQ.b CODE_tunnel_floor_slope_v2_exit
 	LDA.w DATA_13BEE7,y
 	TAY
@@ -7995,7 +7994,7 @@ CODE_big_floor_exit:
 	RTL
 
 ;-------------------------------------------------------------------------
-; BIG-FLOOR REMAP TABLES (8 tables below).
+; BIG-FLOOR REMAP TABLES (6 tables below).
 ;
 ; CONTRACT: each table is a 46-entry array of slot ADDRESSES in the
 ; wide-floor template family ($1BE0+, !RAM_YI_Level_TileTpl_WideFloorPage_*).
@@ -10595,7 +10594,7 @@ CODE_13D716:
 	RTL
 
 DATA_13D719:
-DATA_number_platform_tiles:                                     ; 2x2 cells (TL, TR, BL, BR) of number platforms 1-4. Page $76 is collision tag 18: stood on, CODE_0BD979 spawns NorSpr121 NumberPlatformExplosion, which writes the next lower number's cells (DATA_04CC25; 1 becomes nothing).
+DATA_number_platform_tiles:                                     ; 2x2 cells (TL, TR, BL, BR) of number platforms 1-4. Page $76 is collision tag 18: stood on, CODE_0BD979 spawns NorSpr121 NumberPlatformCountdown, which writes the next lower number's cells (DATA_04CC25; 1 becomes nothing).
 	dw $7600,$7601,$7775,$7776,$7602,$7603,$7777,$7778
 	dw $7604,$7605,$7779,$777A,$7606,$7607,$777B,$777C
 

@@ -121,8 +121,13 @@ SPRITES: dict[int, Role | tuple[Role, ...]] = {
     0x01C: (NOTHING, _of(stars=6), NOTHING, NOTHING),
     # Burt: three stars a Burt, two Burts or one.
     0x0E7: (_of(stars=6), _of(stars=3)),
-    # Flower Pot: six stars in one of its variants, which are not traced.
-    0x0DA: _of(stars=6),
+    # Flower Pot: a key, six stars, six coins, nothing.
+    0x0DA: (
+        _KEY,
+        _of(stars=6, remembered=True),
+        _of(coins=6, remembered=True),
+        NOTHING,
+    ),
     # Big Boo: stars, how many not traced.
     0x071: _of(endless_stars=True),
     # Coins placed as sprites.

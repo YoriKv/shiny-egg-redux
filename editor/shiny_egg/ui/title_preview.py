@@ -164,8 +164,8 @@ class ScreenPreview(QObject):
         tick = self.controls.tick
         tick.setRange(0, ticks - 1)
         tick.setToolTip(
-            f"The tick shown: the band's, of its cycle of {ticks}, and the "
-            f"objects', moved there from tick 0"
+            "The moment shown, in ticks of four frames.\n"
+            f"The color band repeats every {ticks}."
         )
 
     def stop(self) -> None:

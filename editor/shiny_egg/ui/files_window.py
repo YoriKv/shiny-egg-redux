@@ -4,13 +4,13 @@ files on the left and the one selected on the right.
 
 :class:`FilesWindow` owns the list's column: the filter, the switches for the
 files the project holds and the ones the current level loads, the table and
-the note under it. It reads the catalogue off the UI thread through a
+the note under it. It reads the catalog off the UI thread through a
 :class:`~shiny_egg.ui.reader.Reader`, follows the workspace's edits and the
 pane's level switches through a
 :class:`~shiny_egg.ui.level_current.ColorFollower`, and sweeps the overlay
 for edits made outside whenever the window is activated. A file whose
 pending changes in the workspace moved -- an edit staged, an undo, a save --
-has its status read again at once. A window supplies its catalogue, which
+has its status read again immediately. A window supplies its catalog, which
 rows a filter keeps, what the current level loads, a file's status and
 paths, and what shows on the right.
 
@@ -22,7 +22,7 @@ hides rows already selected.
 **The footer measures the room** the compressed graphics and tilemaps need
 (:func:`shiny_egg.graphics.room`), off the UI thread, and only while the
 overlay holds a file of either kind (:func:`shiny_egg.graphics.room_stamps`):
-again when those stamps move, at a catalogue read, after anything tells the
+again when those stamps move, at a catalog read, after anything tells the
 workspace its inputs changed (a write here, a save) and at a sweep. Its
 line is the bytes used against the room (:func:`shiny_egg.graphics_rows.room_text`),
 and with MSU-1 data on the added files' bytes in its data file, which the run
@@ -65,7 +65,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from shiny_egg import graphics
+from shiny_egg import added_files, graphics
+from shiny_egg.added_files import AddedKind
 from shiny_egg.build import BuildError, UnpricedUntilBuilt
 from shiny_egg.graphics import GraphicsError, State, Status, changed_outside
 from shiny_egg.graphics_catalog import ADDED_PURPOSE
@@ -73,12 +74,13 @@ from shiny_egg.graphics_rows import ROOM, room_text, room_tip
 from shiny_egg.level_colors import LevelCurrent, WorkspaceColors
 from shiny_egg.project import ASSETS_NAME, Project, ProjectError
 from shiny_egg.ui.file_list import file_table, list_width
-from shiny_egg.ui.graphics_asks import DescribeDialog
+from shiny_egg.ui.graphics_asks import DescribeDialog, DuplicateDialog
 from shiny_egg.ui.level_current import ColorFollower
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import (
     FEATURES,
     answered,
+    came_forward,
     choose,
     failure_text,
     filter_line,
@@ -113,7 +115,7 @@ DELETE_NEEDED = (
     f"Deleting a file needs {EXPANDABLE_GRAPHICS.name}, which is off in this project."
 )
 DELETE_NEEDED_DETAIL = (
-    f"Switch it on in Project > Features, then delete the file. {PACKS}"
+    f"Turn it on in Project > Features, then delete the file. {PACKS}"
 )
 NONE_DELETABLE = (
     "None of the selected files can be deleted: each has a fixed place in "
@@ -188,8 +190,15 @@ class FilesWindow(ProjectWindow):
     DUPLICATE_TIP: str
     ONE_TO_DESCRIBE: str
     DESCRIBE_TIP: str
-    #: The overlay files the catalogue reads as the workspace has them: a
-    #: change staged to one reads the catalogue again (:meth:`_changed`).
+    #: Asked when Duplicate finds Expandable graphics off.
+    FEATURE_NEEDED: str
+    FEATURE_DETAIL: str
+    #: What Delete's question says deleting does, to a stock file and to an
+    #: added one.
+    BLANKS: str
+    TAKES_AWAY: str
+    #: The overlay files the catalog reads as the workspace has them: a
+    #: change staged to one reads the catalog again (:meth:`_changed`).
     CATALOGUE_INPUTS: tuple[Path, ...] = ()
     #: The buttons :meth:`_sync_buttons` offers, which a window makes.
     copy_button: QPushButton
@@ -217,7 +226,7 @@ class FilesWindow(ProjectWindow):
         self._inputs: tuple[bytes, ...] = ()
         self._inputs_pending = False
         #: The files the current level loads, or ``None`` with no current level
-        #: or no catalogue yet.
+        #: or no catalog yet.
         self._level_set: frozenset | None = None
         #: The file to select, and the line to say, once the catalog being
         #: read lands: after an add, a duplicate or a delete.
@@ -305,7 +314,7 @@ class FilesWindow(ProjectWindow):
         self._follower.leave()
 
     def _reread(self) -> None:
-        """The colors and the current level, then the catalogue."""
+        """The colors and the current level, then the catalog."""
         self._read_colors()
         self.reload()
 
@@ -323,11 +332,11 @@ class FilesWindow(ProjectWindow):
 
     @property
     def reading(self) -> bool:
-        """The catalogue asked for has not landed yet."""
+        """The catalog asked for has not landed yet."""
         return self._reader.reading
 
     def reload(self) -> None:
-        """Read the catalogue and every status again, off the UI thread."""
+        """Read the catalog and every status again, off the UI thread."""
         self.list_note.setText(self.READING)
         view = self._workspace.view()
         self._inputs = tuple(view.read_file(path) for path in self.CATALOGUE_INPUTS)
@@ -342,10 +351,10 @@ class FilesWindow(ProjectWindow):
         return self._pricer.reading
 
     def _changed(self) -> None:
-        """The workspace changed: where a catalogue input reads otherwise
+        """The workspace changed: where a catalog input reads otherwise
         than the last reading's, as a file staged as added, or one undone,
-        makes it, the catalogue is read again; else a file whose pending
-        changes moved has its status read again at once, and the filter and
+        makes it, the catalog is read again; else a file whose pending
+        changes moved has its status read again immediately, and the filter and
         the switches are applied again, as a status decides the held switch;
         the colors are read again once the burst settles."""
         if not (self.files or self.reading):
@@ -377,7 +386,7 @@ class FilesWindow(ProjectWindow):
         self._narrow()
 
     def _catalogue_moved(self) -> bool:
-        """Whether a catalogue input reads otherwise than the last reading
+        """Whether a catalog input reads otherwise than the last reading
         asked for read it: compared only while a change to one is, or was at
         the last look, pending, so another change costs no read."""
         view = self._workspace.view()
@@ -402,13 +411,7 @@ class FilesWindow(ProjectWindow):
         """Coming back to the window sweeps the overlay for edits made
         outside."""
         super().changeEvent(event)
-        # Not once hidden: the activation its showing queued can arrive
-        # after a close.
-        if (
-            event.type() == QEvent.Type.ActivationChange
-            and self.isVisible()
-            and self.isActiveWindow()
-        ):
+        if came_forward(self, event):
             self.sweep()
 
     # -- the list --------------------------------------------------------------
@@ -515,14 +518,14 @@ class FilesWindow(ProjectWindow):
     # -- the current level -------------------------------------------------------
 
     def _read_colors(self) -> None:
-        """The palette catalogue as the workspace reads it, and the current
+        """The palette catalog as the workspace reads it, and the current
         level, its header and colors as they stand, staged edits included."""
         self._follower.read()
         self._level_uses()
 
     def _level_uses(self) -> None:
         """Which files the current level's header loads: none with no current
-        level or no catalogue yet, and then the switch is disabled."""
+        level or no catalog yet, and then the switch is disabled."""
         current = self._level_current
         self._level_set = None if current is None else self._loads(current)
         self.level_only.setEnabled(self._level_set is not None)
@@ -759,6 +762,31 @@ class FilesWindow(ProjectWindow):
             return
         self._land(made.name, f"Described {made.name}.", made)
 
+    def duplicate_file(self) -> None:
+        """Add a copy of the one file selected, as the workspace reads it,
+        under a number and with a description asked for."""
+        source = self.current
+        if not self._expandable(self.FEATURE_NEEDED, self.FEATURE_DETAIL):
+            return
+        try:
+            kind = self._kind_of(source)
+            free = added_files.free_numbers(self.project, kind)
+        except self.REFUSALS as error:
+            self._refused(source, "duplicated", error)
+            return
+        dialog = DuplicateDialog(source.name, kind, free, self, self.NOUN)
+        chosen = self._ask(
+            dialog, lambda: (dialog.chosen_number, dialog.chosen_description)
+        )
+        if chosen is None:
+            return
+        try:
+            made = self._duplicate(source, *chosen)
+        except self.REFUSALS as error:
+            self._refused(source, "duplicated", error)
+            return
+        self._land(made.name, f"Duplicated {source.name} into {made.name}.", made)
+
     def _neighbor(self, files: Sequence[Any]) -> str | None:
         """The row shown after the last of ``files``, else the one before
         the first, none of them: where the list lands once they are
@@ -798,11 +826,11 @@ class FilesWindow(ProjectWindow):
             self.features_requested.emit()
         return False
 
-    def _ask_delete(self, files: Sequence[Any], after: str) -> bool:
+    def _ask_delete(self, files: Sequence[Any]) -> bool:
         """Ask once before deleting ``files``, Cancel the default: how many,
-        and by name each the game loads, with its purpose (one
-        :meth:`_unused` needs no naming); ``after`` says what deleting
-        does."""
+        by name each the game loads, with its purpose (one :meth:`_unused`
+        needs no naming), and what deleting does (:attr:`BLANKS`,
+        :attr:`TAKES_AWAY`)."""
         one = len(files) == 1
         message = f"Delete {files[0].name if one else quantity(len(files), 'file')}?"
         loaded = [file for file in files if not self._unused(file)]
@@ -817,7 +845,33 @@ class FilesWindow(ProjectWindow):
                 said = f"The game loads {len(loaded)} of them"
             named = "\n".join(f"{file.name}: {file.purpose}" for file in loaded)
             lead = f"{said}, and will show {'it' if one else 'them'} blank:\n{named}"
+        after = " ".join(
+            text
+            for text, wanted in (
+                (self.BLANKS, not all(file.added for file in files)),
+                (self.TAKES_AWAY, any(file.added for file in files)),
+            )
+            if wanted
+        )
         return self._confirm(message, f"{lead}\n\n{after}", DELETE_ACTION)
+
+    def _delete_added(
+        self, files: Sequence[Any], refused: list[tuple[str, str]]
+    ) -> list[Any]:
+        """Take away each file of ``files`` the project added
+        (:meth:`_take_away`): those gone. One that cannot be is added to
+        ``refused``, as :meth:`_refusals` says them."""
+        gone = []
+        for file in files:
+            if not file.added:
+                continue
+            try:
+                self._take_away(file)
+            except self.REFUSALS as error:
+                refused.append((file.name, failure_text(error, self.REFUSALS)))
+            else:
+                gone.append(file)
+        return gone
 
     def _refusals(self, verb: str, refused: Sequence[tuple[str, str]]) -> None:
         """Say in one message each file that could not be ``verb``: a name
@@ -847,12 +901,12 @@ class FilesWindow(ProjectWindow):
         raise NotImplementedError
 
     def _reading(self, view: WorkspaceView) -> object:
-        """The catalogue, read on the reader's thread from ``view``, the
+        """The catalog, read on the reader's thread from ``view``, the
         workspace as it stood on the UI thread."""
         raise NotImplementedError
 
     def _read(self, reading: Any) -> None:
-        """The catalogue landed: fill the list."""
+        """The catalog landed: fill the list."""
         raise NotImplementedError
 
     def _matches(self, file: Any, query: str) -> bool:
@@ -860,7 +914,7 @@ class FilesWindow(ProjectWindow):
         raise NotImplementedError
 
     def _loads(self, current: LevelCurrent) -> frozenset | None:
-        """The files ``current`` loads; ``None`` with no catalogue yet."""
+        """The files ``current`` loads; ``None`` with no catalog yet."""
         raise NotImplementedError
 
     def _status(self, file: Any) -> Status:
@@ -873,6 +927,19 @@ class FilesWindow(ProjectWindow):
 
     def _not_duplicable(self, file: Any) -> str | None:
         """Why Duplicate does not take ``file``, ``None`` where it does."""
+        raise NotImplementedError
+
+    def _kind_of(self, file: Any) -> AddedKind:
+        """The kind of added file a copy of ``file`` is."""
+        raise NotImplementedError
+
+    def _duplicate(self, file: Any, number: int, description: str) -> Any:
+        """Add a copy of ``file`` under ``number``: the file made."""
+        raise NotImplementedError
+
+    def _take_away(self, file: Any) -> None:
+        """Delete ``file``, which the project added, and what is pending of
+        it."""
         raise NotImplementedError
 
     def _describe(self, file: Any, description: str) -> Any:

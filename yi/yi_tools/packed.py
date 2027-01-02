@@ -74,7 +74,6 @@ import json
 import os
 import re
 import shutil
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -97,7 +96,7 @@ from yi_tools.assets import (
 )
 from yi_tools.features import EXPANDABLE_GRAPHICS, REMOVE_UNUSED_ASSETS
 from yi_tools.file_lock import try_lock, unlock
-from yi_tools.paths import GAME_FOLDER, WORK_ROOT
+from yi_tools.paths import GAME_FOLDER, WORK_ROOT, publish
 from yi_tools.progress import Progress, Say
 
 # At home in yi_tools.stream_codec; named here too for the callers that read
@@ -647,7 +646,7 @@ def price(
     src_dir: Path,
     assets_dir: Path,
     output_dir: Path,
-    features: Sequence[str] = (),
+    features: Sequence[str],
     on_progress: Say | None = None,
 ) -> Compiled:
     """Compile every compressed file of ``assets_dir`` that ``src_dir``
@@ -783,9 +782,11 @@ def compiled_sizes(
         sizes[keys[0]] = len(stream)
         if store is not None and fill:
             for key in keys:
-                if not (store / key).exists():
-                    with _claimed(store, key):
-                        _to_store(store, key, stream)
+                if (store / key).exists():
+                    continue
+                with _claimed(store, key):
+                    if not (store / key).exists():
+                        publish(store / key, stream)
 
     for file, keys in asked:
         if keys[0] in sizes or keys[0] in missing:
@@ -814,7 +815,7 @@ class _Outcome:
     record: dict
 
 
-def warm(output_dir: Path, features: Sequence[str] = ()) -> bool:
+def warm(output_dir: Path, features: Sequence[str]) -> bool:
     """Whether ``output_dir``/:func:`compiled_dir` holds a manifest made under
     this codec and ``features``' rule: a compile step there reuses what it
     records, where on a cold cache it encodes every file."""
@@ -990,23 +991,6 @@ def _from_store(store: Path, key: str, claimed: bool = False) -> bytes | None:
         return None
 
 
-def _to_store(store: Path, key: str, stream: bytes) -> None:
-    """Put ``stream`` in ``store`` under the claimed ``key``, whole or not at
-    all: written under a name of its own and moved into place, so a reader
-    never sees part of it and two steps publishing one key are harmless."""
-    handle, temporary = tempfile.mkstemp(dir=store, prefix=f"{key}.", suffix=".part")
-    with os.fdopen(handle, "wb") as written:
-        written.write(stream)
-    try:
-        os.replace(temporary, store / key)
-    except PermissionError:
-        # Windows refuses to replace a file another process has open: one
-        # that is reading the same key, which is then already in place.
-        os.unlink(temporary)
-        if not (store / key).exists():
-            raise
-
-
 def _compile_one(
     packed: Packed,
     expected: Sizes,
@@ -1058,7 +1042,7 @@ def _compile_one(
                 made = _from_store(store, key, claimed=True)
                 if made is None:
                     made = encode(file)
-                    _to_store(store, key, made)
+                    publish(store / key, made)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(made)
         stream = _stamp(target)
@@ -1121,8 +1105,8 @@ def compile_assets(
     src_dir: Path,
     assets_dir: Path,
     output_dir: Path,
+    features: Sequence[str],
     on_progress: Say | None = None,
-    features: Sequence[str] = (),
 ) -> Compiled:
     """:func:`price`, refusing streams that need more room than their run has
     by naming the files that grew."""

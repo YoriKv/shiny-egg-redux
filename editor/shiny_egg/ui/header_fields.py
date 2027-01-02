@@ -13,7 +13,7 @@ tileset 2 that reads a record's width differently is asked about first,
 through the window's ``ask``. A field with a reference has a ``?`` beside its
 combo that opens it (:class:`~shiny_egg.ui.header_reference.ReferenceWindow`),
 and under the combo the layers of the value it shows
-(:class:`~shiny_egg.ui.layer_stack.LayerStack`), following it at once. The
+(:class:`~shiny_egg.ui.layer_stack.LayerStack`), following it immediately. The
 rows work out which of each value's example levels still hold it, for the
 reference's cards. Beside a tileset field's combo, a menu
 (:class:`~shiny_egg.ui.matching_palettes.MatchingPalettes`) offers the
@@ -23,7 +23,9 @@ palette field, one undo step as any. The Music row names each setting by the
 song it starts in the last build and has a Play beside its combo
 (:class:`~shiny_egg.ui.header_music.HeaderMusic`); past the header's own
 values it offers the added music IDs the project has music on, which the
-level's settings hold and which play in place of the header's.
+level's settings hold and which play in place of the header's. The scroll
+rate row shows its settings' nicknames, and has an Edit beside its combo that
+opens them (:class:`~shiny_egg.ui.scroll_window.ScrollWindow`).
 ``docs/editor/header.md`` is the design.
 """
 
@@ -33,12 +35,19 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from PySide6.QtCore import QObject, SignalInstance
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QObject, Signal, SignalInstance
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
-from shiny_egg import header_catalog, project_audio
+from shiny_egg import header_catalog, project_audio, scroll_settings
 from shiny_egg.edit import Level, reinterpreted
-from shiny_egg.header import MUSIC, fields, position
+from shiny_egg.header import MUSIC, SCROLL_RATE, fields, position
 from shiny_egg.header_guide import (
     PAIRED_PALETTES,
     Usage,
@@ -61,17 +70,19 @@ from shiny_egg.ui.matching_palettes import (
     MATCHES_UNREAD,
     MatchingPalettes,
 )
-from shiny_egg.ui.messages import bring_forward, failure_text, note
+from shiny_egg.ui.messages import bring_forward, failure_text, note, push_button
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.searchable_combo import StillComboBox
 from shiny_egg.wording import and_list
 from shiny_egg.workspace import Workspace
 from yi_tools.custom_songs import ADDED_SETTINGS, spelled
 from yi_tools.features import ADVANCED_LEVEL_SETTINGS, CUSTOM_AUDIO
+from yi_tools.scroll_settings import ScrollSettingsError
 
 if TYPE_CHECKING:
     from shiny_egg.ui.level_editing import LevelEditor
 
+SCROLL_UNREAD = "The BG scroll settings cannot be read: {error}"
 UNREAD = "Could not read the other levels' headers to name these values: {reason}"
 #: Each combo is as wide as this needs, whatever it holds.
 COMBO_SAMPLE = "$00  Castle, Watercourse and Candles"
@@ -82,8 +93,11 @@ ADDED_TIP = (
     "kept in the level's settings, outside the header."
 )
 ADDED_OFF_TIP = "Turn on {features} in Project > Features to choose an added music ID."
+#: The button beside the scroll rate's combo.
+EDIT = "Edit..."
+EDIT_TIP = "Change how fast the layers scroll in this setting, and nickname it."
 #: The tooltip of a field's reference button.
-REFERENCE_TIP = "What each {label} does"
+REFERENCE_TIP = "What each {label} does."
 #: The tooltip of a tileset field's matching palettes while it offers some, and
 #: where no other level holds the tileset.
 MATCHES_TIP = (
@@ -122,6 +136,17 @@ class FieldRow:
     matches: MatchingPalettes | None = None
 
 
+def detail_cell(combo: QWidget, detail: QLabel) -> QWidget:
+    """A row's cell: ``combo`` over its ``detail``."""
+    cell = QWidget()
+    column = QVBoxLayout(cell)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(2)
+    column.addWidget(combo)
+    column.addWidget(detail)
+    return cell
+
+
 class HeaderFields(QObject):
     """The rows of the header fields ``indices`` of the current tab's
     document, each put in its window by ``place`` (its field, its label and
@@ -130,6 +155,9 @@ class HeaderFields(QObject):
     not be read, or something was written, for the window to show again.
     With the Music field among ``indices``, ``audition`` is what its Play
     plays through."""
+
+    #: The scroll rate row's Edit was pressed: the setting it shows.
+    scroll_requested = Signal(int)
 
     def __init__(
         self,
@@ -151,7 +179,8 @@ class HeaderFields(QObject):
         #: What the rows were last filled from: the document's header, every
         #: level's (``None`` until read), the stage map, the document's
         #: level, which the matching palettes leave out, the version of the
-        #: build's music, and the document's added music ID.
+        #: build's music, the document's added music ID, and the BG scroll
+        #: settings' nicknames and the names of the edited ones.
         self._filled: (
             tuple[
                 bytes,
@@ -160,6 +189,8 @@ class HeaderFields(QObject):
                 int | None,
                 int | None,
                 int | None,
+                dict[int, str],
+                dict[int, str],
             ]
             | None
         ) = None
@@ -172,6 +203,12 @@ class HeaderFields(QObject):
         #: it, as :func:`~shiny_egg.header_guide.examples` gives them; empty
         #: until the saved headers are read.
         self._samples: dict[int, dict[int, tuple[tuple[int, str], ...]]] = {}
+        #: Why the BG scroll settings' rates could not be read.
+        self._scroll_unread = ""
+        #: The scroll rate row's Edit; ``None`` without the row.
+        self.edit_scroll: QPushButton | None = None
+        if SCROLL_RATE in indices:
+            self.edit_scroll = push_button(EDIT, self._edit_scroll, EDIT_TIP)
         #: The Music row's names and Play; ``None`` without the row.
         self.music: HeaderMusic | None = None
         #: The level the Music row's Play was last shown for.
@@ -216,7 +253,8 @@ class HeaderFields(QObject):
             line = QHBoxLayout()
             line.addWidget(row.combo)
             playing = self.music.button if index == MUSIC else None
-            for beside in (button, matches, playing):
+            editing = self.edit_scroll if index == SCROLL_RATE else None
+            for beside in (button, matches, playing, editing):
                 if beside is not None:
                     line.addWidget(beside)
             line.addStretch(1)
@@ -226,7 +264,7 @@ class HeaderFields(QObject):
                 # above its detail.
                 stack.addWidget(mode)
                 stack.addWidget(layers)
-                # At once, before the edit's showing and the canvas's reload.
+                # Immediately, before the edit's showing and the canvas's reload.
                 row.combo.currentIndexChanged.connect(
                     lambda _row, index=index: self._show_stack(index)
                 )
@@ -256,12 +294,26 @@ class HeaderFields(QObject):
 
     @property
     def unread_text(self) -> str:
-        """Why no value is named after its levels; ``""`` while they can
-        be."""
+        """Why no value is named after its levels, or a BG scroll setting
+        after its rates, as last shown; ``""`` while they can be."""
         unread = self._levels.unread
-        if unread is None:
-            return ""
-        return UNREAD.format(reason=failure_text(unread, OSError))
+        said = (
+            ""
+            if unread is None
+            else UNREAD.format(reason=failure_text(unread, OSError))
+        )
+        return "\n".join(one for one in (said, self._scroll_unread) if one)
+
+    def _scroll_names(self) -> dict[int, str]:
+        """The names of the BG scroll settings whose rates are edited
+        (:func:`shiny_egg.scroll_settings.edited_names`); none, with
+        :attr:`_scroll_unread` saying why, where the rates cannot be read."""
+        self._scroll_unread = ""
+        try:
+            return scroll_settings.edited_names(self._workspace)
+        except ScrollSettingsError as error:
+            self._scroll_unread = SCROLL_UNREAD.format(error=error)
+            return {}
 
     def close(self) -> None:
         """End the reader's thread, and close the reference windows. Headers
@@ -305,8 +357,8 @@ class HeaderFields(QObject):
 
     def show_document(self, document: Level) -> None:
         """Fill the rows from ``document``'s header, when it, the levels'
-        headers, the stage map or the build's music changed since they were
-        last filled."""
+        headers, the stage map, the build's music or a BG scroll setting's
+        nickname or name changed since they were last filled."""
         if self.music is not None:
             self.music.follow_build()
         filled = (
@@ -316,6 +368,10 @@ class HeaderFields(QObject):
             self._editors.level,
             None if self.music is None else self.music.version,
             document.added_music,
+            self._workspace.project.scroll_nicknames
+            if SCROLL_RATE in self.rows
+            else {},
+            self._scroll_names() if SCROLL_RATE in self.rows else {},
         )
         if self._filled is not None and (
             filled[0] == self._filled[0]
@@ -328,7 +384,7 @@ class HeaderFields(QObject):
         self._filled = filled
         headers = filled[1]
         used = None if headers is None else usage(headers, document.header_bits)
-        self._fill(document, headers, used, filled[2])
+        self._fill(document, headers, used, filled[2], *filled[6:])
 
     def _fill(
         self,
@@ -336,11 +392,15 @@ class HeaderFields(QObject):
         headers: dict[int, bytes] | None,
         used: Usage | None,
         stage_map: StageMap,
+        nicknames: dict[int, str],
+        renamed: dict[int, str],
     ) -> None:
         """The rows of ``document``'s header, an unnamed value named after
-        the levels ``used`` says hold it, and the matching palettes of the
-        levels' ``headers``; with ``used`` ``None`` a value is named as
-        being read, or as unread, and nothing matches."""
+        the levels ``used`` says hold it, a BG scroll setting by its one of
+        ``renamed`` where it has one and with its one of ``nicknames`` before
+        its name, and the matching palettes of the levels' ``headers``; with
+        ``used`` ``None`` a value is named as being read, or as unread, and
+        nothing matches."""
         bits = document.header_bits
         held = fields(document.header, bits)
         # What the project's song sets make of the music settings.
@@ -375,7 +435,14 @@ class HeaderFields(QObject):
                 if index == MUSIC:
                     text = value_text(option, width, self.music.name(option, choice))
                 else:
-                    text = self._levels.value_text(info, option, width, levels)
+                    text = self._levels.value_text(
+                        info,
+                        option,
+                        width,
+                        levels,
+                        nicknames if index == SCROLL_RATE else None,
+                        renamed if index == SCROLL_RATE else None,
+                    )
                 combo.addItem(text, option)
                 if choice is not None and not choice.available and option != value:
                     combo.model().item(combo.count() - 1).setEnabled(False)
@@ -503,6 +570,9 @@ class HeaderFields(QObject):
             self._changed()
             return
         editor.set_header_field(index, value)
+
+    def _edit_scroll(self) -> None:
+        self.scroll_requested.emit(self.rows[SCROLL_RATE].combo.currentData())
 
     def _matched(self, index: int, value: int) -> None:
         """Make the palette paired with tileset field ``index`` hold

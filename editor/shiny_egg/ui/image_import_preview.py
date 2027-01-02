@@ -4,7 +4,7 @@
 (:class:`~shiny_egg.ui.tile_sheet.SheetArea`), with its zoom box: the
 picture where it will sit, scaled by Qt (:func:`preview_image`), the moment
 a setting changes, then the layer the engine drew once the test's
-conversion lands; a ring round the picture's place in both. It opens at the
+conversion lands; a ring around the picture's place in both. It opens at the
 largest zoom at which the whole layer fits (:func:`fitting_zoom`).
 
 :class:`AlignGrid` is nine checkable buttons, a face each drawn as the tool
@@ -52,9 +52,9 @@ from shiny_egg.ui.tile_sheet import (
 from shiny_egg.ui.tool_rail import BOX, FACE, face
 
 LAYER_VIEW_TIP = (
-    "The whole layer: the picture where it will sit as you change the "
-    "settings, then the layer as the game would draw it over the level's "
-    "backdrop color once tested. The ring is the picture's place."
+    "The whole layer, with a ring around the picture.\n"
+    "• As you change settings: where the picture will sit\n"
+    "• Once tested: the layer as the game would draw it"
 )
 #: An alignment button's side.
 ALIGN_BUTTON = 26
@@ -71,8 +71,8 @@ ALIGN_WORDS = {
     Alignment.BOTTOM_RIGHT: ("Bottom right", "bottom-right corner"),
 }
 ALIGN_TIP = (
-    "{name}: put the picture at the layer's {where}. Left and Top follow "
-    "the picture's size and the layer until you type one."
+    "{name}: put the picture at the layer's {where}.\n"
+    "Left and Top then follow the picture's size, until you type one."
 )
 
 
@@ -122,7 +122,7 @@ def preview_image(
 
 class LayerCanvas(TileSheet):
     """The layer, over a color or, given none, the checkerboard, a ring
-    round the picture's place."""
+    around the picture's place."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -135,7 +135,7 @@ class LayerCanvas(TileSheet):
         self, image: QImage, ground: QColor | None, ring: QRect | None, cell: int
     ) -> None:
         """``image``, its cells ``cell`` pixels square, over ``ground``,
-        ``ring`` round the picture's place."""
+        ``ring`` around the picture's place."""
         self.ground, self.ring = ground, ring
         self.set_sheet(image, None, (cell, cell))
 
@@ -194,7 +194,7 @@ class LayerView(QWidget):
         cell: int = CELL,
     ) -> None:
         """``image``, the picture placed by Qt, its cells ``cell`` pixels
-        square, over ``ground`` or the checkerboard, ``ring`` round its
+        square, over ``ground`` or the checkerboard, ``ring`` around its
         place, scrolled into view where it moved."""
         moved = ring is not None and ring != self.canvas.ring
         self.canvas.show_layer(image, ground, ring, cell)

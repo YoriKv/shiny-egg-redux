@@ -46,7 +46,7 @@ from shiny_egg.sprite_previews import LAYER1_ROW, SpriteColors
 from shiny_egg.stages import StageMap
 from shiny_egg.ui.header_fields import COMBO_SAMPLE
 from shiny_egg.ui.matching_palettes import MatchingPalettes
-from shiny_egg.ui.messages import Fold, note
+from shiny_egg.ui.messages import Fold, note, push_button
 from shiny_egg.ui.render import enlarged, raster_to_image
 from shiny_egg.ui.searchable_combo import StillComboBox
 from shiny_egg.ui.sprite_preview_widgets import Swatches
@@ -73,7 +73,7 @@ FEATURE_OFF = (
 #: its tooltip.
 NO_TILESET = "(no tileset has these files)"
 TILESET_TIP = (
-    "Set all {count} slots to the files of one of the level header's {tilesets}. "
+    "Set all {count} slots to the files of one of the level header's {tilesets}.\n"
     "The slots keep the files, not the tileset."
 )
 #: The matching palettes' tooltip while they offer some, where no level has the
@@ -83,7 +83,7 @@ MATCHES_TIP = (
 )
 MATCHES_NONE = "Matching palettes: no level uses this tileset."
 MATCHES_NO_TILESET = "Matching palettes: no tileset has these files."
-EDIT_TIP = "Edit {name}'s pixels in the Pixel Editor"
+EDIT_TIP = "Edit {name}'s pixels in the Pixel Editor."
 #: How many times a slot's tiles are enlarged.
 ZOOM = 2
 #: The pixels a byte of a slot's file holds, at 4bpp.
@@ -157,8 +157,9 @@ SPRITE_GRAPHICS = Changing(
     color_rows=2,
     colors_tip="The colors of the two sprite palette rows it changes.",
     picture_tip=(
-        "Drawn in the first palette row the palette chosen above changes, or in "
-        "sprite palette row 0 where none is chosen. A sprite may use another row."
+        "Shown in the first palette row the chosen palette changes, or in sprite "
+        "palette row 0 with none chosen.\n"
+        "A sprite may use another row."
     ),
     sample=GRAPHICS_SAMPLE,
 )
@@ -177,12 +178,14 @@ LAYER1_GRAPHICS = Changing(
     drawn_in=_layer1_drawn_in,
     color_rows=3,
     colors_tip=(
-        "The colors it changes: palette rows 4 and 5, then the last four of rows "
-        "1 to 3."
+        "The colors it changes:\n"
+        "• All of palette rows 4 and 5\n"
+        "• The last four of rows 1 to 3"
     ),
     picture_tip=(
-        "Drawn in palette row 4 of the palette chosen above, or of BG1 Palette "
-        "$00 where none is chosen. The level's tiles may use another row."
+        "Shown in palette row 4 of the chosen palette, or of BG1 Palette $00 with "
+        "none chosen.\n"
+        "The level's tiles may use another row."
     ),
     sample="LZ2 $AB  BG1 tilesets $0, $0 and more MM",
 )
@@ -308,9 +311,7 @@ class ChangerSection(Fold):
             box.activated.connect(
                 lambda at, s=slot, b=box: self._chosen(s, b.itemData(at))
             )
-            edit = QPushButton(EDIT)
-            edit.setAutoDefault(False)
-            edit.clicked.connect(lambda _=False, s=slot: self._edit(s))
+            edit = push_button(EDIT, lambda s=slot: self._edit(s))
             picture = QLabel()
             picture.setToolTip(changing.picture_tip)
             form.addRow(f"{name}:", _cell((box, edit), picture))

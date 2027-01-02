@@ -4,7 +4,7 @@ paints it: no emulator, no timer, no buttons.
 - **Square pixels.** A SNES stretches its 256 columns across a 4:3 screen;
   the canvas does not, and a picture for judging a jump agrees with the
   canvas about what a block looks like.
-- **Whole-number scaling in the screen's own pixels, nearest neighbour**, so
+- **Whole-number scaling in the screen's own pixels, nearest neighbor**, so
   every picture pixel covers as many physical pixels as the next on a display
   scaled by a fraction too, as the canvas's do. Below 1:1 the whole number
   would be zero, so a window smaller than a picture fits it instead.
@@ -23,7 +23,7 @@ FRAME_HEIGHT = 239
 #: The scale the window opens at.
 DEFAULT_SCALE = 2
 
-#: Round the picture. Not a theme color: a surround that changes with the
+#: Around the picture. Not a theme color: a surround that changes with the
 #: palette reads as part of the game.
 LETTERBOX = QColor(0, 0, 0)
 
@@ -32,7 +32,7 @@ def placement(
     width: int, height: int, across: int, down: int
 ) -> tuple[int, int, int, int]:
     """Where a ``width`` by ``height`` picture goes in an area ``across`` by
-    ``down``, all in physical pixels: centred, at the largest whole scale
+    ``down``, all in physical pixels: centered, at the largest whole scale
     that fits, or fitted keeping its shape where none does. ``(x, y, width,
     height)``."""
     scale = min(across // width, down // height)

@@ -1,4 +1,4 @@
-"""A sprite's behaviour marks (:mod:`shiny_egg.sprite_behavior`) as the
+"""A sprite's behavior marks (:mod:`shiny_egg.sprite_behavior`) as the
 canvas draws them: one look per kind, in :data:`~shiny_egg.ui.canvas.BEHAVIOUR`.
 
 - a zone: a dashed rectangle over a faint wash, with no bottom edge when it
@@ -39,7 +39,7 @@ RING_SIDES = 64
 
 @dataclass(frozen=True)
 class Drawing:
-    """What the canvas is handed for some behaviour marks."""
+    """What the canvas is handed for some behavior marks."""
 
     marks: tuple[Drawn, ...] = ()
     tints: tuple[Tint, ...] = ()

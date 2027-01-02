@@ -22,11 +22,11 @@ reads it (and with :mod:`shiny_egg.asset_loading`'s readers):
   :data:`LOADERS`.
 - **What is not a tilemap**: the Mode 7 character sets
   :data:`MODE7_CHARACTERS` sit in the same table and folder and are left
-  out: they are graphics files, in the graphics catalogue.
+  out: they are graphics files, in the graphics catalog.
 - **A tilemap the project added** (:data:`yi_tools.added_graphics.TILEMAP`)
   is listed from the records file
   (:data:`~shiny_egg.graphics_catalog.ADDED_RECORDS`) as the workspace or
-  its view has it, as the graphics catalogue lists the added graphics
+  its view has it, as the graphics catalog lists the added graphics
   files (:func:`catalogue_in`), after the cartridge's files
   (:func:`added_tilemap`).
 
@@ -80,14 +80,15 @@ from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.header import BG2_TILESET, BG3_TILESET, MODE_FIELD
 from shiny_egg.palette_map import PaletteTables
 from shiny_egg.project import ASSETS_NAME, Project
-from shiny_egg.workspace import Reads, saved
+from shiny_egg.wording import ids
+from shiny_egg.workspace import Reads
 from yi_tools import asm_lex
 from yi_tools.added_graphics import TILEMAP, AddedFile
 
-#: The folder the catalogue lists, within the assets root.
+#: The folder the catalog lists, within the assets root.
 FOLDER = PurePosixPath("Tilemaps")
 
-#: The banks the catalogue reads, within the game folder.
+#: The banks the catalog reads, within the game folder.
 BANKS = tuple(
     PurePosixPath(f"Banks/Bank{bank}.asm")
     for bank in ("00", "01", "02", "04", "06", "0C", "0F", "10", "11", "17", "57")
@@ -152,7 +153,7 @@ class Scene:
     row: int
     placements: tuple[tuple[str, int], ...] = ()
     #: The ``DATA_scene_palette_layout`` program its colors come from, or
-    #: ``None`` where the catalogue does not run it.
+    #: ``None`` where the catalog does not run it.
     palette: int | None = None
     #: For one variant of several: the screens said together, with ``{}``
     #: for the variants' words ("the world maps of worlds {}"), and its own.
@@ -167,12 +168,12 @@ class Scene:
     #: The pointer slots its palette program's indirect copies read, each
     #: with its blob offset.
     palette_slots: tuple[tuple[int, int], ...] = ()
-    #: For a Mode 7 scene, the palette catalogue's entry of its colors
+    #: For a Mode 7 scene, the palette catalog's entry of its colors
     #: (:data:`shiny_egg.palettes.MODE7_FAMILY`), which its map is drawn
     #: under.
     colors: str = ""
-    #: For a screen whose palette program the catalogue does not run here,
-    #: the palette catalogue's entry of its whole CGRAM, which its layers
+    #: For a screen whose palette program the catalog does not run here,
+    #: the palette catalog's entry of its whole CGRAM, which its layers
     #: are drawn under.
     screen_colors: str = ""
     #: For a screen that copies its colors in a loop of its own and has no
@@ -330,14 +331,14 @@ MINI_BATTLE_ENDINGS = tuple(
 
 #: The title screen's two versions: ``CODE_load_title_screen_gfx``,
 #: ``CODE_1781A4`` and ``CODE_00BAEA`` pick one file and the colors each by
-#: the same test, ``$011A`` = ``$80`` or the final world open. Its island is
-#: a Mode 7 map ``CODE_1781A4`` copies to word ``$0800`` of the plane. Its
-#: row puts BG1 and BG2 on one tilemap at ``$3C00``: BG1 shows the sky's
-#: rows in 16x16 tiles, BG2 the logo's in 8x8 (its vertical scroll brings
-#: them to the top). Its palette program is not run here: its colors are
-#: its palette catalogue entry's. It is resident: the characters below the
-#: sky's keep what the screen before left, and those past the logo's are
-#: the nametable.
+#: the same test, ``!RAM_YI_TitleScreen_Reason`` = ``$80`` or the final
+#: world open. Its island is a Mode 7 map ``CODE_1781A4`` copies to word
+#: ``$0800`` of the plane. Its row puts BG1 and BG2 on one tilemap at
+#: ``$3C00``: BG1 shows the sky's rows in 16x16 tiles, BG2 the logo's in
+#: 8x8 (its vertical scroll brings them to the top). Its palette program is
+#: not run here: its colors are its palette catalog entry's. It is
+#: resident: the characters below the sky's keep what the screen before
+#: left, and those past the logo's are the nametable.
 _TITLE = dict(
     group=Group.TITLE,
     program=0x004F,
@@ -700,11 +701,7 @@ class LevelTables:
 
     bg2: tuple[tuple[int, int], ...]
     bg3: tuple[int, ...]
-    bg3_actions: tuple[int, ...] = ()
-    #: ``DATA_04FB6E`` to ``DATA_04FC6E``: the BG2 X, BG2 Y, BG3 X and BG3 Y
-    #: scroll rates of each BG scroll setting
-    #: (:func:`shiny_egg.parallax.rates`).
-    scroll_rates: bytes = b""
+    bg3_actions: tuple[int, ...]
 
     def bg3_off(self, tileset: int) -> bool:
         """Whether BG3 tileset ``tileset`` takes BG3 off the main and sub
@@ -771,16 +768,12 @@ BG3_BEHAVIORS = {
     BG3_COPIED: "does not load the Layer 3 file to the screen",
     # CODE_04FE43: a frame count and an offset taken at the load.
     0x1A: "moves Layer 3 by itself as the level runs",
-    # CODE_04FF06: BG3's position from $60B0 and $60B2.
+    # CODE_04FF06: BG3's position from !EXRAM_YI_Player_XPosRelCamLo and
+    # !EXRAM_YI_Player_YPosRelCamLo.
     0x1C: "sets Layer 3's position by its own rule",
     # CODE_04FE43: BG3 on the camera plus an eighth of a frame count.
     0x2D: "moves Layer 3 by itself as the level runs",
 }
-
-
-def catalogue(project: Project) -> tuple[TilemapFile, ...]:
-    """:func:`catalogue_in` of ``project`` as saved."""
-    return catalogue_in(saved(project))
 
 
 def catalogue_in(reads: Reads) -> tuple[TilemapFile, ...]:
@@ -795,7 +788,7 @@ def catalogue_in(reads: Reads) -> tuple[TilemapFile, ...]:
 
 
 def level_tables(project: Project) -> LevelTables:
-    """What ``project``'s level tilemap loaders read, as :func:`catalogue`."""
+    """What ``project``'s level tilemap loaders read, as :func:`catalogue_in`."""
     return _read(project)[1]
 
 
@@ -893,8 +886,7 @@ def _level_tables(texts: Mapping[PurePosixPath, str]) -> LevelTables:
     rows = _data(texts, "DATA_bg3_tilemap_table", "DATA_01E9AE")
     bg3 = [0] + [rows[at] | rows[at + 1] << 8 for at in range(0, len(rows) - 2, 3)]
     actions = [0] + [rows[at + 2] for at in range(0, len(rows) - 2, 3)]
-    rates = _data(texts, "DATA_04FB6E", "DATA_04FC6E")
-    return LevelTables(tuple(bg2), tuple(bg3), tuple(actions), rates)
+    return LevelTables(tuple(bg2), tuple(bg3), tuple(actions))
 
 
 def scene_row(texts: Mapping[PurePosixPath, str], routine: str) -> int:
@@ -1005,7 +997,7 @@ def scenes(texts: Mapping[PurePosixPath, str], read: Loading) -> tuple[Scene, ..
         for loads, numbers in alike.items():
             direct_page, palette_slots, ends, shows, screen_colors = loads
             if spec.group is Group.MINI_BATTLES:
-                words = ", ".join(f"${number:02X}" for number in numbers)
+                words = ids(numbers)
             else:
                 words = ", ".join(str(number + 1) for number in numbers)
             screen = (spec.screen if len(numbers) == 1 else spec.plural).format(words)
@@ -1128,7 +1120,7 @@ def program_tilemaps(
 def level_tilemap_files(
     levels: LevelTables,
     fields: Sequence[int],
-    tilemaps: Sequence[int | None] | None = None,
+    tilemaps: Sequence[int | None] | None,
 ) -> tuple[int | None, int | None]:
     """The file numbers ``CODE_load_bg2_tilemap`` and
     ``CODE_load_bg3_tilemap`` decompress for a level whose header holds
@@ -1222,7 +1214,7 @@ def level_tilemaps(
     return frozenset(one for one in files if one.name in names)
 
 
-# -- the catalogue -------------------------------------------------------------
+# -- the catalog ---------------------------------------------------------------
 
 
 def _catalogue(
@@ -1343,7 +1335,7 @@ def _catalogue(
 
 def _tilesets(noun: str, tilesets: list[int]) -> str:
     plural = "s" if len(tilesets) > 1 else ""
-    return f"{noun}{plural} {', '.join(f'${one:02X}' for one in tilesets)}"
+    return f"{noun}{plural} {ids(tilesets)}"
 
 
 def _purpose(said: list[tuple[Group, str, str, str]]) -> str:

@@ -1,4 +1,4 @@
-"""What the graphics and tilemap catalogues both read from a project's
+"""What the graphics and tilemap catalogs both read from a project's
 source: which slot names each compressed file, what each scene and each
 caller of the decompressors loads, and the cache that reads them again only
 when they move.
@@ -121,7 +121,7 @@ def stamp(project: Project, relative: Path) -> tuple[str, int, int]:
     modification time."""
     path = project.overlay / relative
     if not path.is_file():
-        path = project.roots[relative.parts[0]].joinpath(*relative.parts[1:])
+        path = project.stock_path(relative)
     stat = path.stat()
     return str(path), stat.st_size, stat.st_mtime_ns
 
@@ -161,7 +161,7 @@ class Reading[T]:
 
 
 class Joined[S, T]:
-    """A catalogue's stock files (a :class:`Reading`'s value) joined with
+    """A catalog's stock files (a :class:`Reading`'s value) joined with
     the added files a records file's bytes declare: the last few joins kept
     while the stock value is the same, so a saved project and its
     workspace's view, which differ only in the records, share it."""
@@ -421,7 +421,7 @@ def _direct_page(
 
 #: The callers of the decompressors whose file numbers
 #: :mod:`yi_tools.loaders` cannot resolve, by routine, each with what the
-#: catalogues read its numbers from instead.
+#: catalogs read its numbers from instead.
 READ_ELSEWHERE = {
     "CODE_load_compressed_gfx_files": "the scene programs (program_entries)",
     "CODE_01E84F": "a level's BG2 tilemap: DATA_bg2_tilemap_gfx_entries",
@@ -450,7 +450,7 @@ def file_loaders(texts: Mapping[PurePosixPath, str]) -> tuple[loaders.Loader, ..
     ``texts``, with the file numbers it passes
     (:func:`yi_tools.loaders.resolve`), resolved once for the same texts.
     A caller whose numbers are not resolved and :data:`READ_ELSEWHERE` does
-    not account for is refused by name: the catalogues would miss what it
+    not account for is refused by name: the catalogs would miss what it
     loads."""
     found = _resolved(tuple((relative, texts[relative]) for relative in LOADER_FILES))
     for one in found:
@@ -463,7 +463,7 @@ def file_loaders(texts: Mapping[PurePosixPath, str]) -> tuple[loaders.Loader, ..
 
 
 def loader_key(loader: loaders.Loader) -> str:
-    """The label a catalogue says ``loader``'s files by: the table it reads
+    """The label a catalog says ``loader``'s files by: the table it reads
     them from, else its routine."""
     return loader.routine if loader.how == loaders.IMMEDIATE else loader.how
 

@@ -33,6 +33,22 @@ class InEffect:
 #: other than the level's own, of a level where none does.
 NO_CHANGES: Mapping[int, InEffect] = MappingProxyType({})
 
+#: The sprites whose art depends on how BG2 follows the camera, by stock ID: a
+#: custom sprite counts as its base. An edit of BG2's rates in the level's
+#: BG scroll setting captures these again and no other
+#: (``docs/editor/scroll-settings.md``, before a build).
+SCROLLED_BY_BG2 = frozenset(
+    (
+        0x083,  # Bowser Fight Cloud
+        0x0A6,  # Incoming Chomp
+        0x0A7,  # Incoming Chomp, a group
+        0x0AA,  # Background Shy Guy
+    )
+)
+#: BG2's rates in a level's BG scroll setting, as art is asked for under them:
+#: the X word, then the Y word. None where they are the built ROM's.
+BUILT_RATES = b""
+
 
 @dataclass(frozen=True)
 class SpriteArt:

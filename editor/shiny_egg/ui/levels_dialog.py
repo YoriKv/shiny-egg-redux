@@ -30,7 +30,7 @@ once its reading lands, and scrolls it to the middle, unless the search
 hides it.
 
 The Nickname column is the editor's own name for a level, edited in place and
-written to the project at once through ``rename`` (the pane's
+written to the project immediately through ``rename`` (the pane's
 ``set_nickname``): not a staged change and no undo step. A reading that lands
 while a nickname is being edited waits for the edit to end.
 ``docs/editor/levels-window.md`` is the design.
@@ -97,25 +97,20 @@ from yi_tools.features import EXPANDABLE_LEVELS
 
 TITLE = "Levels"
 HINT = (
-    "Every level in the project and the ROM space it uses, unsaved changes "
-    "included. Double-click a level to open it, or its nickname to rename its "
-    "tab. A deleted level takes no space; Save writes the changes made here."
+    "Every level and the ROM space it uses, unsaved changes included. A deleted "
+    "level takes no space.\n"
+    "• Double-click a level to open it, or its nickname to rename its tab\n"
+    "• Save writes the changes made here"
 )
 #: Asked when Delete or Delete All finds Expandable levels off.
 FEATURE_NEEDED = f"Deleting a level needs {EXPANDABLE_LEVELS.name} turned on."
-FEATURE_DETAIL = (
-    "Turn it on in Project > Features, then delete the level. A deleted level "
-    f"is left empty, which works only with {EXPANDABLE_LEVELS.name} on."
-)
+FEATURE_DETAIL = "Turn it on in Project > Features, then delete the level."
 #: Revert's tooltip.
 REVERT_TIP = "Revert to the stock version of the level."
 READING = "Reading the levels..."
 UNREAD = "Could not read the levels: {reason}"
 #: Said while the room the compressed graphics leave waits on a build.
-UNBUILT = (
-    "Build the project (File > Build) to list the levels: the build measures "
-    "how much space the graphics leave for level data."
-)
+UNBUILT = "Build the project (File > Build) to list the levels and the space they use."
 COLUMNS = (
     "Level",
     "Stage",
@@ -206,7 +201,7 @@ class TargetPicker(QDialog):
         nicknames: Nicknames,
         source: int,
     ) -> int | None:
-        """The level picked, or ``None`` once cancelled."""
+        """The level picked, or ``None`` once canceled."""
         dialog = cls(workspace, stage_map, nicknames, source, parent)
         return dialog.target if dialog.exec() == QDialog.DialogCode.Accepted else None
 

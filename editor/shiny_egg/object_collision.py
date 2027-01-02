@@ -35,16 +35,16 @@ from shiny_egg.wording import quantity
 #: Each secondary tag a page carries, as ``docs/yi/superfx.md`` §3.3.2 names
 #: it, and what it does to the player in a sentence.
 TAGS: Mapping[int, tuple[str, str]] = {
-    1: ("snow", "puffs snow when stood on, under BG1 tileset 4"),
+    1: ("snow", "puffs snow when stood on, under BG1 tileset $04"),
     2: ("soap", "soap underfoot"),
     3: ("squishy block", "dents when stood on or bumped from below"),
     4: ("mud", "mud underfoot, splashing"),
-    5: ("lava", "kills the player on any contact"),
+    5: ("lava", "kills Yoshi on any contact"),
     6: ("coin", "collected on contact"),
     7: ("sprite block", "hit from below, releases the sprite the tile picks"),
     8: ("breakable", "broken by a head hit, a ground pound or a sprite"),
     9: ("train track", "Train Yoshi's rails"),
-    10: ("hurt", "hurts the player on any contact"),
+    10: ("hurt", "hurts Yoshi on any contact"),
     11: ("post", "a ground pound drives it in"),
     12: ("stairs, rising right", "walked along as a stair"),
     13: ("stairs, rising left", "walked along as a stair"),
@@ -53,19 +53,19 @@ TAGS: Mapping[int, tuple[str, str]] = {
     16: ("Super Baby Mario block", "solid only while Baby Mario is Super"),
     17: ("donut lift", "drops as a donut lift when stood on"),
     18: ("number platform", "sets off a number platform when stood on"),
-    19: ("waterfall", "splashes the player and pushes them down"),
+    19: ("waterfall", "splashes Yoshi and pushes him down"),
     20: (
         "pipe",
-        "entered from the directions the tile allows; a Shy Guy placed on it"
-        " spawns more Shy Guys",
+        "entered from the directions the tile allows; a Shy Guy placed on it keeps "
+        "sending out more",
     ),
     21: ("snowy tree", "drops a burst of snow when touched"),
     22: ("switch coin", "a coin while the ! switch runs"),
     23: ("ice", "ice underfoot"),
     24: ("unstable snow platform", "falls as a snow platform when stood on"),
-    25: ("hurts from above", "hurts the player standing on it"),
-    26: ("icicle", "hurts the player from below"),
-    27: ("spikes", "kills the player on any contact"),
+    25: ("hurts from above", "hurts Yoshi standing on it"),
+    26: ("icicle", "hurts Yoshi from below"),
+    27: ("spikes", "kills Yoshi on any contact"),
 }
 
 #: The ``DATA_0AEBBC`` bits a pipe mouth is entered by, as the player comes.

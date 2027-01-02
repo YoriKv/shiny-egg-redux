@@ -1,7 +1,7 @@
 """Where a level's graphics come from: the graphics file, and the palette,
 of the characters one selected object or sprite draws, what Project >
 Graphics' From Selected Object finds; and for every character the current
-level draws, the palettes each file is drawn with there (:func:`level_usage`).
+level draws, the palettes each file is drawn with there (:func:`usage`).
 
 One route for all: **character, VRAM address, the scene-program entry that
 loaded it there, file.** An object's characters are those of the cells it
@@ -83,7 +83,7 @@ class VramFiles:
     (:class:`~shiny_egg.asset_loading.SliceEntry`) write the bytes they say;
     an LZ2 entry the whole file, so
     one whose number names no graphics file (a tilemap, whose length the
-    catalogue does not know), or one that may be several, is left out. A
+    catalog does not know), or one that may be several, is left out. A
     Mode 7 file is unpacked into the high byte of each word from its
     destination on, a pixel a byte (:func:`~shiny_egg.graphics_layouts.mode7_lane`),
     and its offset at a byte is that pixel's, an index into its lane. What
@@ -359,34 +359,11 @@ def selection_source(
     """Where the one record ``selection`` holds (:func:`selected_record`)
     draws its characters from, in the level whose header holds ``fields`` in
     ``world`` under its graphics setting ``graphics``, with ``files`` the
-    catalogue, ``read`` what the loaders read and ``file_bytes`` each file's
+    catalog, ``read`` what the loaders read and ``file_bytes`` each file's
     bytes as the level was loaded with them."""
     (uid,) = selection
     return source(
         record_characters(snapshot, document, uid, art),
-        VramFiles.of_level(files, read, fields, world, graphics=graphics),
-        file_bytes,
-    )
-
-
-def level_usage(
-    snapshot: LevelSnapshot,
-    document: Level,
-    art: Callable[[PlacedSprite], SpriteArt | None],
-    files: Sequence[GraphicsFile],
-    read: Loading,
-    fields: Sequence[int],
-    world: int,
-    file_bytes: Callable[[GraphicsFile], bytes],
-    *,
-    graphics: Sequence[int | None] | None,
-) -> Usage:
-    """How many distinct characters of each file each palette draws in the
-    level ``snapshot`` is a picture of (:func:`level_characters`), with the
-    arguments :func:`selection_source` takes. A file the level draws
-    nothing of is not in it."""
-    return usage(
-        level_characters(snapshot, document, art),
         VramFiles.of_level(files, read, fields, world, graphics=graphics),
         file_bytes,
     )
@@ -398,9 +375,9 @@ def usage(
     file_bytes: Callable[[GraphicsFile], bytes],
     changed: Collection[VramFiles] = (),
 ) -> Usage:
-    """How many of ``characters`` each palette draws of each file, as
-    :func:`source` finds their files: :func:`level_usage` past the
-    characters, which reads no widget or document and so runs on a
-    thread."""
+    """How many of ``characters``, a level's (:func:`level_characters`), each
+    palette draws of each file, as :func:`source` finds their files; a file
+    the level draws nothing of is not in it. It reads no widget or document,
+    and so runs on a thread."""
     found = source(characters, vram, file_bytes, changed)
     return {one.file: one.rows for one in found.files}

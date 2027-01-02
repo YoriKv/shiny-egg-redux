@@ -89,7 +89,7 @@ class OffGrid(LoaderStopped):
 
 class PagesSpent(LoaderStopped):
     """The level has used up its screen pages: the record reaches a screen
-    without a page when the cursor comes round to 0, or it leaves the grid
+    without a page when the cursor comes around to 0, or it leaves the grid
     after a screen was given page 0, the page of screens without one
     (``docs/yi/level-canvas.md``). The record is where the pages ran out,
     not what spent them."""
@@ -203,7 +203,7 @@ def load_in_place(core: MesenCore, symbols: SymbolTable) -> None:
 
 def _pages_spent(core: MesenCore, screen: int) -> bool:
     """At :data:`OVERFLOW`, asked for ``screen``: whether the level has used
-    up its screen pages. Either the cursor came round to 0 for a screen on the
+    up its screen pages. Either the cursor came around to 0 for a screen on the
     grid, or a screen was given page 0 before the stop: the cursor has counted
     more pages than :data:`SLOTS` holds taken."""
     if screen < SCREEN_COUNT:

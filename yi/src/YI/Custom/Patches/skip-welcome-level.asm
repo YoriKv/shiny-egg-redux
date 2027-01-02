@@ -1,6 +1,6 @@
 ; @name Skip Welcome Level
-; @description Skips Welcome to Yoshi's Island: the stork prologue ends on the world map, at 1-1. With
-; @description Skip Prologue, a new save starts on the world map.
+; @description The opening story leads to the world map, at 1-1, instead of Welcome to Yoshi's
+; @description Island. With Skip Prologue, a new save starts on the world map.
 ; @author Shiny Egg
 ; @category Skips and Speedups
 ;

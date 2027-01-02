@@ -44,8 +44,8 @@ other slot may play it.
 
 :func:`read` and :func:`read_set` refuse by name a file that breaks a rule and
 keep the keys they do not know. :func:`migrate` rewrites a folder of the
-earlier form, where a package's file held the settings it now takes from a
-set.
+earlier form, where a package's file held the music ID and echo a set now
+gives it, and a set's its item locks.
 
 **Two sets on one setting** are refused by name (:func:`checked`; a bound
 template's setting counted as its set's), as are two sets on one bound
@@ -63,6 +63,8 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+
+from yi_tools.project_file import json_object, name_of, read_text
 
 #: The suffix of a song's settings file.
 SUFFIX = ".json"
@@ -100,7 +102,7 @@ ECHO_DELAYS = range(16)
 #: plays at, and its loudest.
 NO_LOOP = "none"
 VOLUMES = range(256)
-#: The keys a package has and a track has not, and the other way round.
+#: The keys a package has and a track has not, and the other way around.
 PACKAGE_KEYS = ("samples",)
 TRACK_KEYS = ("loop", "volume")
 #: The keys this module reads.
@@ -108,11 +110,11 @@ KEYS = ("name", "source", *PACKAGE_KEYS, *TRACK_KEYS)
 #: The keys that say which music IDs play a song, and in which set: a song
 #: set's alone.
 ID_KEYS = ("settings", "setting", "set")
-#: The other keys an earlier package's file held, a song set's but for
-#: ``deny_items`` (:data:`ITEM_LOCKS_FILE`'s, which an earlier set's held too);
-#: and every key an earlier one held (:func:`migrate`).
+#: The other keys a song set's file holds or, for ``deny_items``, an earlier
+#: one's held (:data:`ITEM_LOCKS_FILE`'s).
 SET_OWN_KEYS = ("template", "deny_items", "echo", "downsample", "give_up_sounds")
-MOVED_KEYS = (*ID_KEYS, *SET_OWN_KEYS)
+#: The set's keys an earlier package's file held (:func:`migrate`).
+EARLIER_KEYS = ("setting", "set", "echo")
 #: The command that runs :func:`migrate`, as a refusal names it.
 MIGRATE_COMMAND = "uv run yi audio migrate <music folder>"
 
@@ -247,9 +249,9 @@ TEMPLATES = {
         "Level",
         DEFAULT_SET,
         about=(
-            "A song for a level. It loads with the game's sound effects and "
-            "the short jingles the world map leaves loaded, such as the goal "
-            "and player down jingles."
+            "A song for a level. Loads with:\n"
+            "• The game's sound effects\n"
+            "• The short jingles, such as goal and player down"
         ),
     ),
     # The songs a boss room's code asks for while it runs
@@ -267,9 +269,11 @@ TEMPLATES = {
         ),
         stock=BOWSER_ROOM,
         about=(
-            "The songs of a boss room: the room's music, Kamek's arrival, "
-            "the fight and the music when the boss is beaten. The game "
-            "switches between them without loading."
+            "The songs of a boss room, switched between without loading:\n"
+            "• The room\n"
+            "• Kamek's arrival\n"
+            "• The fight\n"
+            "• The boss beaten"
         ),
     ),
     # The giant Baby Bowser's fight and the cinema after it
@@ -288,9 +292,8 @@ TEMPLATES = {
         bound=True,
         serves="the giant Baby Bowser's fight",
         about=(
-            "The songs of the fight with the giant Baby Bowser and of the "
-            "scene after it. The game loads this song set by itself when "
-            "the fight starts."
+            "The songs of the giant Baby Bowser fight and the scene after it. Loads "
+            "by itself when the fight starts."
         ),
     ),
     # The staff roll (docs/yi/audio-songs.md "The Credits template"): the
@@ -309,8 +312,7 @@ TEMPLATES = {
         bound=True,
         serves="the credits",
         about=(
-            "The two songs of the credits. The game loads this song set by "
-            "itself after Baby Bowser's fight."
+            "The two songs of the credits. Loads by itself after Baby Bowser's fight."
         ),
     ),
     # The world map (docs/yi/audio-songs.md "The World map template"): its
@@ -332,9 +334,8 @@ TEMPLATES = {
         serves="the world map",
         own_songs=(0x01, *MAP_THEMES),
         about=(
-            "The world map's music, one song for each world or one for all "
-            "of them. The short jingles levels play, such as the goal and "
-            "player down jingles, stay as they are."
+            "The world map's music: one song for each world, or one for all.\n"
+            "Short jingles in levels, such as goal and player down, stay as they are."
         ),
     ),
     # The intro (docs/yi/audio-songs.md "The Intro template"): the stork's
@@ -352,9 +353,8 @@ TEMPLATES = {
         serves="the intro",
         own_songs=(0x01, 0x02),
         about=(
-            "The music of the opening scene, after a new game is started, "
-            "and of the first level, Welcome to Yoshi's Island. The game "
-            "loads this song set by itself."
+            "The music of a new game's opening scene and of Welcome to Yoshi's "
+            "Island. Loads by itself."
         ),
     ),
     # The title screen and the opening story (docs/yi/audio-songs.md "The
@@ -375,8 +375,7 @@ TEMPLATES = {
         serves="the title screen",
         sounds=TITLE_SOUNDS,
         about=(
-            "The music of the title screen and of the story the game opens "
-            "with at power-on. The game loads this song set by itself at "
+            "The music of the title screen and the opening story. Loads by itself at "
             "power-on and after a game over."
         ),
     ),
@@ -480,38 +479,21 @@ def parse(path: Path, text: str) -> CustomSong:
     """The song ``text`` holds, ``path`` its file: refused by name for a
     file that is not a JSON object, a name that is not one line of text and a
     source that is not a file name; for a package, a key of the earlier form
-    (:data:`MOVED_KEYS`), samples that are not a folder's name, and a track's
-    key; for a track, what :func:`_track` says."""
+    (:data:`EARLIER_KEYS`) and what :func:`_package` says; for a track, what
+    :func:`_track` says."""
     id = song_id(path)
-    held = json_object(path, text)
-    name = _name(path, held)
+    held = json_object(path, text, CustomSongError)
+    name = name_of(path, held, CustomSongError)
     source = _source(path, id, held)
     if not _is_package(source):
         return _track(path, id, name, source, held)
-    if found := [key for key in MOVED_KEYS if key in held]:
+    song = _package(path, id, name, source, held)
+    if found := [key for key in EARLIER_KEYS if key in held]:
         raise CustomSongError(
             f"{path.name}: {_belong(found)} to a song set: the file is in an "
             f"earlier form, which `{MIGRATE_COMMAND}` converts"
         )
-    return _package(path, id, name, source, held)
-
-
-def json_object(path: Path, text: str) -> dict:
-    """The JSON object ``text`` holds, refused by name when it is none."""
-    try:
-        held = json.loads(text)
-    except json.JSONDecodeError as error:
-        raise CustomSongError(f"{path.name} is not JSON: {error}") from None
-    if not isinstance(held, dict):
-        raise CustomSongError(f"{path.name} does not hold a JSON object")
-    return held
-
-
-def _name(path: Path, held: dict) -> str:
-    name = held.get("name")
-    if not isinstance(name, str) or not name.strip() or "\n" in name:
-        raise CustomSongError(f"{path.name}: name is not a line of text")
-    return name
+    return song
 
 
 def _source(path: Path, id: str, held: dict) -> str:
@@ -534,18 +516,24 @@ def _belong(keys: Sequence[str]) -> str:
 
 
 def _package(path: Path, id: str, name: str, source: str, held: dict) -> CustomSong:
-    """The package ``held`` declares (:func:`parse`), its keys of the
-    earlier form left out."""
+    """The package ``held`` declares, its :data:`EARLIER_KEYS` left out:
+    refused by name for a track's key, any other key of a song set's, and
+    samples that are not a folder's name."""
     if found := [key for key in TRACK_KEYS if key in held]:
         raise CustomSongError(
             f"{path.name}: {_belong(found)} to a track, and {source} is a package"
+        )
+    set_keys = [key for key in (*ID_KEYS, *SET_OWN_KEYS) if key not in EARLIER_KEYS]
+    if found := [key for key in set_keys if key in held]:
+        raise CustomSongError(
+            f"{path.name}: {_belong(found)} to a song set, and {source} is a package"
         )
     samples = held.get("samples")
     if samples is not None and (not isinstance(samples, str) or not samples.strip()):
         raise CustomSongError(
             f"{path.name}: samples is not the name of a folder of shared samples"
         )
-    known = (*KEYS, *MOVED_KEYS)
+    known = (*KEYS, *EARLIER_KEYS)
     return CustomSong(
         id,
         name,
@@ -656,17 +644,9 @@ def _track(path: Path, id: str, name: str, source: str, held: dict) -> CustomSon
     )
 
 
-def read_text(path: Path) -> str:
-    """``path``'s text, refused by name when it is not UTF-8."""
-    try:
-        return path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as error:
-        raise CustomSongError(f"{path.name} is not UTF-8 text: {error}") from None
-
-
 def read(path: Path) -> CustomSong:
     """The song in file ``path`` (:func:`parse`)."""
-    return parse(path, read_text(path))
+    return parse(path, read_text(path, CustomSongError))
 
 
 def text(song: CustomSong) -> str:
@@ -1000,7 +980,7 @@ def parse_set(path: Path, text: str) -> SongSet:
     give_up_sounds that is not a list of entries, on a bound template
     (:attr:`Template.bound`) any of :data:`BOUND_KEYS`, and the earlier form's
     deny_items."""
-    return _set(path, json_object(path, text))
+    return _set(path, json_object(path, text, CustomSongError))
 
 
 def _set(path: Path, held: dict) -> SongSet:
@@ -1011,7 +991,7 @@ def _set(path: Path, held: dict) -> SongSet:
             f"{path.name}: deny_items belongs in {ITEM_LOCKS_FILE}, by music ID: "
             f"the file is in an earlier form, which `{MIGRATE_COMMAND}` converts"
         )
-    name = _name(path, held)
+    name = name_of(path, held, CustomSongError)
     template = held.get("template")
     if template not in TEMPLATES:
         listed = ", ".join(f'"{key}"' for key in TEMPLATES)
@@ -1108,7 +1088,7 @@ def _echoes(
 
 def read_set(path: Path) -> SongSet:
     """The set in file ``path`` (:func:`parse_set`)."""
-    return parse_set(path, read_text(path))
+    return parse_set(path, read_text(path, CustomSongError))
 
 
 def set_text(group: SongSet) -> str:
@@ -1156,23 +1136,21 @@ def read_sets(folder: Path) -> tuple[SongSet, ...]:
 
 # --- The earlier form ---------------------------------------------------------
 
-#: The entries ``"give_up_sounds": true`` gave up: the global pack's last
-#: four.
-GIVEN_UP = (0x14, 0x15, 0x16, 0x17)
-
 
 def migrate(folder: Path) -> tuple[Path, ...]:
     """Rewrite the music folder ``folder`` from the earlier form, where a
-    package's file held its own settings and a set's its music IDs' item locks,
-    into this one; the files written, none for a folder already in it.
+    package's file held its own :data:`EARLIER_KEYS` and a set's its music IDs'
+    item locks, into this one; the files written, none for a folder already in
+    it.
 
     - A package's file keeps its own keys. Its echo goes to every slot that
-      names the song and has none; with music IDs, its settings become a
+      names the song and has none; its ``setting`` becomes the music ID of a
       Level set of the one song, named as it, ``<id>.set.json``
       (``<id>-level`` when that is taken, then ``<id>-level-2``, ...).
-    - ``give_up_sounds`` given as ``true`` or ``false`` becomes a list.
-    - The music IDs ``deny_items`` locks (:func:`_earlier_denied`) become
-      :data:`ITEM_LOCKS_FILE`'s, one it has already keeping its own.
+    - The music IDs an earlier file locks the pause menu's items on become
+      :data:`ITEM_LOCKS_FILE`'s, one it has already keeping its own: with a
+      set's ``deny_items`` ``true``, its :data:`OWN_SETTINGS`; with a
+      package's ``set``, its ``setting`` (:func:`_earlier`).
 
     Every file is read before any is written: one that breaks a rule is
     refused by name and leaves the folder as it was."""
@@ -1189,22 +1167,21 @@ def migrate(folder: Path) -> tuple[Path, ...]:
     for path in paths:
         if not path.name.endswith(SET_SUFFIX):
             continue
-        held = json_object(path, read_text(path))
+        held = json_object(path, read_text(path, CustomSongError), CustomSongError)
         earlier = "deny_items" in held
-        items = held.pop("deny_items", False)
-        given = held.get("give_up_sounds")
-        if type(given) is bool:
-            held["give_up_sounds"] = _earlier_entries(given)
+        locks_items = _flag(path, held, "deny_items")
+        held.pop("deny_items", None)
         group = _set(path, held)
         sets[group.id] = group
-        denied.update(_earlier_denied(path, items, group.settings))
-        if earlier or type(given) is bool:
+        if locks_items:
+            denied.update(s for s in group.settings if s in OWN_SETTINGS)
+        if earlier:
             changed.add(group.id)
     songs = []
     for path in paths:
         if not is_song_file(path):
             continue
-        found = _earlier(path, read_text(path))
+        found = _earlier(path, read_text(path, CustomSongError))
         if found is None:
             continue
         song, own, items = found
@@ -1247,69 +1224,33 @@ def _free_id(id: str, taken: Iterable[str]) -> str:
     return found
 
 
-def _earlier_denied(
-    path: Path, given: object, settings: Sequence[int]
-) -> tuple[int, ...]:
-    """The music IDs ``deny_items`` locked in an earlier file whose
-    ``settings`` are given: with ``true`` every one of :data:`OWN_SETTINGS`,
-    with ``false`` none, or the ones a list names, refused by name for
-    anything else."""
-    own = tuple(s for s in settings if s in OWN_SETTINGS)
-    if type(given) is bool:
-        return own if given else ()
-    found = _hexes(given)
-    if found is None or not set(found) <= set(own):
-        raise CustomSongError(
-            f"{path.name}: deny_items {json.dumps(given)} is neither true, false "
-            "nor a list of those of its settings no stock level uses"
-        )
-    return found
-
-
 def _earlier(
     path: Path, text: str
 ) -> tuple[CustomSong, SongSet, tuple[int, ...]] | None:
-    """The package of a file of the earlier form, its settings as a Level set
-    of it under its own id, and the music IDs it locks the pause menu's items
-    on; ``None`` for a file of this form.
+    """The package of a file of the earlier form, its ``setting`` and echo as a
+    Level set of it under its own id, and the music IDs it locks the pause
+    menu's items on; ``None`` for a file of this form.
 
-    A package's ``set``, the stock setting it was built on, is its
-    ``deny_items`` on ``$0E`` and ``$0F`` where that setting's stock item flag
-    is set. A ``setting`` is ``settings`` of it."""
+    Its ``set``, the stock setting it was built on, locks them on a
+    ``setting`` of :data:`OWN_SETTINGS` where that stock setting's flag is
+    set."""
     id = song_id(path)
-    held = json_object(path, text)
+    held = json_object(path, text, CustomSongError)
     source = _source(path, id, held)
-    if not _is_package(source) or not any(key in held for key in MOVED_KEYS):
+    if not _is_package(source) or not any(key in held for key in EARLIER_KEYS):
         parse(path, text)
         return None
-    if "setting" in held:
-        if "settings" in held:
-            raise CustomSongError(
-                f"{path.name}: setting and settings are both given; settings "
-                "lists every setting that plays it"
-            )
-        setting = _setting(path, "setting", held.pop("setting"), HEADER_SETTINGS)
-        held["settings"] = [spelled(setting)]
-    name = _name(path, held)
+    name = name_of(path, held, CustomSongError)
     song = _package(path, id, name, source, held)
-    template = held.get("template", LEVEL)
-    if template != LEVEL:
-        raise CustomSongError(
-            f"{path.name}: template {json.dumps(template)} is not a song's own: "
-            f'"{LEVEL}"'
-        )
-    settings = _settings(path, held)
+    settings: tuple[int, ...] = ()
+    if "setting" in held:
+        settings = (_setting(path, "setting", held["setting"], HEADER_SETTINGS),)
+    denied: tuple[int, ...] = ()
     if "set" in held:
-        set_ = _setting(path, "set", held["set"], STOCK_SETTINGS)
-        if found := [key for key in ("template", "deny_items") if key in held]:
-            raise CustomSongError(
-                f"{path.name}: set and {' and '.join(found)} are both given, and "
-                f"{' and '.join(found)} replaced set: remove set"
-            )
-        held["deny_items"] = bool(STOCK_ITEM_DENIAL[set_])
-    denied = _earlier_denied(path, held.get("deny_items", False), settings)
+        built_on = _setting(path, "set", held["set"], STOCK_SETTINGS)
+        if STOCK_ITEM_DENIAL[built_on]:
+            denied = tuple(s for s in settings if s in OWN_SETTINGS)
     echo = _echo(path, "echo", held.get("echo", AS_WRITTEN))
-    given = held.get("give_up_sounds", [])
     own = SongSet(
         id,
         name,
@@ -1317,14 +1258,5 @@ def _earlier(
         settings,
         {SONG_SLOT.key: id},
         {} if echo == AS_WRITTEN else {SONG_SLOT.key: echo},
-        downsample=_flag(path, held, "downsample"),
-        give_up_sounds=_entries(
-            path, _earlier_entries(given) if type(given) is bool else given
-        ),
     )
     return song, own, denied
-
-
-def _earlier_entries(given: bool) -> list[str]:
-    """What ``give_up_sounds`` given as ``true`` or ``false`` meant."""
-    return [spelled(entry) for entry in GIVEN_UP] if given else []

@@ -77,9 +77,9 @@ class ColorFollower(QObject):
     """The palette sources and the current level for one window, read again
     as its workspace and the pane change.
 
-    A workspace change calls ``heard`` (given to :meth:`follow`) at once and
+    A workspace change calls ``heard`` (given to :meth:`follow`) immediately and
     starts a single-shot 0 ms timer, so a burst of staging is read once; the
-    pane's level switch and a nickname set or removed read at once. The
+    pane's level switch and a nickname set or removed read immediately. The
     pane is heard only while a workspace is followed. Any of them reads
     nothing while ``active()`` is false (the window hidden, or nothing open
     in it), and otherwise calls ``changed(moved)`` after the read, ``moved``

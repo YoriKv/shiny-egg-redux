@@ -5,7 +5,7 @@ again.
 An added file is one line of the records file
 (:data:`~shiny_egg.graphics_catalog.ADDED_RECORDS`, written by
 :func:`yi_tools.added_graphics.fragment`) and its picture in the overlay; the
-catalogue lists it (:func:`~shiny_egg.graphics_catalog.added_file`). Each
+catalog lists it (:func:`~shiny_egg.graphics_catalog.added_file`). Each
 operation takes the kind (:class:`~yi_tools.added_graphics.AddedKind`) as
 data, writes both at once through :meth:`Project.save`, straight to disk as
 Import and Revert do, and refuses with a :class:`GraphicsError` naming the
@@ -201,7 +201,7 @@ def duplicate(
 def describe(project: Project, file: GraphicsFile, description: str) -> GraphicsFile:
     """Give the added file ``file`` the description ``description``,
     ``""`` for none: its record line rewritten, in one save; the file as the
-    catalogue now lists it. Refused for a file the cartridge ships and for a
+    catalog now lists it. Refused for a file the cartridge ships and for a
     description :func:`yi_tools.added_graphics.description_refusal`
     refuses."""
     if not file.added:

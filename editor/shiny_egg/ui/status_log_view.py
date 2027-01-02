@@ -43,9 +43,9 @@ class StatusLogWindow(QDialog):
         self.lines.setReadOnly(True)
         self.lines.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.copy_button = push_button(
-            "&Copy", self.copy, "Copy all messages, with their times"
+            "&Copy", self.copy, "Copy all messages, with their times."
         )
-        self.clear_button = push_button("C&lear", self.clear, "Clear the log")
+        self.clear_button = push_button("C&lear", self.clear, "Clear the log.")
         layout = QVBoxLayout(self)
         layout.addWidget(self.lines)
         layout.addLayout(button_row(self, [self.copy_button, self.clear_button]))

@@ -119,7 +119,7 @@ from shiny_egg.level_intro import Missed
 from shiny_egg.level_snapshot import LevelSnapshot
 from shiny_egg.project import Project
 from shiny_egg.raster import Raster
-from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
+from shiny_egg.sprite_art import BUILT_RATES, NO_CHANGES, InEffect, SpriteArt
 from shiny_egg.ui.messages import failure_text
 from yi_tools.level_data import SPRITE_RECORD_LENGTH, SPRITE_TERMINATOR
 
@@ -164,6 +164,7 @@ class LevelSupervisor(Protocol):
         wanted: Sequence[int],
         patches: Mapping[int, bytes] = ...,
         changed: Mapping[int, InEffect] = ...,
+        bg2_rates: bytes = ...,
     ) -> tuple[SpriteArt | None, ...]: ...
 
     def close(self) -> None: ...
@@ -214,6 +215,9 @@ class Request:
     #: the level's own, by index
     #: (:meth:`shiny_egg.sprite_regions.SpriteRegions.changed`).
     changed: Mapping[int, InEffect] = field(default=NO_CHANGES, kw_only=True)
+    #: For an art request, BG2's rates of the level's scroll setting as the
+    #: project has them, where they are not the built ROM's.
+    bg2_rates: bytes = field(default=BUILT_RATES, kw_only=True)
     #: The patch set the level is drawn with over the built ROM: headerless
     #: ROM offset to the bytes shown there. Empty draws the built ROM.
     patches: Mapping[int, bytes] = field(default_factory=dict, kw_only=True)
@@ -409,6 +413,7 @@ class _Worker(QObject):
                     request.wanted,
                     request.patches,
                     request.changed,
+                    request.bg2_rates,
                 )
                 self._report_player()
                 self.drawn.emit(request, art)
@@ -890,7 +895,7 @@ class LevelLoader(QObject):
     def keep(self, project: Project, levels: Iterable[int]) -> None:
         """``levels`` of ``project`` have a tab: the emulator keeps
         warm-state files for them alone, in the folder beside ``project``'s
-        ROM. Not a load: sent at once, before anything asked after it, and
+        ROM. Not a load: sent immediately, before anything asked after it, and
         never held back nor forgotten; it starts no emulator. A set for
         another project's ROM reaches no emulator of this one's."""
         self._kept = (project.rom, frozenset(levels))
@@ -1154,7 +1159,7 @@ class LevelLoader(QObject):
     def _serve_idle(self) -> None:
         if not self._ready:
             return
-        if self._player_wanted is not None and self._thread is not None:
+        if self._player_wanted is not None:
             self._send_player()
         elif self._catalog_background is not None:
             ask, self._catalog_background = self._catalog_background, None

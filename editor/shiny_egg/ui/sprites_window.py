@@ -44,9 +44,7 @@ from collections.abc import Collection
 from dataclasses import replace
 
 from PySide6.QtCore import (
-    QEvent,
     QModelIndex,
-    QObject,
     QRect,
     QSize,
     Qt,
@@ -58,7 +56,6 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QHideEvent,
-    QKeyEvent,
     QKeySequence,
     QPainter,
     QPalette,
@@ -66,7 +63,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QCheckBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -158,12 +154,12 @@ from shiny_egg.ui.messages import (
     heading,
     note,
     push_button,
+    remembered_switch,
     scrolled,
     show_folder,
 )
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.render import enlarged
-from shiny_egg.ui.settings import load_bool_setting, save_bool_setting
 from shiny_egg.ui.sprite_patch_rows import SpritePatchRows
 from shiny_egg.ui.sprite_portraits import Portrait
 from shiny_egg.ui.sprite_preview_widgets import Spinner
@@ -411,14 +407,16 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         column.setContentsMargins(0, 0, 0, 0)
         self.search = filter_line("Search sprites")
         self.search.textChanged.connect(self._filter)
-        self.unused_only = QCheckBox("&Unused only")
-        self.unused_only.setToolTip("Show only the free IDs: unused and empty.")
-        self.unused_only.setChecked(load_bool_setting(UNUSED_ONLY_KEY, False))
-        self.unused_only.toggled.connect(self._unused_only_toggled)
-        self.edited_only = QCheckBox("&Edited only")
-        self.edited_only.setToolTip(EDITED_ONLY_TIP)
-        self.edited_only.setChecked(load_bool_setting(EDITED_ONLY_KEY, False))
-        self.edited_only.toggled.connect(self._edited_only_toggled)
+        self.unused_only = remembered_switch(
+            "&Unused only",
+            "Show only the free IDs: unused and empty.",
+            UNUSED_ONLY_KEY,
+        )
+        self.edited_only = remembered_switch(
+            "&Edited only", EDITED_ONLY_TIP, EDITED_ONLY_KEY
+        )
+        for switch in (self.unused_only, self.edited_only):
+            switch.toggled.connect(lambda _on: self._filter(self.search.text()))
         column.addWidget(self.search)
         narrow = QHBoxLayout()
         narrow.addWidget(self.unused_only)
@@ -511,11 +509,11 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self.split = split
         layout.addWidget(split, 1)
 
-        self.advanced = QCheckBox("Show &advanced")
-        self.advanced.setToolTip(
-            "Also show technical fields, which take knowledge of the game's code."
+        self.advanced = remembered_switch(
+            "Show &advanced",
+            "Also show technical fields, which take knowledge of the game's code.",
+            ADVANCED_KEY,
         )
-        self.advanced.setChecked(load_bool_setting(ADVANCED_KEY, False))
         self.advanced.toggled.connect(self._advanced_toggled)
         self.reset_button = push_button(
             "&Reset Sprite",
@@ -550,8 +548,6 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self._add_key(QKeySequence.StandardKey.Redo, self._redo_key)
         for field, control in self.controls.items():
             if field.kind is Kind.NUMBER:
-                # A spin box's own undo takes the keys from the window's.
-                control.installEventFilter(self)
                 control.editingFinished.connect(lambda: self._draft.seal())
         #: Turning over the pictures while a new one is on its way.
         self.spinner = Spinner(self.picture)
@@ -571,7 +567,6 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         return self.property_sections.section(table)
 
     def _advanced_toggled(self, on: bool) -> None:
-        save_bool_setting(ADVANCED_KEY, on)
         self._show_sections()
 
     def _show_sections(self) -> None:
@@ -1130,14 +1125,6 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         self._hide_filtered(query)
         self._want()
 
-    def _unused_only_toggled(self, on: bool) -> None:
-        save_bool_setting(UNUSED_ONLY_KEY, on)
-        self._filter(self.search.text())
-
-    def _edited_only_toggled(self, on: bool) -> None:
-        save_bool_setting(EDITED_ONLY_KEY, on)
-        self._filter(self.search.text())
-
     def _hide_filtered(self, query: str) -> None:
         """Hide the rows whose text, tag and stock name do not hold every
         word of ``query``, while Unused only is on those not free, and
@@ -1164,7 +1151,7 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
                 item.setHidden(hidden)
 
     def _chosen(self, row: int) -> None:
-        if row < 0 or self._returning:
+        if self._returning:
             return
         if row != self.sprite and not self.settle():
             # Cancel: the sprite stays, and so does its row.
@@ -1324,21 +1311,10 @@ class SpritesWindow(ProjectWindow, WriteThroughDialog):
         elif self._project_redo is not None:
             self._project_redo.trigger()
 
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
-        """Keep Undo and Redo from a spin box's own text undo, so they reach
-        the window's."""
-        if event.type() == QEvent.Type.ShortcutOverride and isinstance(
-            event, QKeyEvent
-        ):
-            for key in (QKeySequence.StandardKey.Undo, QKeySequence.StandardKey.Redo):
-                if event.matches(key):
-                    return True
-        return super().eventFilter(watched, event)
-
     def apply(self) -> bool:
         """Write the sprite's pending changes; going stock, and emptying a
         changer, is asked first.
-        ``False`` where that was cancelled or a write was refused, which is
+        ``False`` where that was canceled or a write was refused, which is
         said: what was written before it stays, the rest stays pending."""
         draft, held = self._draft, self._held()
         if not draft.pending:

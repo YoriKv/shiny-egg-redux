@@ -34,10 +34,10 @@
    "1E": {"name": "Gradient"},
    "1F": {"name": "Gradient"}
   }},
-  {"label": "BG1 Tileset", "group": "picture", "hint": "The graphics of Layer 1. Some objects place different tiles under another tileset, so changing it can change the level's shape, not only its look.", "values": {
+  {"label": "BG1 Tileset", "group": "picture", "hint": "The graphics of Layer 1. Can also change the level's shape: some objects place other tiles under another tileset.", "values": {
    "00": {"name": "Cave"},
    "01": {"name": "Grass"},
-   "02": {"name": "Pond (unsigned object widths)", "detail": "Under this tileset a width reaches 1 to 256 cells to the right, never left, so changing to or from it changes every width of $80 or more."},
+   "02": {"name": "Pond (unsigned object widths)", "detail": "Widths reach 1 to 256 cells to the right, never left.\nChanging to or from this tileset changes every width of $80 or more."},
    "03": {"name": "Lava / 3D rock"},
    "04": {"name": "Snow"},
    "05": {"name": "Jungle"},
@@ -120,7 +120,7 @@
    "1A": {"name": "Goonies"},
    "1B": {"name": "Flower Garden"},
    "1C": {"name": "Spotlight"},
-   "1D": {"name": "Water (high)", "detail": "The Water tileset ($13) with higher tides: no scroll rate makes it scroll correctly."},
+   "1D": {"name": "Water (high)", "detail": "As Water (low), $13, with higher tides.\nNo scroll rate makes it scroll correctly."},
    "1E": {"name": "Moon, Clouds, and Mountains"},
    "1F": {"name": "Magic Shower"},
    "20": {"name": "Bushes and palms"},
@@ -146,25 +146,25 @@
   }},
   {"label": "Sprite Palette", "group": "picture", "hint": "The colors of the sprites.", "values": {
   }},
-  {"label": "Level Mode", "group": "picture", "hint": "How the screen is set up: the background mode, color math and screen effects. The names are the game's own.", "offered": 16, "reference": {"title": "Level Modes", "intro": "The layers of each level mode, front of the screen at the top. ★ marks a layer's priority tiles; a bar with both means Priority changes nothing there. Layer 1 is the level itself."}, "values": {
+  {"label": "Level Mode", "group": "picture", "hint": "How the layers are stacked and blended, and the screen's effects.", "offered": 16, "reference": {"title": "Level Modes", "intro": "The layers of each level mode, front of the screen at the top.\n• ★: a layer's priority tiles\n• A bar with both: Priority changes nothing there\n• Layer 1: the level itself"}, "values": {
    "00": {"name": "Basic", "reference": {"mode": 1, "stack": ["L3 ★", "L1 ★", "L2 ★", "Sprites", "L1", "L2", "L3"], "examples": ["A6", "1A"]}},
    "01": {"name": "Mole (BG3 mask)", "reference": {"mode": 1, "stack": ["L3 ★", "Sprites", "L3", "L1 ★", "L2 ★", "L1", "L2"], "examples": ["BE", "42", "72"]}},
    "02": {"name": "Underwater", "reference": {"mode": 1, "stack": ["L3 · L3 ★", "L1 ★", "L2 ★", "Sprites", "L1", "L2"], "blend": "L3", "caption": "Layer 3 darkens what is under it.", "examples": ["7A", "D7", "C0"]}},
-   "03": {"name": "Lava (offset-per-tile BG3, wavy)", "reference": {"mode": 2, "stack": ["L1 ★", "Sprites", "L1", "L2 · L2 ★"], "caption": "Layer 3 hidden, used to move the surface of Wavy Lava, and to move the 3D Stones.", "examples": ["C5", "C7", "9F"]}},
+   "03": {"name": "Lava (offset-per-tile BG3, wavy)", "reference": {"mode": 2, "stack": ["L1 ★", "Sprites", "L1", "L2 · L2 ★"], "caption": "Layer 3 is hidden: it moves the surface of Wavy Lava and the 3D stones.", "examples": ["C5", "C7", "9F"]}},
    "04": {"name": "Bubble (BG3 mask)", "reference": {"mode": 1, "stack": ["L1 ★", "L2 ★", "Sprites", "L1", "L2"], "caption": "Layer 3 is blended into Layer 2 and sprites."}},
    "05": {"name": "Layer 3 Foreground", "reference": {"mode": 1, "stack": ["L3 ★", "L1 ★", "Sprites", "L1", "L3", "L2 · L2 ★"], "examples": ["00", "02", "16"]}},
    "06": {"name": "Forest (dappled light)", "reference": {"mode": 1, "stack": ["L3 ★", "L1 ★", "Sprites", "L1", "L3", "L2 · L2 ★"], "blend": "L3", "caption": "Layer 3 brightens Layer 2 under it.", "examples": ["3A", "44", "4B"]}},
    "07": {"name": "Layers 2 and 3 Background", "reference": {"mode": 1, "stack": ["L1 ★", "Sprites", "L1", "L3 ★", "L2 · L2 ★", "L3"], "examples": ["0F", "29", "CA"]}},
    "08": {"name": "Snowfall", "reference": {"mode": 1, "stack": ["L1 ★", "L2 ★", "Sprites", "L1", "L2"], "examples": ["24", "88", "2E"]}},
-   "09": {"name": "Mode 7 boss (Raphael's moon)", "reference": {"mode": 7, "stack": [], "caption": "One rotating layer, made for Raphael's fight. The editor does not draw this mode.", "examples": ["CB"]}},
-   "0A": {"name": "BG mode 0 (Kamek autoscroll)", "reference": {"mode": 0, "stack": ["L1 ★", "L2 ★", "Sprites", "L1", "L2", "L3 · L3 ★"], "caption": "Every layer has 4 colors a palette. The editor does not draw this mode.", "examples": ["6B"]}},
+   "09": {"name": "Mode 7 boss (Raphael's moon)", "reference": {"mode": 7, "stack": [], "caption": "For Raphael's fight: one layer, which turns. The editor does not draw this mode.", "examples": ["CB"]}},
+   "0A": {"name": "BG mode 0 (Kamek autoscroll)", "reference": {"mode": 0, "stack": ["L1 ★", "L2 ★", "Sprites", "L1", "L2", "L3 · L3 ★"], "caption": "Every palette has 4 colors, on every layer. The editor does not draw this mode.", "examples": ["6B"]}},
    "0B": {"name": "Layers 2 and 3 Background", "reference": {"mode": 1, "stack": ["L1 ★", "Sprites", "L1", "L3 ★", "L2 · L2 ★", "L3"], "examples": ["3F", "13", "10"]}},
    "0C": {"name": "BG2 enemy (Other Bosses)", "reference": {"mode": 1, "stack": ["L3 ★", "L1 ★", "Sprites", "L1", "L3"], "examples": ["70", "74", "8A"]}},
-   "0D": {"name": "BG2 enemy (Prince Froggy's stomach)", "reference": {"mode": 1, "stack": [], "caption": "Made for Prince Froggy's stomach: Layer 1 has large tiles and a tilemap of its own. The editor does not draw this mode.", "examples": ["C9"]}},
+   "0D": {"name": "BG2 enemy (Prince Froggy's stomach)", "reference": {"mode": 1, "stack": [], "caption": "For Prince Froggy's stomach: Layer 1 has large tiles and a tilemap of its own. The editor does not draw this mode.", "examples": ["C9"]}},
    "0E": {"name": "Dark", "reference": {"mode": 1, "stack": ["L3 · L3 ★", "L1 ★", "L2 ★", "Sprites", "L1", "L2"], "blend": "L3", "caption": "Layer 3 darkens everything but a light around Yoshi.", "examples": ["37", "5A", "93"]}},
    "0F": {"name": "Snow (gradually clearing)", "reference": {"mode": 1, "stack": ["L3 · L3 ★", "L1 ★", "L2 ★", "Sprites", "L1", "L2"], "blend": "L3", "caption": "Layer 3 is see-through and brightens what is under it.", "examples": ["87", "46", "4D"]}}
   }},
-  {"label": "Animation Tileset", "group": "picture", "hint": "Which tile animation runs while the level plays: Layer 1 tiles (water and lava surfaces), Layer 3, or both. The level shows one frame of it.", "offered": 18, "values": {
+  {"label": "Animation Tileset", "group": "picture", "hint": "Which tiles move while the level plays: Layer 1 (water and lava surfaces), Layer 3, or both. The level shows one frame.", "offered": 18, "values": {
    "00": {"name": "Default (BG1 tiles)"},
    "01": {"name": "BG3, 4-frame swap"},
    "02": {"name": "Water (BG1 tiles)"},
@@ -187,20 +187,20 @@
   {"label": "Animation Palette", "group": "picture", "hint": "Which color animation runs while the level plays: waterfalls, torches, clouds, lava.", "offered": 21, "values": {
    "00": {"name": "None"}
   }},
-  {"label": "BG Scroll Rate", "group": "play", "hint": "How much slower Layers 2 and 3 scroll than Layer 1, across (H) and down (V): H/2 is half as fast.", "values": {
-   "00": {"name": "BG2 H/2 V/4, BG3 H/4 V/8"},
+  {"label": "BG Scroll Rate", "group": "play", "hint": "How fast Layers 2 and 3 scroll against Layer 1. H/2 V/1: half as fast across, the same down.", "values": {
+   "00": {"name": "BG2 H/4 V/4, BG3 H/8 V/8"},
    "01": {"name": "BG2 H/2 V/1, BG3 H/4 V/1"},
    "02": {"name": "BG2 H/1 V/1, BG3 H/1 V/1 (locked)"},
    "03": {"name": "BG2 H/2 V/4, BG3 H/1 V/1"},
    "04": {"name": "BG2 H/2 V/4, BG3 none"},
    "05": {"name": "BG2 H/2 V/4, BG3 H/4 V/4"},
-   "06": {"name": "BG2 H/2 V/4, BG3 H/1.2 V/1.2"},
+   "06": {"name": "BG2 H/2 V/4, BG3 Hx1.2 Vx1.2"},
    "07": {"name": "BG2 H/2 V/4, BG3 H/2 V/4"},
-   "0E": {"name": "BG2 H/2 (no vertical)"},
+   "0E": {"name": "BG2 none, BG3 H/4 V/4"},
    "0F": {"name": "None (both layers locked)"}
   }},
-  {"label": "Music", "group": "play", "hint": "The music the level plays. Each setting shows the song it starts in the built cartridge, or the project's song on it.", "values": {}},
-  {"label": "Item Memory", "group": "play", "hint": "Which of four pages remembers what was collected: coins, flowers, red coins, keys and opened doors. Two connected levels that both have collectibles need different pages, or each forgets what was collected in the other.", "values": {
+  {"label": "Music", "group": "play", "hint": "The music the level plays. Each setting shows its song: the built cartridge's, or the project's own.", "values": {}},
+  {"label": "Item Memory", "group": "play", "hint": "Which of four pages remembers what was collected: coins, flowers, red coins, keys, opened doors.\nGive two connected levels with collectibles different pages, or each forgets the other's.", "values": {
    "00": {"name": "Page 0"},
    "01": {"name": "Page 1"},
    "02": {"name": "Page 2"},

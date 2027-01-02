@@ -80,7 +80,7 @@ reads it through a pointer whose sum carries into the bank byte, and in
 SuperFX reads it inside one bank. So the files are ordered to fill each
 bank to its border, an object file crossing it (:func:`_after_graphics`);
 only when sprite files alone are left and none fits does the next start at
-the next bank's first byte, the gap before it ``$FF`` in a labelled free
+the next bank's first byte, the gap before it ``$FF`` in a labeled free
 run (``docs/yi/building.md``). Every other run and tail ends inside its
 bank, so nothing placed there can cross.
 
@@ -91,7 +91,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -119,7 +118,7 @@ from yi_tools.level_data import (
     level_label,
 )
 from yi_tools.msu_music import reserved
-from yi_tools.paths import GAME_FOLDER
+from yi_tools.paths import GAME_FOLDER, emptied
 
 #: Where the pools are declared, within the game folder.
 POOL_FOLDER = "LevelPools"
@@ -453,9 +452,7 @@ class Claim:
 NO_CLAIM = Claim()
 
 
-def with_text(
-    rooms: Mapping[str, int], growth: int, claim: Claim = NO_CLAIM
-) -> dict[str, int]:
+def with_text(rooms: Mapping[str, int], growth: int, claim: Claim) -> dict[str, int]:
     """``rooms`` (:func:`tail_rooms`) with :data:`TEXT_BANK`'s tail less the
     text block's ``growth`` and ``claim``'s; :class:`LayoutError` when the
     text alone is past the tail."""
@@ -1011,9 +1008,7 @@ def write(found: Plan, output_dir: Path) -> Path:
     include path."""
     assert found.expandable
     root = output_dir / GENERATED_DIR
-    folder = root / GENERATED_FOLDER
-    shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir(parents=True)
+    folder = emptied(root / GENERATED_FOLDER)
     for region in found.regions:
         lines = [
             f"; Written by yi_tools/level_layout.py for a build with "
@@ -1045,7 +1040,7 @@ def write(found: Plan, output_dir: Path) -> Path:
 def _after_lines(found: Plan, region: Region) -> list[str]:
     """The tail after the compressed streams: asserted to start where they
     end, each file at its start, the bytes before a sprite file moved to a
-    bank's first byte a labelled free run, each sprite file asserted to end
+    bank's first byte a labeled free run, each sprite file asserted to end
     in the bank it starts in, and the whole asserted inside its room."""
     after = found.after
     assert after is not None

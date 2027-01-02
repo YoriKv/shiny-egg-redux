@@ -1,42 +1,26 @@
 ;#############################################################################################################
 ;# yi/src/YI/SuperFX/Banks/Bank0A.asm -- SuperFX/GSU-2 program bank $0A ($0A:8000-$0A:FFFF, ROM 64 KB).
 ;#
-;# This bank holds the SuperFX PLAYER PROGRAM. The community model that
-;# "SuperFX in YI = graphics only" is wrong: the GSU owns the whole player movement
-;# state machine including BG / sprite collision and surface checks. The 65816 calls
-;# into this bank every frame to advance Yoshi's physics; only the rendering pass
-;# that follows lives back on the CPU side.
+;# This bank holds the LZ16 decoder, the checks of sprites against the level, the
+;# per-sprite property tables and the player's data tables. The player's own program
+;# is in bank $0B.
 ;#
-;# This bank ALSO opens with the LZ16 decoder, the game's only one: it decodes
-;# a stream and plots it as 4bpp tiles (format: docs/yi/lz16-model.md).
-;#
-;# Contents at a glance:
-;#   $0A:8000 CODE_lz16_decompress       -- LZ16 decoder: LSR/ROL bit reader over
-;#                                     GETB, refilled through LINK; each row
-;#                                     is built in a GSU-RAM row buffer and
-;#                                     plotted.
-;#   $0A:8000..$0A:81B3              lz16 inner state machine (CODE_0A805B..81AD)
-;#   $0A:81B3 CODE_lz16_refill            -- helper: cross-bank fetch + cache reload
-;#   $0A:8200..$0A:8FFF              -- player physics core: position/velocity calc,
-;#                                     X/Y integration, jump handling, key-driven
-;#                                     horizontal motion, tangent/arctan helpers.
-;#                                     The entry that 65816 callers most often hit
-;#                                     is the player-calc trampoline -- one of the early
-;#                                     pointer-table entries for bank $0A.
-;#   $0A:9000..$0A:AFFF              -- BG collision: player-vs-BG checks, side / head /
-;#                                     foot collision, BG unit reads, foot-surface
-;#                                     results, water check, coin / kill / spike
-;#                                     surface crossings, BG-vs-sprite check.
-;#   $0A:B000..$0A:CFFF              -- Sprite collision + effect spawn: side / head /
-;#                                     foot sprite checks, bubble / water-splash /
-;#                                     dust spawners, dash-smoke check, just-landed
-;#                                     check, enemy insert / extract helpers.
-;#   $0A:CD00..$0A:FFFF              -- SuperFX rasterisers (32-px zoom, 32-px rotzoom
-;#                                     variants, centered 32-px XY-zoom; these are the
-;#                                     *result* renderers that share the matrix prep
-;#                                     from Bank08). Push-table helpers live here too.
-;#                                     Pipe enter/exit transitions and the player data
-;#                                     tables also live in this bank.
+;# Contents, in order:
+;#   CODE_lz16_decompress            -- the game's only LZ16 decoder: decodes a stream and
+;#                                     plots it as 4bpp tiles (docs/yi/lz16-model.md).
+;#                                     CODE_lz16_refill is its bit reader's refill.
+;#   CODE_0A81C9 to CODE_0A91E0      -- jobs of single sprites and bosses, among them
+;#                                     Prince Froggy's stomach and Sluggy.
+;#   DATA_0A9220 to DATA_0AB912      -- the property tables of the normal sprites, then
+;#                                     of the ambient ones.
+;#   DATA_bg_type_table              -- collision of each Map16 page.
+;#   DATA_slope_panels_table         -- slope surfaces.
+;#   CODE_0ACD1E to CODE_0AEA19      -- terrain checks: single cells (CODE_0ACE2F), every
+;#                                     sprite (CODE_0ACFED), the cell decoder
+;#                                     (CODE_bg_unit_read); then sprite spawns
+;#                                     (CODE_0ADF33, CODE_0ADFE3) and more sprite jobs.
+;#   DATA_0AEA74 to the end          -- the player's tables: speeds, timers, probe points,
+;#                                     animation poses.
 ;#
 ;# See also:
 ;#   chip/ys_mplay.asm   -- main player physics calculation
@@ -3075,7 +3059,7 @@ DATA_ambient_unused_mode0_table:                     ; descriptive alias (main-s
 	dw $0000	; $1FC DanglingFang descent / attack puff
 	dw $0000	; $1FD FlopsyFish jump-splash puff
 	dw $0000	; $1FE FlopsyFish jump-arc anticipation flash
-	dw $0000	; $1FF Goonie aerial-patrol companion
+	dw $0000	; $1FF wings of a Goonie
 	dw $0000	; $200 RotatingArrowCloud charge-up sparkle
 	dw $0000	; $201 AquaLakitu fishing-rod water splash
 	dw $0000	; $202 Flutter spore-drift sparkle
@@ -3097,7 +3081,7 @@ DATA_ambient_unused_mode0_table:                     ; descriptive alias (main-s
 	dw $0000	; $212 Crazee Dayzee "happy notes" emote
 	dw $0000	; $213 WatermelonFlame smoke trail
 	dw $0000	; $214 GSU-only multi-tile burst
-	dw $0000	; $215 Skeleton Goonie patrol companion
+	dw $0000	; $215 bit of a Skeleton Goonie
 	dw $0000	; $216 Skeleton Goonie wing-loss puff
 	dw $0000	; $217 Salvo the Slime droplet ground-bounce
 	dw $0000	; $218 BowserFightGiantEgg bounce-debris
@@ -3119,9 +3103,9 @@ DATA_ambient_unused_mode0_table:                     ; descriptive alias (main-s
 	dw $0000	; $228 ZeusGuy lightning-spark particle
 	dw $0000	; $229 WatermelonSeed projectile trail dust
 	dw $0000	; $22A CoinCannon firing-blast cone
-	dw $0040	; $22B Bandit-minigame jackpot row head
+	dw $0040	; $22B Popping Balloons, winning balloon pops
 	dw $0040	; $22C Bandit-minigame regular-row head
-	dw $0040	; $22D Bandit-minigame jackpot popup tail
+	dw $0040	; $22D Popping Balloons, end after the win
 	dw $0040	; $22E Bandit-minigame final fade -- last allocated...
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
@@ -3202,7 +3186,7 @@ DATA_ambient_terrain_flags_table:                    ; descriptive alias (main-s
 	dw $0000	; $1FC DanglingFang descent / attack puff
 	dw $0000	; $1FD FlopsyFish jump-splash puff
 	dw $0000	; $1FE FlopsyFish jump-arc anticipation flash
-	dw $0000	; $1FF Goonie aerial-patrol companion
+	dw $0000	; $1FF wings of a Goonie
 	dw $0000	; $200 RotatingArrowCloud charge-up sparkle
 	dw $0000	; $201 AquaLakitu fishing-rod water splash
 	dw $0000	; $202 Flutter spore-drift sparkle
@@ -3224,7 +3208,7 @@ DATA_ambient_terrain_flags_table:                    ; descriptive alias (main-s
 	dw $0000	; $212 Crazee Dayzee "happy notes" emote
 	dw $0000	; $213 WatermelonFlame smoke trail
 	dw $0000	; $214 GSU-only multi-tile burst
-	dw $0000	; $215 Skeleton Goonie patrol companion
+	dw $0000	; $215 bit of a Skeleton Goonie
 	dw $0000	; $216 Skeleton Goonie wing-loss puff
 	dw $0001	; $217 Salvo the Slime droplet ground-bounce
 	dw $0000	; $218 BowserFightGiantEgg bounce-debris
@@ -3246,9 +3230,9 @@ DATA_ambient_terrain_flags_table:                    ; descriptive alias (main-s
 	dw $0000	; $228 ZeusGuy lightning-spark particle
 	dw $0000	; $229 WatermelonSeed projectile trail dust
 	dw $0000	; $22A CoinCannon firing-blast cone
-	dw $0000	; $22B Bandit-minigame jackpot row head
+	dw $0000	; $22B Popping Balloons, winning balloon pops
 	dw $0000	; $22C Bandit-minigame regular-row head
-	dw $0000	; $22D Bandit-minigame jackpot popup tail
+	dw $0000	; $22D Popping Balloons, end after the win
 	dw $0000	; $22E Bandit-minigame final fade -- last allocated...
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
@@ -3329,7 +3313,7 @@ DATA_ambient_render_control_table:                   ; descriptive alias (main-s
 	dw $0804	; $1FC DanglingFang descent / attack puff
 	dw $1805	; $1FD FlopsyFish jump-splash puff
 	dw $3005	; $1FE FlopsyFish jump-arc anticipation flash
-	dw $0804	; $1FF Goonie aerial-patrol companion
+	dw $0804	; $1FF wings of a Goonie
 	dw $0804	; $200 RotatingArrowCloud charge-up sparkle
 	dw $3005	; $201 AquaLakitu fishing-rod water splash
 	dw $0804	; $202 Flutter spore-drift sparkle
@@ -3351,7 +3335,7 @@ DATA_ambient_render_control_table:                   ; descriptive alias (main-s
 	dw $0804	; $212 Crazee Dayzee "happy notes" emote
 	dw $4805	; $213 WatermelonFlame smoke trail
 	dw $0806	; $214 GSU-only multi-tile burst
-	dw $0804	; $215 Skeleton Goonie patrol companion
+	dw $0804	; $215 bit of a Skeleton Goonie
 	dw $0804	; $216 Skeleton Goonie wing-loss puff
 	dw $0804	; $217 Salvo the Slime droplet ground-bounce
 	dw $2002	; $218 BowserFightGiantEgg bounce-debris
@@ -3373,9 +3357,9 @@ DATA_ambient_render_control_table:                   ; descriptive alias (main-s
 	dw $2005	; $228 ZeusGuy lightning-spark particle
 	dw $0804	; $229 WatermelonSeed projectile trail dust
 	dw $5005	; $22A CoinCannon firing-blast cone
-	dw $2981	; $22B Bandit-minigame jackpot row head
+	dw $2981	; $22B Popping Balloons, winning balloon pops
 	dw $4181	; $22C Bandit-minigame regular-row head
-	dw $6181	; $22D Bandit-minigame jackpot popup tail
+	dw $6181	; $22D Popping Balloons, end after the win
 	dw $6181	; $22E Bandit-minigame final fade -- last allocated...
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
@@ -3456,7 +3440,7 @@ DATA_ambient_priority_attr_table:                    ; descriptive alias (main-s
 	dw $0606	; $1FC DanglingFang descent / attack puff
 	dw $1001	; $1FD FlopsyFish jump-splash puff
 	dw $1001	; $1FE FlopsyFish jump-arc anticipation flash
-	dw $0401	; $1FF Goonie aerial-patrol companion
+	dw $0401	; $1FF wings of a Goonie
 	dw $0001	; $200 RotatingArrowCloud charge-up sparkle
 	dw $0001	; $201 AquaLakitu fishing-rod water splash
 	dw $0001	; $202 Flutter spore-drift sparkle
@@ -3478,7 +3462,7 @@ DATA_ambient_priority_attr_table:                    ; descriptive alias (main-s
 	dw $0001	; $212 Crazee Dayzee "happy notes" emote
 	dw $0001	; $213 WatermelonFlame smoke trail
 	dw $0000	; $214 GSU-only multi-tile burst
-	dw $0401	; $215 Skeleton Goonie patrol companion
+	dw $0401	; $215 bit of a Skeleton Goonie
 	dw $0401	; $216 Skeleton Goonie wing-loss puff
 	dw $0201	; $217 Salvo the Slime droplet ground-bounce
 	dw $0001	; $218 BowserFightGiantEgg bounce-debris
@@ -3500,9 +3484,9 @@ DATA_ambient_priority_attr_table:                    ; descriptive alias (main-s
 	dw $0201	; $228 ZeusGuy lightning-spark particle
 	dw $0003	; $229 WatermelonSeed projectile trail dust
 	dw $0401	; $22A CoinCannon firing-blast cone
-	dw $0806	; $22B Bandit-minigame jackpot row head
+	dw $0806	; $22B Popping Balloons, winning balloon pops
 	dw $0606	; $22C Bandit-minigame regular-row head
-	dw $0406	; $22D Bandit-minigame jackpot popup tail
+	dw $0406	; $22D Popping Balloons, end after the win
 	dw $0006	; $22E Bandit-minigame final fade -- last allocated...
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
@@ -3583,7 +3567,7 @@ DATA_ambient_gravity_table:                          ; descriptive alias (main-s
 	dw $0000	; $1FC DanglingFang descent / attack puff
 	dw $0000	; $1FD FlopsyFish jump-splash puff
 	dw $0000	; $1FE FlopsyFish jump-arc anticipation flash
-	dw $0404	; $1FF Goonie aerial-patrol companion
+	dw $0404	; $1FF wings of a Goonie
 	dw $0000	; $200 RotatingArrowCloud charge-up sparkle
 	dw $0000	; $201 AquaLakitu fishing-rod water splash
 	dw $0000	; $202 Flutter spore-drift sparkle
@@ -3605,7 +3589,7 @@ DATA_ambient_gravity_table:                          ; descriptive alias (main-s
 	dw $0000	; $212 Crazee Dayzee "happy notes" emote
 	dw $0000	; $213 WatermelonFlame smoke trail
 	dw $0000	; $214 GSU-only multi-tile burst
-	dw $0404	; $215 Skeleton Goonie patrol companion
+	dw $0404	; $215 bit of a Skeleton Goonie
 	dw $0000	; $216 Skeleton Goonie wing-loss puff
 	dw $2020	; $217 Salvo the Slime droplet ground-bounce
 	dw $0000	; $218 BowserFightGiantEgg bounce-debris
@@ -3627,9 +3611,9 @@ DATA_ambient_gravity_table:                          ; descriptive alias (main-s
 	dw $0000	; $228 ZeusGuy lightning-spark particle
 	dw $4040	; $229 WatermelonSeed projectile trail dust
 	dw $0000	; $22A CoinCannon firing-blast cone
-	dw $4040	; $22B Bandit-minigame jackpot row head
+	dw $4040	; $22B Popping Balloons, winning balloon pops
 	dw $4040	; $22C Bandit-minigame regular-row head
-	dw $4040	; $22D Bandit-minigame jackpot popup tail
+	dw $4040	; $22D Popping Balloons, end after the win
 	dw $4040	; $22E Bandit-minigame final fade -- last allocated...
 
 if !Define_Global_ROMToAssemble&(!ROM_YI_U2) != $00
@@ -3710,7 +3694,7 @@ DATA_ambient_gfx_file_table:                         ; descriptive alias (main-s
 	dw $0000	; $1FC DanglingFang descent / attack puff
 	dw $0000	; $1FD FlopsyFish jump-splash puff
 	dw $0054	; $1FE FlopsyFish jump-arc anticipation flash
-	dw $002B	; $1FF Goonie aerial-patrol companion
+	dw $002B	; $1FF wings of a Goonie
 	dw $0057	; $200 RotatingArrowCloud charge-up sparkle
 	dw $0000	; $201 AquaLakitu fishing-rod water splash
 	dw $0056	; $202 Flutter spore-drift sparkle
@@ -3732,7 +3716,7 @@ DATA_ambient_gfx_file_table:                         ; descriptive alias (main-s
 	dw $005D	; $212 Crazee Dayzee "happy notes" emote
 	dw $0000	; $213 WatermelonFlame smoke trail
 	dw $0000	; $214 GSU-only multi-tile burst
-	dw $0063	; $215 Skeleton Goonie patrol companion
+	dw $0063	; $215 bit of a Skeleton Goonie
 	dw $0063	; $216 Skeleton Goonie wing-loss puff
 	dw $0045	; $217 Salvo the Slime droplet ground-bounce
 	dw $0000	; $218 BowserFightGiantEgg bounce-debris
@@ -3754,9 +3738,9 @@ DATA_ambient_gfx_file_table:                         ; descriptive alias (main-s
 	dw $0000	; $228 ZeusGuy lightning-spark particle
 	dw $0000	; $229 WatermelonSeed projectile trail dust
 	dw $0000	; $22A CoinCannon firing-blast cone
-	dw $0000	; $22B Bandit-minigame jackpot row head
+	dw $0000	; $22B Popping Balloons, winning balloon pops
 	dw $0000	; $22C Bandit-minigame regular-row head
-	dw $0000	; $22D Bandit-minigame jackpot popup tail
+	dw $0000	; $22D Popping Balloons, end after the win
 	dw $0000	; $22E Bandit-minigame final fade -- last allocated...
 
 	incsrc "Features/CustomTiles.asm"
@@ -3848,8 +3832,9 @@ DATA_bg_type_table:
 ; ============================================================================
 ; Slope panel data for SK-flagged Map16 pages. One logical 4096-byte
 ; table covering 32 static slope indices ($00..$1F); each panel is
-; 128 bytes (= 16 in-tile pixel rows x 8 bytes per row). Two entry
-; points index the same blob:
+; 128 bytes, 16 steps of 8 bytes: a step is a pixel column of the tile
+; for the head and foot probes, a pixel row for the side probes. Two
+; entry points index the same blob:
 ;
 ;   DATA_0ABD0E   -- foot/head probe path (BG_HDFTCK). Indexed by
 ;                    probe X within the 16x16 tile:
@@ -3860,12 +3845,12 @@ DATA_bg_type_table:
 ;
 ;   DATA_0ABD0A   -- side-collision probe path (BG_SIDECK). Same
 ;                    formula but base offset by -4, indexed by
-;                    probe Y/2 (LMS R0,($02)) -- see CODE_0AD8AC /
+;                    probe Y (LMS R0,($02)) -- see CODE_0AD8AC /
 ;                    CODE_0BA85F. From DATA_0ABD0E's view, this
 ;                    path reads bytes 4,5 / 6,7 of each cell, plus
-;                    the 4 preamble bytes when (slope_idx=0, x=0).
+;                    the 4 preamble bytes when (slope_idx=0, y=0).
 ;
-; All 8 bytes of every row are live; the two entry points partition
+; All 8 bytes of every step are live; the two entry points partition
 ; them between foot-collision and side-collision lookups.
 ; ============================================================================
 DATA_0ABD0A:
@@ -4617,11 +4602,11 @@ CODE_0AD08D:
 	ADD R10                               ; R0 = R10 + dy = absolute probe Y
 CODE_0AD095:
 CODE_bg_unit_read_short:                                              ; descriptive alias
-	LMS R6, ($1CA)                        ; CBG2OF_FG (BG2 origin / scroll cache)
-	DEC R6                                ; (N) set so BMI works
+	LMS R6, ($1CA)                        ; !EXRAM_YI_Level_SpecialOffsetModeLo
+	DEC R6                                ; negative when the mode is off
 	TO R7
-	BMI CODE_0AD0A1 : ADD R0              ; probe Y >= 0 -> in-screen path
-	IWT R15, #CODE_0AD134 : NOP           ; probe Y < 0   -> neg-Y offset path
+	BMI CODE_0AD0A1 : ADD R0              ; off -> probe as given; R7 = Y * 2
+	IWT R15, #CODE_0AD134 : NOP           ; on  -> move the probe by its column's offset first
 
 CODE_0AD0A1:
 	LMS R5, ($A6)
@@ -4732,19 +4717,18 @@ CODE_0AD128:
 	MOVE R14, R5                          ; restore R14
 	JMP R11 : NOP                         ; return
 
-; --- Off-screen safety: probe landed past the right edge of the buffer.
-; Return a fixed unit no. ($0001 = "AL solid" page 0) so player physics
-; can never index garbage past the screen-page allocation table.
+; --- The probe is outside the level: return the word $0001. Its page, 0, has
+; no attributes, so the cell is not solid.
 CODE_0AD12F:
 CODE_bg_unit_offscreen_default:                                       ; descriptive alias
-	IBT R6, #$01                          ; R6 = $01 (= solid-all page-0 fallback)
-	BRA CODE_0AD0F7 : SUB R0              ; rejoin decoder with R0 = 0 (entry 0)
+	IBT R6, #$01                          ; R6 = word $0001
+	BRA CODE_0AD0F7 : SUB R0              ; rejoin decoder with R0 = 0 (page 0)
 
-; --- Negative-Y entry: probe is above the in-screen top. Use the per-row
-; Y-offset table at ($1F30) (CBG2OFF + $20*2 - 2) to wrap the probe into
-; the offset region, then re-enter the in-screen path.
+; --- Offset-per-tile levels (!EXRAM_YI_Level_SpecialOffsetModeLo set): add to
+; the probe's Y the vertical offset of its screen column, from the table at $1F30
+; ($1EF0 for the first column), less the camera's Y, then go on as the others.
 CODE_0AD134:
-CODE_bg_unit_read_neg_y_offset:                                       ; descriptive alias
+CODE_bg_unit_read_offset_per_tile:                                       ; descriptive alias
 	LM R0, ($0094)
 	BIC #7
 	FROM R8

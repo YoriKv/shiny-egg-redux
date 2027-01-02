@@ -31,8 +31,8 @@ STAGE_SAMPLE = "6-Extra  $DD  Make Eggs,"
 LEVEL_SAMPLE = "Entry  $DD"
 
 UNBUILT_TIP = "The levels are sorted into worlds once the project is built."
-STAGE_TIP = "Choose a stage, listed by world, or a level no stage uses"
-LEVEL_TIP = "Choose a level of the stage: its first, then each one its exits lead to"
+STAGE_TIP = "Choose a stage, listed by world, or a level no stage uses."
+LEVEL_TIP = "Choose a level of the stage: its first, then each one its exits lead to."
 
 
 class LevelPicker(QWidget):

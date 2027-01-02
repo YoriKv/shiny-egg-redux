@@ -13,11 +13,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QDialog
 
-from shiny_egg.ui.messages import confirm, warn
+from shiny_egg.ui.messages import came_forward, confirm, open_file, warn
 
 #: A row the build would refuse: its title's mark.
 PROBLEM_MARK = "(will not build)"
@@ -32,13 +31,8 @@ class WriteThroughDialog(QDialog):
         raise NotImplementedError
 
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
-        # Edited outside: activated again, the dialog reads them. Not once
-        # hidden: the activation its showing queued can arrive after a close.
-        if (
-            event.type() == QEvent.Type.ActivationChange
-            and self.isVisible()
-            and self.isActiveWindow()
-        ):
+        # Edited outside: activated again, the dialog reads them.
+        if came_forward(self, event):
             self.refill()
         super().changeEvent(event)
 
@@ -46,7 +40,7 @@ class WriteThroughDialog(QDialog):
         return confirm(self, message, detail, action)
 
     def _open(self, path: Path) -> bool:
-        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        return open_file(path)
 
     def _alert(self, message: str, detail: str) -> None:
         warn(self, message, detail)

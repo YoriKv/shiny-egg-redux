@@ -82,7 +82,7 @@ from shiny_egg.objects import EXIT_LENGTH, MINI_BATTLES, NO_EXITS
 from shiny_egg.rom_import.graphics import after_graphics
 from shiny_egg.rom_import.identify import identity
 from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
-from shiny_egg.wording import plural
+from shiny_egg.wording import ids, plural
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.features import (
     ADDITIONAL_LEVEL_IDS,
@@ -416,9 +416,8 @@ class Levels:
             adds |= level in ADDED_LEVELS or bool(found.leads)
             detail = "deleted" if found.blank else " and ".join(changed) + " changed"
             if found.leads and found.rowless:
-                ids = ", ".join(f"${one:02X}" for one in sorted(found.leads))
                 detail += (
-                    f"; its exits to {ids} lead to levels "
+                    f"; its exits to {ids(sorted(found.leads))} lead to levels "
                     f"{ADDITIONAL_LEVEL_IDS.name} adds, "
                     f"which the image has none of"
                 )

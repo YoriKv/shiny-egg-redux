@@ -308,7 +308,7 @@ def set_band(read_file: Read, top: int, speed: int, line_step: int) -> Texts:
 
 
 def cycle(band: ColorBand) -> int:
-    """The ticks before the band's phase comes round again."""
+    """The ticks before the band's phase comes around again."""
     return (PHASE_MASK + 2) // math.gcd(band.speed, PHASE_MASK + 2)
 
 

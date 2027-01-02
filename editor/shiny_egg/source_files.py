@@ -6,9 +6,9 @@ trees, those no step includes, and the files the project's overlay holds.
 it, so an overlaid file's own includes and a file the overlay adds are
 followed, with the project's features as a build has them. The overlay's
 source files are listed with their state; its game data under ``assets/`` is
-summarised a kind at a time, for the window that edits that kind.
+summarized a kind at a time, for the window that edits that kind.
 
-:func:`copy_to_overlay` writes stock files into the overlay at once;
+:func:`copy_to_overlay` writes stock files into the overlay immediately;
 :func:`revert` stages them put back.
 
 Qt-free; ``docs/editor/files.md`` is the design.

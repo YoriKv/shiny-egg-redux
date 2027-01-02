@@ -59,7 +59,7 @@ BANK17 = Path("YI/Banks/Bank17.asm")
 #: ``dw`` run of one table label a world.
 POINTERS = (BANK08, "DATA_08DA16", "DATA_08DA2E")
 MODES = (BANK17, "DATA_17DBA3", "DATA_17DBAF")
-#: The palette row of a stage open and not cleared, the grey look:
+#: The palette row of a stage open and not cleared, the gray look:
 #: ``CODE_17D6A2``'s.
 UNCLEARED_ROW = 5
 #: The ``CMODE`` bit that plots the high nibble.
@@ -172,8 +172,8 @@ def read(
     uncleared: bool = False,
 ) -> LevelIcons:
     """The sheet as the source ``read_file`` gives reads, its files from
-    ``known``'s graphics catalogue, under World ``world``'s map screen's
-    colors, ``blob`` the palette blob, its stages in the grey look with
+    ``known``'s graphics catalog, under World ``world``'s map screen's
+    colors, ``blob`` the palette blob, its stages in the gray look with
     ``uncleared``. A table that cannot be read raises
     :class:`ValueError` naming it."""
     scene = map_scene(known, world)

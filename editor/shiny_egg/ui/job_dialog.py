@@ -7,7 +7,7 @@ read. A job whose lines carry their share of it
 one whose lines do not leaves the bar busy. The job runs on a :class:`QThread`; the
 dialog repaints, shows its last progress line, and **cannot be dismissed while
 it runs**: nothing stops either job part-way with anything usable left behind,
-and a dialog gone with its thread still running would read as "cancelled"
+and a dialog gone with its thread still running would read as "canceled"
 while the job went on writing. A success closes the dialog with the result in
 :attr:`JobDialog.outcome`; a failure stays up, worded by the subclass.
 """
@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from shiny_egg import APP_NAME
 from shiny_egg.ui.messages import failure_text
-from yi_tools.progress import Say
+from yi_tools.progress import Say, share_of
 
 #: The dialog's least width, in average characters of its font.
 STATUS_COLUMNS = 72
@@ -141,7 +141,7 @@ class JobDialog(QDialog):
     def _hear(self, line: str) -> None:
         """Show a line of the job's, and the share of the job it carries. A
         line without one leaves the bar as it is."""
-        done = getattr(line, "done", None)
+        done = share_of(line)
         if done is not None:
             reached = max(self._progress.value(), round(done * STEPS))
             self._progress.setRange(0, STEPS)

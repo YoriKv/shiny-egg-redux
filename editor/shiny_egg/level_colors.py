@@ -1,4 +1,4 @@
-"""The palette catalogue as the workspace has it, and the current level as
+"""The palette catalog as the workspace has it, and the current level as
 the windows beside the canvas read it: what Project > Graphics and
 Project > Tilemaps draw a file's colors from and filter their lists by.
 
@@ -35,7 +35,7 @@ UNCOLORED = (
 
 
 class WorkspaceColors:
-    """The palette catalogue's tables, the blob and its families, as the
+    """The palette catalog's tables, the blob and its families, as the
     workspace reads :data:`~shiny_egg.palette_map.SOURCES`; empty, and
     :attr:`problem` saying why, where they cannot be read."""
 
@@ -149,9 +149,10 @@ class LevelCurrent:
     @property
     def with_offsets(self) -> tuple[bytes, tuple[int | None, ...]] | None:
         """:attr:`cgram` and :attr:`offsets`, or ``None`` before the capture."""
-        if self.words is None or self.offsets is None:
+        cgram = self.cgram
+        if cgram is None or self.offsets is None:
             return None
-        return struct.pack(f"<{len(self.words)}H", *self.words), self.offsets
+        return cgram, self.offsets
 
     @property
     def colors(self) -> tuple[Color, ...] | None:

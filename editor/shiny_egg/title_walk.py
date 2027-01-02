@@ -13,7 +13,7 @@ texts it changes, as ``shiny_egg.title_tables`` has it;
 World n's walk starts where its title stands Yoshi (:func:`start`), and
 each step is walked as ``CODE_178E42`` sets it up: the point less Yoshi's
 place, a signed byte on each axis, so a step of more than 127 an axis goes
-the other way round the island. The edits refuse such a step; :func:`wraps`
+the other way around the island. The edits refuse such a step; :func:`wraps`
 finds one an edit of Yoshi's position made. The walks hold at most
 :data:`MOST_POINTS` points together: past them the lists cross bank
 ``$13``'s end.
@@ -191,7 +191,7 @@ def _step(before: Point, point: Point) -> tuple[tuple[str, int], ...]:
 def wraps(begin: Point, points: tuple[Point, ...]) -> tuple[int, ...]:
     """The points whose step from the one before (the first's from
     ``begin``) is more than a signed byte an axis, which Yoshi walks the
-    other way round the island."""
+    other way around the island."""
     return tuple(
         index
         for index, (before, point) in enumerate(
@@ -238,7 +238,7 @@ def _walkable(
                 raise ValueError(
                     f"the step from {source} to World {world}'s walk point "
                     f"{index + 1} is {d} in {axis}: a step is -128 to 127 on each "
-                    "axis, or Yoshi walks the other way round the island"
+                    "axis, or Yoshi walks the other way around the island"
                 )
 
 

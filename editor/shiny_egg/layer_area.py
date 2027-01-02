@@ -106,6 +106,11 @@ def _held(x: int, y: int) -> tuple[int, int]:
     return max(0, min(x, CELLS_WIDE - 1)), max(0, min(y, CELLS_TALL - 1))
 
 
+def files_of(keys: Iterable[TileKey]) -> tuple[GraphicsFile, ...]:
+    """The files ``keys``' tiles are from, by name."""
+    return tuple(sorted({file for file, _ in keys}, key=lambda f: f.name))
+
+
 @dataclass(frozen=True)
 class LayerArea:
     """A layer as a reader read it: how it is named (``label``), its
@@ -148,7 +153,7 @@ class LayerArea:
     @property
     def files(self) -> tuple[GraphicsFile, ...]:
         """The files its tiles are from, by name."""
-        return tuple(sorted({file for file, _ in self.keys}, key=lambda f: f.name))
+        return files_of(self.keys)
 
     def row_for(self, file: GraphicsFile) -> int:
         """The palette row the area draws ``file`` with the most, counted a

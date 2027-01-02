@@ -27,7 +27,7 @@ write, so a fill of the color already there paints nothing and costs no
 step.
 
 **A surface is immutable, and every operation returns a new one or
-``self``**, so :class:`shiny_egg.history.History` recognises a no-op by
+``self``**, so :class:`shiny_egg.history.History` recognizes a no-op by
 identity. Qt-free; ``docs/editor/pixel-editor.md`` is the design.
 """
 
@@ -36,7 +36,7 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Protocol
+from typing import Protocol, Self
 
 from shiny_egg.graphics_png import Color, nearest_index
 
@@ -126,8 +126,8 @@ def ellipse_outline(x0: int, y0: int, x1: int, y1: int) -> list[Coord]:
     """The ellipse inscribed in the drag's box, one pixel thick.
 
     Zingl's integer bounding-box ellipse: it takes the box's corners rather
-    than a centre and two radii, so an even or odd extent and a box one
-    pixel thin all come out right without a fractional centre.
+    than a center and two radii, so an even or odd extent and a box one
+    pixel thin all come out right without a fractional center.
     """
     x0, y0, x1, y1 = _bounds(x0, y0, x1, y1)
     a = x1 - x0
@@ -182,6 +182,17 @@ def ellipse_filled(x0: int, y0: int, x1: int, y1: int) -> list[Coord]:
     return pixels
 
 
+def _clipped(
+    surface: PixelSurface, bounds: tuple[int, int, int, int] | None
+) -> tuple[int, int, int, int]:
+    """``bounds`` inside ``surface``, the whole of it for none."""
+    right, bottom = surface.width - 1, surface.height - 1
+    if bounds is None:
+        return 0, 0, right, bottom
+    x0, y0, x1, y1 = bounds
+    return max(0, x0), max(0, y0), min(right, x1), min(bottom, y1)
+
+
 def flood_fill(
     surface: PixelSurface,
     x: int,
@@ -202,9 +213,7 @@ def flood_fill(
     nothing.
     """
     w, h = surface.width, surface.height
-    x0, y0, x1, y1 = bounds if bounds is not None else (0, 0, w - 1, h - 1)
-    x0, y0 = max(0, x0), max(0, y0)
-    x1, y1 = min(w - 1, x1), min(h - 1, y1)
+    x0, y0, x1, y1 = _clipped(surface, bounds)
     if not (x0 <= x <= x1 and y0 <= y <= y1):
         return []
     picture = surface.pixels
@@ -252,10 +261,8 @@ def matching(
 ) -> list[Coord]:
     """Every pixel of ``surface`` that shows ``index``, inside ``bounds`` --
     ``(left, top, right, bottom)``, inclusive -- where given."""
-    w, h = surface.width, surface.height
-    x0, y0, x1, y1 = bounds if bounds is not None else (0, 0, w - 1, h - 1)
-    x0, y0 = max(0, x0), max(0, y0)
-    x1, y1 = min(w - 1, x1), min(h - 1, y1)
+    w = surface.width
+    x0, y0, x1, y1 = _clipped(surface, bounds)
     picture = surface.pixels
     return [
         (x, y)
@@ -334,8 +341,34 @@ def matched(
 # -- the surface ---------------------------------------------------------------
 
 
+class _Painted:
+    """What a surface does with its own ``painted`` and ``blitted``."""
+
+    width: int
+    height: int
+    colors: int
+
+    def contains(self, x: int, y: int) -> bool:
+        return 0 <= x < self.width and 0 <= y < self.height
+
+    def _check(self, index: int) -> None:
+        if not 0 <= index < self.colors:
+            raise ValueError(
+                f"index {index} is past this picture's {self.colors} colors"
+            )
+
+    def filled(self, pixels: Iterable[Coord], index: int) -> Self:
+        """Every pixel of ``pixels`` painted ``index``."""
+        self._check(index)
+        return self.painted((x, y, index) for x, y in pixels)
+
+    def cleared(self, x: int, y: int, width: int, height: int) -> Self:
+        """The rectangle at ``(x, y)`` painted index 0 -- what a cut leaves."""
+        return self.blitted(Region(width, height, bytes(width * height)), x, y)
+
+
 @dataclass(frozen=True)
-class Surface:
+class Surface(_Painted):
     """A file's picture: ``width`` x ``height`` indices below ``colors``."""
 
     width: int
@@ -349,9 +382,6 @@ class Surface:
                 f"a {self.width}x{self.height} surface is "
                 f"{self.width * self.height} pixels, not {len(self.pixels)}"
             )
-
-    def contains(self, x: int, y: int) -> bool:
-        return 0 <= x < self.width and 0 <= y < self.height
 
     def get(self, x: int, y: int) -> int:
         """The color index at ``(x, y)``."""
@@ -369,12 +399,6 @@ class Surface:
                 out[to : to + right - left] = self.pixels[at + left : at + right]
         return Region(width, height, bytes(out))
 
-    def _check(self, index: int) -> None:
-        if not 0 <= index < self.colors:
-            raise ValueError(
-                f"index {index} is past this picture's {self.colors} colors"
-            )
-
     def painted(self, strokes: Iterable[tuple[int, int, int]]) -> Surface:
         """This surface with each ``(x, y, index)`` written; a pixel off the
         surface is left alone. ``self`` when nothing changed. An index past
@@ -386,15 +410,6 @@ class Surface:
             if 0 <= x < w and 0 <= y < self.height:
                 out[y * w + x] = index
         return self._with(out)
-
-    def filled(self, pixels: Iterable[Coord], index: int) -> Surface:
-        """Every pixel of ``pixels`` painted ``index``."""
-        self._check(index)
-        return self.painted((x, y, index) for x, y in pixels)
-
-    def cleared(self, x: int, y: int, width: int, height: int) -> Surface:
-        """The rectangle at ``(x, y)`` painted index 0 -- what a cut leaves."""
-        return self.blitted(Region(width, height, bytes(width * height)), x, y)
 
     def blitted(self, region: Region, x: int, y: int) -> Surface:
         """``region`` laid down with its top-left at ``(x, y)``, clipped to
@@ -491,7 +506,7 @@ class Cell:
 
 
 @dataclass(frozen=True, eq=False)
-class TiledSurface:
+class TiledSurface(_Painted):
     """``columns`` x ``rows`` cells drawn out of ``tiles``, by key, each
     index below ``colors``, the colors a palette row of a cell holds.
     ``tiles`` is never written: a write hands back a surface holding a new
@@ -524,23 +539,16 @@ class TiledSurface:
             )
 
     @property
-    def width(self) -> int:
+    def width(self) -> int:  # type: ignore[override]
         return self.columns * TILE_SIDE
 
     @property
-    def height(self) -> int:
+    def height(self) -> int:  # type: ignore[override]
         return self.rows * TILE_SIDE
-
-    def contains(self, x: int, y: int) -> bool:
-        return 0 <= x < self.width and 0 <= y < self.height
 
     def cell_at(self, x: int, y: int) -> Cell:
         """The cell pixel ``(x, y)`` is in."""
         return self.cells[y // TILE_SIDE * self.columns + x // TILE_SIDE]
-
-    def cell_pixels(self, n: int) -> bytes:
-        """Cell ``n``'s 64 indices as drawn: its tile, or its own, flipped."""
-        return self._drawn(self.cells[n])
 
     def _drawn(self, cell: Cell) -> bytes:
         held = cell.own if cell.tile is None else self.tiles[cell.tile]
@@ -639,12 +647,6 @@ class TiledSurface:
                     min((cy + 1) * TILE_SIDE, y1),
                 )
 
-    def _check(self, index: int) -> None:
-        if not 0 <= index < self.colors:
-            raise ValueError(
-                f"index {index} is past this picture's {self.colors} colors"
-            )
-
     def painted(self, strokes: Iterable[tuple[int, int, int]]) -> TiledSurface:
         """This surface with each ``(x, y, index)`` written into the tile its
         cell draws, so every cell drawing that tile shows it. A pixel off the
@@ -663,13 +665,6 @@ class TiledSurface:
                 tile = changed[cell.tile] = bytearray(self.tiles[cell.tile])
             tile[cell.local(x % TILE_SIDE, y % TILE_SIDE)] = index
         return self._with(changed)
-
-    def filled(self, pixels: Iterable[Coord], index: int) -> TiledSurface:
-        self._check(index)
-        return self.painted((x, y, index) for x, y in pixels)
-
-    def cleared(self, x: int, y: int, width: int, height: int) -> TiledSurface:
-        return self.blitted(Region(width, height, bytes(width * height)), x, y)
 
     def blitted(self, region: Region, x: int, y: int) -> TiledSurface:
         """``region`` laid down with its top-left at ``(x, y)``, by the rules

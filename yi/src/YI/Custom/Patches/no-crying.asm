@@ -1,9 +1,9 @@
 ; @name No Crying
-; @description Baby Mario no longer cries: off Yoshi, his crying sound is never played. From Trisma's No
-; @description Crying, Improved SFX and Red Coins.
+; @description Baby Mario no longer cries when he is off Yoshi.
 ; @author Trisma
 ; @category Sound
 ;
+; From Trisma's No Crying, Improved SFX and Red Coins.
 ; https://www.romhacking.net/hacks/3945/ (its code edit only; the hack's graphics are not ported)
 ;
 ; Off Yoshi, Baby Mario's state CODE_06C591 picks his next frame in CODE_06C639 each time his frame timer

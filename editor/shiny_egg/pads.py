@@ -88,7 +88,7 @@ _RIGHT_THUMB_DEADZONE = 8689
 
 
 class PadGamepad(ctypes.Structure):
-    """``XINPUT_GAMEPAD``, which is the whole of what a slot reports."""
+    """``XINPUT_GAMEPAD``, all that a slot reports."""
 
     _fields_ = [
         ("wButtons", ctypes.c_ushort),
@@ -320,7 +320,7 @@ _LINUX_AXES: dict[int, tuple[int, bool]] = {
     41: (_ABS_HAT3Y, False),
 }
 
-#: The fraction of an axis' travel from its centre that is not yet pushed,
+#: The fraction of an axis' travel from its center that is not yet pushed,
 #: before the deadzone ratio scales it. ``LinuxGameController::CheckAxis``.
 _AXIS_DEADZONE = 0.400
 
@@ -343,7 +343,7 @@ class _EvdevPad:
 
     def __init__(self, fd: int, axes: dict[int, tuple[int, int, int]]) -> None:
         self._fd = fd
-        #: Each axis' centre, low and high. The centre is where it rests when
+        #: Each axis' center, low and high. The center is where it rests when
         #: opened, as ``Calibrate()`` takes it: a trigger rests at its minimum.
         self._axes = axes
         self._keys = bytearray(_KEY_BYTES)
@@ -375,7 +375,7 @@ class _EvdevPad:
         return int.from_bytes(self._info[:4], sys.byteorder, signed=True)
 
     def _past(self, axis: int, value: int, positive: bool, deadzone: float) -> bool:
-        """``CheckAxis``: how far from its centre an axis counts as pushed."""
+        """``CheckAxis``: how far from its center an axis counts as pushed."""
         centre, low, high = self._axes[axis]
         if positive:
             return value - centre > (high - centre) * _AXIS_DEADZONE * deadzone

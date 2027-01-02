@@ -24,6 +24,7 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPalette,
     QPen,
     QPolygon,
 )
@@ -238,14 +239,7 @@ class SwatchGrid(QWidget):
             painter.setPen(QPen(chrome.mid().color(), 1))
             painter.drawRect(where)
         if self._selected >= 0:
-            # Two rings, the text's color and the ground's: one alone
-            # disappears into a swatch of its color.
-            where = self.rect_of(self._selected)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(chrome.text().color(), 2))
-            painter.drawRect(where.adjusted(1, 1, -1, -1))
-            painter.setPen(QPen(chrome.base().color(), 1))
-            painter.drawRect(where.adjusted(3, 3, -3, -3))
+            draw_rings(painter, self.rect_of(self._selected), chrome)
         # Over the rings, which would hide it: light, with a dark edge, to
         # read on any color, whichever of the text and the ground is light.
         light, dark = sorted(
@@ -266,7 +260,7 @@ class SwatchStrip(SwatchGrid):
     says what it is in its tooltip."""
 
     def __init__(
-        self, columns: int, parent: QWidget | None = None, *, cell: int = CELL
+        self, columns: int, parent: QWidget | None = None, *, cell: int
     ) -> None:
         super().__init__(columns, parent, cell=cell)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -276,6 +270,16 @@ class SwatchStrip(SwatchGrid):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
         event.ignore()
+
+
+def draw_rings(painter: QPainter, where: QRect, chrome: QPalette) -> None:
+    """Ring ``where`` as the one selected: two rings, the text's color and
+    the ground's, as one alone disappears into a swatch of its color."""
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(chrome.text().color(), 2))
+    painter.drawRect(where.adjusted(1, 1, -1, -1))
+    painter.setPen(QPen(chrome.base().color(), 1))
+    painter.drawRect(where.adjusted(3, 3, -3, -3))
 
 
 def _hatch(painter: QPainter, where: QRect) -> None:

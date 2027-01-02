@@ -41,6 +41,7 @@ from yi_tools.changer_tables import (
 from yi_tools.features import CUSTOM_SPRITES
 from yi_tools.patches import NEW_SPECIAL_SPRITE_IDS, SPRITE, Patch
 from yi_tools.paths import GAME_FOLDER
+from yi_tools.project_file import read_shipped
 from yi_tools.sites import LDA_LONG_X, Hook, Identified, Site, Step
 
 if TYPE_CHECKING:
@@ -211,11 +212,7 @@ def read(src_dir: Path) -> Rows:
     """The rows of the source root ``src_dir``. The source ships the file, so
     a tree without it is refused by name."""
     path = src_dir / TABLE_FILE
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        raise ChangerError(f"{path} is missing: the source ships it") from None
-    return parse(text, str(path))
+    return parse(read_shipped(path, ChangerError), str(path))
 
 
 # -- the image's bytes ----------------------------------------------------------------

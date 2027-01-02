@@ -1,6 +1,7 @@
 ; @name Disable Tutorial Messages
-; @description The three message boxes the game shows once by itself never appear: the first middle ring,
-; @description the first flower, and Baby Mario's first fall from Yoshi. Message blocks still show theirs.
+; @description Hides the three messages the game shows once by itself: at the first middle ring, at
+; @description the first flower, and when Baby Mario first falls off Yoshi. Message blocks still
+; @description work.
 ; @author Shiny Egg
 ; @category Skips and Speedups
 ;

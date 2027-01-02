@@ -3,7 +3,7 @@
 One :class:`MesenCore` per process, ever: the library keeps its emulator in a
 file-scope singleton (``_emu`` in ``InteropDLL/EmuApiWrapper.cpp``) that
 ``Release`` destroys, so a second core in one interpreter would share the
-first or initialise a destroyed one. Several investigations run at once as several
+first or initialize a destroyed one. Several investigations run at once as several
 processes, each with its own core and its own scratch folder.
 
 The structures it passes the library, and the enums and constants of its
@@ -432,7 +432,7 @@ class MesenCore:
 
     #: Set once a core has been made in this process. The library's emulator
     #: is created when the library loads and destroyed by ``Release``, so a
-    #: second core in one process would initialise a destroyed emulator.
+    #: second core in one process would initialize a destroyed emulator.
     _made = False
 
     def __init__(
@@ -632,8 +632,8 @@ class MesenCore:
     def load_spc(self, spc: Path) -> None:
         """Open the ``.spc`` at ``spc`` as a console of its own, stopped as
         :meth:`load_rom` stops: the SPC700 resumes from the file's registers
-        over its audio RAM and DSP, and the 65816 runs a stub that stops at
-        once, so the frames still count and only the sound processor does
+        over its audio RAM and DSP, and the 65816 runs a stub that stops immediately,
+        so the frames still count and only the sound processor does
         anything (``SnesConsole::LoadSpcFile``)."""
         self._load(Path(spc), ".spc")
 
@@ -871,10 +871,6 @@ class MesenCore:
         self._lib.SetDebugConfig(DebugConfig())
         self._lib.SetDebuggerFlag(DEBUGGER_FLAG_SNES, False)
         self._watching_breaks = False
-
-    @property
-    def watching_breaks(self) -> bool:
-        return self._watching_breaks
 
     def _listen(self) -> None:
         """A stop is told by its ``CodeBreak``, so a core without video
@@ -1310,7 +1306,7 @@ class MesenCore:
 
         The stack is the exception. The call pushes below the machine's own
         stack pointer, where an interrupt would, so a game stopped inside its
-        routines keeps every frame it has pushed and carries on afterwards.
+        routines keeps every frame it has pushed and carries on afterward.
         ``sp`` pins the stack pointer instead, for a routine whose result
         depends on it; whatever the game had pushed at and below it is then
         overwritten.
@@ -1367,7 +1363,7 @@ class MesenCore:
         DRAM refresh), the IRQ counters and the SuperFX do not advance, so no
         interrupt fires; the sound CPU catches up only when the routine
         touches its ports. The debugger sees nothing: no breakpoint, access
-        counter, write log or trace. Afterwards the master clock has moved
+        counter, write log or trace. Afterward the master clock has moved
         and the rest of the machine has not: read memory and restore a state,
         never run on. Safe for a routine that needs none of the above, such as
         the object loader.

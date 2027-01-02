@@ -1,8 +1,8 @@
 """Every level's header as Save would leave it, for naming a header value
 after the levels that hold it (:mod:`shiny_egg.header_guide`): Level > Level
 Header's and Level > Level Graphics' rows
-(:class:`~shiny_egg.ui.header_fields.HeaderFields`) and Project > Sprites'
-Sprite graphics section.
+(:class:`~shiny_egg.ui.header_fields.HeaderFields`), Project > Sprites'
+Sprite graphics section and the BG Scroll Settings window.
 
 The saved headers are read off the UI thread when first asked for, and again
 after anything is written; the open tabs' documents go over them.
@@ -18,6 +18,7 @@ from PySide6.QtCore import QObject
 
 from shiny_egg.header_catalog import FieldInfo
 from shiny_egg.header_guide import saved_headers, usage_name, value_text
+from shiny_egg.nicknames import nickname_before
 from shiny_egg.stages import StageMap
 from shiny_egg.ui.level_tab import LevelTab
 from shiny_egg.ui.reader import Reader
@@ -113,15 +114,20 @@ class LevelHeaders(QObject):
         value: int,
         width: int,
         levels: Mapping[int, tuple[int, ...]] | None,
+        nicknames: Mapping[int, str] | None = None,
+        renamed: Mapping[int, str] | None = None,
     ) -> str:
         """``value``'s row of field ``info``, ``width`` bits wide: its name,
         or one after the ``levels`` holding each value; with ``levels``
-        ``None``, as being read or as unread."""
+        ``None``, as being read or as unread. ``nicknames``, by value, go
+        before it; ``renamed``, by value, stand in its place."""
         named = info.values.get(value)
-        if named is not None:
+        if renamed and value in renamed:
+            name = renamed[value]
+        elif named is not None:
             name = named.name
         elif levels is not None:
             name = usage_name(levels.get(value, ()), self._editors.stage_map)
         else:
             name = READING if self.unread is None else UNREAD_NAME
-        return value_text(value, width, name)
+        return value_text(value, width, nickname_before(nicknames or {}, value, name))

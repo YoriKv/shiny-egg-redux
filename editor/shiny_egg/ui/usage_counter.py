@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject
 
 from shiny_egg import graphics, graphics_source
 from shiny_egg.asset_loading import Loading
-from shiny_egg.graphics import GraphicsError, GraphicsFile
+from shiny_egg.graphics import GraphicsFile
 from shiny_egg.graphics_rows import NO_USAGE
 from shiny_egg.graphics_source import Usage, VramFiles
 from shiny_egg.level_colors import LevelCurrent
@@ -25,7 +25,7 @@ from shiny_egg.workspace import WorkspaceView
 
 
 class UsageCounter(QObject):
-    """The current level's usage (:func:`graphics_source.level_usage`) as a
+    """The current level's usage (:func:`graphics_source.usage`) as a
     window last counted it, and the level it was counted in.
 
     :meth:`later` calls the owner's ``settled`` once the events of the
@@ -112,18 +112,9 @@ def usage_job(
     return lambda: graphics_source.usage(
         characters,
         vram(current.graphics),
-        lambda file: _raw_or_nothing(view, file),
+        lambda file: graphics.raw_or_nothing(view, file),
         [
             vram(as_setting(current.graphics, six))
             for six in sorted({one.files for one in changed.values()})
         ],
     )
-
-
-def _raw_or_nothing(view: WorkspaceView, file: GraphicsFile) -> bytes:
-    """``file``'s bytes as ``view`` reads them; none for one it cannot read,
-    which the list says is unreadable, so no character counts for it."""
-    try:
-        return graphics.raw(view, file)
-    except GraphicsError:
-        return b""

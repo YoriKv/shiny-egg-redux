@@ -16,15 +16,14 @@ After the Music row, whether the pause menu's items are locked in the level
 is played in (:class:`~shiny_egg.ui.header_yoshi_mode.YoshiModeRow`), which are
 no fields of the header. Under Background Color's combo, the colors its value selects
 (:mod:`shiny_egg.header_swatches`), in the document's colors: they follow the
-combo at once, and the workspace's changes. ``docs/editor/header.md`` is the design.
+combo immediately, and the workspace's changes. ``docs/editor/header.md`` is the design.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFormLayout,
-    QFrame,
     QGroupBox,
     QLabel,
     QScrollArea,
@@ -48,6 +47,7 @@ from shiny_egg.ui.messages import (
     failure_text,
     note,
     raw_bytes,
+    scrolled,
 )
 from shiny_egg.ui.swatch_grid import SwatchStrip
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
@@ -72,6 +72,9 @@ class HeaderDialog(LevelWindow):
     and given each workspace by :meth:`set_workspace`."""
 
     TITLE = TITLE
+
+    #: The scroll rate row's Edit: the BG scroll setting the level holds.
+    scroll_requested = Signal(int)
 
     def __init__(
         self,
@@ -133,14 +136,15 @@ class HeaderDialog(LevelWindow):
             range(len(infos)),
             place,
             lambda message, detail: self._ask(message, detail),
-            # At once: a question declined puts its combo back.
+            # Immediately: a question declined puts its combo back.
             self._show_now,
             self,
             audition,
         )
+        self.fields.scroll_requested.connect(self.scroll_requested)
         #: Each field's row, by field.
         self.rows = self.fields.rows
-        # At once, before the edit's showing and the canvas's reload.
+        # Immediately, before the edit's showing and the canvas's reload.
         self.fields.rows[BACKGROUND_COLOR].combo.currentIndexChanged.connect(
             lambda _row: self._show_swatches()
         )
@@ -158,10 +162,7 @@ class HeaderDialog(LevelWindow):
         layout.addWidget(self.colors_unread)
         layout.addWidget(self.header)
         layout.addStretch()
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidget(body)
+        scroll = scrolled(body, frame=False)
         outer = QVBoxLayout(self)
         outer.addWidget(scroll, 1)
         buttons = close_box(self)
@@ -204,6 +205,8 @@ class HeaderDialog(LevelWindow):
             workspace,
             changed=self._palette_changed,
             inputs_changed=self._written,
+            # A BG scroll setting's nickname is a step and no change of a file.
+            history_changed=self._later,
         )
 
     def _written(self) -> None:
@@ -231,15 +234,17 @@ class HeaderDialog(LevelWindow):
         are filled only while the window is shown."""
         editor = self._pane.editor
         document = None if editor is None else editor.document
-        unread = self.fields.unread_text
         self.nothing.setVisible(document is None)
         self.header.setVisible(document is not None)
-        self.unread.setVisible(document is not None and bool(unread))
         if document is None or not self.isVisible():
+            self.unread.setVisible(False)
             self.colors_unread.setVisible(False)
             return
-        self.unread.setText(unread)
         self.fields.show_document(document)
+        # After the rows, which read the BG scroll settings.
+        unread = self.fields.unread_text
+        self.unread.setText(unread)
+        self.unread.setVisible(bool(unread))
         self.pause_items.show(document, self.fields.music_shown(document))
         self.yoshi_mode.show(document.level)
         self.raw.setText(document.header.hex(" ").upper())

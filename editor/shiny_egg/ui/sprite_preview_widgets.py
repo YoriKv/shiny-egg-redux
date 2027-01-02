@@ -146,8 +146,10 @@ class HitboxView(QWidget):
         self.setToolTip(
             ""
             if shape is None
-            else f"{shape.width}×{shape.height} px, its middle "
-            f"{shape.x}, {shape.y} px from the sprite's top left"
+            else (
+                f"{shape.width}×{shape.height} px, its middle {shape.x}, {shape.y} "
+                "px from the sprite's top left."
+            )
         )
         self.update()
 

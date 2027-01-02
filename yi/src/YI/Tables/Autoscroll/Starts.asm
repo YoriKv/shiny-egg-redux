@@ -16,4 +16,4 @@ DATA_autoscroller_indices:
 	dw $00F0	; $1D2
 	dw $00F7	; $1D3
 	dw $012E	; $1D4
-	dw $0138	; $1D5, unread: its Init is CODE_init_horizontal_scroll_stop
+	dw $0138	; $1D5, unread: its Init is CODE_init_boo_balloon_stop

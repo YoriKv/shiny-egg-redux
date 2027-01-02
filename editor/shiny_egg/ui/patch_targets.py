@@ -5,7 +5,7 @@ made.
 Both are a list of the targets the kind may name
 (:func:`shiny_egg.patches.target_choices`), filtered by what is typed, and
 for sprite code to the project's custom sprites by a switch, and an OK that
-needs a target chosen: ticked for level and game-mode code, selected for
+needs a target chosen: checked for level and game-mode code, selected for
 sprite code, which is one sprite's (:data:`yi_tools.patches.ONE_TARGET`). A
 selected row the filters hide is no longer chosen.
 """
@@ -53,7 +53,7 @@ OFFERED = ("", *KINDS)
 
 
 class TargetList(QWidget):
-    """The targets of one kind, ticked as a patch names them, filtered by
+    """The targets of one kind, checked as a patch names them, filtered by
     the words typed and, for sprite code, to the custom sprites."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -62,7 +62,7 @@ class TargetList(QWidget):
         self.filter = filter_line("Filter")
         self.filter.textChanged.connect(lambda _text: self._filtered())
         self.custom_only = QCheckBox(CUSTOM_ONLY)
-        self.custom_only.setToolTip("Show only this project's custom sprites")
+        self.custom_only.setToolTip("Show only this project's custom sprites.")
         self.custom_only.toggled.connect(lambda _on: self._filtered())
         self.list = QListWidget()
         self._single = False
@@ -84,7 +84,7 @@ class TargetList(QWidget):
         ticked: Iterable[int],
         custom: Collection[int] = (),
     ) -> None:
-        """Show ``choices`` for ``kind``, ``ticked`` ticked, or for a kind of
+        """Show ``choices`` for ``kind``, ``ticked`` checked, or for a kind of
         one target the first of them selected; the first is scrolled to,
         where the filters show it.
         For sprite code, ``custom`` is the project's custom sprites, which
@@ -118,7 +118,7 @@ class TargetList(QWidget):
             self.list.scrollToItem(first)
 
     def chosen(self) -> tuple[int, ...]:
-        """The targets ticked, ascending; for a kind of one target, the one
+        """The targets checked, ascending; for a kind of one target, the one
         selected."""
         if self._single:
             item = self.list.currentItem()
@@ -157,7 +157,7 @@ class NewPatch:
 
 class NewPatchDialog(QDialog):
     """A new patch's name and kind and, for level or game-mode code, its
-    targets; ``level``, the level being edited, is ticked to start with."""
+    targets; ``level``, the level being edited, is checked to start with."""
 
     def __init__(
         self, project: Project, level: int | None, parent: QWidget | None = None
@@ -167,7 +167,7 @@ class NewPatchDialog(QDialog):
         self.setMinimumSize(420, 480)
         self._project = project
         self._level = level
-        #: Each kind's targets, once read; and what was ticked of each.
+        #: Each kind's targets, once read; and what was checked of each.
         self._choices: dict[str, tuple[tuple[int, str], ...]] = {}
         self._ticked: dict[str, tuple[int, ...]] = {
             LEVEL: () if level is None else (level,),

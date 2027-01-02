@@ -18,10 +18,10 @@ from __future__ import annotations
 
 import hashlib
 import struct
-import sys
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -45,6 +45,7 @@ from shiny_egg.emu.art_session import (
     PART_BOUND,
     ArtCapture,
     built_bases,
+    say,
 )
 from shiny_egg.emu.crash_reading import read_report
 from shiny_egg.emu.guards import superfx_guards
@@ -82,7 +83,7 @@ from shiny_egg.run_layout import (
     stream_pointers,
     streams,
 )
-from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
+from shiny_egg.sprite_art import BUILT_RATES, NO_CHANGES, InEffect, SpriteArt
 from shiny_egg.stages import (
     PROPERTIES,
     PROPERTIES_END,
@@ -349,16 +350,12 @@ class Session:
             entering = _Entering(key, self._drawing_player(), b"")
         else:
             core.restore(entering.state)
-        # The route reads the ROM as the open mapped it, with the set: loads
-        # have placed streams in the free room since, and pointed levels at
-        # them. Theirs is put back afterwards, as a restore leaves it.
-        placed = core.dump("rom")
-        # The data file shows the set already (:meth:`_show`).
-        core.write("rom", 0, self._opened)
-        for offset, data in in_rom(self._patches).items():
-            core.write("rom", offset, data)
-        self._entering = None
-        try:
+        # The route reads the ROM as the open mapped it, with the set.
+        with self._as_opened():
+            # The data file shows the set already (:meth:`_show`).
+            for offset, data in in_rom(self._patches).items():
+                core.write("rom", offset, data)
+            self._entering = None
             while True:
                 try:
                     next(entering.steps)
@@ -369,12 +366,23 @@ class Session:
                     entering.state = core.snapshot()
                     self._entering = entering
                     return None
-        finally:
-            core.write("rom", 0, placed)
         self._players[key] = drawn
         while len(self._players) > PLAYERS_KEPT:
             self._players.popitem(last=False)
         return drawn
+
+    @contextmanager
+    def _as_opened(self) -> Iterator[None]:
+        """The ROM mapped as the open mapped it, and as it was again after:
+        loads have placed streams in the free room since, and pointed levels
+        at them."""
+        core = self._core
+        placed = core.dump("rom")
+        core.write("rom", 0, self._opened)
+        try:
+            yield
+        finally:
+            core.write("rom", 0, placed)
 
     def _drawing_player(self) -> Generator[None, None, SpriteArt]:
         """The route to the base level in steps, then the player captured
@@ -484,15 +492,11 @@ class Session:
         level, no set shown. The mapped ROM is put back, and no state is kept,
         so what the session draws does not change."""
         core = self._core
-        placed = core.dump("rom")
-        core.write("rom", 0, self._opened)
-        self._write(written(self._image, self._symbols.names, numbers))
-        try:
+        with self._as_opened():
+            self._write(written(self._image, self._symbols.names, numbers))
             core.restore(self._base)
             game.run_out(game.taking(core, game.entry_route(game.BASE_SLOT)))
             found = self._arrived()
-        finally:
-            core.write("rom", 0, placed)
         # The base level was reached on the original's.
         core.restore(self._base)
         return missed(found, self._arrived())
@@ -553,7 +557,7 @@ class Session:
     def _read_tables(self, image: bytes) -> None:
         """Read the tables every snapshot carries from ``image``: the built
         ROM, or the built ROM with the set shown over it, so a patched tile,
-        behaviour or sprite file reaches the next snapshot without a build.
+        behavior or sprite file reaches the next snapshot without a build.
 
         A build with Custom tiles places the Map16 page offsets at
         :data:`~yi_tools.custom_tiles.OFFSETS_LABEL`, every page's, and the
@@ -585,7 +589,6 @@ class Session:
         self._bg_types = table(BG_TYPES_LABEL, BG_TYPES_END_LABEL)
         self._slope_panels = table("DATA_slope_panels_table", "DATA_0ACD0A")
         self._pipe_entries = table("DATA_0AEBBC", "DATA_0AEBE2")
-        self._scroll_rates = table("DATA_04FB6E", "DATA_04FC6E")
 
     @staticmethod
     def _loader_hangs(level: int) -> LoaderHangs:
@@ -703,7 +706,6 @@ class Session:
             bg_types=self._bg_types,
             slope_panels=self._slope_panels,
             pipe_entries=self._pipe_entries,
-            scroll_rates=self._scroll_rates,
             registers=warm.registers,
             gradient=warm.gradient,
             bg3_tilemap_loaded=warm.bg3_tilemap_loaded,
@@ -816,14 +818,14 @@ class Session:
         if warm is None or warm.header != header or warm.world != world:
             kept = self._warm_key(level, world, header)
             warm, why = warm_cache.read(*kept)
-            _say(f"level ${level:02X}: {why}")
+            say(f"level ${level:02X}: {why}")
             if warm is None:
                 warm, with_stream = self._enter(level, world, stream, records, seed)
                 if with_stream:
                     # It depends on the stream, which no key holds.
                     kept = None
                 elif self._keeps(level):
-                    _say(f"level ${level:02X}: {warm_cache.write(*kept, warm)}")
+                    say(f"level ${level:02X}: {warm_cache.write(*kept, warm)}")
             self._warm[level] = warm
             self._variants.pop(level, None)
             self._kept[level] = kept
@@ -866,11 +868,12 @@ class Session:
         sprites: bytes,
         wanted: Sequence[int],
         changed: Mapping[int, InEffect] = NO_CHANGES,
+        bg2_rates: bytes = BUILT_RATES,
     ) -> tuple[SpriteArt | None, ...]:
         """The records of ``sprites`` that ``wanted`` names as art
         (:meth:`ArtCapture.sprite_art`)."""
         return self._art.sprite_art(
-            level, world, stream, seed, sprites, wanted, changed
+            level, world, stream, seed, sprites, wanted, changed, bg2_rates
         )
 
     def _place(self, stream: bytes) -> int:
@@ -1005,7 +1008,7 @@ class Session:
         from now on only for one of them. A file there is read whatever the
         set: what is kept in memory does not change."""
         self._tabbed = levels
-        _say(warm_cache.prune(self._warm_folder, levels))
+        say(warm_cache.prune(self._warm_folder, levels))
 
     def _keeps(self, level: int) -> bool:
         """Whether a file made for ``level`` is written."""
@@ -1088,11 +1091,6 @@ def patch_digest(patches: dict[int, bytes]) -> bytes:
     for offset, data in sorted(patches.items()):
         digest.update(struct.pack("<II", offset, len(data)) + data)
     return digest.digest()
-
-
-def _say(text: str) -> None:
-    """A line for the supervisor's log, which reads this child's stderr."""
-    print(text, file=sys.stderr, flush=True)
 
 
 def _cells(stamped: set[tuple[int, int]]) -> tuple[int, ...]:

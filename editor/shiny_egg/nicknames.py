@@ -49,18 +49,19 @@ def level_name(stage: Stage, nicknames: Nicknames, level: int) -> str:
 def long_name(stage_map: StageMap, nicknames: Nicknames, level: int) -> str:
     """``level``'s long name in ``stage_map``, its nickname before it when
     it has one."""
-    return _before(nicknames, level, stage_map.long_name(level))
+    return nickname_before(nicknames, level, stage_map.long_name(level))
 
 
 def heading(stage_map: StageMap, nicknames: Nicknames, level: int) -> str:
     """A window's heading for ``level`` (:meth:`StageMap.heading`), its
     nickname before it when it has one."""
-    return _before(nicknames, level, stage_map.heading(level))
+    return nickname_before(nicknames, level, stage_map.heading(level))
 
 
-def _before(nicknames: Nicknames, level: int, name: str) -> str:
-    """``name`` with ``level``'s nickname before it, when it has one."""
-    held = nicknames.get(level)
+def nickname_before(nicknames: Nicknames, id: int, name: str) -> str:
+    """``name`` with the nickname of ``id``, a level or a BG scroll setting,
+    before it, when it has one: ``Ice cave - 1-1 #2``."""
+    held = nicknames.get(id)
     return f"{held} - {name}" if held else name
 
 

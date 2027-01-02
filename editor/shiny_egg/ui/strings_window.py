@@ -35,7 +35,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QPushButton,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -75,12 +74,13 @@ from shiny_egg.ui.messages import (
     heading,
     note,
     push_button,
+    scrolled,
 )
 from shiny_egg.ui.picked_cells import VALUE_ROLE, PickedCells
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.searchable_combo import SearchableComboBox, StillSpinBox
 from shiny_egg.ui.settings import load_folder_setting, save_folder_setting
-from shiny_egg.ui.strings_tab import LIST_WIDTH, TYPING, TextTab, pixmap, scrolled
+from shiny_egg.ui.strings_tab import LIST_WIDTH, SIDE_WIDTH, TYPING, TextTab, pixmap
 from shiny_egg.ui.theme import follow_theme, paint_error
 from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace
@@ -206,17 +206,17 @@ class StringsWindow(ProjectWindow):
         self.load_table_button = push_button(
             "&Load Table...",
             self.load_table,
-            "Use a character table file (.tbl) in place of the stock one",
+            "Use a character table file (.tbl) in place of the stock one.",
         )
         self.export_table_button = push_button(
             "E&xport Table...",
             self.export_table,
-            "Save the character table in use as a .tbl file",
+            "Save the character table in use as a .tbl file.",
         )
         self.stock_table_button = push_button(
             "Use &Stock Table",
             self.use_stock_table,
-            "Go back to the stock character table",
+            "Go back to the stock character table.",
         )
         layout.addLayout(
             button_row(
@@ -289,14 +289,14 @@ class StringsWindow(ProjectWindow):
             FIRST_LINE_COLUMN, QHeaderView.ResizeMode.Stretch
         )
         self.slot_table.horizontalHeaderItem(EDIT_COLUMN).setToolTip(
-            "Edit the slot's message in Messages"
+            "Edit the slot's message in Messages."
         )
         # Drawn, not a widget a row: 300 widgets would double the fill.
         self.slot_buttons = ButtonCells(self)
         self.slot_buttons.clicked.connect(self.edit_slot_message)
         self.slot_table.setItemDelegateForColumn(EDIT_COLUMN, self.slot_buttons)
         self.slot_table.horizontalHeaderItem(MESSAGE_COLUMN).setToolTip(
-            "Double-click to choose the message the slot shows"
+            "Double-click to choose the message the slot shows."
         )
         self.slot_cells = PickedCells(self._slot_picker, self)
         self.slot_cells.committed.connect(
@@ -327,12 +327,9 @@ class StringsWindow(ProjectWindow):
         self._name_rows_box = QVBoxLayout()
         self.name_rows: list[NameLineRow] = []
         buttons = QHBoxLayout()
-        self.add_line = QPushButton("Add Line")
-        self.add_line.clicked.connect(self._add_name_line)
-        self.remove_line = QPushButton("Remove Line")
-        self.remove_line.clicked.connect(self._remove_name_line)
+        self.add_line = push_button("Add Line", self._add_name_line)
+        self.remove_line = push_button("Remove Line", self._remove_name_line)
         for button in (self.add_line, self.remove_line):
-            button.setAutoDefault(False)
             buttons.addWidget(button)
         buttons.addStretch(1)
         self.name_size = QLabel()
@@ -346,7 +343,9 @@ class StringsWindow(ProjectWindow):
         column.addWidget(self.name_size)
         column.addWidget(self.name_preview)
         column.addStretch(1)
-        split.addWidget(scrolled(right))
+        side = scrolled(right, frame=False)
+        side.setMinimumWidth(SIDE_WIDTH)
+        split.addWidget(side)
         split.setStretchFactor(1, 1)
         split.setChildrenCollapsible(False)
         return split
@@ -553,7 +552,7 @@ class StringsWindow(ProjectWindow):
             for column, value in enumerate(cells):
                 item = QTableWidgetItem(value)
                 if column == EDIT_COLUMN:
-                    item.setToolTip(f"Edit {shown.title} in Messages" if shown else "")
+                    item.setToolTip(f"Edit {shown.title} in Messages." if shown else "")
                 else:
                     item.setToolTip(value)
                 if column == MESSAGE_COLUMN:
@@ -664,9 +663,7 @@ class StringsWindow(ProjectWindow):
                     return
         raise KeyError(slot)
 
-    def _name_selected(self, current: QTreeWidgetItem | None, _previous) -> None:
-        if current is None:
-            return
+    def _name_selected(self, current: QTreeWidgetItem, _previous) -> None:
         slot = current.data(0, Qt.ItemDataRole.UserRole)
         if slot is not None:
             self._show_name(slot)
@@ -872,8 +869,6 @@ class StringsWindow(ProjectWindow):
     ) -> None:
         """The budget line: the current tab's, with ``edit`` or the text
         block's ``block`` bytes when one is being typed in it."""
-        if self.text is None:
-            return
         if tab is not None and tab is not self.tabs.currentWidget():
             return
         shown = self._tab_budget(edit, block)

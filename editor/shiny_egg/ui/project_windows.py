@@ -97,7 +97,7 @@ class ProjectWindow(QDialog):
 
     def refresh(self) -> None:
         """Read the workspace again, and show it: a coming reading is
-        cancelled, as this one replaces it."""
+        canceled, as this one replaces it."""
         self._following.cancel()
         self._reread()
 

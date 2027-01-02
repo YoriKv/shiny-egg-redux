@@ -438,7 +438,7 @@ class Level:
         )
 
     def pulled_in(self, uids: Collection[int]) -> Level:
-        """``uids`` moved as one group towards the level's middle rows, for
+        """``uids`` moved as one group toward the level's middle rows, for
         records the loader left the grid at: by the rows that bring what
         their sizes span inside the level, else by one row away from the
         nearer of its top and its bottom."""
@@ -828,7 +828,7 @@ def reinterpreted(
 
 
 def origin(items: Collection[Item]) -> tuple[int, int]:
-    """The first cell of the box round the cells ``items`` name, a row off
+    """The first cell of the box around the cells ``items`` name, a row off
     the grid counted as the last one."""
     return (
         min(item.x for item in items),

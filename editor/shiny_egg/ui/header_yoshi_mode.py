@@ -10,7 +10,7 @@ then played in. ``docs/editor/yoshi.md`` is the design.
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel
 
 from shiny_egg import yoshi_modes
 from shiny_egg.level_settings import (
@@ -19,7 +19,7 @@ from shiny_egg.level_settings import (
     yoshi_feature_on,
     yoshi_mode,
 )
-from shiny_egg.ui.header_fields import COMBO_SAMPLE
+from shiny_egg.ui.header_fields import COMBO_SAMPLE, detail_cell
 from shiny_egg.ui.messages import note
 from shiny_egg.ui.searchable_combo import StillComboBox
 from shiny_egg.workspace import Workspace
@@ -28,13 +28,14 @@ from yi_tools.yoshi_modes import DEFAULT_NAME, YoshiModesError
 
 LABEL = "Yoshi Mode"
 LABEL_TIP = (
-    "How Yoshi moves in this level: his speed, jump, gravity and flutter. "
-    "Modes are made in Project > Yoshi.\n\n"
+    "How Yoshi moves in this level: speed, jump, gravity and flutter.\n"
+    "Make modes in Project > Yoshi.\n\n"
     "Kept in the level's settings, outside the header."
 )
 OFF_TIP = (
     f"Turn on {ADVANCED_LEVEL_YOSHI_SETTINGS.name} in Project > Features to choose a "
-    "mode per level. Until then, every level uses the default."
+    "mode per level.\n"
+    "Until then, every level uses the default."
 )
 NONE_ADDED_TIP = "Add a mode in Project > Yoshi to choose it here."
 #: A mode the project does not have, and what is said of it.
@@ -55,12 +56,7 @@ class YoshiModeRow:
         self.combo = StillComboBox(COMBO_SAMPLE)
         self.combo.activated.connect(self._chosen)
         self.detail = note()
-        self.cell = QWidget()
-        column = QVBoxLayout(self.cell)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(2)
-        column.addWidget(self.combo)
-        column.addWidget(self.detail)
+        self.cell = detail_cell(self.combo, self.detail)
 
     def set_workspace(self, workspace: Workspace | None) -> None:
         self._workspace = workspace

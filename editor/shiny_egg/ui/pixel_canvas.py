@@ -36,7 +36,7 @@ PIXEL_GRID = QColor(0x80, 0x80, 0x80, 0x50)
 CELL_GRID = QColor(0x40, 0x80, 0xFF, 0xA0)
 #: A pixel is a grid cell once it is this many physical pixels wide.
 PIXEL_GRID_ZOOM = 4
-#: The ring round the pen's target, so it shows on a pixel of its own color.
+#: The ring around the pen's target, so it shows on a pixel of its own color.
 PREVIEW_RING = QColor(0xFF, 0xFF, 0xFF, 0xC0)
 #: The two inks of the hatch over a cell that takes no paint, crossing:
 #: half-transparent, so the picture still shows.
@@ -96,7 +96,7 @@ class PixelSheet(MarkedSheet):
         return self._locked
 
     def set_marquee(self, rect: Rect | None) -> None:
-        """Ants round ``rect``, picture pixels, or none."""
+        """Ants around ``rect``, picture pixels, or none."""
         self._marquee = rect
         self.update()
 

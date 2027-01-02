@@ -159,7 +159,7 @@ def from_records(
     records: tuple[Record, ...],
     found: TitleIsland,
     world: int,
-    final_cleared: bool = False,
+    final_cleared: bool,
 ) -> Moving:
     """:func:`start` with ``records`` in place of the ones ``found`` gives:
     the flat island's as drawn, a drag included."""

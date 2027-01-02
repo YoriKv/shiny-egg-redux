@@ -22,7 +22,7 @@ Qt-free.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from shiny_egg import header, header_catalog, objects, sprites, stat_roles
 from shiny_egg.catalog import info as object_info
@@ -96,16 +96,16 @@ class Measure:
     #: The object record the loader stopped at, as
     #: :attr:`LevelSnapshot.off_grid` and :attr:`LevelSnapshot.pages_spent`
     #: give it.
-    off_grid: int | None = None
-    pages_spent: int | None = None
+    off_grid: int | None
+    pages_spent: int | None
     #: Each sprite ID placed on a screen with a page whose graphics the
     #: spriteset, or a Sprite Graphics Changer before it, does not load there
     #: (:func:`~shiny_egg.list_filters.in_spriteset`), with the
     #: indexes of its records in the sprite stream.
-    unloaded: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
+    unloaded: Mapping[int, tuple[int, ...]]
     #: Each sprite record's required need the level does not meet, by its
     #: index in the sprite stream.
-    unmet: tuple[tuple[int, Need], ...] = ()
+    unmet: tuple[tuple[int, Need], ...]
 
     @property
     def stopped(self) -> int | None:
@@ -211,8 +211,8 @@ class Remembered:
     index: int
     sprite: bool
     #: What it yields toward the score (:class:`~shiny_egg.stat_roles.Role`).
-    red_coins: int = 0
-    flowers: int = 0
+    red_coins: int
+    flowers: int
 
 
 @dataclass(frozen=True)
@@ -239,23 +239,23 @@ class LevelStats:
     locked_doors: int
     winged_clouds: int
     egg_sources: int
-    remembered: tuple[Remembered, ...] = ()
+    remembered: tuple[Remembered, ...]
     #: A record gives stars past any count (:attr:`Role.endless_stars`).
-    endless_stars: bool = False
+    endless_stars: bool
     #: It places the Rotating Doors, whose warps are alternative routes.
-    doors: bool = False
+    doors: bool
     #: The header's sprite tileset: its spriteset's row.
-    spriteset: int = 0
+    spriteset: int
     #: The graphics setting a load lays over its header's files
     #: (:func:`shiny_egg.level_settings.loaded_graphics`).
-    graphics: tuple[int | None, ...] | None = None
+    graphics: tuple[int | None, ...] | None
     #: Its Sprite Graphics Changers, in stream order.
-    changers: tuple[Changer, ...] = ()
+    changers: tuple[Changer, ...]
     #: The number of its Yoshi mode, where the project has no such mode.
-    missing_mode: int | None = None
-    placed: tuple[LevelSprite, ...] = ()
+    missing_mode: int | None
+    placed: tuple[LevelSprite, ...]
     #: Its warps to a level with no data (``stats_of``'s ``blank``).
-    empty_warps: tuple[ScreenExit, ...] = ()
+    empty_warps: tuple[ScreenExit, ...]
     measured: Measure | None = None
 
     @property

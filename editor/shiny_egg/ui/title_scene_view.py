@@ -35,19 +35,24 @@ from yi_tools.features import ADVANCED_TITLE_SCREEN_SETTINGS
 #: A tile slot's first item: no file.
 NONE = "None"
 #: A tile slot box's tooltip with the feature off, as the Version picker's.
-TILES_OFF = f"Needs {ADVANCED_TITLE_SCREEN_SETTINGS.name}, in Project > Features"
-TILES_TIP = "The graphics file loaded at the logo's and the sky's characters {range}"
+TILES_OFF = (
+    f"Turn on {ADVANCED_TITLE_SCREEN_SETTINGS.name} in Project > Features to "
+    "choose a file."
+)
+TILES_TIP = "The graphics file for the logo's and the sky's tiles {range}."
 #: The note under the tile slots.
 TILES_NOTE = (
-    "The logo and the sky share these tiles on both versions. A file is 128 "
-    f"tiles ({SLOT_LENGTH:,} bytes, 2bpp); add one in Project > Graphics with "
+    "The logo and the sky share these tiles, on both versions.\n"
+    f"To add a file ({SLOT_LENGTH:,} bytes, 128 tiles), use Project > Graphics with "
     "Expandable graphics on."
 )
 #: A slot's file the catalog does not list, or one no slot takes.
 MISSING = "{name} (missing)"
-MISSING_TIP = "The project has no such file: pick another, or None"
+MISSING_TIP = "The project has no such file. Pick another, or None."
 MISFIT = "{name} (not a tile slot's file)"
-MISFIT_TIP = f"A tile slot loads an LZ2 file of {SLOT_LENGTH:,} bytes: pick another"
+MISFIT_TIP = (
+    f"A tile slot takes only an LZ2 file of {SLOT_LENGTH:,} bytes. Pick another."
+)
 
 
 class SceneEditor(QObject):
@@ -69,14 +74,13 @@ class SceneEditor(QObject):
         band = section(column, "Color band")
         self.band_top = StillSpinBox(
             model.BAND_TOPS[1],
-            "The screen line the band starts at",
+            "The screen line the band starts at.",
             model.BAND_TOPS[0],
         )
-        self.band_speed = StillSpinBox(
-            model.PHASE_MASK, "The band's phase step a tick: how fast it moves"
-        )
+        self.band_speed = StillSpinBox(model.PHASE_MASK, "How fast the band moves.")
         self.band_step = StillSpinBox(
-            model.PHASE_MASK, "The phase step a line down: how close its colors are"
+            model.PHASE_MASK,
+            ("How far the color moves along the band from one line to the next."),
         )
         for box in (self.band_speed, self.band_step):
             box.setSingleStep(2)
@@ -92,17 +96,17 @@ class SceneEditor(QObject):
         stars = section(column, "Stars")
         self.star_row = StillSpinBox(
             model.STAR_ROWS[1],
-            "World 1's star's nametable row, on the logo's rows",
+            "The row of World 1's star on the logo.",
             model.STAR_ROWS[0],
         )
         self.star_column = StillSpinBox(
             model.STAR_COLUMNS[1],
-            "World 1's star's column; each world's is two on",
+            "The column of World 1's star. Each later world's is two further.",
             model.STAR_COLUMNS[0],
         )
         self.star_score = StillSpinBox(
             model.SCORES[1],
-            "The score from which a level has a star",
+            "The score from which a level has a star.",
             model.SCORES[0],
         )
         for text, box in (
@@ -129,7 +133,12 @@ class SceneEditor(QObject):
         column = QVBoxLayout(self.timing)
         timing = section(column, "Timing")
         self.idle_box = StillSpinBox(
-            0xFFFF, "Ticks of four frames before the opening", lowest=1
+            0xFFFF,
+            (
+                "How long the title waits before the opening plays, in ticks of "
+                "four frames."
+            ),
+            lowest=1,
         )
         self.idle_box.valueChanged.connect(self._idle_typed)
         self.idle_seconds = QLabel()
@@ -138,11 +147,11 @@ class SceneEditor(QObject):
         idle.addWidget(self.idle_seconds)
         timing.addRow("Idle time", idle)
         self.turn_box = StillSpinBox(
-            127, "The island's turn a tick while idle", lowest=-128
+            127, "How far the island turns each tick while waiting.", lowest=-128
         )
         self.yoshi_box = StillSpinBox(
             model.MOST_TO_YOSHI,
-            "The island's turn a tick to Yoshi after Start",
+            "How far the island turns each tick toward Yoshi, after Start.",
             lowest=1,
         )
         for box in (self.turn_box, self.yoshi_box):
@@ -214,13 +223,15 @@ class SceneEditor(QObject):
             words.setText(band.words)
             box.setReadOnly(number == 0)
             box.setToolTip(
-                f"The sky's own lines: what the other bands leave of {scene.split}"
+                f"The sky's own lines: what the other bands leave of {scene.split}."
                 if number == 0
-                else "This band's lines; the sky's band gives or takes the difference"
+                else (
+                    "This band's lines. The sky's band gives or takes the difference."
+                )
             )
         self.bands_note.setText(
-            f"Lines from the top; together they reach line {scene.split}, where "
-            "the island's Mode 7 starts."
+            f"Lines from the top. Together they reach line {scene.split}, where the "
+            "island starts."
         )
 
     def show_tiles(

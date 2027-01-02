@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 from shiny_egg.rom_import.importer import ImportPlan, KindResult, Unclaimed, Verified
 from shiny_egg.rom_import.kind import Item
-from shiny_egg.wording import plural, quantity
+from shiny_egg.wording import and_list, quantity
 from yi_tools.features import MSU1_MUSIC, feature
 from yi_tools.foreign import Holding
 
@@ -55,10 +55,6 @@ def grouped(items: Iterable[Item]) -> tuple[Entry, ...]:
     )
 
 
-def _listed(names: list[str]) -> str:
-    return " and ".join(", ".join(names).rsplit(", ", 1))
-
-
 def built_with(plan: ImportPlan) -> str:
     """The features of this editor the image was built with, in a line, those
     whose data cannot be read apart; ``""`` for an image with none."""
@@ -68,11 +64,11 @@ def built_with(plan: ImportPlan) -> str:
     )
     said = []
     if held:
-        said.append(f"Built with {_listed(held)}.")
+        said.append(f"Built with {and_list(held)}.")
     if partly:
         said.append(
             "Not imported, as another version of the editor built it or only part "
-            f"of it is there: {_listed(partly)}."
+            f"of it is there: {and_list(partly)}."
         )
     return " ".join(said)
 
@@ -184,8 +180,8 @@ def unclaimed_summary(unclaimed: Unclaimed) -> str:
         return ""
     runs = len(unclaimed.spans)
     return (
-        f"{unclaimed.size:,} {plural(unclaimed.size, 'byte')} in "
-        f"{runs:,} {plural(runs, 'run')} at "
+        f"{quantity(unclaimed.size, 'byte')} in "
+        f"{quantity(runs, 'run')} at "
         f"{quantity(len(unclaimed.places), 'place')}"
     )
 
@@ -205,7 +201,7 @@ def beyond_summary(unclaimed: Unclaimed) -> str:
     size = sum(end - start for start, end in unclaimed.beyond)
     runs = len(unclaimed.beyond)
     return (
-        f"{size:,} {plural(size, 'byte')} in {runs:,} {plural(runs, 'run')} "
+        f"{quantity(size, 'byte')} in {quantity(runs, 'run')} "
         f"past the original game's size"
     )
 
@@ -213,7 +209,7 @@ def beyond_summary(unclaimed: Unclaimed) -> str:
 def beyond(unclaimed: Unclaimed) -> tuple[Entry, ...]:
     """Each run past the stock size, by image offset."""
     return tuple(
-        Entry(f"${start:06X}-${end - 1:06X}: {_bytes(end - start)}")
+        Entry(f"${start:06X}-${end - 1:06X}: {quantity(end - start, 'byte')}")
         for start, end in unclaimed.beyond
     )
 
@@ -240,14 +236,10 @@ def verdict(found: Verified) -> Section:
         return Section(f"{title}: verified", skipped)
     count = len(found.differences)
     return Section(
-        f"{title}: {count} {plural(count, 'difference')} from the import",
+        f"{title}: {quantity(count, 'difference')} from the import",
         (*(Entry(line) for line in found.differences), *skipped),
         alarm=True,
     )
-
-
-def _bytes(count: int) -> str:
-    return f"{count:,} {plural(count, 'byte')}"
 
 
 def _own(count: int) -> str:

@@ -97,8 +97,8 @@ from shiny_egg.ui.messages import (
     SectionHeader,
     ask_pending,
     button_row,
+    clear_layout,
     close_box,
-    confirm,
     failure_text,
     filter_line,
     heading,
@@ -106,7 +106,6 @@ from shiny_egg.ui.messages import (
     push_button,
     scrolled,
     section,
-    warn,
 )
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.reading_overlay import ReadingOverlay
@@ -157,7 +156,7 @@ PACKAGE_FILTER = "AddmusicK songs (*.txt)"
 RECORDING_FILTER = f"Recordings ({' '.join(f'*{one}' for one in RECORDING_SUFFIXES)})"
 #: On Add MSU-1 Track..., and on it while MSU-1 music is off.
 ADD_TRACK_TIP = "Add a recording, for the Song Sets tab to use."
-MSU_OFF_TIP = f"Switch {MSU1_MUSIC.name} on in Project > Features to add a recording."
+MSU_OFF_TIP = f"Turn on {MSU1_MUSIC.name} in Project > Features to add a recording."
 #: On a song's own Play and Export SPC....
 PLAY_TIP = "Play the song alone, as it was written."
 EXPORT_SONG_TIP = "Save the song alone as a .spc file, as it was written."
@@ -170,12 +169,12 @@ NO_SONGS = "No songs yet. Add Song... adds an AddmusicK song."
 #: The Imported Songs list's Type cells, and its header's tip.
 AMK = "AMK"
 MSU = "MSU"
-TYPE_TIP = f"{AMK}: an AddmusicK song. {MSU}: an {TRACK_TYPE}."
+TYPE_TIP = f"• {AMK}: an AddmusicK song\n• {MSU}: an {TRACK_TYPE}"
 #: The Imported Songs list's Size column, which also marks a song that cannot
 #: be built or read; its header's tip, and its cell for one refused.
 SIZE_COLUMN = 3
 SIZE_TIP = (
-    "The audio memory the song's samples and its song data take, as compiled. "
+    "The audio memory the song takes: its samples and its song data.\n"
     "An MSU-1 track takes none."
 )
 REFUSED = "Cannot be built"
@@ -198,16 +197,14 @@ SET_KIND = "song set"
 #: while a level can have its own, and for what the game loads itself.
 ITEM_LOCKS = {UNLOCKED: "Unlocked", LOCKED: "Locked"}
 INHERIT_NAME = "Inherit"
-ITEM_LOCK_TIP = (
-    "Whether the items in the pause menu can be used in levels with this music ID."
-)
+ITEM_LOCK_TIP = "Whether the pause menu items can be used in levels with this music ID."
 INHERIT_TIP = (
-    "Leaves the items as they are when the music loads. Entering a level or a room "
-    "unlocks them first, so only music that starts during a level, the giant "
-    "Bowser's $0C, can keep them locked."
+    "Leave the items as they are when the music loads.\n"
+    "Entering a level or a room unlocks them, so this only matters for music that "
+    "starts during a level: the giant Bowser's, $0C."
 )
 LEVEL_LOCK_TIP = (
-    f"{ITEM_LOCK_TIP} A level's own choice in Level > Level Header wins over this one."
+    f"{ITEM_LOCK_TIP}\nA level's own choice in Level > Level Header wins over this one."
 )
 GAME_MODE_LOCK_TIP = "The game loads this music by itself, for no level."
 #: What the status line says of a music ID given each.
@@ -218,13 +215,14 @@ LOCK_NEWS = {
 #: On the Music IDs tab's Set and Song, and on it for what the game loads
 #: itself.
 SET_AND_SONG_TIP = (
-    "The sound set this music ID loads, by its Set ID in the last build, and "
-    "what it plays: its stock song, or one of the project's song sets. "
-    "Choosing one saves it."
+    "What this music ID plays: its stock song, or one of the project's song sets. A "
+    "choice is saved right away.\n"
+    "The Set ID is the sound set it loads in the last build."
 )
 GAME_MODE_TIP = (
-    "The game loads this music by itself. A song set on the {template} "
-    "template replaces it: New Set... in the Song Sets tab makes one."
+    "The game loads this music by itself.\n"
+    "To replace it, make a song set on the {template} template with New Set... in "
+    "the Song Sets tab."
 )
 #: A song set of a track alone on an added music ID with Custom audio off,
 #: which no build takes.
@@ -237,15 +235,14 @@ ADDED_OFF_TIP = (
 #: Song then.
 TITLE_ROW = "{none}; its levels load {name} ({kind}), for {serves}"
 TITLE_ROW_TIP = (
-    "With no song of its own, this music ID starts no song and loads the "
-    "sound set of {serves}, which the song set {name} replaces: in its levels, "
-    "any song the game asks for is one of {name}'s. Choose a song set here to "
-    "give it its own."
+    "This music ID has no song of its own. It loads the sound set of {serves}, "
+    "which the song set {name} replaces, so its levels play {name}'s songs.\n"
+    "To give it its own, choose a song set here."
 )
 BOUND_TIP = (
-    "The song set {name} plays for {serves}, which loads this music ID's "
-    "sound set: levels with this music ID load it too. Remove the song set "
-    "to choose something else here."
+    "The song set {name} plays for {serves}, which shares its sound set with this "
+    "music ID, so levels with this music ID load it too.\n"
+    "To choose something else here, remove the song set."
 )
 
 
@@ -486,8 +483,7 @@ class AudioWindow(ProjectWindow):
         _header_tips(
             self.stock_songs,
             {
-                2: "The sound set the song is in: its row in the game's "
-                "table of audio data blocks.",
+                2: "The sound set the song is in.",
                 6: "The longest echo delay the song sets; blank for no echo.",
             },
         )
@@ -530,8 +526,7 @@ class AudioWindow(ProjectWindow):
         _header_tips(
             self.settings_list,
             {
-                1: "The sound set this music ID loads in the last build: its row in "
-                "the game's table of audio data blocks.",
+                1: "The sound set this music ID loads in the last build.",
                 2: "What levels with this music ID play: its stock song, or the "
                 "project's song set.",
                 3: "The levels that play this music ID.",
@@ -573,8 +568,10 @@ class AudioWindow(ProjectWindow):
             self.sounds,
             {
                 2: "The voice it plays on. A voice plays one sound effect at a time.",
-                3: "It replaces the sound effect playing on its voice only "
-                "when its priority is as high or higher.",
+                3: (
+                    "A sound effect replaces the one playing on its voice only if "
+                    "its priority is as high or higher."
+                ),
                 4: "Another sound effect it starts along with itself.",
             },
         )
@@ -1162,7 +1159,7 @@ class AudioWindow(ProjectWindow):
         self.refresh()
 
     def _music_id_not_changed(self, setting: int, error: OSError) -> None:
-        warn(self, f"Music ID {spelled(setting)} was not changed.", str(error))
+        self._warn(f"Music ID {spelled(setting)} was not changed.", str(error))
 
     def _size_of(self, row: ProjectSong) -> tuple[str, bool]:
         """A song's Size cell, and whether it says the song cannot be built."""
@@ -1245,10 +1242,7 @@ class AudioWindow(ProjectWindow):
         self._show_sample()
 
     def _fill_room(self, reading: Reading) -> None:
-        while self.room_column.count():
-            taken = self.room_column.takeAt(0)
-            if taken.widget() is not None:
-                taken.widget().deleteLater()
+        clear_layout(self.room_column)
         if reading.map is None:
             return
         title = (
@@ -1492,7 +1486,7 @@ class AudioWindow(ProjectWindow):
             # First: the warning takes the keyboard, which ends the editing
             # of a field again.
             self._fill_fields(song)
-            warn(self, f"{song.name} was not saved.", str(error))
+            self._warn(f"{song.name} was not saved.", str(error))
             return False
         self._fill_fields(edited)
         self._workspace.inputs_changed()
@@ -1503,15 +1497,13 @@ class AudioWindow(ProjectWindow):
         song = self._current_song()
         group = project_sets.naming(self._reading.saved_sets, song)
         if group is not None:
-            warn(
-                self,
+            self._warn(
                 f"{song.name} was not removed.",
                 f"The song set {group.name} plays it. Choose another song for "
                 "its slot in the Song Sets tab first.",
             )
             return
-        if not confirm(
-            self,
+        if not self._confirm(
             f"Remove {song.name}?",
             "Its files are deleted from the project.",
             "Remove",
@@ -1523,7 +1515,7 @@ class AudioWindow(ProjectWindow):
             project_audio.remove(self._workspace.project, song)
         except OSError as error:
             # Some of its files may be gone: the list is read again.
-            warn(self, "The song was not removed.", str(error))
+            self._warn("The song was not removed.", str(error))
         # Its fields have nothing left to save.
         self._shown_song = None
         self._workspace.inputs_changed()
@@ -1547,7 +1539,7 @@ class AudioWindow(ProjectWindow):
             )
             project_audio.add(project, package, song)
         except (CustomSongError, OSError) as error:
-            warn(self, f"{chosen.name} was not added.", str(error))
+            self._warn(f"{chosen.name} was not added.", str(error))
             return
         smw = len(package.taken)
         self._added(
@@ -1579,7 +1571,7 @@ class AudioWindow(ProjectWindow):
             )
             project_audio.add(project, package, track)
         except (CustomSongError, DecodeError, OSError) as error:
-            warn(self, f"{chosen.name} was not added.", str(error))
+            self._warn(f"{chosen.name} was not added.", str(error))
             return
         self._added(
             track,
@@ -1614,7 +1606,7 @@ class AudioWindow(ProjectWindow):
         try:
             project_audio.take_samples(self._workspace.project, song, chosen)
         except (CustomSongError, OSError) as error:
-            warn(self, "The samples were not copied.", str(error))
+            self._warn("The samples were not copied.", str(error))
             return
         self._news = f"Copied {song.name}'s samples from {chosen.name}."
         self._workspace.inputs_changed()
@@ -1634,17 +1626,16 @@ class AudioWindow(ProjectWindow):
         """Offer to switch on what builds a song, where it is off."""
         workspace = self._workspace
         project = workspace.project
-        if project_audio.custom_audio(project) or not confirm(
-            self,
-            f"Switch {CUSTOM_AUDIO.name} on?",
+        if project_audio.custom_audio(project) or not self._confirm(
+            f"Turn on {CUSTOM_AUDIO.name}?",
             "AddmusicK songs play in the game only with it on.",
-            "Switch On",
+            "Turn On",
         ):
             return
         try:
             features.enable(project, CUSTOM_AUDIO.id, workspace.view().changes)
         except features.FeatureError as error:
-            warn(self, f"{CUSTOM_AUDIO.name} stays off.", str(error))
+            self._warn(f"{CUSTOM_AUDIO.name} stays off.", str(error))
             return
         self.features_changed.emit()
 
@@ -1663,7 +1654,7 @@ class AudioWindow(ProjectWindow):
                 project.stock(file.relative), file, given, chosen.name
             )
         except (SampleError, OSError) as error:
-            warn(self, f"{file.title} was not replaced.", str(error))
+            self._warn(f"{file.title} was not replaced.", str(error))
             return
         self._save_sample(file, data)
 
@@ -1678,7 +1669,7 @@ class AudioWindow(ProjectWindow):
                 [file.relative], lambda: workspace.put(file.relative, data)
             )
         except OSError as error:
-            warn(self, f"{file.title} was not saved.", str(error))
+            self._warn(f"{file.title} was not saved.", str(error))
             return
         self.refresh()
 
@@ -1727,7 +1718,7 @@ class AudioWindow(ProjectWindow):
         reason = self._unheard(song)
         if reason is not None:
             # A double click in the list: Play itself is disabled.
-            warn(self, f"{song.name} cannot be played yet.", reason)
+            self._warn(f"{song.name} cannot be played yet.", reason)
             return
         self.play_bytes(*self._project_spc(song))
 
@@ -1744,7 +1735,7 @@ class AudioWindow(ProjectWindow):
         try:
             data = image()
         except AudioError as error:
-            warn(self, f"{title} cannot be exported.", str(error))
+            self._warn(f"{title} cannot be exported.", str(error))
             return
         chosen = self._choose_spc(title)
         if chosen is None:
@@ -1752,7 +1743,7 @@ class AudioWindow(ProjectWindow):
         try:
             chosen.write_bytes(data)
         except OSError as error:
-            warn(self, f"{chosen.name} was not written.", str(error))
+            self._warn(f"{chosen.name} was not written.", str(error))
             return
         save_folder_setting(EXPORT_KEY, chosen)
         self.status.setText(f"Exported {chosen.name}.")
@@ -1803,7 +1794,7 @@ class AudioWindow(ProjectWindow):
         try:
             data = image()
         except (AudioError, OSError) as error:
-            warn(self, f"{title} cannot be played.", str(error))
+            self._warn(f"{title} cannot be played.", str(error))
             return
         self._audition.play(self, title, data, self._audition_failed)
 
@@ -1838,7 +1829,7 @@ class AudioWindow(ProjectWindow):
         try:
             given = project_audio.add_smw_samples(workspace.project, chosen)
         except OSError as error:
-            warn(self, "The SMW samples were not copied.", str(error))
+            self._warn("The SMW samples were not copied.", str(error))
             return
         if given:
             self._news = f"Added SMW samples for {quantity(len(given), 'song')}."
@@ -1864,8 +1855,7 @@ class AudioWindow(ProjectWindow):
         self._audition.stop(self._audition_failed)
 
     def _audition_failed(self, error: Exception) -> None:
-        warn(
-            self,
+        self._warn(
             STOPPED,
             failure_text(error, (EmulatorError, PlaybackError)),
         )

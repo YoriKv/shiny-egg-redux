@@ -1,6 +1,6 @@
 ; @name Skip Prologue
-; @description On a new save, skips the "Once upon a time..." stork prologue and goes where the prologue
-; @description would have ended: Welcome to Yoshi's Island, or the world map with Skip Welcome Level.
+; @description A new save skips the "Once upon a time..." story and starts in Welcome to Yoshi's
+; @description Island, or on the world map with Skip Welcome Level.
 ; @author Shiny Egg
 ; @category Skips and Speedups
 ;

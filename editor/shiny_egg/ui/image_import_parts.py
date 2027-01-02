@@ -1,14 +1,13 @@
-"""What Import Image's two dialogs share: the level's
-(:mod:`shiny_egg.ui.image_import_dialog`) and the Tilemap Editor's
-(:mod:`shiny_egg.ui.tilemap_import_dialog`).
+"""The parts of Import Image's dialog
+(:class:`~shiny_egg.ui.image_import_base.PictureImportDialog`).
 
 The picture read to RGBA, a side past :data:`READ_LIMIT` shrunk as it is
 read (:func:`read_picture`, :func:`within_limit`), its box
 (:class:`PictureBox`), the file dialog with its folder remembered
 (:func:`choose_picture`); the Dither and Edge colors choices, the Detail
-slider and the wording they share; the verdict, a line a limit
-(:func:`limit_line`), drawn in a status column (:func:`status_label`,
-:func:`verdict_html`).
+slider and their wording; the verdict, a line a limit
+(:func:`limit_line`) and a warning (:func:`verdict_of`), drawn in a status
+column (:func:`status_label`, :func:`verdict_html`).
 
 ``docs/editor/image-import.md`` "The dialog" is the design.
 """
@@ -21,7 +20,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPaintEvent, QPalette
+from PySide6.QtGui import QImage, QImageReader, QPainter, QPaintEvent, QPalette
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -33,9 +32,11 @@ from PySide6.QtWidgets import (
 )
 
 from shiny_egg import APP_NAME
-from shiny_egg.image_import import Dither, EdgeColors, LayerSpec, Picture
+from shiny_egg.image_import import Dither, EdgeColors, Picture
 from shiny_egg.image_import_detail import LOSSLESS
 from shiny_egg.image_import_level import Limit
+from shiny_egg.image_import_level import Plan as LevelPlan
+from shiny_egg.image_import_tilemap import Plan as TilemapPlan
 from shiny_egg.ui.settings import load_folder_setting, save_folder_setting
 from shiny_egg.ui.theme import error_color
 from shiny_egg.ui.tile_sheet import transparent_brush
@@ -64,24 +65,28 @@ PICTURE_BOX = QSize(256, 224)
 SOURCE_TIP = "The picture as read."
 WIDTH_TIP = "The picture's width on the layer, in pixels."
 HEIGHT_TIP = "The picture's height on the layer, in pixels."
-KEEP_TIP = "Change the height with the width, and the width with the height."
+KEEP_TIP = (
+    "Keep the picture's shape: changing the width changes the height, and "
+    "the other way around."
+)
+
+#: The Colors choice both dialogs word alike, and the combo's tooltip.
+MAKE_PALETTE = "Make a palette from the picture"
+COLORS_TIP = "Where the picture's colors come from."
 
 DITHER_OFF = "Off"
 DITHER_TEXTURED = "Textured"
 DITHER_SMOOTH = "Smooth"
 DITHER_TIP = (
-    "Mix two colors in a fine, regular pattern where the picture's color "
-    "falls between two the palette has. It makes more tiles differ, so more "
-    "cells are needed."
+    "Mix two colors in a fine pattern where the picture's color falls between "
+    "them.\n"
+    "The picture needs more cells."
 )
 DITHER_OFF_TIP = "Draw each pixel the nearest color of its tile's palette."
-DITHER_TEXTURED_TIP = (
-    "Move every pixel by a fixed pattern before taking the nearest color, so "
-    "even flat areas get a crosshatch."
-)
+DITHER_TEXTURED_TIP = "Dither everywhere, so even flat areas get a crosshatch."
 DITHER_SMOOTH_TIP = (
-    "Mix only the two colors of the tile's palette a pixel lies between, so "
-    "a color the palette holds stays flat."
+    "Dither only the colors the palette does not have, so areas of a color it has "
+    "stay flat."
 )
 
 
@@ -104,18 +109,14 @@ EDGE_OFF = "Off"
 EDGE_GENTLE = "Gentle"
 EDGE_STRONG = "Strong"
 EDGE_TIP = (
-    "After the palette is made, trade up to two colors of each palette for "
-    "the colors its worst-drawn pixels need, so a tile where two areas meet "
-    "can draw both. It takes longer. Only for a palette made from the picture."
+    "Improve tiles where two areas meet, by changing up to two colors of each "
+    "palette.\n"
+    "• Takes longer\n"
+    "• Only for a palette made from the picture"
 )
 EDGE_OFF_TIP = "Keep each palette as it is made."
-EDGE_GENTLE_TIP = (
-    "Trade colors where that lowers the error of the worst-drawn pixels, "
-    "weighing every tile's."
-)
-EDGE_STRONG_TIP = (
-    "Trade colors favoring the worst-drawn tiles more, at some cost to the rest."
-)
+EDGE_GENTLE_TIP = "Improve the worst-drawn pixels, but weigh every tile."
+EDGE_STRONG_TIP = "Improve the worst-drawn tiles more, at some cost to the rest."
 
 
 class EdgeChoice(NamedTuple):
@@ -138,22 +139,21 @@ EDGE_CHOICES = (
 def detail_tip(side: int) -> str:
     """Detail's tooltip, for tiles ``side`` pixels square."""
     return (
-        f"How alike two {side}-pixel squares of the picture must be to be drawn "
-        "as one. At 100 only squares that are the same, flipped or not, share "
-        "their cells; lower, squares that look alike are drawn by one of them, "
-        "so the picture needs fewer cells and loses detail."
+        f"How alike two {side}-pixel squares of the picture must be to share cells.\n"
+        "• 100: only squares that are the same, flipped or not\n"
+        "• Lower: squares that look alike too, so the picture needs fewer cells and "
+        "loses detail"
     )
 
 
-DETAIL_TIP = detail_tip(16)
 FIT_TIP = (
-    "Where the picture needs more cells than the layer has, lower the "
-    "detail only as far as it takes to fit. The Cells line says the "
-    "detail used."
+    "If the picture needs more cells than the layer has, lower Detail just enough "
+    "to fit.\n"
+    "The Cells line says the detail used."
 )
 
 
-def choice_box(choices: Sequence[NamedTuple], tip: str) -> QComboBox:
+def choice_box(choices: Sequence[tuple], tip: str) -> QComboBox:
     """A combo of ``choices``, each a choice tuple whose first field is its
     text, its second its data and its last its tooltip."""
     box = QComboBox()
@@ -211,13 +211,13 @@ def image_of(picture: Picture) -> QImage:
     ).copy()
 
 
-def largest(picture: Picture, spec: LayerSpec) -> tuple[int, int]:
-    """The largest size ``spec``'s layer holds of ``picture`` with its
+def largest(picture: Picture, width: int, height: int) -> tuple[int, int]:
+    """The largest size ``width`` by ``height`` holds of ``picture`` with its
     aspect kept."""
-    scale = min(spec.width / picture.width, spec.height / picture.height)
+    scale = min(width / picture.width, height / picture.height)
     return (
-        min(spec.width, max(1, round(picture.width * scale))),
-        min(spec.height, max(1, round(picture.height * scale))),
+        min(width, max(1, round(picture.width * scale))),
+        min(height, max(1, round(picture.height * scale))),
     )
 
 
@@ -299,19 +299,17 @@ def shrunk_note(shrunk: QSize | None) -> str:
 
 class PictureBox(QWidget):
     """A picture scaled to fit, centered at the top, its pixels kept square
-    and sharp, over a color or, given none, the checkerboard a transparent
-    pixel shows."""
+    and sharp, over the checkerboard a transparent pixel shows."""
 
     def __init__(self, tip: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.image = QImage()
-        self.ground: QColor | None = None
         self.setToolTip(tip)
         self.setMinimumSize(PICTURE_BOX)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-    def show_image(self, image: QImage, ground: QColor | None) -> None:
-        self.image, self.ground = image, ground
+    def show_image(self, image: QImage) -> None:
+        self.image = image
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
@@ -328,9 +326,7 @@ class PictureBox(QWidget):
             size.height(),
         )
         painter = QPainter(self)
-        painter.fillRect(
-            target, transparent_brush() if self.ground is None else self.ground
-        )
+        painter.fillRect(target, transparent_brush())
         painter.drawImage(target, self.image)
         painter.end()
 
@@ -346,6 +342,14 @@ def limit_line(limit: Limit) -> tuple[str, bool]:
     if text.lower().startswith(limit.name.lower()):
         return f"{mark} {text[0].upper()}{text[1:]}", limit.passed
     return f"{mark} {limit.name}: {text}", limit.passed
+
+
+def verdict_of(plan: LevelPlan | TilemapPlan) -> list[tuple[str, bool | None]]:
+    """The verdict's lines on ``plan``: its limits', then its warnings."""
+    return [
+        *(limit_line(limit) for limit in plan.limits),
+        *((warning, None) for warning in plan.warnings),
+    ]
 
 
 def status_label() -> QLabel:

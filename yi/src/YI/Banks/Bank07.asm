@@ -7,12 +7,11 @@
 ;# (!EXRAM_YI_Level_NorSpr_*) and the bank-0x6F00-shaped DP-relative tables ($6FA0, $7000, ...).
 ;#
 ;# Bank-$07's "shape" is dominated by enemy variety: standard mobs, Lakitu family, Koopa family,
-;# Baron Von Zeppelin payload variants, and the keyhole-cork that gates level-clear in fort/castle
-;# levels.
+;# Baron Von Zeppelin payload variants, and the keyhole cork over locked keyholes.
 ;#
 ;# Contents at a glance (ranges keyed off the ;$07xxxx address comments at each handler entry):
 ;#   $078000..$0780C2 -- Egg Plant Shooting Bubbles ($0F1) Init + Main (bubble-spit decoration)
-;#   $0780C3..$07853F -- Egg Plant ($0F4) Init + Main (sproutable egg dispenser)
+;#   $0780C3..$07853F -- Egg Plant ($0F4) Init + Main (spits eggs or Needlenoses)
 ;#   $078540..$0788A6 -- Shyguy On Stilts ($0F2) Init + Main + StompRt
 ;#   $0788A7..$079024 -- Slugger ($0F5) Init + Main (W2-3 baseball-bat shy guy)
 ;#   $079025..$07940F -- Long Spear Guy ($0FB) + Short Spear Guy ($0FC) shared Init/Main
@@ -40,7 +39,7 @@
 ;#   $07EB4C..$07F117 -- Thunder Lakitu ($166) Init + Main + StompRt
 ;#   $07F118..$07FB23 -- Baron Von Zeppelin payload variants ($173..$17E, $0CD)
 ;#                       plus the Baron itself ($17F) at $07FB24
-;#   $07FDBF..$07FF46 -- Keyhole Cork ($1A4) Init + Main (fort/castle level-clear trigger)
+;#   $07FDBF..$07FF46 -- Keyhole Cork ($1A4) Init + Main (opens to the Key)
 ;#   $07FF50..$07FFFF -- bank-tail garbage data (V1.1 ROM only -- 185 free bytes in V1.0)
 ;#
 ;# Cross-references:
@@ -85,8 +84,8 @@ DATA_078018:
 
 ;-------------------------------------------------------------------------
 ; Egg Plant Shooting Bubbles ($0F1) -- Main handler.
-; Per frame: shared sprite tick ($03AF23) + collision-with-Yoshi check
-; via CODE_078425, then tick the bubble-spit timer; when it expires,
+; Per frame: shared sprite tick ($03AF23), rest on a sprite beneath it
+; (CODE_078425), then tick the bubble-spit timer; when it expires,
 ; bump the animation index and re-arm. Raidenthequick: main_bubble_plant.
 ;-------------------------------------------------------------------------
 YI_NorSpr0F1_EggPlantShootingBubbles_Main:
@@ -176,8 +175,8 @@ DATA_0780C1:
 
 ;-------------------------------------------------------------------------
 ; Egg Plant ($0F4) -- Init handler.
-; The breakable plant that grows eggs Yoshi can collect. Init builds the
-; growth-cycle state and palette. Raidenthequick: init_egg_plant.
+; The plant that spits Green Eggs, or Bouncing Needlenoses in an odd column
+; ($701900,x). Raidenthequick: init_egg_plant.
 ;-------------------------------------------------------------------------
 YI_NorSpr0F4_EggPlant_Init:
 init_egg_plant:                            ; Raidenthequick: init_egg_plant
@@ -206,8 +205,9 @@ init_egg_plant:                            ; Raidenthequick: init_egg_plant
 
 ;-------------------------------------------------------------------------
 ; Egg Plant ($0F4) -- Main handler.
-; Cycles through growth phases, spawns an egg when ripe, regrows after
-; pluck. Largest of the plant-family Mains (~500 lines).
+; Swells, spits, recoils and waits, over and over; Yoshi's ground pound
+; (CODE_078411) makes it spit all it may. It rests on a sprite beneath it and is
+; carried along (CODE_078425).
 ; Raidenthequick: main_egg_plant.
 ;-------------------------------------------------------------------------
 YI_NorSpr0F4_EggPlant_Main:
@@ -231,10 +231,10 @@ CODE_07810C:
 	RTL
 
 DATA_078113:
-DATA_egg_plant_state_ptr:                       ; 3-phase egg-plant state ptr (grow / ripe-egg / regrow)
-	dw CODE_07813D
-	dw CODE_07838A
-	dw CODE_0783C9
+DATA_egg_plant_state_ptr:                       ; 3-entry egg-plant state ptr
+	dw CODE_07813D                                             ; swells, then spits
+	dw CODE_07838A                                             ; recoils
+	dw CODE_0783C9                                             ; waits
 
 DATA_078119:
 	db $02,$01,$02,$00
@@ -281,7 +281,7 @@ CODE_07815C:
 	JMP.w (DATA_egg_plant_variant_ptr,x)
 
 DATA_07817B:
-DATA_egg_plant_variant_ptr:                     ; 2-entry egg-plant PROJECTILE variant dispatch (by $70E2 bit-4 / cell-column parity: even = spits Green Eggs $025, odd = spits Bouncing Needlenoses $163). NOT a visual variant (old misgloss).
+DATA_egg_plant_variant_ptr:                     ; 2-entry egg-plant PROJECTILE variant dispatch (by $70E2 bit-4 / cell-column parity: even = spits Green Eggs $025, odd = spits Bouncing Needlenoses $163).
 	dw CODE_07817F
 	dw CODE_078297
 
@@ -1141,8 +1141,8 @@ DATA_078895:
 
 ;-------------------------------------------------------------------------
 ; Slugger ($0F5) -- Init handler.
-; The W2-3 baseball-bat Shy Guy. Hits eggs back at Yoshi. Init seeds
-; the swing-cycle timer. Raidenthequick: init_slugger.
+; The Shy Guy with a baseball bat. Init keeps its spawn X, the middle of its
+; patrol, in GenericTable701902. Raidenthequick: init_slugger.
 ;-------------------------------------------------------------------------
 YI_NorSpr0F5_Slugger_Init:
 init_slugger:                              ; Raidenthequick: init_slugger
@@ -1171,8 +1171,9 @@ DATA_0788CF:
 
 ;-------------------------------------------------------------------------
 ; Slugger ($0F5) -- Main handler.
-; Per frame: walk, watch for incoming eggs, swing-on-arrival, deflect
-; back as projectile damaging Yoshi. Raidenthequick: main_slugger.
+; Patrols, and swings at a thrown sprite, a Chomp Rock, a Spiny Egg or Yoshi
+; when one comes near; the bat sends it back and hurts Yoshi.
+; Raidenthequick: main_slugger.
 ;-------------------------------------------------------------------------
 YI_NorSpr0F5_Slugger_Main:
 main_slugger:                              ; Raidenthequick: main_slugger
@@ -2065,9 +2066,9 @@ DATA_079021:
 
 ;-------------------------------------------------------------------------
 ; Long Spear Guy ($0FB) -- Init handler.
-; Spear Guys come in long and short variants -- both share the same
-; Main below but enter via slightly different Init shims to set spear
-; length / X-offset. Raidenthequick: init_spear_guy_long.
+; Long and short Spear Guys share the Main below; each Init picks its own table
+; of the spear point's Y by frame (DATA_079261, DATA_07926D).
+; Raidenthequick: init_spear_guy_long.
 ;-------------------------------------------------------------------------
 YI_NorSpr0FB_LongSpearGuy_Init:
 init_spear_guy_long:                       ; Raidenthequick: init_spear_guy_long
@@ -2135,8 +2136,8 @@ DATA_07908C:
 
 ;-------------------------------------------------------------------------
 ; Spear Guy ($0FB/$0FC) -- shared Main handler.
-; Both Long and Short Spear Guys run this body. Per-frame stab-cycle
-; animation + damage check. Raidenthequick: main_spear_guy.
+; Walks with its spear out and its shield up (DATA_spear_guy_state_ptr). The
+; spear's point hurts Yoshi (CODE_07931E). Raidenthequick: main_spear_guy.
 ;-------------------------------------------------------------------------
 YI_NorSpr0FB_LongSpearGuy_Main:
 YI_NorSpr0FC_ShortSpearGuy_Main:
@@ -2827,7 +2828,8 @@ DATA_079624:
 ;-------------------------------------------------------------------------
 ; Poochy ($0FF) -- Init handler.
 ; Poochy is the rideable dog that lets Yoshi cross lava/spikes safely.
-; Init sets up the path-follower state + the "Yoshi-mounted" flag.
+; Init allows one at a time: it despawns while PoochyExistsFlag is set, and sets
+; the flag otherwise.
 ; Raidenthequick: init_poochy.
 ;-------------------------------------------------------------------------
 YI_NorSpr0FF_Poochy_Init:
@@ -2845,10 +2847,10 @@ CODE_079631:
 
 ;-------------------------------------------------------------------------
 ; Poochy ($0FF) -- Main handler.
-; Path-following dog with rider-attachment physics. ~1200-line body --
-; one of the largest sprite Mains in the bank. Handles tail-wag anim,
-; foot-step sound triggers, jump physics, and the "Yoshi rides on top"
-; offset chain. Raidenthequick: main_poochy.
+; Carries Yoshi the way Yoshi faces (CODE_079D3D), falls or floats
+; (CODE_079EA0), picks a small egg to chase (CODE_079B88), knocks eggs up
+; (CODE_079C71), kills enemies (CODE_079CBC). Without a rider it follows the egg,
+; or Yoshi. Raidenthequick: main_poochy.
 ;-------------------------------------------------------------------------
 YI_NorSpr0FF_Poochy_Main:
 main_poochy:                               ; Raidenthequick: main_poochy
@@ -2879,7 +2881,7 @@ CODE_079669:
 	RTL
 
 DATA_079670:
-DATA_poochy_state_ptr:                          ; 3-entry Poochy main-state ptr: idle-walk / bouncing / unused-2
+DATA_poochy_state_ptr:                          ; 3-entry Poochy main-state ptr: on the ground / in the air / never reached
 	dw CODE_07967A
 	dw CODE_0799AE
 	dw CODE_079A3B
@@ -2897,7 +2899,7 @@ CODE_07967A:
 	JMP.w (DATA_poochy_active_substate_ptr,x)
 
 DATA_07968A:
-DATA_poochy_active_substate_ptr:                ; 6-entry Poochy active sub-state ptr (Yoshi-mounted variants)
+DATA_poochy_active_substate_ptr:                ; 6-entry Poochy standing-animation ptr, by $77,x
 	dw CODE_0797EE
 	dw CODE_0797EE
 	dw CODE_0798D9
@@ -4829,8 +4831,8 @@ DATA_07A676:
 
 ;-------------------------------------------------------------------------
 ; Lakitu ($11B) -- Init handler.
-; Standard cloud-riding Lakitu. Throws Spiny Eggs at Yoshi. Init reads
-; spawn-side, builds the cloud anchor + Spiny-spawn timer.
+; Despawns while LakituActiveFlag is set, and sets it. $7A36,x points at its two
+; screen X limits. In an odd column it spawns a second Lakitu, with other limits.
 ; Raidenthequick: init_lakitu.
 ;-------------------------------------------------------------------------
 YI_NorSpr11B_Lakitu_Init:
@@ -4896,8 +4898,10 @@ DATA_07A6FE:
 
 ;-------------------------------------------------------------------------
 ; Lakitu ($11B) -- Main handler.
-; Per frame: hover-and-pursue Yoshi within bounds, spawn Spiny Eggs on
-; cooldown, flee on Yoshi proximity if low HP. ~450 lines.
+; Swings between two screen X limits ($7A36,x) near the top of the screen and
+; throws at Yoshi when its timer runs out on screen. Flies away when
+; LakituActiveFlag is clear. Stomped or tongued it leaves its cloud ($11C) and
+; falls, then comes back (head_bop_lakitu).
 ; Raidenthequick: main_lakitu.
 ;-------------------------------------------------------------------------
 YI_NorSpr11B_Lakitu_Main:
@@ -6068,7 +6072,7 @@ CODE_07B068:
 	RTL
 
 DATA_07B076:
-DATA_fang_dangling_state_ptr:                   ; 3-entry Dangling Fang state ptr: cling / fall / land
+DATA_fang_dangling_state_ptr:                   ; 3-entry Dangling Fang state ptr: hang / dive / loop once, then fly level
 	dw CODE_07B080
 	dw CODE_07B0D1
 	dw CODE_07B14A
@@ -7251,7 +7255,8 @@ DATA_07B99C:
 ; See docs/yi/sprites/clouds.md for the full Lakitu + cloud-family breakdown
 ; (~35 sprites: Lakitu riders, morph bubbles, winged-cloud item-pop variants,
 ; small cloud foes, projectiles). The arrow-cloud direction-index is documented
-; there as 1 byte driving 4 parallel lookups: x-vel + y-vel + clank pitch + OAM frame.
+; there: one index picks the egg's X speed (DATA_07B97C), its Y speed
+; (DATA_07B98C), the clank pitch and the frame of the AmbSpr200 left behind.
 ;-------------------------------------------------------------------------
 YI_NorSpr149_UpArrowCloud_Init:
 CODE_init_arrow_cloud_up:                       ; Raidenthequick: CODE_init_arrow_cloud_up
@@ -7517,7 +7522,7 @@ CODE_07BB72:
 	JMP.w (DATA_flutter_state_ptr,x)
 
 DATA_07BB84:
-DATA_flutter_state_ptr:                         ; 3-entry Flutter main-state ptr: fly / dive / cling-recover
+DATA_flutter_state_ptr:                         ; 3-entry Flutter main-state ptr: fly / hit / wingless
 	dw CODE_07BB8E
 	dw CODE_07BC9E
 	dw CODE_07BD21
@@ -9278,13 +9283,13 @@ main_spear_guy_dancing:                    ; Raidenthequick: main_spear_guy_danc
 CODE_07C9EC:
 	LDA.b $16,x
 	TAX
-	JSR.w (DATA_spear_guy_dancing_solo_state_ptr,x)
+	JSR.w (DATA_spear_guy_dancing_continue_state_ptr,x)
 CODE_07C9F2:
 	JSL.l CODE_03A5B7
 	RTL
 
 DATA_07C9F7:
-DATA_spear_guy_dancing_dance_state_ptr:         ; 9-entry Dancing Spear Guy dance/throw choreography state ptr (when conductor sprite present)
+DATA_spear_guy_dancing_dance_state_ptr:         ; 9 steps of the dance, by the step number in $0C58 / $0C5A: starts the step
 	dw CODE_07CA2B
 	dw CODE_07CAA9
 	dw CODE_07CB31
@@ -9296,7 +9301,7 @@ DATA_spear_guy_dancing_dance_state_ptr:         ; 9-entry Dancing Spear Guy danc
 	dw CODE_07CDA9
 
 DATA_07CA09:
-DATA_spear_guy_dancing_solo_state_ptr:          ; 9-entry Dancing Spear Guy solo state ptr (no conductor, follow-Yoshi behavior)
+DATA_spear_guy_dancing_continue_state_ptr:          ; the same 9 steps: plays the step on
 	dw CODE_07CA44
 	dw CODE_07CAC2
 	dw CODE_07CB4A
@@ -9853,18 +9858,17 @@ DATA_07CE99:
 
 ;-------------------------------------------------------------------------
 ; Zeus Guy ($0FD) -- Init handler.
-; The masked shy guy that hops along ceilings/floors and fires a tracking
-; lightning blast ($0FE Zeus Guy Blast). Init clears the state word,
-; installs the per-state pointer table (DATA_07D08D), and seeds shared
-; setup via CODE_07D0A1.
+; The fighter that strikes at Yoshi and throws a straight blast ($0FE Zeus Guy
+; Blast). Init sets the step times (DATA_07D08D) and starts a step
+; (CODE_07D0A1).
 ; Raidenthequick: CODE_init_zeus_guy.
 ;-------------------------------------------------------------------------
 YI_NorSpr0FD_ZeusGuy_Init:
 CODE_init_zeus_guy:                             ; Raidenthequick: CODE_init_zeus_guy
 CODE_07CE9D:
-	STZ.b $16,x                            ; state := 0 (idle / walking)
+	STZ.b $16,x                            ; 0: far from its target
 	STZ.w !EXRAM_YI_Level_NorSpr_GenericTable7019D8|!EXRAMBankMirror,x
-	LDA.w #DATA_07D08D                     ; per-state pointer table
+	LDA.w #DATA_07D08D                     ; times of a step's frames
 	STA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
 	JSR.w CODE_07D0A1
 	RTL
@@ -9876,9 +9880,10 @@ DATA_07CEAC:
 
 ;-------------------------------------------------------------------------
 ; Zeus Guy ($0FD) -- Main handler.
-; Dispatches on the per-slot state ($16,x) through DATA_07D08D:
-;   - walking, charging, firing blast ($0FE), recovering.
-; Walking phase clamps x-speed from DATA_07CEAC by spawn-side ($7400,x).
+; $16,x is how near its target is, $7019D8 the move it is making. On the ground,
+; DATA_zeus_guy_choose_move_ptr chooses a move when the last one is over,
+; DATA_zeus_guy_main_state_ptr starts it and DATA_zeus_guy_anim_state_ptr plays it.
+; Tongued, it is set free right away and pushed back at DATA_07CEAC.
 ; Raidenthequick: main_zeus_guy.
 ;-------------------------------------------------------------------------
 YI_NorSpr0FD_ZeusGuy_Main:
@@ -9966,7 +9971,7 @@ CODE_07CF61:
 	STZ.w $7A36,x
 	LDA.b $16,x
 	TAX
-	JSR.w (DATA_zeus_guy_hit_state_ptr,x)
+	JSR.w (DATA_zeus_guy_choose_move_ptr,x)
 	JMP.w CODE_07D79D
 
 CODE_07CF75:
@@ -9986,14 +9991,14 @@ CODE_07CF83:
 	JMP.w CODE_07D79D
 
 DATA_07CF9A:
-DATA_zeus_guy_hit_state_ptr:                    ; 4-entry Zeus Guy on-hit state ptr (taken-hit phase variants)
+DATA_zeus_guy_choose_move_ptr:                    ; 4-entry ptr by $16,x (nearness) that chooses the next move
 	dw CODE_07D00E
 	dw CODE_07D031
 	dw CODE_07D05B
 	dw CODE_07D072
 
 DATA_07CFA2:
-DATA_zeus_guy_main_state_ptr:                   ; 7-entry Zeus Guy main state ptr (walk / wind-up / fire / recover / variants)
+DATA_zeus_guy_main_state_ptr:                   ; 7-entry ptr by move that starts it: step / step back / three blows / throw $0FE / jump
 	dw CODE_07D0A1
 	dw CODE_07D123
 	dw CODE_07D239
@@ -10003,7 +10008,7 @@ DATA_zeus_guy_main_state_ptr:                   ; 7-entry Zeus Guy main state pt
 	dw CODE_07D492
 
 DATA_07CFB0:
-DATA_zeus_guy_anim_state_ptr:                   ; 7-entry Zeus Guy per-state animation handler ptr
+DATA_zeus_guy_anim_state_ptr:                   ; 7-entry ptr by move that plays it
 	dw CODE_07D0D5
 	dw CODE_07D13E
 	dw CODE_07D283
@@ -11355,8 +11360,8 @@ CODE_07DA9B:
 	RTL
 
 DATA_07DA9C:
-DATA_koopa_shell_hit_sound_ids:                 ; 7-step ascending shell-impact sound chain (last step pinned at SoundID12)
-; note: entries 7 and 8 are BOTH SoundID12_ShellHit8 -- the chain plateaus at the 8th hit, not the 9th. Almost certainly an iterative-tuning artefact (compare the SMW shell sound which escalates uniformly); not a tunable design. See docs/yi/sprites/koopas.md.
+DATA_koopa_shell_hit_sound_ids:                 ; shell-hit sounds by hit count ($7A36,x), 1 to 7
+; The 8th entry never plays: from the 8th hit on, each gives a 1-up instead. See docs/yi/sprites/koopas.md.
 	db !Define_YI_SoundID0C_ShellHit2,!Define_YI_SoundID0D_ShellHit3,!Define_YI_SoundID0E_ShellHit4,!Define_YI_SoundID0F_ShellHit5
 	db !Define_YI_SoundID10_ShellHit6,!Define_YI_SoundID11_ShellHit7,!Define_YI_SoundID12_ShellHit8,!Define_YI_SoundID12_ShellHit8
 
@@ -11707,8 +11712,8 @@ init_koopa_naked:                          ; Raidenthequick: init_koopa_naked
 
 ; See docs/yi/sprites/koopas.md for the full Goomba + Koopa + Parakoopa
 ; family breakdown. The 4 "green vs red" Koopa variants collapse to
-; just 2 physical Init/Main bodies; the color split is encoded via
-; 2-entry dispatch tables + SpriteID range-tests.
+; just 2 physical Init/Main bodies, which test the sprite ID for the color:
+; the red ones turn at a ledge (CODE_07E1E4), the green ones walk off it.
 
 YI_NorSpr16B_GreenKoopa_Init:
 YI_NorSpr16C_RedKoopa_Init:
@@ -11758,7 +11763,7 @@ CODE_07DDC6:
 	RTL
 
 DATA_07DDD1:
-DATA_koopa_naked_state_ptr:                     ; 4-entry Naked Koopa state ptr: walk / turn / on-shell-pickup / squashed
+DATA_koopa_naked_state_ptr:                     ; 4-entry Naked Koopa state ptr: walk / turn / slide after losing the shell / sit
 	dw CODE_07DE7F
 	dw CODE_07DFFF
 	dw CODE_07E12D
@@ -11797,7 +11802,7 @@ CODE_07DE15:
 	RTL
 
 DATA_07DE1C:
-DATA_koopa_shelled_state_ptr:                   ; 3-entry shelled Koopa state ptr: walk / turn / panic
+DATA_koopa_shelled_state_ptr:                   ; 3-entry shelled Koopa state ptr: walk / turn / climb into the shell
 	dw CODE_07DE2A
 	dw CODE_07DFFF
 	dw CODE_07E0C6
@@ -12705,7 +12710,7 @@ CODE_07E56A:
 	RTL
 
 DATA_07E58F:
-DATA_parakoopa_green_state_ptr:                 ; 2-entry Green Parakoopa state ptr: hop / stomped
+DATA_parakoopa_green_state_ptr:                 ; 2-entry Green Parakoopa state ptr: hop / crouch on landing
 	dw CODE_07E597
 	dw CODE_07E5CD
 
@@ -13040,7 +13045,7 @@ CODE_07E813:
 	RTL
 
 DATA_07E825:
-DATA_lakitu_aqua_state_ptr:                     ; 3-entry Aqua Lakitu state ptr (cruise / throw / pause)
+DATA_lakitu_aqua_state_ptr:                     ; 3-entry Aqua Lakitu state ptr (submerged / throw / from Init: wait to be on screen)
 	dw CODE_07E873
 	dw CODE_07E915
 	dw CODE_07E82B
@@ -13407,7 +13412,7 @@ YI_NorSpr166_ThunderLakitu_Init:
 init_lakitu_thunder:                       ; Raidenthequick: init_lakitu_thunder
 ;$07EB4C
 	LDA.w #$0001
-	STA.w !RAM_YI_Level_NorSpr_FireLakituActiveFlagLo
+	STA.w !RAM_YI_Level_NorSpr_ThunderLakituActiveFlagLo
 	LDA.w !RAM_YI_Global_MainScreenLayers
 	STA.b $76,x
 	LDA.w #$0010
@@ -13505,7 +13510,7 @@ CODE_07EC14:
 	TAX
 	JSR.w (DATA_lakitu_thunder_state_ptr,x)
 	JSR.w CODE_07EFE9
-	LDA.w !RAM_YI_Level_NorSpr_FireLakituActiveFlagLo
+	LDA.w !RAM_YI_Level_NorSpr_ThunderLakituActiveFlagLo
 	BNE.b CODE_07EC4E
 	LDA.w #$F800
 	STA.w $75E2,x
@@ -13971,7 +13976,7 @@ CODE_07EFE9:
 	LDA.w #$0001
 	STA.w $7A38,x
 CODE_07F009:
-	LDA.w !RAM_YI_Level_NorSpr_FireLakituActiveFlagLo
+	LDA.w !RAM_YI_Level_NorSpr_ThunderLakituActiveFlagLo
 	BEQ.b CODE_07F026
 	LDA.w !RAM_YI_Global_Layer1XPosLo
 	CLC
@@ -14008,7 +14013,7 @@ head_bop_lakitu_thunder:                   ; Raidenthequick: head_bop_lakitu_thu
 	JMP.w (DATA_lakitu_thunder_stomp_state_ptr,x)
 
 DATA_07F045:
-DATA_lakitu_thunder_stomp_state_ptr:            ; 3-entry Thunder Lakitu head-bop state ptr (spawn drop / fall / despawn)
+DATA_lakitu_thunder_stomp_state_ptr:            ; 3-entry Thunder Lakitu head-bop state ptr (leave the cloud / fall / come back $0280 frames later)
 	dw CODE_07F04B
 	dw CODE_07F08D
 	dw CODE_07F0C7
@@ -14114,9 +14119,10 @@ DATA_07F114:
 ; See docs/yi/sprites/bvz.md for the full family breakdown (13 sprites,
 ; 4 Main bodies, payload-index dispatch tables, SuperFX glyph chunks).
 ;
-; The Baron itself ($17F, see ~$07FB24) is a balloon enemy that drops a
-; payload onto Yoshi. Each payload variant has its own NorSpr ID so the
-; level data can pick which one a given Baron carries:
+; Each carrier is a balloon with its payload, released when the balloon is hit;
+; the enemy carriers ($173-$176) also drop it when Yoshi passes below, and the
+; item carriers give it when he touches it. $17F (init_baron) is the empty
+; balloon left behind. Each payload has its own NorSpr ID:
 ;   $173 ShyGuy   $174 Needlenose   $175 Bomb       $176 Bandit
 ;   $177 LargeSpringBall            $178 1up        $179 Key
 ;   $17A Coins    $17B Watermelon   $17C FireWatermelon
@@ -14418,7 +14424,7 @@ main_bvz_watermelon_icy:                   ; Raidenthequick: main_bvz_watermelon
 YI_NorSpr178_BaronVonZeppelinCarrying1up_Main:
 YI_NorSpr179_BaronVonZeppelinCarryingKey_Main:
 YI_NorSpr17A_BaronVonZeppelinCarryingCoins_Main:
-main_bvz_swing_payload:                    ; shared Main for the swinging-grip payloads
+main_bvz_unflipped_payload:                    ; Shared Main for the payloads never drawn flipped; $78,x is the balloon's flip
 ;$07F333
 	LDA.b $78,x
 	LSR
@@ -15443,8 +15449,7 @@ CODE_07FB0A:
 ;-------------------------------------------------------------------------
 ; Baron Von Zeppelin ($17F) -- Init handler.
 ; Sets x-speed from DATA_07F110 by spawn-side ($7400,x), then picks one of
-; four animation phases from DATA_07F10C using the low 2 bits of the global
-; tick byte ($10) -- so co-spawned Barons stagger their wing-flap anim.
+; the four balloon palettes in DATA_07F10C by the low 2 bits of $10.
 ; Raidenthequick: init_baron.
 ;-------------------------------------------------------------------------
 YI_NorSpr17F_BaronVonZeppelin_Init:
@@ -15455,11 +15460,11 @@ init_baron:                                ; Raidenthequick: init_baron
 	LDA.w DATA_07F110,y                    ; -> $FFC0 or $0040 x-speed
 	STA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	SEP.b #$20
-	LDA.b $10                              ; global tick byte
-	AND.b #$03                             ; -> 0..3 anim-phase seed
+	LDA.b $10                              ; picks the palette
+	AND.b #$03                             ; -> 0..3
 	TAY
 	LDA.w DATA_07F10C,y                    ; -> $00 / $02 / $04 / $08
-	STA.b $18,x                            ; per-slot anim index
+	STA.b $18,x                            ; the balloon's palette
 	REP.b #$20
 	RTL
 
@@ -15478,7 +15483,7 @@ YI_NorSpr17F_BaronVonZeppelin_Main:
 	JMP.w (DATA_baron_main_state_ptr,x)
 
 DATA_07FB55:
-DATA_baron_main_state_ptr:                      ; 2-entry Baron Von Zeppelin main state ptr: drift / drop-payload
+DATA_baron_main_state_ptr:                      ; 2-entry Baron Von Zeppelin main state ptr: drift / carry Yoshi (never reached: CODE_07FBD3 has no caller)
 	dw CODE_07FB59
 	dw CODE_07FB5F
 
@@ -15817,12 +15822,10 @@ CODE_07FDBA:
 
 ;-------------------------------------------------------------------------
 ; Keyhole Cork ($1A4) -- Init handler.
-; The cork that plugs the keyhole at the end of every fort/castle level.
-; When Yoshi runs into it carrying the world Key, the cork pops and the
-; level-clear sequence fires.
-; Init snaps the sprite onto the 8-pixel-aligned grid (x += 8, y -= 7) so
-; the keyhole tile lines up with BG art, then calls CODE_03D3F8 to verify
-; the host BG tile is the expected keyhole. If not, it self-destructs.
+; The cork over a locked keyhole. When Yoshi touches it with the Key first in
+; his egg trail, the Key is used up and the cork flies off.
+; Init moves it 8 right and 7 up. Where its item-memory bit is set (CODE_03D3F8)
+; the keyhole is open already: it clears the cell below and despawns.
 ; Raidenthequick: init_cork.
 ;-------------------------------------------------------------------------
 YI_NorSpr1A4_KeyholeCork_Init:
@@ -15830,16 +15833,16 @@ init_cork:                                 ; Raidenthequick: init_cork
 ;$07FDBF
 	LDA.w $70E2,x
 	CLC
-	ADC.w #$0008                           ; x += 8 (snap to 8-px grid)
+	ADC.w #$0008                           ; x += 8
 	STA.w $70E2,x
 	LDA.w $7182,x
 	SEC
-	SBC.w #$0007                           ; y -= 7 (line up with keyhole tile)
+	SBC.w #$0007                           ; y -= 7
 	STA.w $7182,x
-	JSL.l CODE_03D3F8                      ; verify host BG tile is keyhole
-	BEQ.b CODE_07FDE0                      ; if not -> despawn path
+	JSL.l CODE_03D3F8                      ; item-memory bit of its place
+	BEQ.b CODE_07FDE0                      ; clear -> stays
 	JSR.w CODE_07FF25
-	JML.l CODE_03A31E                      ; -> normal sprite-spawn finalize
+	JML.l CODE_03A31E                      ; already opened -> despawn
 
 CODE_07FDE0:
 	RTL

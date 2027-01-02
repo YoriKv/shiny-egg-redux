@@ -3,7 +3,7 @@ open level and by family, and changed.
 
 Two tabs: **Level**, the current tab's CGRAM as its last picture captured
 it, and its gradient's keyframes when it has one; **All Palettes**, the
-catalogue's families (:func:`shiny_egg.palettes.catalogue`), the selected
+catalog's families (:func:`shiny_egg.palettes.catalogue`), the selected
 family's entries built alone. A color with no source is hatched and cannot
 be picked. Change, copy and paste, Revert Color, Revert All and the Level
 tab's Import Palette (:mod:`shiny_egg.pal_file`) write the blob's file through
@@ -32,7 +32,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QPushButton,
-    QScrollArea,
     QSplitter,
     QTabWidget,
     QVBoxLayout,
@@ -150,8 +149,7 @@ class PaletteWindow(ColorWindow):
         self.family_list = QListWidget()
         self.family_list.currentRowChanged.connect(self._show_family)
         every.addWidget(self.family_list)
-        self._entries_area = QScrollArea()
-        self._entries_area.setWidgetResizable(True)
+        self._entries_area = scrolled()
         every.addWidget(self._entries_area)
         every.setStretchFactor(1, 1)
         every.setSizes([FAMILY_WIDTH, 3 * FAMILY_WIDTH])

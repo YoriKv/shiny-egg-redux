@@ -39,7 +39,7 @@ the tilemap catalog's.
 **A file the project's features leave out is not listed**
 (:func:`left_out`, :mod:`yi_tools.unused_assets`): with Remove unused assets
 on, the French and German files and the LZ16 streams in LZ2 slots are in no
-catalogue, so no window offers to show, edit, import or export one.
+catalog, so no window offers to show, edit, import or export one.
 
 Qt-free; ``docs/editor/graphics.md`` is the design.
 """
@@ -88,6 +88,7 @@ from shiny_egg.graphics_layouts import (
 )
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.project import ASSETS_NAME, TARGET, Project
+from shiny_egg.wording import ids
 from shiny_egg.workspace import Reads, saved
 from yi_tools import added_graphics
 from yi_tools.added_graphics import LZ2, LZ16, AddedFile, AddedGraphicsError, AddedKind
@@ -95,7 +96,7 @@ from yi_tools.assets import SHIPPED
 from yi_tools.packed import POINTER_TABLES, Format, dl_entries
 from yi_tools.unused_assets import removed_files, removed_slots
 
-#: The folder the catalogue lists, within the assets root.
+#: The folder the catalog lists, within the assets root.
 FOLDER = PurePosixPath("Graphics")
 #: The tilemaps' folder, which holds the Mode 7 character sets.
 MODE7_FOLDER = PurePosixPath("Tilemaps")
@@ -110,8 +111,9 @@ LZ2_TABLE, LZ16_TABLE = POINTER_TABLES
 RAW_TABLE = "DATA_noncompressed_gfx_ptrs"
 
 #: The mini-battles ``CODE_load_per_world_variant_gfx`` loads for, by its
-#: entry (``$03A7`` halved, which ``DATA_bandit_minigame_init_ptrs``
-#: dispatches on); an entry with no named init is said by number.
+#: entry (``!RAM_YI_Level_BanditMinigameLo`` halved, which
+#: ``DATA_bandit_minigame_init_ptrs`` dispatches on); an entry with no named
+#: init is said by number.
 MINI_BATTLES = {
     4: "gather coins",
     5: "pop balloons",
@@ -124,7 +126,7 @@ MINI_BATTLES = {
 #: (:func:`shiny_egg.asset_loading.file_loaders`) are, by the label it is
 #: said by (:func:`~shiny_egg.asset_loading.loader_key`): its routine where it
 #: passes an immediate, the table it reads otherwise. A phrase for every file,
-#: one by file number, or ``None`` for a table this catalogue reads itself.
+#: one by file number, or ``None`` for a table this catalog reads itself.
 #: The phrase is a file's purpose where no table names it. A caller that
 #: names a graphics file and is not here is refused by name.
 LOADERS: dict[str, str | dict[int, str] | None] = {
@@ -184,11 +186,11 @@ ADDED_PURPOSE = "Added by this project"
 #: ``DATA_00B400``, that nothing reads.
 PHRASES: dict[tuple[str, int], str] = {
     **{
-        (LZ2_TABLE, number): "an LZ16 stream in an LZ2 slot"
+        (LZ2_TABLE, number): "an LZ16 file under an LZ2 number"
         for number in range(0x2C, 0x30)
     },
-    (LZ2_TABLE, 0x55): "a 2bpp set of clouds and hills",
-    (LZ2_TABLE, 0x5A): "a 2bpp X-pattern filler",
+    (LZ2_TABLE, 0x55): "a 4-color set of clouds and hills",
+    (LZ2_TABLE, 0x5A): "a filler of X patterns, in 4 colors",
     (LZ2_TABLE, 0x6C): "the world map's controls panel in French",
     (LZ2_TABLE, 0x6D): "the world map's controls panel in German",
     (LZ2_TABLE, 0x6E): "the bonus games' title in German, first half",
@@ -199,7 +201,7 @@ PHRASES: dict[tuple[str, int], str] = {
     (LZ2_TABLE, 0xB2): "128 Mode 7 tiles of flat color",
     (LZ16_TABLE, 0x0F): "a large rock texture",
     (LZ16_TABLE, 0x69): "sprite pieces no sprite set names",
-    **{(LZ16_TABLE, number): "an X-pattern filler" for number in range(0x91, 0x95)},
+    **{(LZ16_TABLE, number): "a filler of X patterns" for number in range(0x91, 0x95)},
     (LZ16_TABLE, 0xB5): "the title and world map tiles in French",
     (LZ16_TABLE, 0xB6): "the world map tiles in French",
     (LZ16_TABLE, 0xB7): "the title and world map tiles in German",
@@ -421,7 +423,7 @@ def added_layout(kind: AddedKind, length: int) -> Layout:
 
 
 def added_file(one: AddedFile) -> GraphicsFile:
-    """The catalogue's entry for the added file ``one``: a file of its
+    """The catalog's entry for the added file ``one``: a file of its
     kind's table (:attr:`~yi_tools.added_graphics.AddedKind.table`) at its
     number, in :func:`added_layout`, its length the record's, named and
     pathed by its kind and number, its purpose its description or, with
@@ -465,7 +467,7 @@ def _join_added(
         added_file(one) for one in added_records(records) if one.kind in GRAPHICS_KINDS
     )
     # Each after its table's cartridge files, by number: an added LZ2 file's
-    # number is past every LZ2 file of the folders the catalogue lists.
+    # number is past every LZ2 file of the folders the catalog lists.
     return tuple(sorted((*files, *added), key=_order)) if added else files
 
 
@@ -593,7 +595,7 @@ _TABLE_ORDER = {LZ2_TABLE: 0, LZ16_TABLE: 1, RAW_TABLE: 2, None: 3}
 
 
 def _order(one: GraphicsFile) -> tuple:
-    """Where ``one`` stands in the catalogue: by table, then slot, then
+    """Where ``one`` stands in the catalog: by table, then slot, then
     path."""
     return _TABLE_ORDER[one.table], one.ids, str(one.path)
 
@@ -714,14 +716,14 @@ _UNCOMPRESSED: dict[str, tuple[Kind, Layout, str]] = {
     "DATA_530000": (
         Kind.SUPERFX,
         CHUNKY,
-        "the world map's level pictures and textures the SuperFX draws with",
+        "the world map's level pictures, and textures the game draws with",
     ),
-    "DATA_538000": (Kind.SUPERFX, CHUNKY, "a texture the SuperFX draws with"),
+    "DATA_538000": (Kind.SUPERFX, CHUNKY, "a texture the game draws with"),
     **{
         f"DATA_5{half}": (
             Kind.SUPERFX,
             CHUNKY,
-            "sprite bodies the SuperFX draws into the dynamic tiles",
+            "sprite bodies drawn as the game runs",
         )
         for half in ("40000", "48000", "50000", "58000")
     },
@@ -729,7 +731,7 @@ _UNCOMPRESSED: dict[str, tuple[Kind, Layout, str]] = {
     "DATA_560000": (
         Kind.SUPERFX,
         CHUNKY,
-        "the background map characters the SuperFX draws",
+        "the background map's tiles",
     ),
     "DATA_570000": (
         Kind.SUPERFX,
@@ -740,13 +742,13 @@ _UNCOMPRESSED: dict[str, tuple[Kind, Layout, str]] = {
     f"GFX_1BPPFont_{TARGET.romid}": (
         Kind.FONT,
         FONT_1BPP,
-        "the message font: 256 glyphs the SuperFX draws text with",
+        "the message font, 256 glyphs",
     ),
     # Drawn by CODE_09BA2C.
     "GFX_1BPPMsgBoxPictures": (
         Kind.PICTURES,
         BITMAP_1BPP,
-        "the pictures message boxes show, drawn by the SuperFX",
+        "the pictures message boxes show",
     ),
 }
 #: The uncompressed files nothing reads, by name: their purpose is
@@ -934,7 +936,7 @@ def _sets_phrase(rows: list[str]) -> str:
     if len(sets) > LISTED_SETS:
         return f"shared by {len(sets)} sprite sets"
     plural = "s" if len(sets) > 1 else ""
-    return f"sprite set{plural} {', '.join(f'${one:02X}' for one in sets)}"
+    return f"sprite set{plural} {ids(sets)}"
 
 
 def _rows_phrase(noun: str, rows: list[str]) -> str:
@@ -950,7 +952,6 @@ def _rows_phrase(noun: str, rows: list[str]) -> str:
         if len(numbers) > 6:
             parts.append(f"{len(numbers)} {noun}s (file {slot + 1})")
         else:
-            listed = ", ".join(f"${row:02X}" for row in numbers)
             plural = "s" if len(numbers) > 1 else ""
-            parts.append(f"{noun}{plural} {listed} (file {slot + 1})")
+            parts.append(f"{noun}{plural} {ids(numbers)} (file {slot + 1})")
     return "; ".join(parts)

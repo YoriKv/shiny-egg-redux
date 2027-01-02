@@ -120,8 +120,8 @@ NO_TILEMAP = (
 #: The Import Image button's tooltip, and why it is disabled with nothing
 #: open.
 IMPORT_TIP = (
-    "Make a picture a box of tiles of the layer shown, writing the cells "
-    "they draw, tested before anything changes"
+    "Import a picture as tiles of the layer shown.\n"
+    "The dialog shows the result before anything changes."
 )
 NOTHING_OPEN = (
     "Open a tilemap from Project > Tilemaps or Project > World Map to import "
@@ -129,8 +129,8 @@ NOTHING_OPEN = (
 )
 #: The Save button's tooltip, with a tilemap session open or not.
 SAVE_TIPS = {
-    True: "Save the tilemaps and the pictures edited here to the project",
-    False: "Save this picture to the project",
+    True: "Save the tilemaps and the pictures edited here to the project.",
+    False: "Save this picture to the project.",
 }
 #: Said when edits the window's undo held steps of were discarded.
 DISCARDED_OVER = "Edits discarded. This window's undo history is cleared."

@@ -48,8 +48,8 @@ class PreviewControls(QWidget):
         self.play.setCheckable(True)
         self.play.setAutoDefault(False)
         self.play.setToolTip(
-            "Run the title a tick each four frames: the island turns by the idle "
-            "turn step, the objects move, the band moves a tick and the sky drifts"
+            "Play the title: the island turns, the objects and the color band move, "
+            "and the sky drifts."
         )
         self.zoom = ZoomBox(ZOOM_STEPS)
         form.addRow(_row(self.play, self.zoom, stretch=True))
@@ -57,8 +57,8 @@ class PreviewControls(QWidget):
         self.angle = QSlider(Qt.Orientation.Horizontal)
         self.angle.setRange(0, title_view.ANGLES - 1)
         self.angle.setToolTip(
-            "The island's angle: the world's start angle when the world or its "
-            "start angle changes"
+            "The island's angle.\n"
+            "Changing the world or its start angle sets it back to the start angle."
         )
         self.angle_box = QSpinBox()
         self.angle_box.setRange(0, title_view.ANGLES - 1)
@@ -80,8 +80,7 @@ class PreviewControls(QWidget):
         self.drift = QSlider(Qt.Orientation.Horizontal)
         self.drift.setRange(0, DRIFTS - 1)
         self.drift.setToolTip(
-            "Layer 3 X, which the sky drifts by as the island turns: the bands "
-            "scroll by their fractions of it"
+            "How far the sky has drifted. Each sky band moves by its own share of it."
         )
         self.drift_label = QLabel()
         self.drift_label.setMinimumWidth(number)
@@ -91,18 +90,18 @@ class PreviewControls(QWidget):
         self.star_count = QSpinBox()
         self.star_count.setRange(0, title_island.WORLDS)
         self.star_count.setToolTip(
-            "Show worlds 1 to this count with their stars on the logo; it "
-            "changes only the screen"
+            "Show the stars of worlds 1 to this number on the logo.\n"
+            "Only for viewing here and for Test Title Screen."
         )
         form.addRow("Star count", _row(self.star_count, stretch=True))
 
         self.stars_box = QCheckBox("&Stars")
         self.stars_box.setChecked(True)
-        self.stars_box.setToolTip("Outline where each world's star lands on the logo")
+        self.stars_box.setToolTip("Outline where each world's star lands on the logo.")
         self.band_box = QCheckBox("Color &Band")
         self.band_box.setToolTip(
-            "Draw the letters' color band as the game does at the tick the "
-            "slider picks; off, their fill is the palette's color"
+            "Draw the letters' moving color band.\n"
+            "Off, they have the palette's own color."
         )
         form.addRow("Show", _row(self.stars_box, self.band_box, stretch=True))
 

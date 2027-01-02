@@ -101,7 +101,7 @@ class Upgraded:
     updated: overlay_base.Updated
     #: Why the music folder is still in its earlier form, by the file that
     #: could not be read; ``None`` when it is not.
-    music_refused: str | None = None
+    music_refused: str | None
 
     def said(self, name: str) -> tuple[str, ...]:
         """The status lines saying what the steps changed in the files of

@@ -7,15 +7,15 @@
 ;#                      SPC engine upload, SuperFX bring-up, SRAM checksum verify+regen.
 ;#   $00:80F0-$00:813E  CODE_GameLoop: wait-for-VBlank loop, debug frame-stepper (DEBUG builds only),
 ;#                      call CODE_run_current_gamemode.
-;#   $00:813F-$00:814F  YI_ROMHeaderVectorRAMCodeBlock: 16-byte block copied to $7E:0100-$7E:010F
-;#                      so NMI/IRQ vectors (hardware-mirrored at $00:FFEA/$00:FFEE) jump through RAM.
+;#   $00:813F-$00:814F  YI_ROMHeaderVectorRAMCodeBlock: bytes 1-16 are copied to $7E:0101-$7E:0110,
+;#                      where the NMI/IRQ vectors point while the GSU runs.
 ;#                      The two JML.l !RAM_YI_Global_VBlankRt / !RAM_YI_Global_IRQRt sit here.
 ;#   $00:8150-$00:8238  CODE_run_current_gamemode dispatcher + 69-entry DATA_game_mode_pointers ($00 .. $44).
 ;#   $00:8239-$00:8287  CODE_disable_nmi / CODE_enable_nmi / CODE_init_oam / CODE_init_oam_buffer / CODE_oam_high_buffer_to_table
 ;#                      (the first three SuperFX init stubs).
 ;#   $00:8288-$00:8364  CODE_dma_wram_gen_purpose + CODE_dma_init_gen_purpose + RAM/SRAM clears used by reset
 ;#                      and CODE_clear_basic_states.
-;#   $00:8365-$00:83A7  CODE_execute_ptr / ADDR_execute_ptr_long: pull-callsite jump-table dispatchers.
+;#   $00:8365-$00:83A7  CODE_execute_ptr / ADDR_execute_ptr_long: JSL'd jump-table dispatchers.
 ;#   $00:83A8-$00:8407  Fade-in/out screen game modes (gm1e, CODE_gm_fade_screen_in_out, CODE_gm_fade_alt, etc).
 ;#   $00:8408-$00:841E  CODE_random_number_gen: latches H/V counters and accumulates into !s_rng.
 ;#   $00:841F-$00:85D1  CODE_SPC700Upload + DATA_SPC_ptr / DATA_spc_data_blocks / DATA_item_denial_table /
@@ -23,7 +23,7 @@
 ;#   $00:85D2-$00:85DB  CODE_push_sound_queue: append sound ID to !RAM_YI_Global_SoundQueue.
 ;#   $00:85DC-$00:89CB  V1.0-only sprite macros (Kamek "OH MY!", Background Shy-Guy, Thin Platform).
 ;#                      Hoisted into per-sprite ROUTINE_YI_* macros under U2.
-;#   $00:89CC-$00:AD6C  Ambient-sprite system: 120-entry dispatch table at $00:89CC,
+;#   $00:89CC-$00:AD6C  Ambient-sprite system: 117-entry dispatch table at $00:89CC,
 ;#                      CODE_handle_ambient_sprites driver, ~70 ambient_* main routines (splashes, puffs,
 ;#                      sparkles, minigame effects, etc).
 ;#   $00:AF39-$00:B338  Scene gfx layout tables: DATA_bg1_tileset_files / DATA_bg1_dark_tileset_files /
@@ -37,11 +37,11 @@
 ;#   $00:D308-$00:D56F  CODE_irq_bonus_game + queue helpers (CODE_00D4AC etc).
 ;#   $00:D571-$00:DB99  CODE_init_tileset_animation + BG tile-animation pointer tables and animators
 ;#                      (CODE_tile_animation_00 .. CODE_tile_animation_11, water/clouds/lava/butterfly/etc).
-;#   $00:DB9A-$00:DE43  Tilemap stitch helpers (CODE_bg3_tilemap_stitch / CODE_bg3_tilemap_flush used by NMI).
+;#   $00:DB9A-$00:DE43  Tilemap stitch helpers (CODE_bg3_tilemap_stitch / CODE_dynamic_tile_buffer_flush used by NMI).
 ;#   $00:DE44-$00:E36F  SuperFX init/maintenance routines (gsu_init_1 .. CODE_gsu_init_5).
 ;#   $00:E372-$00:E4E0  CODE_push_sound_queue_pres_x + tilemap DMA queue (prepare/process variants).
 ;#   $00:E4E1-$00:E54F  CODE_process_vram_dma_queue + update_controllers + scratch.
-;#   $00:E552-$00:EBD3  DATA_div_onebyx_lut (768-byte 1/x lookup) + Raphael Mode-7 matrix tables.
+;#   $00:E552-$00:EBD3  DATA_div_onebyx_lut (1,026-byte 1/x lookup) + cosine and sine tables.
 ;#   $00:EBD4-$00:F7A6  Level files: the run LevelPools/Bank00.asm lists.
 ;#   $00:F7A7-$00:FFFF  Free space / ROM header (UNK_00FFA0 has 5-byte V1.0/V1.1 build stamp).
 ;#
@@ -128,7 +128,7 @@ macro YIBank00Macros(StartBank, EndBank)
 ;           uploaded; WRAM zeroed; main-RAM code block resident at $7E:C000;
 ;           SuperFX initialised; interrupts enabled. Falls through to CODE_GameLoop.
 ; MODIFIES: All of $7E:0000-$7E:BFFF, $7F:0000-$7F:FFFF, $70:0000-$70:7BFF
-;           (zeroed); $7E:0100-$7E:010F (interrupt trampoline block);
+;           (zeroed); $7E:0101-$7E:0110 (interrupt trampoline block);
 ;           $7E:C000+ (main RAM code block); APU ports $2140-$2143;
 ;           PPU regs $2100, $213E-$213F, $4200, $420B-$420C, $4202-$4203;
 ;           SuperFX regs $3000-$303F.
@@ -142,8 +142,8 @@ macro YIBank00Macros(StartBank, EndBank)
 ;   5. JSL CODE_0082D0 (zero out WRAM and most of SRAM). With MSU-1 data, CODE_MSU1_BootCheck checks the
 ;      data file first, and stops on a screen of its own without it.
 ;   6. JSL CODE_set_level_music with X=$10 to upload the SPC engine.
-;   7. DMA the 16-byte ROM-header vector block ($00:813F-$00:814E) into $7E:0101-$7E:010F so
-;      the JML trampolines for NMI/IRQ are reachable from any bank.
+;   7. Copy bytes 1-16 of YI_ROMHeaderVectorRAMCodeBlock to $7E:0101-$7E:0110 with a CPU loop, a word
+;      at a time from the top, so the JML trampolines for NMI/IRQ are in place.
 ;   8. DMA the 16 KB main RAM code block (CODE/data living between !RAM_YI_Global_MainRAMCodeBlock and
 ;      ROMBANK00_END) into WRAM at $7E:C000+.
 ;   9. Init SuperFX (clock select 20 MHz; high-speed only on V1.1; SCBR=$16, screen mode flags).
@@ -337,19 +337,20 @@ CODE_00813A:
 	BRA.b CODE_0080F1                         ; / back to CODE_GameLoop spin
 
 ;-------------------------------------------------------------------------
-; YI_ROMHeaderVectorRAMCodeBlock -- 16-byte stub copied into $7E:0101-$7E:010F at boot.
+; YI_ROMHeaderVectorRAMCodeBlock -- interrupt stubs; CODE_008062 copies bytes 1-16
+; (the last is CODE_unused_interrupt's RTI) to $7E:0101-$7E:0110 at boot.
 ; Raidenthequick: CODE_00813F (the data block immediately after CODE_GameLoop).
-; The ROM header at $00:FFE0-$00:FFFF aliases the native-mode NMI/IRQ vectors
-; to $7E:01xx in WRAM so the firmware can hot-swap them: this block provides
-; the JMLs that bounce the interrupt back into the live game-mode dispatcher.
+; While the GSU holds the ROM the CPU reads fixed vectors that point to
+; $00:01xx, and the ROM header's NMI and IRQ vectors name the same addresses:
+; the JMLs here carry on into the handlers in YI_MainRAMCodeBlock's WRAM copy.
 ;-------------------------------------------------------------------------
 YI_ROMHeaderVectorRAMCodeBlock:
 ;$00813F
-	RTI                                       ; vector slot: COP / fallback
+	RTI                                       ; never copied: CODE_008062's loop starts at byte 1, so $7E:0100 keeps its power-on value
 	NOP #3
 
 CODE_008143:
-	RTI                                       ; vector slot: BRK
+	RTI                                       ; $7E:0104, where COP vectors while the GSU runs (stopped, it vectors to CODE_unused_interrupt)
 	NOP #3
 
 CODE_008147:
@@ -406,10 +407,10 @@ CODE_run_current_gamemode:                         ; Raidenthequick: CODE_run_cu
 ;-------------------------------------------------------------------------
 ; DATA_game_mode_pointers -- 69-entry DATA_game_mode_pointers table (3 bytes each, address-1).
 ; Mode IDs mirror Raidenthequick's per-line annotations; some recurring helpers:
-;   CODE_gm_fade_screen_in_out  CODE_gm_fade_screen_in_out (modes $04 $06 $0B $12 $14 $1A $21 $23 $25 $27 $2B $2D $2F $32 $34 $3A $3C $41 $43)
-;   CODE_gm_fade_alt  CODE_gm_fade_alt           (modes $02 $08 $1F $29 $37)
-;   CODE_gm1e_start_select_level_fade  CODE_gm1e_start_select_level_fade
-;   CODE_gm16_world_end_cutscene_load  CODE_gm16_world_end_cutscene_load
+;   CODE_gm_fade_screen_in_out  a step a frame (modes $04 $06 $0B $12 $14 $1A $21 $23 $25 $27 $2B $2D $2F $32 $34 $3A $3C $41 $43)
+;   CODE_gm_fade_alt            a step every 3 frames (modes $02 $08 $1F $29 $37)
+;   CODE_gm1e_start_select_level_fade  a step a frame, then on to $20 (mode $1E)
+;   CODE_gm16_world_end_cutscene_load  a step every 9 frames (mode $16)
 ; The handler addresses jump into other banks (Bank10 boot screens, Bank01/17 in-level
 ; logic, Bank17 cutscenes, etc) -- see Raidenthequick bank00.asm (DATA_game_mode_pointers) for full per-row annotations.
 ;-------------------------------------------------------------------------
@@ -789,30 +790,29 @@ endif
 ;-------------------------------------------------------------------------
 ; CODE_execute_ptr -- pull-callsite jump-table dispatcher (16-bit pointers).
 ; Raidenthequick: CODE_execute_ptr.
-; The caller does `JSR CODE_execute_ptr` then immediately follows that with a
+; The caller does `JSL CODE_execute_ptr` then immediately follows that with a
 ; dw[] table; the routine pulls the return PC, indexes into that inline table
 ; using A as the entry number (max 256), and jumps to the resolved pointer.
 ;
 ; INPUTS:   M=8 on entry; A = entry index (0..255); inline table immediately
-;           follows the JSR (does NOT return to caller).
+;           follows the JSL (does NOT return to caller).
 ; OUTPUTS:  Jumps to table[A]; the inline table is never executed inline.
 ; MODIFIES: $00-$02 (pointer scratch); $03 (preserved Y); A destroyed;
 ;           X preserved; Y preserved (saved/restored via $03).
-; CALLERS:  many sub-state machines (level-init phases, cutscene step
-;           tables, fade-mode submenus in Bank01/0F/10/17).
+; CALLERS:  CODE_10C624 and CODE_10C885.
 ;-------------------------------------------------------------------------
 CODE_008365:
 CODE_execute_ptr:                                  ; Raidenthequick: CODE_execute_ptr
 	STY.b $03                                 ; preserve Y
-	PLY                                       ; \ caller's return PC hi+bank
+	PLY                                       ; \ return address, low byte
 	STY.b $00                                 ; / build ptr-to-table at $00..02
 	REP.b #$30
 	AND.w #$00FF                              ; entry index (cap 256)
 	ASL                                       ; *2 (word-stride table)
 	TAY
 	PLA
-	STA.b $01                                 ; complete the table-base pointer
-	INY                                       ; skip past the JSR's own byte
+	STA.b $01                                 ; high + bank byte: the table-base pointer is complete
+	INY                                       ; the return address is the JSL's last byte
 	LDA.b [$00],y                             ; load the target address
 	STA.b $00
 	SEP.b #$30
@@ -828,11 +828,11 @@ CODE_execute_ptr:                                  ; Raidenthequick: CODE_execut
 ; the routine swaps in the target bank via PHB+PHA+PLB before the JMP [].
 ;
 ; INPUTS:   M=8 on entry; A = entry index; inline table = dl ptr,...
-;           immediately follows the JSR.
+;           immediately follows the JSL.
 ; OUTPUTS:  DBR set to target bank; jumps to table[A] via JMP ($0000).
 ; MODIFIES: $00-$01 (pointer); $02-$04 (caller PC scratch); $05 (saved Y);
 ;           A destroyed; X preserved; Y preserved.
-; CALLERS:  cross-bank dispatch jumps (cutscene/credit step tables).
+; CALLERS:  none.
 ;-------------------------------------------------------------------------
 ADDR_008380:
 ADDR_execute_ptr_long:                             ; Raidenthequick: ADDR_execute_ptr_long
@@ -962,10 +962,10 @@ CODE_gm_fade_alt:                                  ; Raidenthequick: CODE_gm_fad
 
 ;-------------------------------------------------------------------------
 ; CODE_gm16_world_end_cutscene_load -- gamemode $16 (load end-of-world cutscene).
-; Raidenthequick: CODE_gm16_world_end_cutscene_load.  Slow-tick fade (reload 8).
+; Raidenthequick: CODE_gm16_world_end_cutscene_load.  The slowest fade.
 ;
 ; INPUTS:   $0202; $0200/$0201.
-; OUTPUTS:  As CODE_gm_fade_screen_in_out but at 1/8 rate.
+; OUTPUTS:  As CODE_gm_fade_screen_in_out, one step every 9 frames.
 ; MODIFIES: A; $0202.
 ; CALLERS:  DATA_game_mode_pointers entry $16.
 ;-------------------------------------------------------------------------
@@ -1436,7 +1436,7 @@ DATA_ambient_sprite_routines:                      ; Raidenthequick: DATA_ambien
 	dw CODE_ambient_freeze_only_stub-$01
 	dw CODE_ambient_tile_dec_stride_3-$01
 	dw CODE_009416-$01
-	dw CODE_ambient_main_wandering_companion-$01
+	dw CODE_ambient_main_drifting_goonie_part-$01
 	dw CODE_009B13-$01
 	dw CODE_ambient_tile_dec_stride_2-$01
 	dw CODE_ambient_freeze_only_stub-$01
@@ -1458,7 +1458,7 @@ DATA_ambient_sprite_routines:                      ; Raidenthequick: DATA_ambien
 	dw CODE_00A551-$01
 	dw CODE_00A56F-$01
 	dw CODE_00A59A-$01
-	dw CODE_ambient_main_wandering_companion-$01
+	dw CODE_ambient_main_drifting_goonie_part-$01
 	dw CODE_00A6A9-$01
 	dw CODE_00A6CE-$01
 	dw CODE_00A835-$01
@@ -1480,10 +1480,10 @@ DATA_ambient_sprite_routines:                      ; Raidenthequick: DATA_ambien
 	dw CODE_ambient_freeze_only_stub-$01
 	dw CODE_ambient_freeze_only_stub-$01
 	dw CODE_0098AC-$01
-	dw CODE_ambient_main_bonus_1up_jackpot_head-$01
-	dw CODE_ambient_main_bonus_1up_regular_head-$01
-	dw CODE_ambient_main_bonus_1up_popup_tail-$01
-	dw CODE_ambient_main_bonus_1up_fade_final-$01
+	dw CODE_ambient_main_winning_balloon_pop-$01
+	dw CODE_ambient_main_losing_balloon_pop-$01
+	dw CODE_ambient_main_winning_balloon_end-$01
+	dw CODE_ambient_main_balloon_puff-$01
 
 ;-------------------------------------------------------------------------
 ; CODE_handle_ambient_sprites -- per-frame driver for ambient-sprite slots.
@@ -1494,11 +1494,12 @@ DATA_ambient_sprite_routines:                      ; Raidenthequick: DATA_ambien
 ; $0B8F is the "frozen-this-frame" combined flag (used by individual ambient
 ; routines to skip their physics update).
 ;
-; INPUTS:   AmbSpr SpriteExistsFlag / SpriteID arrays at 60 slots (stride 4);
+; INPUTS:   AmbSpr SpriteExistsFlag / SpriteID arrays, 16 slots (stride 4);
 ;           FreezeSpritesFlag, TouchedFuzzyMosaicTimerLo, ItemBeingUsed.
 ; OUTPUTS:  $0B8F = combined freeze mask; per-slot routines invoked.
 ; MODIFIES: $0B8F; X (used as slot cursor); DBR pushed/popped.
-; CALLERS:  per-frame in-level sprite tick (Bank0F game-mode 0F handler).
+; CALLERS:  CODE_0398A7, the end of the sprite pass CODE_0397EC starts;
+;           CODE_10A35E (bonus games).
 ;-------------------------------------------------------------------------
 CODE_008AB6:
 CODE_handle_ambient_sprites:                       ; Raidenthequick: CODE_handle_ambient_sprites
@@ -1509,7 +1510,7 @@ CODE_handle_ambient_sprites:                       ; Raidenthequick: CODE_handle
 	ORA.w !RAM_YI_Level_TouchedFuzzyMosaicTimerLo
 	ORA.w !RAM_YI_Level_ItemBeingUsed
 	STA.w $0B8F                               ; combined "freeze sprite logic this frame" mask
-	LDX.b #$3C                                ; X = top slot (60)
+	LDX.b #$3C                                ; X = top slot, the 16th
 CODE_008AC7:
 	LDY.w !EXRAM_YI_Level_AmbSpr_SpriteExistsFlag|!EXRAMBankMirror,x
 	BEQ.b CODE_008ACF
@@ -3349,15 +3350,12 @@ CODE_00990F:
 
 ;---------------------------------------------------------------------------
 
-; Bonus-game 1up popup -- jackpot row head ($22B main).
-; The "head" handler when the Bandit minigame's coin-result RNG
-; selects the JACKPOT row. Walks DATA_00997A (15-tile sequence)
-; one tile per frame; at frame 14 spawns the popup-tail $22D via
-; CODE_00995F (the spawn-helper just below). Spawned by
-; CODE_11A22B / CODE_11A527 in Bank11 with the RNG result from
-; CODE_11A61A.
+; What the winning balloon of the Popping Balloons mini-battle leaves
+; ($22B main). Walks DATA_00997A (15-tile sequence), two frames a tile,
+; and at its end spawns $22D via CODE_00995F. Spawned by
+; CODE_11A22B / CODE_11A527 in Bank11 when CODE_11A61A picks the win.
 CODE_009913:
-CODE_ambient_main_bonus_1up_jackpot_head:
+CODE_ambient_main_winning_balloon_pop:
 	JSR.w CODE_check_ambient_sprite_freeze
 	LDA.w #$0001
 	STA.w $7782,x
@@ -3378,7 +3376,7 @@ CODE_ambient_main_bonus_1up_jackpot_head:
 	BEQ.b CODE_009953
 	PHX
 	PHY
-	JSR.w CODE_ambient_helper_spawn_bonus_1up_popup_tail
+	JSR.w CODE_ambient_helper_spawn_winning_balloon_end
 	PLY
 	PLX
 	LDA.w #$00FF
@@ -3391,10 +3389,10 @@ CODE_009953:
 	STA.w $73C2,x
 	RTS
 
-; Helper: spawn the bonus-game popup tail ($22D) and prime its state
-; via CODE_009A96. Called once from CODE_009913 mid-sequence.
+; Helper: spawn $22D and prime its state via CODE_009A96. Called once,
+; at the end of CODE_009913's sequence.
 CODE_00995F:
-CODE_ambient_helper_spawn_bonus_1up_popup_tail:
+CODE_ambient_helper_spawn_winning_balloon_end:
 	LDA.w #!Define_YI_AmbSpr22D
 	JSL.l CODE_spawn_ambient_sprite
 	LDA.w $70A2,x
@@ -3403,7 +3401,7 @@ CODE_ambient_helper_spawn_bonus_1up_popup_tail:
 	STA.w $7142,y
 	PHX
 	TYX
-	JSL.l CODE_ambient_helper_init_1up_popup_state
+	JSL.l CODE_ambient_helper_init_winning_balloon_end
 	PLX
 	RTS
 
@@ -3413,12 +3411,11 @@ DATA_00997A:
 
 ;---------------------------------------------------------------------------
 
-; Bonus-game 1up popup -- regular row head ($22C main).
-; Bandit minigame "non-jackpot" row. Spawns $22E via Y-speed-threshold
-; branch (CODE_ambient_helper_spawn_bonus_1up_popup_tail+$15) once the slot's Y-speed enters the catch window
-; -- $22E is the fade-out particle. Independent of the $22B/$22D chain.
+; What any other balloon of the Popping Balloons mini-battle leaves
+; ($22C main): thrown up (CODE_11A2E1), it spawns the puff $22E as it
+; starts to fall, and is gone at Y speed $0280.
 CODE_009998:
-CODE_ambient_main_bonus_1up_regular_head:
+CODE_ambient_main_losing_balloon_pop:
 	JSR.w CODE_check_ambient_sprite_freeze
 	LDA.w #$0002
 	STA.w $7782,x
@@ -3477,14 +3474,12 @@ DATA_009A10:
 
 ;---------------------------------------------------------------------------
 
-; Bonus-game 1up popup -- jackpot popup tail ($22D main).
-; Spawned by $22B's helper CODE_00995F. On first frame ($7E8E == 0)
-; calls JSL CODE_1191B8 -- the bonus-game state-machine dispatcher
-; in Bank11 (jumps via DATA_1191D9 to one of 3 mini-states indexed
-; by $10E2); does NOT itself award the 1up (the 1up SFX was already
-; queued by $22B's CODE_009A96).
+; The winning balloon's second animation ($22D main), spawned by $22B's
+; helper CODE_00995F. Once its $7E8E timer ($40 frames) runs out, calls
+; CODE_bonus_game_state_dispatcher every frame, which ends the
+; mini-battle.
 CODE_009A19:
-CODE_ambient_main_bonus_1up_popup_tail:
+CODE_ambient_main_winning_balloon_end:
 	JSR.w CODE_check_ambient_sprite_freeze
 	LDA.w #$0002
 	STA.w $7782,x
@@ -3522,12 +3517,10 @@ CODE_009A61:
 
 ;---------------------------------------------------------------------------
 
-; Bonus-game 1up popup -- regular row fade-out final ($22E main).
-; Spawned by $22C on the Y-speed-threshold branch (or directly from
-; CODE_11A566+$E outside the within-slot chain). 8-stage countdown then
-; despawn.
+; An 8-step puff ($22E main). Spawned by $22C, and by CODE_11A566 where
+; the prize card appears.
 CODE_009A66:
-CODE_ambient_main_bonus_1up_fade_final:
+CODE_ambient_main_balloon_puff:
 	JSR.w CODE_check_ambient_sprite_freeze
 	LDA.w #$0002
 	STA.w $7782,x
@@ -3551,12 +3544,10 @@ CODE_009A8F:
 
 ;---------------------------------------------------------------------------
 
-; Helper: initialise the bonus-game popup tail's state + queue the
-; 1up SFX. Called by CODE_00995F immediately after spawning $22D.
-; This is the ACTUAL site where SoundID08_1up is queued -- not the
-; downstream CODE_1191B8 dispatcher.
+; Helper: initialize $22D's state and play the 1up sound. Called by
+; CODE_00995F immediately after spawning $22D.
 CODE_009A96:
-CODE_ambient_helper_init_1up_popup_state:
+CODE_ambient_helper_init_winning_balloon_end:
 	LDA.w #$0002
 	STA.w $7782,x
 	LDA.w #$0003
@@ -3593,13 +3584,11 @@ CODE_ambient_helper_init_22E_state:
 DATA_009AD9:
 	dw $0040,$FFC0
 
-; Wandering generator: physics + sign-flip-every-$40-frames pattern.
-; Used by $1FF Goonie aerial-patrol companion and $215 Skeleton Goonie
-; patrol companion (both ambient particles that drift in a back-and-
-; forth patrol arc). Toggles X-velocity sign on a $40-frame cycle via
-; DATA_009AD9 (-$40/+$40); applies ambient physics each frame.
+; A Goonie's wings, taken off by the tongue ($1FF), and the bits a flying
+; Skeleton Goonie sheds ($215): drift from side to side, the X speed turning
+; every $40 frames (DATA_009AD9).
 CODE_009ADD:
-CODE_ambient_main_wandering_companion:
+CODE_ambient_main_drifting_goonie_part:
 	JSR.w CODE_008AF2
 	LDA.w $7E8E,x
 	BNE.b CODE_009AE8
@@ -5890,18 +5879,12 @@ CODE_00BA47:
 ;           entry, restored to 8-bit on exit.
 ; CALLERS:  CODE_load_level_palettes (fall-through, X=0); CODE_00BAEA (X=$26);
 ;           CODE_00BB05 (JSL-callable wrapper, X user-supplied);
-;           CODE_load_world_map_palettes (per-world world-map, X=$6E); CODE_load_yoshi_color_palette (Yoshi
-;           color only, X=$C2); CODE_load_levelmode_0A_palettes (X=$D8).
-;
-; Note (glitch): the initial LDA #DATA_master_palette_rom_blob only sets the low word -- the
-; high byte at $01 is left from the previous iteration. The very first run
-; after boot picks up an uninitialised value here, which manifests as the
-; "Yoshi running on the world map" glitch in the original V1.0 (see Glitch
-; note inline below).
+;           CODE_load_world_map_palettes (per-world world-map, X=$6E); CODE_load_yoshi_color_palette (Bandit
+;           mini-battles, X=$C2); CODE_load_levelmode_0A_palettes (X=$D8).
 ;-------------------------------------------------------------------------
 CODE_00BA7A:
 CODE_load_palettes:                                ; Raidenthequick: CODE_load_palettes
-	LDA.w #DATA_master_palette_rom_blob						; Glitch: This pointer unintentionally affects what Yoshi initially runs on the map screen.
+	LDA.w #DATA_master_palette_rom_blob						; \ 24-bit pointer, set whole on every run
 	STA.b $00
 	LDA.w #DATA_master_palette_rom_blob>>8
 	STA.b $01
@@ -6036,10 +6019,10 @@ CODE_load_world_map_palettes:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_load_yoshi_color_palette -- Yoshi-color palette only.
-; Used during Yoshi-color cycling on the world map (player select +
-; egg-getting). Initialises COLDATA mirror to white-fade ($7F94) and CGRAM
-; backdrop to $0000, then runs CODE_load_palettes at X=$C2.
+; CODE_load_yoshi_color_palette -- the Bandit mini-battles' palette, called
+; by CODE_gm2e_main_bandit_minigame. Sets the COLDATA mirror to $7F94 and the
+; CGRAM backdrop to $0000, then runs CODE_load_palettes at X=$C2 with the
+; current Yoshi's palette as the program's pointer source $10.
 ;-------------------------------------------------------------------------
 CODE_00BB70:
 CODE_load_yoshi_color_palette:
@@ -6090,9 +6073,10 @@ CODE_load_levelmode_0A_palettes:                   ; Raidenthequick: CODE_load_l
 ;-------------------------------------------------------------------------
 ; DATA_scene_layout_indices -- 22-entry word table.
 ; Raidenthequick: DATA_scene_layout_indices.
-; Each entry = byte offset into DATA_scene_register_layout. Indexed
-; by !RAM_YI_Level_LevelHeaderLevelModeLo at CODE_init_scene_regs to select which
-; 20-byte scene-register row applies to this scene (entries are stride 20).
+; Each entry = byte offset into DATA_scene_register_layout (rows are stride
+; 20). CODE_init_scene_regs indexes it by the byte offset it is given in X: a
+; level's is LevelMode*2+4 (DATA_levelmode_index), the first two words being
+; the island scenes' and the logo's.
 ;-------------------------------------------------------------------------
 DATA_00BBAF:
 DATA_scene_layout_indices:                         ; Raidenthequick: DATA_scene_layout_indices
@@ -6129,14 +6113,14 @@ DATA_reg_mirror_mapping:                           ; Raidenthequick: DATA_reg_mi
 ; DATA_scene_register_layout -- 22 rows of 20 bytes each.
 ; Raidenthequick: DATA_scene_register_layout.
 ;
-; Each row drives CODE_init_scene_regs for one level mode. Bytes:
-;   $00 = interrupt_mode index (set !r_interrupt_mode = $011B-adjacent;
-;         picks which NMI-table handler runs)
-;   $01 = IRQ-kind index ($0014 = "DATA_irq_kind" pointer table lookup)
+; Each row drives CODE_init_scene_regs for one level mode or other scene. Bytes:
+;   $00 = interrupt mode ($011C): the entry of DATA_interrupt_mode_nmi_handlers
+;         and DATA_irq_vram_tx_routines
+;   $01 = IRQ kind ($0126): the entry of DATA_irq_kind
 ;   $02 = SCBR mirror ($012D) -- SuperFX screen-base
 ;   $03 = SCMR mirror ($012E) -- SuperFX screen-mode
-;   $04 = flag: if non-zero, do the "scroll bgcolor down by one CGRAM row"
-;         trick (used by scenes with a coldata mode-7 backdrop)
+;   $04 = flag: if non-zero, move the backdrop color to the fixed color
+;         (every level mode's row sets it)
 ;   $05-$13 = 15 PPU register mirror values copied to $095E-$096C and from
 ;         there to actual $21xx registers via DATA_reg_mirror_mapping
 ;-------------------------------------------------------------------------
@@ -6233,8 +6217,8 @@ DATA_scene_register_layout:                        ; Raidenthequick: DATA_scene_
 
 ;-------------------------------------------------------------------------
 ; CODE_init_scene_regs -- initialise PPU + SuperFX scene
-; registers for a level-mode. Looks up DATA_scene_layout_indices[X*2] to find
-; the matching DATA_scene_register_layout row, then:
+; registers for a scene. The word at DATA_scene_layout_indices+X gives
+; the scene's DATA_scene_register_layout row; then:
 ;   1. Stores first 4 bytes (interrupt_mode, IRQ kind, SCBR, SCMR) to
 ;      $011C/$0126/$012D/$012E.
 ;   2. If row byte 4 != 0, moves the backdrop color: CGRAM entry 0 is
@@ -6250,11 +6234,11 @@ DATA_scene_register_layout:                        ; Raidenthequick: DATA_scene_
 ;      SETINI.
 ; Raidenthequick: CODE_init_scene_regs.
 ;
-; INPUTS:   X = scene-mode index (0..21); !s_cgram_mirror[$00] is read
-;           for the backdrop-row-scroll path.
+; INPUTS:   X = 2 x the scene's entry (0..42); !s_cgram_mirror[$00] is read
+;           when the backdrop color is moved.
 ; OUTPUTS:  All $21xx register mirrors at $095E..$096C populated;
 ;           corresponding $2100-$2133 PPU regs written; $0948 (COLDATA
-;           mirror) updated on backdrop-scroll path.
+;           mirror) updated when the backdrop color is moved.
 ; MODIFIES: DBR pushed; A, X, Y; DP $00-$01 (set to $2100 register base);
 ;           $011C/$0126/$012D/$012E/$0948/$095E-$096C; PPU regs.
 ; CALLERS:  scene-load chain (all level-mode setup paths); cutscene
@@ -6321,13 +6305,13 @@ CODE_00BE04:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_copy_division_lookup_to_sram -- MVN-copy the 1024-byte
-; 1/x division LUT from ROM (DATA_div_onebyx_lut at $00:E552) to SRAM at
+; CODE_copy_division_lookup_to_sram -- MVN-copy the first 1,024 bytes of
+; the 1/x division LUT from ROM (DATA_div_onebyx_lut) to SRAM at
 ; $70:2200. SuperFX divide-by-x routines fetch from this SRAM mirror.
 ; Raidenthequick: CODE_copy_division_lookup_to_sram.
 ;
 ; INPUTS:   none.
-; OUTPUTS:  $70:2200..$70:25FF = DATA_div_onebyx_lut contents.
+; OUTPUTS:  $70:2200..$70:25FF = DATA_div_onebyx_lut, all but its last word.
 ; MODIFIES: A/X/Y; DBR pushed/popped; MVN moves the bytes block-style.
 ; CALLERS:  scene-load chain in Bank01/0F/17 (called before any SuperFX
 ;           routine that needs reciprocal lookups -- camera math, sprite
@@ -6348,19 +6332,21 @@ CODE_copy_division_lookup_to_sram:                 ; Raidenthequick: CODE_copy_d
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_queue_dma_4args -- caller-arg-shaped DMA queueing helper.
-; The 4 words following the JSL are treated as arguments (dst-long,
-; src-long, size) stuffed into the DMA argument buffer at $096F..$0977
-; indexed by $096D. The return address is bumped past the 8 inline bytes.
+; CODE_queue_dma_4args -- queue a copy to WRAM, its arguments inline.
+; The 8 bytes following the JSL (dst-long, src-long, size) go into the
+; buffer at $096F, at offset $096D, as the entry (size, dst-long, src-long)
+; CODE_process_multi_wram_dma_queue runs in the transfer IRQ. The return
+; address is bumped past the 8 inline bytes.
 ;
 ; INPUTS:   8 bytes of inline data after the JSL: dst-long, src-long,
 ;           size; $096D = current arg-buffer offset.
-; OUTPUTS:  arg buffer extended by 8 bytes; $096D incremented by 8;
-;           caller PC bumped past the inline data so RTL skips it.
+; OUTPUTS:  arg buffer extended by 8 bytes and ended with a zero size;
+;           $096D incremented by 8; caller PC bumped past the inline data
+;           so RTL skips it.
 ; MODIFIES: A, X, Y; $096D-$0977 within current row; stack-relative
 ;           return address.
-; CALLERS:  CODE_process_multi_wram_dma_queue and other tilemap-init DMA paths that bundle
-;           multiple DMA descriptors into a buffer processed in NMI.
+; CALLERS:  level, pause, message and boss code in many banks, mostly to
+;           bring what the GSU drew in $70 RAM or an HDMA table to WRAM.
 ;-------------------------------------------------------------------------
 CODE_00BE39:
 CODE_queue_dma_4args:
@@ -6394,8 +6380,8 @@ CODE_queue_dma_4args:
 
 ;-------------------------------------------------------------------------
 ; CODE_queue_dma_3args_plus_a -- like CODE_queue_dma_4args, but A
-; supplies the first slot (instead of an inline word) and only 6 bytes
-; of inline data follow. Caller PC bumped by 6.
+; supplies the size and only the 6 bytes of the two long addresses follow
+; inline. Caller PC bumped by 6.
 ;-------------------------------------------------------------------------
 CODE_00BE71:
 CODE_queue_dma_3args_plus_a:
@@ -6428,32 +6414,25 @@ CODE_queue_dma_3args_plus_a:
 
 ;-------------------------------------------------------------------------
 ; vram_dma_queue_add_* (CODE_vram_dma_queue_add_180_2118 / CODE_00BEDA / CODE_00BF16 / CODE_00BF4A
-; / CODE_00BF86 / DATA_00BFBA) -- six near-identical VRAM-DMA-queue
+; / CODE_00BF86 / CODE_00BFBA) -- six near-identical VRAM-DMA-queue
 ; appenders. Each pushes one new entry onto the queue at $7E:4800.
-; Differences are in (a) VRAM destination register (low byte of
-; $002115/$002116/$002118/$002119) and (b) DMA control mode (read/write,
-; fixed/auto, 1-reg vs 2-reg). The full queue is processed in NMI by
-; CODE_process_vram_dma_queue.
-;
-; Queue entry layout (12 bytes; see CODE_process_tilemap_dma_queue header):
-;   $00-$01 = VRAM dest address (high bit = end-of-queue marker)
-;   $02-$03 = video port control + flags + transfer size
-;   $04     = DMA destination register low byte
-;   $05-$07 = source address (long)
-;   $08-$09 = DMA size
-;   $0A-$0B = pointer to next entry
+; Differences are in which byte of the VRAM words is written and whether
+; the source is copied or one byte is repeated (a fill). The queue is
+; drained by CODE_process_vram_dma_queue, whose header has the entry's
+; layout.
 ;
 ; INPUTS:   A = DMA size, Y = VRAM dest, X = source address, $0001 = src bank.
-; OUTPUTS:  entry appended; $7E:4800 advanced to next slot.
-; MODIFIES: DBR pushed to $7E; A, X.
-; CALLERS:  CODE_vram_dma_queue_add_180_2118 -- most common (mode $0180, dest $2118):
-;             tilemap update writes by Bank01/0F sprite render.
-;           CODE_00BEDA -- "fixed transfer" variant (likely unused, Raidenthe-
-;             quick comment "bugged size").
-;           CODE_00BF16 -- write-only / no auto-increment ($00 + $2118).
-;           CODE_00BF4A -- fixed-transfer no-inc (likely unused).
-;           CODE_00BF86 -- dest $2119 instead of $2118 (mode 0080).
-;           CODE_00BFBA -- dest $2119 fixed transfer (mode 0880).
+;           Fills: X = the byte, kept in the queue right behind its entry,
+;           which makes the entry 13 bytes long.
+; OUTPUTS:  entry appended; $7E:4800, the address of the next free entry,
+;           advanced.
+; MODIFIES: DBR set to $7E and restored; A, X.
+; CALLERS:  CODE_vram_dma_queue_add_180_2118 -- copies whole words; nearly every user.
+;           CODE_00BEDA -- fills both bytes; no caller.
+;           CODE_00BF16 -- copies the low bytes (Mode 7 tilemaps).
+;           CODE_00BF4A -- fills the low bytes; CODE_hookbill_begin_init2, CODE_0DD4AC.
+;           CODE_00BF86 -- copies the high bytes (Mode 7 characters).
+;           CODE_00BFBA -- fills the high bytes; no caller.
 ;-------------------------------------------------------------------------
 
 CODE_00BEA6:
@@ -6691,13 +6670,15 @@ YI_MainRAMCodeBlock:
 ;           SoundQueue (up to 7 bytes at $RAM_YI_Global_SoundQueue).
 ; OUTPUTS:  $2100-$2140 PPU regs updated by handler; APU ports 0/1/3 may
 ;           be written; SoundQueue shrunk; $011B (frame-complete sentinel)
-;           may be decremented by handler (CODE_nmi_normal_level etc).
+;           is cleared by the handler (CODE_nmi_logo_and_retry_load etc).
 ; MODIFIES: A, X, Y, DP, DBR (all pushed/popped).
 ; CALLERS:  hardware NMI vector $00:FFEA -> $7E:0108 -> JML here.
 ;
-; (See also the per-mode NMI handlers below: CODE_nmi_normal_level is "main level
-; mode", CODE_nmi_world_map_cutscene is "world map", CODE_nmi_bonus_raphael_mode7 is "bonus / Raphael" --
-; each handles the heavy-lift of per-frame DMA into PPU.)
+; A level's handler is CODE_nmi_null: its per-frame DMA runs in the frame's
+; third IRQ (CODE_irq_2). The handlers that do it in the NMI are
+; CODE_nmi_logo_and_retry_load (the logo and the retry screen's load),
+; CODE_nmi_world_map_cutscene (the world map) and CODE_nmi_title_and_island_scenes
+; (the title and the other island scenes).
 ;-------------------------------------------------------------------------
 YI_VBlankRt:
 ;$00C000
@@ -6807,47 +6788,39 @@ CODE_00C06C:
 ; for the NMI handler, indexed by $011C (interrupt_mode). Set by
 ; CODE_init_scene_regs from the first byte of each DATA_scene_register_layout row.
 ;
-; Entries:
-;   $00 = CODE_nmi_normal_level ($01:6) -- main level mode (full per-frame DMA chain)
-;   $02 = CODE_nmi_null           -- null handler (just RTS; scene's DMA
-;                                  done elsewhere, e.g. Nintendo Logo)
-;   $04 = CODE_nmi_null           -- null
-;   $06 = CODE_nmi_bonus_raphael_mode7           -- bonus/Raphael Mode-7 path (DMA + M7)
-;   $08 = CODE_nmi_null           -- null
-;   $0A = CODE_nmi_null           -- null
-;   $0C = CODE_nmi_world_map_cutscene           -- world map / story cutscene path
-;   $0E = CODE_nmi_null           -- null
+; The scenes with the null handler (just RTS) do their DMA in an IRQ
+; (DATA_irq_vram_tx_routines; CODE_irq_bonus_game for $0E).
 ;-------------------------------------------------------------------------
 DATA_00C074:
 DATA_interrupt_mode_nmi_handlers:
-	dw CODE_nmi_normal_level                            ; $00 normal level mode
-	dw CODE_nmi_null                            ; $02 (RTS only)
-	dw CODE_nmi_null                            ; $04 (RTS only)
-	dw CODE_nmi_bonus_raphael_mode7                            ; $06 bonus / Raphael Mode-7
-	dw CODE_nmi_null                            ; $08 (RTS only)
-	dw CODE_nmi_null                            ; $0A (RTS only)
-	dw CODE_nmi_world_map_cutscene                            ; $0C world map / cutscene
-	dw CODE_nmi_null                            ; $0E (RTS only)
+	dw CODE_nmi_logo_and_retry_load                            ; $00 "Nintendo Presents", the retry screen's load
+	dw CODE_nmi_null                            ; $02 levels, all modes but $03 and $09
+	dw CODE_nmi_null                            ; $04 level mode $03, offset-per-tile
+	dw CODE_nmi_title_and_island_scenes                            ; $06 the title and the other island scenes
+	dw CODE_nmi_null                            ; $08 story cutscene, credits
+	dw CODE_nmi_null                            ; $0A level mode $09, Raphael; also set for Hookbill and the giant Bowser
+	dw CODE_nmi_world_map_cutscene                            ; $0C world map
+	dw CODE_nmi_null                            ; $0E bonus games, bandit mini-battles
 
 ;-------------------------------------------------------------------------
-; CODE_nmi_normal_level -- the heaviest NMI path. Runs during
-; gameplay (level mode). Force-blanks, disables HDMA, then if $011B (frame-
-; complete sentinel) is non-zero, processes the full per-frame DMA chain:
+; CODE_nmi_logo_and_retry_load -- NMI handler of interrupt mode $00: "Nintendo
+; Presents" and the retry screen's load. Force-blanks, disables HDMA, then if
+; $011B (frame-complete sentinel) is non-zero, processes the full per-frame
+; DMA chain:
 ;   * CODE_process_vram_dma_queue: drain the OAM/tile staging
 ;     queue at $7E:4800.
 ;   * CODE_prepare_tilemap_dma_queue: pick + run the active
 ;     tilemap-DMA queue selected by $0127.
 ;   * CODE_00D4AC: DMA OAM ($0220 bytes from $7E:6A00 to PPU OAM via DMA0).
 ;   * CODE_00D4E5: DMA the COLDATA mirror + CGRAM mirror to PPU.
-;   * CODE_bg3_tilemap_flush: copy BG3 tilemap stitching.
+;   * CODE_dynamic_tile_buffer_flush: upload the dynamic-tile buffer if $0CF9 is set.
 ;   * update_controllers (CODE_00E507): read joypad regs.
-; Finally copies layer scroll positions ($30..$44 dp aliased to
+; Finally copies layer scroll positions ($39..$44 dp aliased to
 ; !RAM_YI_Global_LayerNXposLo etc) to PPU $210D-$2114, then restores
 ; INIDISP from $0200 mirror and HDMA from the HDMA mirror.
-; Raidenthequick: CODE_nmi_normal_level (no descriptive label; "main level NMI").
 ;-------------------------------------------------------------------------
 CODE_00C084:
-CODE_nmi_normal_level:
+CODE_nmi_logo_and_retry_load:
 	LDY.b #$8F
 	STY.w !REGISTER_ScreenDisplayRegister
 	STZ.w !REGISTER_HDMAEnable
@@ -6869,7 +6842,7 @@ CODE_00C094:
 	STY.w !REGISTER_VRAMAddressIncrementValue
 	LDA.w #((!REGISTER_WriteToVRAMPortLo&$0000FF)<<8)+$01
 	STA.b DMA[$00].Parameters-!REGISTER_DMAEnable
-	JSR.w CODE_bg3_tilemap_flush
+	JSR.w CODE_dynamic_tile_buffer_flush
 	LDA.w #$0000
 	TCD
 	SEP.b #$20
@@ -6910,11 +6883,10 @@ CODE_nmi_null:                                     ; null NMI path -- pure RTS
 	RTS
 
 ;-------------------------------------------------------------------------
-; CODE_nmi_world_map_cutscene -- NMI handler for world map and
-; story cutscenes. Force-blanks, processes the VRAM/tilemap queues, runs
-; OAM/COLDATA DMA, then writes per-frame state into the SuperFX scratch
-; area at $7E:5740/5B59/5B5B/5B5E/etc. (the cutscene engine reads these
-; from the SuperFX side).
+; CODE_nmi_world_map_cutscene -- NMI handler for the world map.
+; Force-blanks, processes the VRAM/tilemap queues, runs the OAM/CGRAM DMA,
+; then writes the frame's layer positions and color math into the HDMA
+; tables in WRAM at $7E:5740/5B59/5B5B/5B5E/etc.
 ;-------------------------------------------------------------------------
 CODE_00C10B:
 CODE_nmi_world_map_cutscene:
@@ -7030,15 +7002,15 @@ DATA_00C224:
 	db $FF,$FF,$FF,$00,$01,$01,$01,$00
 
 ;-------------------------------------------------------------------------
-; CODE_nmi_bonus_raphael_mode7 -- NMI handler used by bonus games
-; and the Raphael-the-Raven Mode-7 boss. The level-mode also drives DMA
-; into Mode-7 character data ($7EC1E8-extended source table, indexed by
-; $0980/$0984), and runs the per-CGADSUB fade animation tail at
-; CODE_00C33E / CODE_00C3C3 to slowly fade the COLDATA mirror toward a
-; per-mode target ($C212 / $C21C / $C224 inline tables).
+; CODE_nmi_title_and_island_scenes -- NMI handler of interrupt mode $06: the
+; title and the other island scenes. Uploads the characters drawn at
+; $7F:56DE in the parts $0980/$0984 pick (DATA_00C1EC, DATA_00C1F8,
+; DATA_00C204), moves the title's cloud bands (CODE_00C33E), and, while
+; !RAM_YI_TitleScreen_FadingFlag is set, steps the fixed color with the
+; fade (CODE_00C3C3: DATA_00C212, DATA_00C21C, DATA_00C224).
 ;-------------------------------------------------------------------------
 CODE_00C22C:
-CODE_nmi_bonus_raphael_mode7:
+CODE_nmi_title_and_island_scenes:
 	LDY.b #$8F
 	STY.w !REGISTER_ScreenDisplayRegister
 	STZ.w !REGISTER_HDMAEnable
@@ -7232,11 +7204,10 @@ CODE_00C3E7:
 ;-------------------------------------------------------------------------
 ; YI_IRQRt (IRQ handler) -- entered via hardware IRQ vector $00:FFEE ->
 ; $7E:010C -> JML !RAM_YI_Global_IRQRt. IRQs are programmed per-scanline
-; via H-IRQ/V-IRQ ($4207/$4209). YI uses up to 3 IRQs per frame to:
-;   1. ($V=$08) Disable INIDISP (force-blank during top status bar).
-;   2. ($V=$D8) Restore INIDISP (re-enable screen for status bar).
-;   3. ($V=$DC) Heavy work (DMA tilemap/sprite updates that didn't fit
-;      in NMI), then re-arm V-IRQ for next scanline.
+; via H-IRQ/V-IRQ ($4207/$4209). A level takes 3 IRQs a frame:
+;   1. (V=$06) Set the brightness to 0, and HDMA from its mirror.
+;   2. (V=$08) Restore INIDISP from its mirror.
+;   3. (V=$D8) Force-blank and do the frame's DMA, then re-arm for V=$06.
 ;
 ; Outer wrapper: SEI; push all regs; D=$0000; M=8/X=8; DBR=$00; read
 ; TIMEUP ($4211) to clear IRQ-flag latch; index $0126 (= IRQ kind, set
@@ -7289,7 +7260,7 @@ endif
 ;-------------------------------------------------------------------------
 ; DATA_irq_kind -- 4-entry word IRQ dispatch table.
 ;   $00 = CODE_irq_default -- in-level normal IRQ:
-;          IRQ0 = disable display, IRQ1 = restore + dispatch DATA_level_intro_irq_routines,
+;          IRQ0 = brightness 0, IRQ1 = restore + dispatch DATA_level_intro_irq_routines,
 ;          IRQ2 = call DATA_irq_vram_tx_routines for VRAM transfers.
 ;   $02 = CODE_irq_story_cutscene -- cutscene-mode IRQ.
 ;   $04 = CODE_irq_credits -- credits roll IRQ.
@@ -7307,20 +7278,19 @@ DATA_irq_kind:                                     ; Raidenthequick: DATA_irq_ki
 ;-------------------------------------------------------------------------
 ; CODE_irq_default -- in-level / normal scene IRQ. Branches on
 ; $0125 (irq_count):
-;   * count=0 -> CODE_irq_0: wait for H-blank, restore HDMA from mirror,
-;     STZ INIDISP (force-blank), set H-IRQ to $50 and V-IRQ to $08,
-;     re-arm NMITIMEN to $B1 (NMI + VIRQ + auto-joypad), increment count.
-;   * count=1 -> irq_1: wait for H-blank, restore INIDISP from $0200,
+;   * count=0 (V=$06) -> CODE_irq_0: wait for H-blank, restore HDMA from
+;     mirror, STZ INIDISP (brightness 0, not force-blank), set H-IRQ to $50
+;     and V-IRQ to $08, re-arm NMITIMEN to $B1 (NMI + H/V-IRQ + auto-joypad),
+;     increment count.
+;   * count=1 (V=$08) -> irq_1: wait for H-blank, restore INIDISP from $0200,
 ;     set H-IRQ to $50 and V-IRQ to $D8. If stage-intro flag $0121 is
 ;     non-zero, dispatch through DATA_level_intro_irq_routines inline overlay routines
-;     (level-name fade animation), then CODE_irq_2 by V-IRQ at $DC.
-;   * count=2 -> CODE_irq_2: do per-scanline VRAM-transfer routine selected
-;     from DATA_irq_vram_tx_routines indexed by $011C
-;     (interrupt_mode). For "normal level mode" (index $02) this is
-;     CODE_irq_normal_level_mode, which handles BG1 horizontal
-;     scroll + per-frame VRAM staging finalisation. Other entries route
-;     to CODE_set_v_irq_return (RTS), CODE_irq_offset_per_tile_levels, the Raphael
-;     Mode-7 IRQ, or the story-cutscene IRQ.
+;     (level-name fade animation).
+;   * count=2 (V=$D8) -> CODE_irq_2: force-blank, HDMA off, then the frame's
+;     transfer, the DATA_irq_vram_tx_routines entry of $011C
+;     (interrupt_mode). The level ones (CODE_irq_normal_level_mode,
+;     CODE_irq_offset_per_tile_levels, CODE_irq_raphael_the_raven_boss) clear
+;     the count and set V-IRQ back to $06.
 ;-------------------------------------------------------------------------
 CODE_00C412:
 CODE_irq_default:                                  ; Raidenthequick: CODE_irq_default
@@ -7395,7 +7365,7 @@ CODE_00C46A:
 ; Routes the "heavy VRAM transfer" IRQ to the right per-scene path:
 ;   $00 = CODE_set_v_irq_return         (Nintendo Logo: no transfer)
 ;   $02 = CODE_irq_normal_level_mode (normal level)
-;   $04 = CODE_irq_offset_per_tile_levels (level mode $1 7-X/X-X4)
+;   $04 = CODE_irq_offset_per_tile_levels (level mode $03)
 ;   $06 = CODE_set_v_irq_return         (island scenes)
 ;   $08 = CODE_irq_story_cutscene_credits
 ;   $0A = CODE_irq_raphael_the_raven_boss
@@ -7418,16 +7388,19 @@ DATA_irq_vram_tx_routines:                         ; Raidenthequick: DATA_irq_vr
 ;-------------------------------------------------------------------------
 ; CODE_irq_normal_level_mode -- the heavy VRAM-transfer IRQ for
 ; normal in-level scenes. Pre-blanked by CODE_irq_2. Steps:
-;   * update Y-shake + BG1 V-scroll mirror.
-;   * CODE_process_vram_dma_queue, CODE_prepare_tilemap_dma_queue (anything that
-;     didn't fit in NMI).
+;   * set the BG1 scroll mirrors, the V one with the shake $0CB0 added.
+;   * CODE_process_vram_dma_queue, CODE_prepare_tilemap_dma_queue (the
+;     level's NMI handler does nothing, so all of both queues is done here).
 ;   * CODE_process_multi_wram_dma_queue (queued multi-WRAM DMA processor), CODE_00D4AC (OAM DMA),
 ;     CODE_00D4E5 (COLDATA/CGRAM DMA).
-;   * Pause-menu special: if PauseScreenState >= $0C, DMA 12 KB from
+;   * Pause-menu special: if PauseScreenState >= $0C, DMA 3 KB from
 ;     $70:6800 to VRAM $4E00 (pause-screen overlay).
-;   * else: CODE_bg1_tile_stamp_finaliser/65D/DC6B/DBA9/DC1C (BG3 tilemap stitching, tile
-;     animation, BG1 stamping).
-;   * update controllers; restore INIDISP/HDMA; re-arm next IRQ.
+;   * else: CODE_bg1_tile_stamp_finaliser, CODE_animate_bg_tilesets,
+;     CODE_dynamic_tile_buffer_flush, CODE_pause_overlay_tilemap_flush if $0D15 is set,
+;     CODE_bg3_tilemap_stitch, CODE_queued_vram_4byte_writes.
+;   * update controllers; copy the PPU register mirrors to the registers as
+;     they are; restart HDMA channels 1-7's tables; re-arm the V-IRQ at $06.
+;     CODE_irq_0 and irq_1 turn HDMA and the screen back on.
 ; Raidenthequick: CODE_irq_normal_level_mode.
 ;-------------------------------------------------------------------------
 CODE_00C48D:
@@ -7482,7 +7455,7 @@ CODE_00C4A2:
 CODE_00C4F4:
 	JSR.w CODE_bg1_tile_stamp_finaliser
 	JSR.w CODE_animate_bg_tilesets
-	JSR.w CODE_bg3_tilemap_flush
+	JSR.w CODE_dynamic_tile_buffer_flush
 	LDY.w $0D15
 	BEQ.b CODE_00C508
 	JSR.w CODE_pause_overlay_tilemap_flush
@@ -7713,7 +7686,7 @@ CODE_00C6CC:
 	LDA.w #((!REGISTER_WriteToVRAMPortLo&$0000FF)<<8)+$01
 	STA.b DMA[$00].Parameters-!REGISTER_DMAEnable
 	JSR.w CODE_bg1_tile_stamp_finaliser
-	JSR.w CODE_bg3_tilemap_flush
+	JSR.w CODE_dynamic_tile_buffer_flush
 	PLD
 	SEP.b #$20
 	JSR.w CODE_00E507
@@ -8521,7 +8494,7 @@ CODE_00D369:
 	BRA.b CODE_00D3A1
 
 CODE_00D39E:
-	JSR.w CODE_bg3_tilemap_flush
+	JSR.w CODE_dynamic_tile_buffer_flush
 CODE_00D3A1:
 	LDA.w !RAM_YI_Global_CurrentGameMode
 	CMP.w #!Define_YI_GameMode30
@@ -9600,7 +9573,7 @@ CODE_00DC60:
 ;---------------------------------------------------------------------------
 
 CODE_00DC6B:
-CODE_bg3_tilemap_flush:                            ; flush BG3 tilemap from SRAM staging ($70:5800) to VRAM when $0CF9 dirty-flag is non-zero
+CODE_dynamic_tile_buffer_flush:                            ; when $0CF9 is non-zero, uploads the 2 KB dynamic-tile buffer ($70:5800) to VRAM word $5C00, or with $0CF9's bit 15 set $70:6800 to the word address in it
 	LDA.w $0CF9
 	BEQ.b CODE_00DC96
 	BPL.b CODE_00DC7D
@@ -9801,7 +9774,7 @@ CODE_00DE0B:
 ;---------------------------------------------------------------------------
 
 CODE_00DE0C:
-CODE_process_multi_wram_dma_queue:                 ; drain the multi-DMA buffer at $096F (8-byte entries: dest, src, size) into WRAM via DMA channel 0
+CODE_process_multi_wram_dma_queue:                 ; drain the multi-DMA buffer at $096F (8-byte entries: size, dest-long, src-long; a zero size ends it) into WRAM via DMA channel 0
 	LDA.w #((!REGISTER_ReadOrWriteToWRAMPort&$0000FF)<<8)+$00
 	STA.b DMA[$00].Parameters-!REGISTER_DMAEnable
 	LDY.b #$02
@@ -10325,12 +10298,12 @@ CODE_00E14E:
 	incsrc "Tables/TitleScreen/Band.asm"
 
 ;-------------------------------------------------------------------------
-; CODE_gsu_init_5 -- "tilemap-stitch" SuperFX wrapper. After
-; the SuperFX program (typically BG3 tilemap stitcher in bank $56) runs,
-; this routine processes its output by walking BG2/BG3 layer Y-position
-; values and stamping rotated/scaled BG2 tile-info entries based on
-; LayerNYPosLo/Hi vs camera. Used heavily by the cloud / lava / water
-; animators that compose BG2/BG3 from per-row offsets.
+; CODE_gsu_init_5 -- starts a SuperFX program and, while it runs, writes 12
+; lines of the title logo's color band: each line's BG2 scroll ripple goes to
+; $7E:55C4, its color, from the gradient at $7E:54C2, to $7E:53C2. Then waits
+; for the program to stop. Skips the band unless !RAM_YI_TitleScreen_Reason
+; is 0. Run from WRAM (!RAM_YI_Global_RT_00E152) by the title's CODE_17886B
+; alone, with the phase in $04 and the line's offset in $06.
 ; Raidenthequick: CODE_gsu_init_5.
 ;-------------------------------------------------------------------------
 CODE_00E152:
@@ -10741,14 +10714,15 @@ CODE_process_vram_dma_queue_l:                     ; Raidenthequick: CODE_proces
 	RTL
 
 ;-------------------------------------------------------------------------
-; CODE_process_vram_dma_queue -- drain a VRAM-DMA queue. Each
-; entry is 12 bytes. Iterates entries until the "$4802 end-of-queue
-; sentinel" is hit, issuing one DMA per entry.
+; CODE_process_vram_dma_queue -- drain a VRAM-DMA queue, one DMA per
+; entry. The queue's first word is the address the entries end at ($4802,
+; right behind that word, when the RAM queue is empty); each entry names the
+; next, and the one whose link equals that address is the last.
 ;
-; Queue entry layout (12 bytes; matches the vram_dma_queue_add_* helpers
-; above):
-;   $00-$01 = VRAM dest address (high bit = end-of-queue marker)
-;   $02     = video port control mirror (written to $2115 via XBA)
+; Queue entry layout (12 bytes, 13 for a fill; matches the
+; vram_dma_queue_add_* helpers above):
+;   $00-$01 = VRAM dest address
+;   $02     = video port control (written to $2115)
 ;   $03     = DMA control byte (mode + direction + write/read)
 ;   $04     = DMA dest register low byte ($18 or $19 for VMDATAL/H)
 ;   $05-$07 = source long address
@@ -10758,8 +10732,8 @@ CODE_process_vram_dma_queue_l:                     ; Raidenthequick: CODE_proces
 ; Raidenthequick: CODE_process_vram_dma_queue.
 ;
 ; INPUTS:   $0129 = queue index; queue at DATA_vram_dma_queue_pointers[$0129].
-; OUTPUTS:  All entries DMA'd into VRAM; default queue's $4800 sentinel
-;           reset to $4802.
+; OUTPUTS:  All entries DMA'd into VRAM; the RAM queue's first word is
+;           set back to $4802, empty.
 ; MODIFIES: A, X, Y; DBR pushed/popped; DMA channel 0 regs; $0129 reset.
 ; CALLERS:  every NMI/IRQ path that needs to flush VRAM writes.
 ;-------------------------------------------------------------------------
@@ -10989,9 +10963,9 @@ CODE_00E535:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; DATA_div_onebyx_lut -- 1024-byte reciprocal lookup table (512
-; words of 1/X * $10000, scaled). Copied to SRAM $70:2200..25FF by
-; CODE_copy_division_lookup_to_sram so the SuperFX-side code
+; DATA_div_onebyx_lut -- 1,026-byte reciprocal lookup table (513
+; words of $10000/X for X = 0 to $200). All but the last is copied to SRAM
+; $70:2200..25FF by CODE_copy_division_lookup_to_sram so the SuperFX-side code
 ; can look up divides without RDIV register stalls.
 ; Raidenthequick: DATA_div_onebyx_lut.
 ;-------------------------------------------------------------------------
@@ -11063,8 +11037,7 @@ DATA_div_onebyx_lut:                               ; Raidenthequick: DATA_div_on
 	dw $0082,$0081,$0081,$0081,$0081,$0080,$0080,$0080
 	dw $0080
 
-; DATA_div_onebyx_lut_end -- 1024 bytes after DATA_div_onebyx_lut (used as the MVN
-; size in CODE_copy_division_lookup_to_sram).
+; DATA_div_onebyx_lut_end -- 1,026 bytes after DATA_div_onebyx_lut.
 DATA_div_onebyx_lut_end:
 
 ;-------------------------------------------------------------------------

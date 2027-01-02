@@ -25,12 +25,12 @@ macro YIBank03Macros(StartBank, EndBank)
 ;#   $03:A00B          CODE_spr_state_die_burning    state $12 -- burning to death
 ;#   $03:A085          CODE_spr_state_on_head_bop    state $0E -- just bopped by Yoshi
 ;#   $03:A11D          CODE_spr_state_ride_yoshi     state $0A -- riding on Yoshi's back
-;#   $03:A247          CODE_spr_state_turn_star      state $06 -- transforming into a Super Star
+;#   $03:A247          CODE_spr_state_turn_into_sprite      state $06 -- turning into another sprite
 ;#   $03:A31E          CODE_despawn_sprite_stage_ID  + free_slot + clear_graphics entries
 ;#   $03:A34C          CODE_spawn_sprite_init  + CODE_spawn_sprite_active  + CODE_spawn_sprite  helpers
 ;#   $03:A24F-$03:AAE5  more state-helper code (fuzzy_wind, head_bop_* commons, etc.)
 ;#   $03:AAE6-$03:AEAA  head_bop_* helpers + state-handler shared subroutines
-;#   $03:AEAB-$03:B6F9  ride-yoshi physics + turn-star transition + despawn / spawn body
+;#   $03:AEAB-$03:B6F9  ride-yoshi physics + change into another sprite + despawn / spawn body
 ;#   $03:B6FA-$03:C84F  CODE_player_hit + egg-spawn/coin-spawn helpers (CODE_break_green_egg, CODE_spawn_red_coin, ...)
 ;#   $03:C850-$03:CE32  Egg sprites Init/Main (flashing $022, red $023, yellow $024, green $025, giants $029-02B)
 ;#   $03:CE33-$03:D4FD  Winged-Cloud sprites (Init/Main for $0B5 hidden, $0B6-$0CC all variants)
@@ -38,7 +38,7 @@ macro YIBank03Macros(StartBank, EndBank)
 ;#   $03:E04F-$03:E7C3  Cloud Main bodies: transform_bubble, 8_coin, item_clouds, stairs, etc.
 ;#   $03:E7C4-$03:F084  Special-sprite Init/Main + autoscroller + generator/stopper sprites
 ;#   $03:F085-$03:F32C  Kamek cutscene sprite ($125) state machine (init/main, ending + chasing variants)
-;#   $03:F32D-$03:F564  Mock-Up bubble + Fly-Guy ($08D) + miscellaneous spawns
+;#   $03:F32D-$03:F564  Inflating Balloon + Fly-Guy ($08D) + miscellaneous spawns
 ;#   $03:F565-$03:F6DC  Kaboomba ($00A) helper + Fuzzy ($129) Init/Main
 ;#   $03:F6DD-$03:FEEE  garbage data + DATA_03FEEE_YI_U2.bin region (U2-only patch slot)
 ;#
@@ -89,7 +89,7 @@ DATA_sprite_inits:
 	dl YI_NorSpr00D_GoalRing_Init
 	dl YI_NorSpr00E_GOALLetters_Init
 	dl YI_NorSpr00F_BonusChallengeSign_Init
-	dl YI_NorSpr010_RoundedCagedGhost_Init
+	dl YI_NorSpr010_RoundGhost_Init
 	dl YI_NorSpr011_ItemCard_Init
 	dl YI_NorSpr012_BossDoor_Init
 	dl YI_NorSpr013_BossExplosion_Init
@@ -114,7 +114,7 @@ DATA_sprite_inits:
 	dl YI_NorSpr026_BowserFightGiantEgg_Init
 	dl YI_NorSpr027_Key_Init
 	dl YI_NorSpr028_HuffinPuffin_Init
-	dl YI_NorSpr029_GiantEgg_Init
+	dl YI_NorSpr029_YoshiAsEgg_Init
 	dl YI_NorSpr02A_RedGiantEgg_Init
 	dl YI_NorSpr02B_GreenGiantEgg_Init
 	dl YI_NorSpr02C_LungeFish_Init
@@ -208,11 +208,11 @@ DATA_sprite_inits:
 	dl YI_NorSpr084_TeleportSprite_Init
 	dl YI_NorSpr085_HarryHedgehog_Init
 	dl YI_NorSpr086_GlitchedSprite_Init
-	dl YI_NorSpr087_MockUpLaidEgg_Init
+	dl YI_NorSpr087_Red1upEgg_Init
 	dl YI_NorSpr088_SuperStar_Init
 	dl YI_NorSpr089_HorizontalMovingRedPlatform_Init
 	dl YI_NorSpr08A_VerticalMovingPinkPlatform_Init
-	dl YI_NorSpr08B_MockUp_Init
+	dl YI_NorSpr08B_InflatingBalloon_Init
 	dl YI_NorSpr08C_YoshiAtGoal_Init
 	dl YI_NorSpr08D_Flyguy_Init
 	dl YI_NorSpr08E_BowserRoomKamek_Init
@@ -294,7 +294,7 @@ DATA_sprite_inits:
 	dl YI_NorSpr0DA_FlowerPot_Init
 	dl YI_NorSpr0DB_SoftBlock_Init
 	dl YI_NorSpr0DC_Snowball_Init
-	dl YI_NorSpr0DD_CloseWallInNavalPiranhaRoom_Init
+	dl YI_NorSpr0DD_BossArenaSetup_Init
 	dl YI_NorSpr0DE_FallingRockPlatform_Init
 	dl YI_NorSpr0DF_PiscatoryPete_Init
 	dl YI_NorSpr0E0_PreyingMantas_Init
@@ -362,14 +362,14 @@ DATA_sprite_inits:
 	dl YI_NorSpr11E_BrownArrowWheel_Init
 	dl YI_NorSpr11F_BlueArrowWheel_Init
 	dl YI_NorSpr120_DoubledSidedArrowLift_Init
-	dl YI_NorSpr121_NumberPlatformExplosion_Init
+	dl YI_NorSpr121_NumberPlatformCountdown_Init
 	dl YI_NorSpr122_BucketWithBandit_Init
 	dl YI_NorSpr123_BucketWithCoins_Init
 	dl YI_NorSpr124_Stretch_Init
 	dl YI_NorSpr125_AttackingAndEndingKamek_Init
 	dl YI_NorSpr126_SpikedLogOnPulley_Init
 	dl YI_NorSpr127_PulleyOfSpikedLog_Init
-	dl YI_NorSpr128_GroundRippleInBabyBowerRoom_Init
+	dl YI_NorSpr128_GroundRippleInBabyBowserRoom_Init
 	dl YI_NorSpr129_Fuzzy_Init
 	dl YI_NorSpr12A_ShyGuyBanditTrap_Init
 	dl YI_NorSpr12B_FatGuy_Init
@@ -417,7 +417,7 @@ DATA_sprite_inits:
 	dl YI_NorSpr155_FatGoonie_Init
 	dl YI_NorSpr156_CactusJack_Init
 	dl YI_NorSpr157_WallLakitu_Init
-	dl YI_NorSpr158_BowlingGoonie_Init
+	dl YI_NorSpr158_RollingFatGoonie_Init
 	dl YI_NorSpr159_WalkingGrunt_Init
 	dl YI_NorSpr15A_RunningGrunt_Init
 	dl YI_NorSpr15B_DancingSpearGuy_Init
@@ -476,7 +476,7 @@ DATA_sprite_inits:
 	dl YI_NorSpr190_FallingIcicle_Init
 	dl YI_NorSpr191_Bird_Init
 	dl YI_NorSpr192_PetalGuy_Init
-	dl YI_NorSpr193_SnakeCagedGhost_Init
+	dl YI_NorSpr193_LongGhost_Init
 	dl YI_NorSpr194_Blargg_Init
 	dl YI_NorSpr195_SmallUnstableSnowPlatform_Init
 	dl YI_NorSpr196_UnstableSnowPlatform_Init
@@ -497,7 +497,7 @@ DATA_sprite_inits:
 	dl YI_NorSpr1A5_RunAwayMonkey_Init
 	dl YI_NorSpr1A6_MonkeyWithWatermelon_Init
 	dl YI_NorSpr1A7_HangingMonkeyThrowingBombsOrNeedlenoses_Init
-	dl YI_NorSpr1A8_TheifMonkey_Init
+	dl YI_NorSpr1A8_ThiefMonkey_Init
 	dl YI_NorSpr1A9_HangingMonkeySpittingSeeds_Init
 	dl YI_NorSpr1AA_HotLips_Init
 	dl YI_NorSpr1AB_BooBalloon_Init
@@ -505,7 +505,7 @@ DATA_sprite_inits:
 	dl YI_NorSpr1AD_MagicShootingKamek_Init
 	dl YI_NorSpr1AE_MagicShot_Init
 	dl YI_NorSpr1AF_FloatingCoin_Init
-	dl YI_NorSpr1B0_DeflatingBalloon_Init
+	dl YI_NorSpr1B0_RideableBalloon_Init
 	dl YI_NorSpr1B1_CoinCannon_Init
 	dl YI_NorSpr1B2_MinigameCoin_Init
 	dl YI_NorSpr1B3_GatherCoinsBandit_Init
@@ -540,7 +540,7 @@ DATA_sprite_mains:
 	dl YI_NorSpr00D_GoalRing_Main
 	dl YI_NorSpr00E_GOALLetters_Main
 	dl YI_NorSpr00F_BonusChallengeSign_Main
-	dl YI_NorSpr010_RoundedCagedGhost_Main
+	dl YI_NorSpr010_RoundGhost_Main
 	dl YI_NorSpr011_ItemCard_Main
 	dl YI_NorSpr012_BossDoor_Main
 	dl YI_NorSpr013_BossExplosion_Main
@@ -565,7 +565,7 @@ DATA_sprite_mains:
 	dl YI_NorSpr026_BowserFightGiantEgg_Main
 	dl YI_NorSpr027_Key_Main
 	dl YI_NorSpr028_HuffinPuffin_Main
-	dl YI_NorSpr029_GiantEgg_Main
+	dl YI_NorSpr029_YoshiAsEgg_Main
 	dl YI_NorSpr02A_RedGiantEgg_Main
 	dl YI_NorSpr02B_GreenGiantEgg_Main
 	dl YI_NorSpr02C_LungeFish_Main
@@ -659,11 +659,11 @@ DATA_sprite_mains:
 	dl YI_NorSpr084_TeleportSprite_Main
 	dl YI_NorSpr085_HarryHedgehog_Main
 	dl YI_NorSpr086_GlitchedSprite_Main
-	dl YI_NorSpr087_MockUpLaidEgg_Main
+	dl YI_NorSpr087_Red1upEgg_Main
 	dl YI_NorSpr088_SuperStar_Main
 	dl YI_NorSpr089_HorizontalMovingRedPlatform_Main
 	dl YI_NorSpr08A_VerticalMovingPinkPlatform_Main
-	dl YI_NorSpr08B_MockUp_Main
+	dl YI_NorSpr08B_InflatingBalloon_Main
 	dl YI_NorSpr08C_YoshiAtGoal_Main
 	dl YI_NorSpr08D_Flyguy_Main
 	dl YI_NorSpr08E_BowserRoomKamek_Main
@@ -745,7 +745,7 @@ DATA_sprite_mains:
 	dl YI_NorSpr0DA_FlowerPot_Main
 	dl YI_NorSpr0DB_SoftBlock_Main
 	dl YI_NorSpr0DC_Snowball_Main
-	dl YI_NorSpr0DD_CloseWallInNavalPiranhaRoom_Main
+	dl YI_NorSpr0DD_BossArenaSetup_Main
 	dl YI_NorSpr0DE_FallingRockPlatform_Main
 	dl YI_NorSpr0DF_PiscatoryPete_Main
 	dl YI_NorSpr0E0_PreyingMantas_Main
@@ -813,14 +813,14 @@ DATA_sprite_mains:
 	dl YI_NorSpr11E_BrownArrowWheel_Main
 	dl YI_NorSpr11F_BlueArrowWheel_Main
 	dl YI_NorSpr120_DoubledSidedArrowLift_Main
-	dl YI_NorSpr121_NumberPlatformExplosion_Main
+	dl YI_NorSpr121_NumberPlatformCountdown_Main
 	dl YI_NorSpr122_BucketWithBandit_Main
 	dl YI_NorSpr123_BucketWithCoins_Main
 	dl YI_NorSpr124_Stretch_Main
 	dl YI_NorSpr125_AttackingAndEndingKamek_Main
 	dl YI_NorSpr126_SpikedLogOnPulley_Main
 	dl YI_NorSpr127_PulleyOfSpikedLog_Main
-	dl YI_NorSpr128_GroundRippleInBabyBowerRoom_Main
+	dl YI_NorSpr128_GroundRippleInBabyBowserRoom_Main
 	dl YI_NorSpr129_Fuzzy_Main
 	dl YI_NorSpr12A_ShyGuyBanditTrap_Main
 	dl YI_NorSpr12B_FatGuy_Main
@@ -868,7 +868,7 @@ DATA_sprite_mains:
 	dl YI_NorSpr155_FatGoonie_Main
 	dl YI_NorSpr156_CactusJack_Main
 	dl YI_NorSpr157_WallLakitu_Main
-	dl YI_NorSpr158_BowlingGoonie_Main
+	dl YI_NorSpr158_RollingFatGoonie_Main
 	dl YI_NorSpr159_WalkingGrunt_Main
 	dl YI_NorSpr15A_RunningGrunt_Main
 	dl YI_NorSpr15B_DancingSpearGuy_Main
@@ -927,7 +927,7 @@ DATA_sprite_mains:
 	dl YI_NorSpr190_FallingIcicle_Main
 	dl YI_NorSpr191_Bird_Main
 	dl YI_NorSpr192_PetalGuy_Main
-	dl YI_NorSpr193_SnakeCagedGhost_Main
+	dl YI_NorSpr193_LongGhost_Main
 	dl YI_NorSpr194_Blargg_Main
 	dl YI_NorSpr195_SmallUnstableSnowPlatform_Main
 	dl YI_NorSpr196_UnstableSnowPlatform_Main
@@ -948,7 +948,7 @@ DATA_sprite_mains:
 	dl YI_NorSpr1A5_RunAwayMonkey_Main
 	dl YI_NorSpr1A6_MonkeyWithWatermelon_Main
 	dl YI_NorSpr1A7_HangingMonkeyThrowingBombsOrNeedlenoses_Main
-	dl YI_NorSpr1A8_TheifMonkey_Main
+	dl YI_NorSpr1A8_ThiefMonkey_Main
 	dl YI_NorSpr1A9_HangingMonkeySpittingSeeds_Main
 	dl YI_NorSpr1AA_HotLips_Main
 	dl YI_NorSpr1AB_BooBalloon_Main
@@ -956,7 +956,7 @@ DATA_sprite_mains:
 	dl YI_NorSpr1AD_MagicShootingKamek_Main
 	dl YI_NorSpr1AE_MagicShot_Main
 	dl YI_NorSpr1AF_FloatingCoin_Main
-	dl YI_NorSpr1B0_DeflatingBalloon_Main
+	dl YI_NorSpr1B0_RideableBalloon_Main
 	dl YI_NorSpr1B1_CoinCannon_Main
 	dl YI_NorSpr1B2_MinigameCoin_Main
 	dl YI_NorSpr1B3_GatherCoinsBandit_Main
@@ -992,7 +992,7 @@ DATA_head_bops:
 	dl YI_NorSpr00D_GoalRing_StompRt
 	dl YI_NorSpr00E_GOALLetters_StompRt
 	dl YI_NorSpr00F_BonusChallengeSign_StompRt
-	dl YI_NorSpr010_RoundedCagedGhost_StompRt
+	dl YI_NorSpr010_RoundGhost_StompRt
 	dl YI_NorSpr011_ItemCard_StompRt
 	dl YI_NorSpr012_BossDoor_StompRt
 	dl YI_NorSpr013_BossExplosion_StompRt
@@ -1017,7 +1017,7 @@ DATA_head_bops:
 	dl YI_NorSpr026_BowserFightGiantEgg_StompRt
 	dl YI_NorSpr027_Key_StompRt
 	dl YI_NorSpr028_HuffinPuffin_StompRt
-	dl YI_NorSpr029_GiantEgg_StompRt
+	dl YI_NorSpr029_YoshiAsEgg_StompRt
 	dl YI_NorSpr02A_RedGiantEgg_StompRt
 	dl YI_NorSpr02B_GreenGiantEgg_StompRt
 	dl YI_NorSpr02C_LungeFish_StompRt
@@ -1111,11 +1111,11 @@ DATA_head_bops:
 	dl YI_NorSpr084_TeleportSprite_StompRt
 	dl YI_NorSpr085_HarryHedgehog_StompRt
 	dl YI_NorSpr086_GlitchedSprite_StompRt
-	dl YI_NorSpr087_MockUpLaidEgg_StompRt
+	dl YI_NorSpr087_Red1upEgg_StompRt
 	dl YI_NorSpr088_SuperStar_StompRt
 	dl YI_NorSpr089_HorizontalMovingRedPlatform_StompRt
 	dl YI_NorSpr08A_VerticalMovingPinkPlatform_StompRt
-	dl YI_NorSpr08B_MockUp_StompRt
+	dl YI_NorSpr08B_InflatingBalloon_StompRt
 	dl YI_NorSpr08C_YoshiAtGoal_StompRt
 	dl YI_NorSpr08D_Flyguy_StompRt
 	dl YI_NorSpr08E_BowserRoomKamek_StompRt
@@ -1197,7 +1197,7 @@ DATA_head_bops:
 	dl YI_NorSpr0DA_FlowerPot_StompRt
 	dl YI_NorSpr0DB_SoftBlock_StompRt
 	dl YI_NorSpr0DC_Snowball_StompRt
-	dl YI_NorSpr0DD_CloseWallInNavalPiranhaRoom_StompRt
+	dl YI_NorSpr0DD_BossArenaSetup_StompRt
 	dl YI_NorSpr0DE_FallingRockPlatform_StompRt
 	dl YI_NorSpr0DF_PiscatoryPete_StompRt
 	dl YI_NorSpr0E0_PreyingMantas_StompRt
@@ -1265,14 +1265,14 @@ DATA_head_bops:
 	dl YI_NorSpr11E_BrownArrowWheel_StompRt
 	dl YI_NorSpr11F_BlueArrowWheel_StompRt
 	dl YI_NorSpr120_DoubledSidedArrowLift_StompRt
-	dl YI_NorSpr121_NumberPlatformExplosion_StompRt
+	dl YI_NorSpr121_NumberPlatformCountdown_StompRt
 	dl YI_NorSpr122_BucketWithBandit_StompRt
 	dl YI_NorSpr123_BucketWithCoins_StompRt
 	dl YI_NorSpr124_Stretch_StompRt
 	dl YI_NorSpr125_AttackingAndEndingKamek_StompRt
 	dl YI_NorSpr126_SpikedLogOnPulley_StompRt
 	dl YI_NorSpr127_PulleyOfSpikedLog_StompRt
-	dl YI_NorSpr128_GroundRippleInBabyBowerRoom_StompRt
+	dl YI_NorSpr128_GroundRippleInBabyBowserRoom_StompRt
 	dl YI_NorSpr129_Fuzzy_StompRt
 	dl YI_NorSpr12A_ShyGuyBanditTrap_StompRt
 	dl YI_NorSpr12B_FatGuy_StompRt
@@ -1320,7 +1320,7 @@ DATA_head_bops:
 	dl YI_NorSpr155_FatGoonie_StompRt
 	dl YI_NorSpr156_CactusJack_StompRt
 	dl YI_NorSpr157_WallLakitu_StompRt
-	dl YI_NorSpr158_BowlingGoonie_StompRt
+	dl YI_NorSpr158_RollingFatGoonie_StompRt
 	dl YI_NorSpr159_WalkingGrunt_StompRt
 	dl YI_NorSpr15A_RunningGrunt_StompRt
 	dl YI_NorSpr15B_DancingSpearGuy_StompRt
@@ -1379,7 +1379,7 @@ DATA_head_bops:
 	dl YI_NorSpr190_FallingIcicle_StompRt
 	dl YI_NorSpr191_Bird_StompRt
 	dl YI_NorSpr192_PetalGuy_StompRt
-	dl YI_NorSpr193_SnakeCagedGhost_StompRt
+	dl YI_NorSpr193_LongGhost_StompRt
 	dl YI_NorSpr194_Blargg_StompRt
 	dl YI_NorSpr195_SmallUnstableSnowPlatform_StompRt
 	dl YI_NorSpr196_UnstableSnowPlatform_StompRt
@@ -1400,7 +1400,7 @@ DATA_head_bops:
 	dl YI_NorSpr1A5_RunAwayMonkey_StompRt
 	dl YI_NorSpr1A6_MonkeyWithWatermelon_StompRt
 	dl YI_NorSpr1A7_HangingMonkeyThrowingBombsOrNeedlenoses_StompRt
-	dl YI_NorSpr1A8_TheifMonkey_StompRt
+	dl YI_NorSpr1A8_ThiefMonkey_StompRt
 	dl YI_NorSpr1A9_HangingMonkeySpittingSeeds_StompRt
 	dl YI_NorSpr1AA_HotLips_StompRt
 	dl YI_NorSpr1AB_BooBalloon_StompRt
@@ -1408,7 +1408,7 @@ DATA_head_bops:
 	dl YI_NorSpr1AD_MagicShootingKamek_StompRt
 	dl YI_NorSpr1AE_MagicShot_StompRt
 	dl YI_NorSpr1AF_FloatingCoin_StompRt
-	dl YI_NorSpr1B0_DeflatingBalloon_StompRt
+	dl YI_NorSpr1B0_RideableBalloon_StompRt
 	dl YI_NorSpr1B1_CoinCannon_StompRt
 	dl YI_NorSpr1B2_MinigameCoin_StompRt
 	dl YI_NorSpr1B3_GatherCoinsBandit_StompRt
@@ -1444,7 +1444,7 @@ DATA_sprite_ridings:
 	dl YI_NorSpr00D_GoalRing_RideYoshiRt
 	dl YI_NorSpr00E_GOALLetters_RideYoshiRt
 	dl YI_NorSpr00F_BonusChallengeSign_RideYoshiRt
-	dl YI_NorSpr010_RoundedCagedGhost_RideYoshiRt
+	dl YI_NorSpr010_RoundGhost_RideYoshiRt
 	dl YI_NorSpr011_ItemCard_RideYoshiRt
 	dl YI_NorSpr012_BossDoor_RideYoshiRt
 	dl YI_NorSpr013_BossExplosion_RideYoshiRt
@@ -1469,7 +1469,7 @@ DATA_sprite_ridings:
 	dl YI_NorSpr026_BowserFightGiantEgg_RideYoshiRt
 	dl YI_NorSpr027_Key_RideYoshiRt
 	dl YI_NorSpr028_HuffinPuffin_RideYoshiRt
-	dl YI_NorSpr029_GiantEgg_RideYoshiRt
+	dl YI_NorSpr029_YoshiAsEgg_RideYoshiRt
 	dl YI_NorSpr02A_RedGiantEgg_RideYoshiRt
 	dl YI_NorSpr02B_GreenGiantEgg_RideYoshiRt
 	dl YI_NorSpr02C_LungeFish_RideYoshiRt
@@ -1563,11 +1563,11 @@ DATA_sprite_ridings:
 	dl YI_NorSpr084_TeleportSprite_RideYoshiRt
 	dl YI_NorSpr085_HarryHedgehog_RideYoshiRt
 	dl YI_NorSpr086_GlitchedSprite_RideYoshiRt
-	dl YI_NorSpr087_MockUpLaidEgg_RideYoshiRt
+	dl YI_NorSpr087_Red1upEgg_RideYoshiRt
 	dl YI_NorSpr088_SuperStar_RideYoshiRt
 	dl YI_NorSpr089_HorizontalMovingRedPlatform_RideYoshiRt
 	dl YI_NorSpr08A_VerticalMovingPinkPlatform_RideYoshiRt
-	dl YI_NorSpr08B_MockUp_RideYoshiRt
+	dl YI_NorSpr08B_InflatingBalloon_RideYoshiRt
 	dl YI_NorSpr08C_YoshiAtGoal_RideYoshiRt
 	dl YI_NorSpr08D_Flyguy_RideYoshiRt
 	dl YI_NorSpr08E_BowserRoomKamek_RideYoshiRt
@@ -1649,7 +1649,7 @@ DATA_sprite_ridings:
 	dl YI_NorSpr0DA_FlowerPot_RideYoshiRt
 	dl YI_NorSpr0DB_SoftBlock_RideYoshiRt
 	dl YI_NorSpr0DC_Snowball_RideYoshiRt
-	dl YI_NorSpr0DD_CloseWallInNavalPiranhaRoom_RideYoshiRt
+	dl YI_NorSpr0DD_BossArenaSetup_RideYoshiRt
 	dl YI_NorSpr0DE_FallingRockPlatform_RideYoshiRt
 	dl YI_NorSpr0DF_PiscatoryPete_RideYoshiRt
 	dl YI_NorSpr0E0_PreyingMantas_RideYoshiRt
@@ -1717,14 +1717,14 @@ DATA_sprite_ridings:
 	dl YI_NorSpr11E_BrownArrowWheel_RideYoshiRt
 	dl YI_NorSpr11F_BlueArrowWheel_RideYoshiRt
 	dl YI_NorSpr120_DoubledSidedArrowLift_RideYoshiRt
-	dl YI_NorSpr121_NumberPlatformExplosion_RideYoshiRt
+	dl YI_NorSpr121_NumberPlatformCountdown_RideYoshiRt
 	dl YI_NorSpr122_BucketWithBandit_RideYoshiRt
 	dl YI_NorSpr123_BucketWithCoins_RideYoshiRt
 	dl YI_NorSpr124_Stretch_RideYoshiRt
 	dl YI_NorSpr125_AttackingAndEndingKamek_RideYoshiRt
 	dl YI_NorSpr126_SpikedLogOnPulley_RideYoshiRt
 	dl YI_NorSpr127_PulleyOfSpikedLog_RideYoshiRt
-	dl YI_NorSpr128_GroundRippleInBabyBowerRoom_RideYoshiRt
+	dl YI_NorSpr128_GroundRippleInBabyBowserRoom_RideYoshiRt
 	dl YI_NorSpr129_Fuzzy_RideYoshiRt
 	dl YI_NorSpr12A_ShyGuyBanditTrap_RideYoshiRt
 	dl YI_NorSpr12B_FatGuy_RideYoshiRt
@@ -1772,7 +1772,7 @@ DATA_sprite_ridings:
 	dl YI_NorSpr155_FatGoonie_RideYoshiRt
 	dl YI_NorSpr156_CactusJack_RideYoshiRt
 	dl YI_NorSpr157_WallLakitu_RideYoshiRt
-	dl YI_NorSpr158_BowlingGoonie_RideYoshiRt
+	dl YI_NorSpr158_RollingFatGoonie_RideYoshiRt
 	dl YI_NorSpr159_WalkingGrunt_RideYoshiRt
 	dl YI_NorSpr15A_RunningGrunt_RideYoshiRt
 	dl YI_NorSpr15B_DancingSpearGuy_RideYoshiRt
@@ -1831,7 +1831,7 @@ DATA_sprite_ridings:
 	dl YI_NorSpr190_FallingIcicle_RideYoshiRt
 	dl YI_NorSpr191_Bird_RideYoshiRt
 	dl YI_NorSpr192_PetalGuy_RideYoshiRt
-	dl YI_NorSpr193_SnakeCagedGhost_RideYoshiRt
+	dl YI_NorSpr193_LongGhost_RideYoshiRt
 	dl YI_NorSpr194_Blargg_RideYoshiRt
 	dl YI_NorSpr195_SmallUnstableSnowPlatform_RideYoshiRt
 	dl YI_NorSpr196_UnstableSnowPlatform_RideYoshiRt
@@ -1852,7 +1852,7 @@ DATA_sprite_ridings:
 	dl YI_NorSpr1A5_RunAwayMonkey_RideYoshiRt
 	dl YI_NorSpr1A6_MonkeyWithWatermelon_RideYoshiRt
 	dl YI_NorSpr1A7_HangingMonkeyThrowingBombsOrNeedlenoses_RideYoshiRt
-	dl YI_NorSpr1A8_TheifMonkey_RideYoshiRt
+	dl YI_NorSpr1A8_ThiefMonkey_RideYoshiRt
 	dl YI_NorSpr1A9_HangingMonkeySpittingSeeds_RideYoshiRt
 	dl YI_NorSpr1AA_HotLips_RideYoshiRt
 	dl YI_NorSpr1AB_BooBalloon_RideYoshiRt
@@ -1860,7 +1860,7 @@ DATA_sprite_ridings:
 	dl YI_NorSpr1AD_MagicShootingKamek_RideYoshiRt
 	dl YI_NorSpr1AE_MagicShot_RideYoshiRt
 	dl YI_NorSpr1AF_FloatingCoin_RideYoshiRt
-	dl YI_NorSpr1B0_DeflatingBalloon_RideYoshiRt
+	dl YI_NorSpr1B0_RideableBalloon_RideYoshiRt
 	dl YI_NorSpr1B1_CoinCannon_RideYoshiRt
 	dl YI_NorSpr1B2_MinigameCoin_RideYoshiRt
 	dl YI_NorSpr1B3_GatherCoinsBandit_RideYoshiRt
@@ -2332,15 +2332,16 @@ CODE_special_init_dispatch:                          ; a build with special spri
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_handle_sprites: per-frame top-level sprite update driver.  Called once per
-; frame from the game loop in Bank00.  Sets DBR=$03, DP=$7960 (so all sprite
-; code reads slots through direct page), then dispatches to per-slot
-; CODE_handle_sprite for every active normal-sprite slot.
+; CODE_handle_sprites: per-frame top-level sprite update driver.  Sets DBR=$03,
+; DP=$7960 (so all sprite code reads slots through direct page), then
+; dispatches to per-slot CODE_handle_sprite for every active normal-sprite slot.
 ;
 ; Two entry points:
-;   $0397D3 = CODE_handle_sprites       -- normal entry; skips CODE_check_newspr_xoffset
-;   $0397DF = (CODE_0397DF)        -- entry from cinematic sprite spawn paths;
-;                                     also runs CODE_check_newspr_xoffset first
+;   CODE_0397DF         -- the in-level entry (CODE_main_gamemode_0F, and
+;                          CODE_gm39_intro_cutscene): spawns the level's sprites
+;                          coming into view (CODE_check_newspr_xoffset) first
+;   CODE_handle_sprites -- without that, for the level-name card
+;                          (CODE_00C71E) and the Bank11 minigames
 ; Both share the body at CODE_0397EC.
 ; Raidenthequick: CODE_handle_sprites
 ;-------------------------------------------------------------------------
@@ -2633,7 +2634,7 @@ CODE_039A0A:
 ; decrements the four per-sprite countdown timers ($7A96/$7A98/$7AF6/$7AF8
 ; and the engulf/tongued timer $77C1), then dispatches through the sprite
 ; state table DATA_sprite_state_routines keyed by EXRAM CurrentStatus,x.
-; Caller invariants: M=16, X=16, DBR=$03; X holds the slot's 4-byte index.
+; Caller invariants: M=16, X=8, DBR=$03; X holds the slot's 4-byte index.
 ; Raidenthequick: CODE_handle_sprite
 ;-------------------------------------------------------------------------
 CODE_039A12:
@@ -2683,10 +2684,10 @@ CODE_039A51:
 ;
 ;   $02 CODE_spr_state_init  newly spawned, run Init handler
 ;                                                then advance to $10 (alive)
-;   $04 CODE_spr_state_init (alias)   (CODE_spr_state_init)  identical to $02; some spawn
-;                                                paths set $04 instead of $02
-;   $06 CODE_spr_state_turn_star  transforming into a star power-up
-;                                                (post-tongue/swallow)
+;   $04 CODE_spr_state_init  identical to $02; nothing writes it
+;   $06 CODE_spr_state_turn_into_sprite  turning into the sprite ID in
+;                                                !RAM_YI_Level_SpriteMorphTable,
+;                                                or into a coin when negative
 ;   $08 CODE_spr_state_tongued  stuck on Yoshi's tongue
 ;   $0A CODE_spr_state_ride_yoshi  riding on Yoshi's back (carry)
 ;   $0C CODE_spr_state_die_collision  killed by environmental collision
@@ -2699,9 +2700,10 @@ CODE_039A51:
 ;                                                burnt by fire attack)
 ;
 ; State lifecycle:
-;   - Spawn path writes $02 (or $04) plus the sprite ID -> Init runs once -> $10
+;   - Spawn path writes $02 plus the sprite ID -> Init runs once -> $10
 ;   - Main runs each frame while state == $10
-;   - Yoshi-tongue path writes $08 / $0A / $06 depending on swallow outcome
+;   - Yoshi's tongue writes $08; CODE_0294B7 and
+;     CODE_enemies_to_cloud_item write $06
 ;   - Head-bop / collision / burning paths write $0C / $0E / $12
 ;   - Despawn writes $00 (slot empty; CODE_handle_sprite skips this slot)
 ;
@@ -2709,8 +2711,8 @@ CODE_039A51:
 ; $03:9A90, $03:A00B internally re-derives the sprite-ID and indexes one of
 ; the four per-sprite-ID pointer tables (DATA_sprite_inits, DATA_sprite_mains,
 ; DATA_head_bops, ride_yoshis at $03:8000 / $03:852E / $03:8A5C / $03:8F8A).
-; Naming matches Raidenthequick.  Our state-byte handlers (CODE_spr_state_init,
-; _turn_star, _tongued, _ride_yoshi, _die_collision, _on_head_bop, ...) cover
+; Naming mostly matches Raidenthequick.  Our state-byte handlers (CODE_spr_state_init,
+; _turn_into_sprite, _tongued, _ride_yoshi, _die_collision, _on_head_bop, ...) cover
 ; the equivalent state-machine in ys_enmy.asm.
 ; See docs/yi/sprite-state-engine.md for full architecture writeup.
 ; Raidenthequick: DATA_sprite_state_routines
@@ -2718,8 +2720,8 @@ CODE_039A51:
 DATA_039A59:
 DATA_sprite_state_routines:                          ; Raidenthequick: DATA_sprite_state_routines
 	dw CODE_spr_state_init-$01                          ; $02 CODE_spr_state_init           (newly spawned, run Init)
-	dw CODE_spr_state_init-$01                          ; $04 CODE_spr_state_init alias     (same handler as $02)
-	dw CODE_spr_state_turn_star-$01                          ; $06 CODE_spr_state_turn_star      (transforming into star)
+	dw CODE_spr_state_init-$01                          ; $04 CODE_spr_state_init           (same handler as $02; never written)
+	dw CODE_spr_state_turn_into_sprite-$01                          ; $06 CODE_spr_state_turn_into_sprite      (turning into another sprite)
 	dw CODE_spr_state_tongued-$01                          ; $08 CODE_spr_state_tongued        (stuck to Yoshi's tongue)
 	dw CODE_spr_state_ride_yoshi-$01                          ; $0A CODE_spr_state_ride_yoshi     (riding on Yoshi's back)
 	dw CODE_spr_state_die_collision-$01                          ; $0C CODE_spr_state_die_collision  (killed by environment)
@@ -2752,7 +2754,7 @@ YI_NorSpr00C_RaphaelTheRaven_StompRt:
 YI_NorSpr00D_GoalRing_StompRt:
 YI_NorSpr00E_GOALLetters_StompRt:
 YI_NorSpr00F_BonusChallengeSign_StompRt:
-YI_NorSpr010_RoundedCagedGhost_StompRt:
+YI_NorSpr010_RoundGhost_StompRt:
 YI_NorSpr011_ItemCard_StompRt:
 YI_NorSpr012_BossDoor_StompRt:
 YI_NorSpr013_BossExplosion_StompRt:
@@ -2848,11 +2850,11 @@ YI_NorSpr083_BowserFightCloud_StompRt:
 YI_NorSpr084_TeleportSprite_StompRt:
 YI_NorSpr085_HarryHedgehog_StompRt:
 YI_NorSpr086_GlitchedSprite_StompRt:
-YI_NorSpr087_MockUpLaidEgg_StompRt:
+YI_NorSpr087_Red1upEgg_StompRt:
 YI_NorSpr088_SuperStar_StompRt:
 YI_NorSpr089_HorizontalMovingRedPlatform_StompRt:
 YI_NorSpr08A_VerticalMovingPinkPlatform_StompRt:
-YI_NorSpr08B_MockUp_StompRt:
+YI_NorSpr08B_InflatingBalloon_StompRt:
 YI_NorSpr08C_YoshiAtGoal_StompRt:
 YI_NorSpr08D_Flyguy_StompRt:
 YI_NorSpr08E_BowserRoomKamek_StompRt:
@@ -2928,7 +2930,7 @@ YI_NorSpr0D8_ChompWarningSign_StompRt:
 YI_NorSpr0DA_FlowerPot_StompRt:
 YI_NorSpr0DB_SoftBlock_StompRt:
 YI_NorSpr0DC_Snowball_StompRt:
-YI_NorSpr0DD_CloseWallInNavalPiranhaRoom_StompRt:
+YI_NorSpr0DD_BossArenaSetup_StompRt:
 YI_NorSpr0DE_FallingRockPlatform_StompRt:
 YI_NorSpr0DF_PiscatoryPete_StompRt:
 YI_NorSpr0E0_PreyingMantas_StompRt:
@@ -2989,13 +2991,13 @@ YI_NorSpr11D_SpinyEgg_StompRt:
 YI_NorSpr11E_BrownArrowWheel_StompRt:
 YI_NorSpr11F_BlueArrowWheel_StompRt:
 YI_NorSpr120_DoubledSidedArrowLift_StompRt:
-YI_NorSpr121_NumberPlatformExplosion_StompRt:
+YI_NorSpr121_NumberPlatformCountdown_StompRt:
 YI_NorSpr122_BucketWithBandit_StompRt:
 YI_NorSpr123_BucketWithCoins_StompRt:
 YI_NorSpr125_AttackingAndEndingKamek_StompRt:
 YI_NorSpr126_SpikedLogOnPulley_StompRt:
 YI_NorSpr127_PulleyOfSpikedLog_StompRt:
-YI_NorSpr128_GroundRippleInBabyBowerRoom_StompRt:
+YI_NorSpr128_GroundRippleInBabyBowserRoom_StompRt:
 YI_NorSpr129_Fuzzy_StompRt:
 YI_NorSpr12A_ShyGuyBanditTrap_StompRt:
 YI_NorSpr12B_FatGuy_StompRt:
@@ -3038,7 +3040,7 @@ YI_NorSpr153_GoonieWithShyGuy_StompRt:
 YI_NorSpr154_SharkChomp_StompRt:
 YI_NorSpr155_FatGoonie_StompRt:
 YI_NorSpr156_CactusJack_StompRt:
-YI_NorSpr158_BowlingGoonie_StompRt:
+YI_NorSpr158_RollingFatGoonie_StompRt:
 YI_NorSpr159_WalkingGrunt_StompRt:
 YI_NorSpr15A_RunningGrunt_StompRt:
 YI_NorSpr15B_DancingSpearGuy_StompRt:
@@ -3084,7 +3086,7 @@ YI_NorSpr18F_SpiralPlatform_StompRt:
 YI_NorSpr190_FallingIcicle_StompRt:
 YI_NorSpr191_Bird_StompRt:
 YI_NorSpr192_PetalGuy_StompRt:
-YI_NorSpr193_SnakeCagedGhost_StompRt:
+YI_NorSpr193_LongGhost_StompRt:
 YI_NorSpr194_Blargg_StompRt:
 YI_NorSpr195_SmallUnstableSnowPlatform_StompRt:
 YI_NorSpr196_UnstableSnowPlatform_StompRt:
@@ -3101,7 +3103,7 @@ YI_NorSpr1AA_HotLips_StompRt:
 YI_NorSpr1AC_SmallFrog_StompRt:
 YI_NorSpr1AE_MagicShot_StompRt:
 YI_NorSpr1AF_FloatingCoin_StompRt:
-YI_NorSpr1B0_DeflatingBalloon_StompRt:
+YI_NorSpr1B0_RideableBalloon_StompRt:
 YI_NorSpr1B1_CoinCannon_StompRt:
 YI_NorSpr1B2_MinigameCoin_StompRt:
 YI_NorSpr1B3_GatherCoinsBandit_StompRt:
@@ -3126,7 +3128,7 @@ YI_NorSpr00C_RaphaelTheRaven_RideYoshiRt:
 YI_NorSpr00D_GoalRing_RideYoshiRt:
 YI_NorSpr00E_GOALLetters_RideYoshiRt:
 YI_NorSpr00F_BonusChallengeSign_RideYoshiRt:
-YI_NorSpr010_RoundedCagedGhost_RideYoshiRt:
+YI_NorSpr010_RoundGhost_RideYoshiRt:
 YI_NorSpr011_ItemCard_RideYoshiRt:
 YI_NorSpr012_BossDoor_RideYoshiRt:
 YI_NorSpr013_BossExplosion_RideYoshiRt:
@@ -3151,7 +3153,7 @@ YI_NorSpr025_GreenEgg_RideYoshiRt:
 YI_NorSpr026_BowserFightGiantEgg_RideYoshiRt:
 YI_NorSpr027_Key_RideYoshiRt:
 YI_NorSpr028_HuffinPuffin_RideYoshiRt:
-YI_NorSpr029_GiantEgg_RideYoshiRt:
+YI_NorSpr029_YoshiAsEgg_RideYoshiRt:
 YI_NorSpr02A_RedGiantEgg_RideYoshiRt:
 YI_NorSpr02B_GreenGiantEgg_RideYoshiRt:
 YI_NorSpr02C_LungeFish_RideYoshiRt:
@@ -3243,11 +3245,11 @@ YI_NorSpr083_BowserFightCloud_RideYoshiRt:
 YI_NorSpr084_TeleportSprite_RideYoshiRt:
 YI_NorSpr085_HarryHedgehog_RideYoshiRt:
 YI_NorSpr086_GlitchedSprite_RideYoshiRt:
-YI_NorSpr087_MockUpLaidEgg_RideYoshiRt:
+YI_NorSpr087_Red1upEgg_RideYoshiRt:
 YI_NorSpr088_SuperStar_RideYoshiRt:
 YI_NorSpr089_HorizontalMovingRedPlatform_RideYoshiRt:
 YI_NorSpr08A_VerticalMovingPinkPlatform_RideYoshiRt:
-YI_NorSpr08B_MockUp_RideYoshiRt:
+YI_NorSpr08B_InflatingBalloon_RideYoshiRt:
 YI_NorSpr08C_YoshiAtGoal_RideYoshiRt:
 YI_NorSpr08D_Flyguy_RideYoshiRt:
 YI_NorSpr08E_BowserRoomKamek_RideYoshiRt:
@@ -3329,7 +3331,7 @@ YI_NorSpr0D9_FishinLakitu_RideYoshiRt:
 YI_NorSpr0DA_FlowerPot_RideYoshiRt:
 YI_NorSpr0DB_SoftBlock_RideYoshiRt:
 YI_NorSpr0DC_Snowball_RideYoshiRt:
-YI_NorSpr0DD_CloseWallInNavalPiranhaRoom_RideYoshiRt:
+YI_NorSpr0DD_BossArenaSetup_RideYoshiRt:
 YI_NorSpr0DE_FallingRockPlatform_RideYoshiRt:
 YI_NorSpr0DF_PiscatoryPete_RideYoshiRt:
 YI_NorSpr0E0_PreyingMantas_RideYoshiRt:
@@ -3397,14 +3399,14 @@ YI_NorSpr11D_SpinyEgg_RideYoshiRt:
 YI_NorSpr11E_BrownArrowWheel_RideYoshiRt:
 YI_NorSpr11F_BlueArrowWheel_RideYoshiRt:
 YI_NorSpr120_DoubledSidedArrowLift_RideYoshiRt:
-YI_NorSpr121_NumberPlatformExplosion_RideYoshiRt:
+YI_NorSpr121_NumberPlatformCountdown_RideYoshiRt:
 YI_NorSpr122_BucketWithBandit_RideYoshiRt:
 YI_NorSpr123_BucketWithCoins_RideYoshiRt:
 YI_NorSpr124_Stretch_RideYoshiRt:
 YI_NorSpr125_AttackingAndEndingKamek_RideYoshiRt:
 YI_NorSpr126_SpikedLogOnPulley_RideYoshiRt:
 YI_NorSpr127_PulleyOfSpikedLog_RideYoshiRt:
-YI_NorSpr128_GroundRippleInBabyBowerRoom_RideYoshiRt:
+YI_NorSpr128_GroundRippleInBabyBowserRoom_RideYoshiRt:
 YI_NorSpr129_Fuzzy_RideYoshiRt:
 YI_NorSpr12B_FatGuy_RideYoshiRt:
 YI_NorSpr12C_FlyOrWhirlyGuy_RideYoshiRt:
@@ -3450,7 +3452,7 @@ YI_NorSpr154_SharkChomp_RideYoshiRt:
 YI_NorSpr155_FatGoonie_RideYoshiRt:
 YI_NorSpr156_CactusJack_RideYoshiRt:
 YI_NorSpr157_WallLakitu_RideYoshiRt:
-YI_NorSpr158_BowlingGoonie_RideYoshiRt:
+YI_NorSpr158_RollingFatGoonie_RideYoshiRt:
 YI_NorSpr159_WalkingGrunt_RideYoshiRt:
 YI_NorSpr15A_RunningGrunt_RideYoshiRt:
 YI_NorSpr15B_DancingSpearGuy_RideYoshiRt:
@@ -3509,7 +3511,7 @@ YI_NorSpr18F_SpiralPlatform_RideYoshiRt:
 YI_NorSpr190_FallingIcicle_RideYoshiRt:
 YI_NorSpr191_Bird_RideYoshiRt:
 YI_NorSpr192_PetalGuy_RideYoshiRt:
-YI_NorSpr193_SnakeCagedGhost_RideYoshiRt:
+YI_NorSpr193_LongGhost_RideYoshiRt:
 YI_NorSpr194_Blargg_RideYoshiRt:
 YI_NorSpr195_SmallUnstableSnowPlatform_RideYoshiRt:
 YI_NorSpr196_UnstableSnowPlatform_RideYoshiRt:
@@ -3530,7 +3532,7 @@ YI_NorSpr1A4_KeyholeCork_RideYoshiRt:
 YI_NorSpr1A5_RunAwayMonkey_RideYoshiRt:
 YI_NorSpr1A6_MonkeyWithWatermelon_RideYoshiRt:
 YI_NorSpr1A7_HangingMonkeyThrowingBombsOrNeedlenoses_RideYoshiRt:
-YI_NorSpr1A8_TheifMonkey_RideYoshiRt:
+YI_NorSpr1A8_ThiefMonkey_RideYoshiRt:
 YI_NorSpr1A9_HangingMonkeySpittingSeeds_RideYoshiRt:
 YI_NorSpr1AA_HotLips_RideYoshiRt:
 YI_NorSpr1AB_BooBalloon_RideYoshiRt:
@@ -3538,7 +3540,7 @@ YI_NorSpr1AC_SmallFrog_RideYoshiRt:
 YI_NorSpr1AD_MagicShootingKamek_RideYoshiRt:
 YI_NorSpr1AE_MagicShot_RideYoshiRt:
 YI_NorSpr1AF_FloatingCoin_RideYoshiRt:
-YI_NorSpr1B0_DeflatingBalloon_RideYoshiRt:
+YI_NorSpr1B0_RideableBalloon_RideYoshiRt:
 YI_NorSpr1B1_CoinCannon_RideYoshiRt:
 YI_NorSpr1B2_MinigameCoin_RideYoshiRt:
 YI_NorSpr1B3_GatherCoinsBandit_RideYoshiRt:
@@ -3570,7 +3572,7 @@ CODE_spr_state_init_entry:
 ;   $00..$02 = DATA_sprite_inits[offset..offset+2]  (24-bit pointer)
 ;   then JML through $0:7960 (= direct-page word holding the pointer)
 ;
-; Entry invariants: M=16, X=16, X=4-byte slot index, DBR=$03 (set by caller
+; Entry invariants: M=16, X=8, X=4-byte slot index, DBR=$03 (set by caller
 ; PHK/PLB), DP=$7960 (set by CODE_handle_sprites).  The PHY/PLB before JML is
 ; subtle: it pulls the high byte of the resolved pointer (the bank byte
 ; stashed in $02 then re-pushed via PHY after the X=8 SEP) into DBR.
@@ -3606,11 +3608,9 @@ CODE_spr_state_init:                                 ; Raidenthequick: CODE_spr_
 ;     but the table-walk needs X=16 for byte-stride indexing into a 24-bit
 ;     dl table -- so X is temporarily clobbered).
 ;
-; This routine is ALSO the shared "run Main again" tail call invoked by
-; every other state handler in the engine (CODE_spr_state_tongued, _on_head_bop,
-; _die_collision, _die_burning, _ride_yoshi, _turn_star ALL begin with
-; `JSL CODE_spr_state_main` to keep the sprite's per-frame animation alive,
-; then layer their state-specific overlay on top).
+; _tongued, _die_collision, _die_burning, _ride_yoshi and _turn_into_sprite also call
+; it, to keep the sprite's per-frame animation alive, and then do their own
+; work.  CODE_spr_state_on_head_bop does not.
 ; Raidenthequick: CODE_spr_state_main
 ;-------------------------------------------------------------------------
 CODE_039A90:
@@ -3663,7 +3663,7 @@ CODE_039AC8:
 CODE_spr_state_tongued:                              ; Raidenthequick: CODE_spr_state_tongued
 	JSL.l CODE_spr_state_main                           ; run per-sprite Main (= CODE_spr_state_main)
 	LDA.w $7040,x                               ; \ render-control word
-	AND.w #$FFF3                                ;  | clear "draw normally" bits
+	AND.w #$FFF3                                ;  | clear the despawn class
 	STA.w $7040,x                               ; /
 	PHK
 	PLB
@@ -4047,10 +4047,10 @@ CODE_039DCD:
 	JSL.l CODE_03B212
 	JSL.l CODE_03AF0D
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	CMP.w #!Define_YI_NorSpr08B_MockUp
+	CMP.w #!Define_YI_NorSpr08B_InflatingBalloon
 	BNE.b CODE_039E01
 	JSL.l CODE_despawn_sprite_free_slot
-	LDA.w #!Define_YI_NorSpr087_MockUpLaidEgg
+	LDA.w #!Define_YI_NorSpr087_Red1upEgg
 	TXY
 	JSL.l CODE_03A366
 	LDY.w $60C4
@@ -4260,8 +4260,8 @@ CODE_039F8C:
 ; environmental collision (lava log, falling rock, off-screen pit, egg-
 ; shell physics).  Runs the per-sprite Main one last time (for despawn
 ; glints, score-pop spawn etc.), then despawns the slot via CODE_03A31E
-; (CODE_despawn_sprite_stage_ID -- frees the stage-sprite slot AND zeroes the
-; sprite state byte), then tail-jumps to CODE_03B4D6 (the death-pop OAM
+; (CODE_despawn_sprite_stage_ID -- clears the level record, so that the sprite
+; can spawn again, and zeroes the state byte), then tail-jumps to CODE_03B4D6 (the death-pop OAM
 ; spawner in this same bank).
 ; Raidenthequick: CODE_spr_state_die_collision
 ;-------------------------------------------------------------------------
@@ -4292,7 +4292,7 @@ YI_NorSpr024_YellowEgg_StompRt:
 YI_NorSpr025_GreenEgg_StompRt:
 YI_NorSpr027_Key_StompRt:
 YI_NorSpr028_HuffinPuffin_StompRt:
-YI_NorSpr029_GiantEgg_StompRt:
+YI_NorSpr029_YoshiAsEgg_StompRt:
 YI_NorSpr02A_RedGiantEgg_StompRt:
 YI_NorSpr02B_GreenGiantEgg_StompRt:
 YI_NorSpr030_LittleMouser_StompRt:
@@ -4310,7 +4310,7 @@ YI_NorSpr19C_FlyingBumpty_StompRt:
 YI_NorSpr1A5_RunAwayMonkey_StompRt:
 YI_NorSpr1A6_MonkeyWithWatermelon_StompRt:
 YI_NorSpr1A7_HangingMonkeyThrowingBombsOrNeedlenoses_StompRt:
-YI_NorSpr1A8_TheifMonkey_StompRt:
+YI_NorSpr1A8_ThiefMonkey_StompRt:
 YI_NorSpr1A9_HangingMonkeySpittingSeeds_StompRt:
 YI_NorSpr1B7_SeedSpittingMinigameBandit_StompRt:
 CODE_039F9F:
@@ -4372,10 +4372,10 @@ CODE_03A004:
 ;-------------------------------------------------------------------------
 ; CODE_spr_state_die_burning: state $12 handler -- sprite is on fire (post fire-
 ; watermelon hit, lava-bubble contact, etc.).  Runs Main first to keep the
-; sprite's bookkeeping going for one frame, then forces the OAM render
-; control words to draw the sprite as an animated flame/burn overlay
-; (palette row 3, draw priority lowered; the OAM priority bits get $30 unless
-; the sprite is in liquid, !EXRAM_YI_Level_NorSpr_LiquidState $01-$80).
+; sprite's bookkeeping going, then forces its property words: no contact, no
+; terrain collision, normal gravity, drawn in front ($74A2,x = 0).  OAM
+; priority is 3, or 2 in liquid (!EXRAM_YI_Level_NorSpr_LiquidState $01-$80).
+; Every 8 frames it spawns the flame !Define_YI_AmbSpr1DF.
 ; Raidenthequick: CODE_spr_state_die_burning
 ;-------------------------------------------------------------------------
 CODE_03A00B:
@@ -4523,8 +4523,7 @@ CODE_03A0E7:
 ; Yoshi's back (eggs being carried, Baby Mario, etc.).  Runs Main first
 ; (so the sprite keeps animating), then zeroes the slot's X/Y speed (it
 ; moves with Yoshi, not under its own physics).  The rest of the routine
-; tracks Yoshi's animation frame via the !s_player_cur_anim_frame index,
-; reads two parallel tables DATA_ride_yoshi_y_carry_offsets/DATA_ride_yoshi_x_carry_offsets for per-frame Y/X
+; takes Yoshi's animation frame ($60BE), reads two parallel tables DATA_ride_yoshi_y_carry_offsets/DATA_ride_yoshi_x_carry_offsets for per-frame Y/X
 ; carry offsets, and stamps them into the slot's pixel-position so the
 ; carried object follows Yoshi's bobbing.  See also: ys_chr.asm for the
 ; player-side of the carry interaction.
@@ -4690,14 +4689,14 @@ CODE_03A22E:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_spr_state_turn_star: state $06 handler -- sprite was tongued + swallowed
-; and is now being TRANSFORMED into a Super Star powerup.  Heavyweight:
-;   1. JSL CODE_02808C (SuperFX dyntile uploader helper for the new star)
+; CODE_spr_state_turn_into_sprite: state $06 handler -- turns the slot's sprite into
+; another one, or into a coin:
+;   1. JSL CODE_02808C (the puff !Define_YI_AmbSpr1D4)
 ;   2. JSL CODE_spr_state_main (run the about-to-die sprite's Main one last time)
 ;   3. play SoundID $3B (sprite-pop)
 ;   4. JSL CODE_03A31E (despawn the original sprite slot's stage ID)
 ;   5. read the slot's !RAM_YI_Level_SpriteMorphTable word, the ID to become:
-;      negative ($FFFF, the goal) spawns an ambient score-pop and plays
+;      negative ($FFFF, a finished level) spawns the coin $226 and plays
 ;      SoundID $09 (coin SFX); otherwise spawns that ID with Init via
 ;      CODE_03A34E (from this slot down) -- $1A2 HealthStar (CODE_0294B4) or
 ;      $0CB winged cloud (CODE_enemies_to_cloud_item) -- and if the new
@@ -4705,8 +4704,8 @@ CODE_03A22E:
 ; Raidenthequick: CODE_spr_state_turn_star
 ;-------------------------------------------------------------------------
 CODE_03A247:
-CODE_spr_state_turn_star:                            ; Raidenthequick: CODE_spr_state_turn_star
-	JSL.l CODE_02808C                           ; SuperFX dyntile upload for star
+CODE_spr_state_turn_into_sprite:                            ; Raidenthequick: CODE_spr_state_turn_star
+	JSL.l CODE_02808C                           ; puff
 	JSL.l CODE_spr_state_main                           ; run per-sprite Main (= CODE_spr_state_main)
 	PHK                                         ; \ DBR = $03
 	PLB                                         ; /
@@ -4825,9 +4824,9 @@ CODE_03A310:
 	BNE.b CODE_03A34B
 ;-------------------------------------------------------------------------
 ; CODE_despawn_sprite_stage_ID (entry at $03:A31E):
-;   Frees the slot's stage-sprite ID record in the per-frame stage table at
-;   $70:28CA[stage_id] (so the stage walker doesn't try to re-spawn this
-;   slot next frame), then falls through to CODE_despawn_sprite_free_slot.
+;   Clears the sprite's record in the level's spawn table at
+;   $70:28CA[stage_id], so that it can spawn again when it next comes into
+;   view, then falls through to CODE_despawn_sprite_free_slot.
 ; CODE_despawn_sprite_free_slot (entry at $03:A32E):
 ;   Zeroes the state byte so CODE_handle_sprites skips this slot next frame.
 ; CODE_despawn_sprite_clear_graphics (entry at $03:A331):
@@ -4843,8 +4842,8 @@ CODE_despawn_sprite_stage_ID:                        ; Raidenthequick: CODE_desp
 	PHX
 	LDA.w $74A0,x                               ; A = stage-sprite ID for this slot
 	TAX
-	LDA.b #$00                                  ; \ clear the stage-sprite slot
-	STA.l $7028CA,x                             ; / so it won't re-spawn next frame
+	LDA.b #$00                                  ; \ clear the level record
+	STA.l $7028CA,x                             ; / so it can spawn again
 	PLX
 	REP.b #$20                                  ; M=16
 CODE_03A32E:
@@ -4872,11 +4871,11 @@ CODE_03A34B:
 ;-------------------------------------------------------------------------
 ; CODE_spawn_sprite_init (entry $03:A34C / $03:A34E):
 ;   Find a free slot in the normal-sprite slot range [$18..$5C] in 4-byte
-;   strides, then call spawn_sprite_full with state=$02 (so the new sprite
-;   will run its Init handler on the next CODE_handle_sprite tick).
+;   strides, then set state=$02 and fill the slot in at CODE_03A37D, the body
+;   CODE_spawn_sprite_active shares (so the new sprite will run its Init
+;   handler on the next CODE_handle_sprite tick).
 ;   $03:A34C entry starts the search at $5C; $03:A34E entry expects Y to
-;   already hold a starting search slot (used by callers that want to
-;   restrict spawn to a particular range, e.g. ambient sprites).
+;   already hold a starting search slot.
 ; Inputs:  A = sprite ID to spawn (16-bit, M=16)
 ;          Y = starting search slot (entry at $03:A34E only)
 ; Outputs: Y = chosen slot; carry SET on success, CLEAR if no free slot.
@@ -4903,7 +4902,7 @@ CODE_03A34F:
 
 CODE_03A35F:
 	LDA.w #$0002                                ; \ new state = $02 (run Init)
-	BRA.b CODE_03A37D                           ; / and fall into spawn_sprite_full
+	BRA.b CODE_03A37D                           ; / in the body shared with CODE_spawn_sprite_active
 
 ;-------------------------------------------------------------------------
 ; CODE_spawn_sprite_active (entry $03:A364 / $03:A366):
@@ -6977,7 +6976,7 @@ CODE_03B288:
 	CMP.w #$0040
 	BCC.b CODE_03B313
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	CMP.w #!Define_YI_NorSpr029_GiantEgg
+	CMP.w #!Define_YI_NorSpr029_YoshiAsEgg
 	BCS.b CODE_03B313
 CODE_03B2AF:
 	LDA.w #$0001
@@ -7173,7 +7172,7 @@ CODE_init_coin_timers:                               ; Raidenthequick: CODE_init
 	RTS
 
 CODE_03B41D:
-CODE_spawn_coin:                                     ; Raidenthequick: CODE_spawn_coin (regular yellow coin from flashing egg)
+CODE_spawn_coin:                                     ; Raidenthequick: CODE_spawn_coin (regular yellow coin, from the yellow egg $024)
 	LDA.w #!Define_YI_NorSpr115_Coin
 	JSL.l CODE_spawn_sprite
 	BRA.b CODE_init_coin_timers
@@ -7605,24 +7604,20 @@ CODE_03B741:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Egg sprites Init -- all five egg-projectile flavours share one Init path.
-; Flashing egg ($022) sets the flashing-palette bit (CODE_03B75E) and falls
-; through to the common path used by red ($023) and yellow ($024) eggs.
-; The two giant eggs ($02A red giant, $02B green giant) skip that step and
-; fall into the green-egg init below.
-; CODE_03D3F8 = "is this egg from a normal source (Yoshi spit) or a generator?";
-; CODE_0ED844 = standard egg trail/sparkle queueing.
+; Egg sprites Init.  Flashing egg ($022) sets its palette (CODE_03B75E) and
+; falls through to the path of the red ($023) and yellow ($024) eggs: one
+; without a cell in $701902 yet frees its slot if the item memory says it is
+; taken (CODE_03D3F8), else packs its cell there (CODE_0ED844).  Green ($025),
+; $029 and the giant eggs ($02A, $02B) have no Init work.
 ; see also: ys_enmy.asm.
 ;-------------------------------------------------------------------------
 ; See docs/yi/sprites/eggs.md for the full egg family breakdown (~14 sprites).
 ; The egg family is one of the densest label-collapsing groups in YI:
 ; 7 sprite-IDs ($022/$023/$024/$025/$029/$02A/$02B) collapse into 3
 ; physical Init bodies and 6 Main labels into 2. $022 FlashingEgg
-; falls through into $023/$024 generator-guard, which falls through
-; into $025/$029/$02A/$02B's no-op RTL. $029 GiantEgg uniquely doubles
-; as the "Prince Froggy / Frog Pirate wakeup egg" by arming $7AF8,x
-; on spawn -- when the timer expires the slot transmutes back into
-; BabyMario via CODE_spawn_sprite.
+; falls through into $023/$024's item-memory test, which falls through
+; into $025/$029/$02A/$02B's no-op RTL. $029 is Yoshi as an egg while
+; Baby Mario is Super Baby Mario (spawned by CODE_0299C6).
 YI_NorSpr022_FlashingEgg_Init:
 init_flashing_egg:                              ; Raidenthequick: init_flashing_egg
 ;$03B742
@@ -7639,12 +7634,11 @@ init_egg:                                       ; Raidenthequick: init_egg
 CODE_03B755:
 	JSL.l CODE_0ED844
 YI_NorSpr025_GreenEgg_Init:
-YI_NorSpr029_GiantEgg_Init:
+YI_NorSpr029_YoshiAsEgg_Init:
 YI_NorSpr02A_RedGiantEgg_Init:
 YI_NorSpr02B_GreenGiantEgg_Init:
-CODE_init_giant_egg_frog:                            ; Raidenthequick: CODE_init_giant_egg_frog
+CODE_init_egg_return:                            ; Raidenthequick: CODE_init_giant_egg_frog / CODE_init_egg_return
 CODE_03B759:
-CODE_init_egg_return:                                ; Raidenthequick: CODE_init_egg_return (no-op for green/giant eggs)
 	RTL
 
 ;---------------------------------------------------------------------------
@@ -7679,13 +7673,14 @@ DATA_03B78A:
 	dw $0001,$0000,$0002,$0003,$0003
 
 ;-------------------------------------------------------------------------
-; Giant Egg Main ($029) -- used both as the giant egg projectile and as
-; Prince Froggy/Frog Pirate's "wakeup" egg.  Despawns once $7AF8,x (timer)
-; expires; otherwise jumps to the standard egg-physics body at CODE_03B83C.
+; $029 Main -- Yoshi as an egg, following Super Baby Mario with the standard
+; egg physics (CODE_03B83C).  When !EXRAM_YI_Player_SuperBabyMarioTimerLo runs
+; out it arms $7AF8,x; at that timer's end the egg despawns, Yoshi is back and
+; slot 0 is Baby Mario again.
 ; Raidenthequick: main_giant_egg_frog
 ;-------------------------------------------------------------------------
-YI_NorSpr029_GiantEgg_Main:
-main_giant_egg_frog:                            ; Raidenthequick: main_giant_egg_frog
+YI_NorSpr029_YoshiAsEgg_Main:
+main_yoshi_as_egg:                            ; Raidenthequick: main_giant_egg_frog
 ;$03B7B4
 	LDA.w $7AF8,x
 	BNE.b CODE_03B7BC
@@ -7825,7 +7820,7 @@ CODE_03B8A8:
 	STA.w $6FA0,x
 	LDY.b #$01
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	CMP.w #!Define_YI_NorSpr029_GiantEgg
+	CMP.w #!Define_YI_NorSpr029_YoshiAsEgg
 	BCC.b CODE_03B8CB
 	LDY.b #$1A
 CODE_03B8CB:
@@ -8035,7 +8030,7 @@ CODE_03BA53:
 CODE_03BA57:
 	LDY.b #$34
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	CMP.w #!Define_YI_NorSpr029_GiantEgg
+	CMP.w #!Define_YI_NorSpr029_YoshiAsEgg
 	BCC.b CODE_03BA84
 	LDA.w $7860,x
 	LSR
@@ -8191,7 +8186,7 @@ CODE_03BB8C:
 	STA.w $7400,x
 	LDY.b #$34
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	CMP.w #!Define_YI_NorSpr029_GiantEgg
+	CMP.w #!Define_YI_NorSpr029_YoshiAsEgg
 	BCC.b CODE_03BBB4
 	LDY.b #$3A
 	LDA.w $7FE8
@@ -8207,7 +8202,7 @@ CODE_03BBB4:
 	STZ.b $18,x
 	STZ.b $16,x
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	CMP.w #!Define_YI_NorSpr029_GiantEgg
+	CMP.w #!Define_YI_NorSpr029_YoshiAsEgg
 	BCC.b CODE_03BBE4
 	LDY.w !RAM_YI_Level_LevelHeaderLevelModeLo
 	CPY.b #$0D
@@ -8364,7 +8359,7 @@ CODE_03BD2E:
 	CPY.b #$06
 	BNE.b CODE_03BD40
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	CMP.w #!Define_YI_NorSpr029_GiantEgg
+	CMP.w #!Define_YI_NorSpr029_YoshiAsEgg
 	BCC.b CODE_03BD40
 	LDA.w #$FFFF
 	STA.w $7FE8
@@ -8624,7 +8619,7 @@ CODE_03BF20:
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
 	CMP.w #!Define_YI_NorSpr027_Key
 	BEQ.b CODE_03BF30
-	CMP.w #!Define_YI_NorSpr029_GiantEgg
+	CMP.w #!Define_YI_NorSpr029_YoshiAsEgg
 	BNE.b CODE_03BF3E
 CODE_03BF30:
 	TYA
@@ -8692,7 +8687,7 @@ CODE_03BFB4:
 	PHY
 	LDY.b #$01
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
-	CMP.w #!Define_YI_NorSpr029_GiantEgg
+	CMP.w #!Define_YI_NorSpr029_YoshiAsEgg
 	BCC.b CODE_03BFC1
 	LDY.b #$1A
 CODE_03BFC1:
@@ -8738,7 +8733,7 @@ CODE_03BFF8:
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,x
 	CMP.w #!Define_YI_NorSpr027_Key
 	BEQ.b CODE_03C03E
-	CMP.w #!Define_YI_NorSpr029_GiantEgg
+	CMP.w #!Define_YI_NorSpr029_YoshiAsEgg
 	BEQ.b CODE_03C03E
 	LDY.w !EXRAM_YI_Level_NorSpr_GenericTable7019D8|!EXRAMBankMirror,x
 	JSL.l CODE_03BF8E
@@ -8793,9 +8788,11 @@ CODE_03C040:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Hidden Winged Cloud (sprite $0B5) -- an invisible winged cloud that
-; reveals itself when nearby item-detection conditions trigger.  Init just
-; calls CODE_03D406 (the shared cloud-init helper).
+; Hidden Winged Cloud (sprite $0B5) -- unseen until Yoshi, a thrown sprite or
+; a watermelon's flame or freeze touches it, or
+; !EXRAM_YI_Level_ShowHiddenItemsFlag is set; it then turns into the winged
+; cloud DATA_03C084 gives for its cell.  Init despawns it if the item memory
+; says its prize is taken (CODE_03D406).
 ; Raidenthequick: init_special_winged_cloud
 ;-------------------------------------------------------------------------
 YI_NorSpr0B5_HiddenWingedCloud_Init:
@@ -8813,7 +8810,7 @@ DATA_03C084:
 	dw !Define_YI_NorSpr0C1_WingedCloudWith5Stars
 
 YI_NorSpr0B5_HiddenWingedCloud_Main:
-main_winged_cloud:                              ; Raidenthequick: main_winged_cloud (shared body)
+main_winged_cloud:                              ; Raidenthequick: main_winged_cloud ($0B5 alone; the visible clouds' Main is YI_NorSpr0B6_WingedCloudWith8Coins_Main)
 ;$03C08C
 	LDA.w !EXRAM_YI_Level_ShowHiddenItemsFlag|!EXRAMBankMirror
 	BNE.b CODE_03C0CC
@@ -8883,9 +8880,10 @@ DATA_03C175:
 	dw $FF80,$0080
 
 ;-------------------------------------------------------------------------
-; Winged-cloud Init (shared by all visible single-item variants).  Calls
-; the cloud-setup helper CODE_03D406 then CODE_03C236 (the "register cloud
-; with collision tables" routine), then jumps to common Main-aliased path.
+; Winged-cloud Init of the variants the item memory keeps.  CODE_03D406
+; despawns one whose prize is taken; CODE_03C236 keeps one inside solid ground
+; hidden, in Init, until the ground is gone.  The cell's parity part at
+; CODE_03C1C4 follows.
 ; Raidenthequick: init_winged_cloud_item
 ;
 ; See docs/yi/sprites/clouds.md for the full WingedCloud + morph-bubble breakdown
@@ -8907,8 +8905,8 @@ init_winged_cloud_item:                         ; Raidenthequick: init_winged_cl
 	BRA.b CODE_03C1C0
 
 ;-------------------------------------------------------------------------
-; Morph-bubble Init (shared by all 5 vehicle/morph transformations).  Skips
-; the cloud-setup helper; bubbles use a simpler init path.
+; Morph-bubble Init (shared by all 5 vehicle/morph transformations).  Without
+; the item-memory test: a bubble can be taken again.
 ; Raidenthequick: init_transform_bubble
 ;-------------------------------------------------------------------------
 YI_NorSpr0AF_CarMorphBubble_Init:
@@ -8960,7 +8958,7 @@ YI_NorSpr0C7_WingedCloudWith3LeafSunflower_Init:
 YI_NorSpr0C8_WingedCloudWith6LeafSunflower_Init:
 YI_NorSpr0C9_WingedCloudWithCrashGameFeature_Init:
 CODE_03C1C0:
-CODE_init_winged_cloud_B:                            ; Raidenthequick: CODE_init_winged_cloud_B (common cloud-register tail)
+CODE_init_winged_cloud_B:                            ; Raidenthequick: CODE_init_winged_cloud_B (the clouds without an item-memory test)
 	JSL.l CODE_03C236
 YI_NorSpr0CB_WingedCloudWithCoinOrStar_Init:
 CODE_03C1C4:
@@ -9572,7 +9570,7 @@ CODE_03C67D:
 	RTL
 
 CODE_03C681:
-CODE_pop_flower:                                     ; Raidenthequick: CODE_pop_flower (winged-cloud flower)
+CODE_pop_flower:                                     ; Raidenthequick: CODE_pop_flower (winged-cloud flower: $110 if graphics file $71 is loaded, else $0FA)
 	SEP.b #$10
 	LDX.b $12
 	JSL.l CODE_despawn_sprite_clear_graphics
@@ -11335,9 +11333,9 @@ DATA_special_sprite_inits:                           ; Raidenthequick: DATA_spec
 	dw CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr
 	dw CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr,CODE_init_palette_spr
 	dw CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_autoscroller
-	dw CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_horizontal_scroll_stop,CODE_init_hscroll_lock,CODE_init_gusty_gen,CODE_init_gusty_stop,CODE_init_lakitu_stop
+	dw CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_autoscroller,CODE_init_boo_balloon_stop,CODE_init_hscroll_lock,CODE_init_gusty_gen,CODE_init_gusty_stop,CODE_init_lakitu_stop
 	dw CODE_init_fuzzy_stop,CODE_init_poochy_stop,CODE_init_bat_gen,CODE_init_fang_stop,CODE_init_bat_gen,CODE_init_fang_stop,CODE_init_wall_lakitu_gen,CODE_init_wall_lakitu_stop
-	dw CODE_init_speardance_trigger,CODE_init_speardance_stop,CODE_init_firelakitu_stop,CODE_init_flutter_gen,CODE_init_flutter_stop,CODE_init_spore_gen,CODE_init_spore_stop,CODE_init_balloonpokey_gen
+	dw CODE_init_speardance_trigger,CODE_init_speardance_stop,CODE_init_thunderlakitu_stop,CODE_init_flutter_gen,CODE_init_flutter_stop,CODE_init_spore_gen,CODE_init_spore_stop,CODE_init_balloonpokey_gen
 	dw CODE_init_balloonpokey_stop,CODE_init_balloonmissile_gen,CODE_init_balloonmissile_stop,CODE_init_balloon_gen,CODE_init_balloon_stop,CODE_init_yellowplatform_gen,CODE_init_minisalvo_gen,CODE_init_minisalvo_stop
 	dw CODE_init_dizzy_stop,CODE_init_goonie_stop,CODE_init_fuzzy_gen
 
@@ -11347,7 +11345,7 @@ DATA_special_sprite_mains:                           ; special-sprite Main point
 	dw CODE_main_palette_spr,CODE_main_palette_spr,CODE_main_palette_spr,CODE_main_palette_spr,CODE_main_palette_spr,CODE_main_palette_spr,CODE_main_palette_spr,CODE_main_palette_spr
 	dw CODE_main_palette_spr,CODE_main_autoscroller,CODE_main_autoscroller,CODE_main_autoscroller,CODE_main_autoscroller,CODE_main_autoscroller,CODE_main_autoscroller,CODE_main_autoscroller
 	dw CODE_main_autoscroller,CODE_main_autoscroller,CODE_main_autoscroller,CODE_main_autoscroller,CODE_03A79B,CODE_03A79B,CODE_main_gusty_gen,CODE_03A79B
-	dw CODE_03A79B,CODE_03A79B,CODE_03A79B,CODE_main_bat_gen_r,CODE_03A79B,CODE_main_bat_gen_rl,CODE_03A79B,CODE_main_wall_lakitu_gen
+	dw CODE_03A79B,CODE_03A79B,CODE_03A79B,CODE_main_bat_gen_ahead,CODE_03A79B,CODE_main_bat_gen_rl,CODE_03A79B,CODE_main_wall_lakitu_gen
 	dw CODE_03A79B,CODE_main_speardance,CODE_03A79B,CODE_03A79B,CODE_main_flutter_gen,CODE_03A79B,CODE_main_spore_gen,CODE_03A79B
 	dw CODE_main_balloonpokey_gen,CODE_03A79B,CODE_main_balloonmissile_gen,CODE_03A79B,CODE_main_balloon_gen,CODE_03A79B,CODE_main_yellowplatform_gen,CODE_main_minisalvo_gen
 	dw CODE_03A79B,CODE_03A79B,CODE_03A79B,CODE_main_fuzzy_gen
@@ -11911,7 +11909,7 @@ DATA_03DA7C:
 	dw $0110,$FFE0
 
 CODE_03DA80:
-CODE_main_bat_gen_r:                                 ; Raidenthequick: CODE_main_bat_gen_r (Bat-spawner Main, right-side variant)
+CODE_main_bat_gen_ahead:                                 ; Raidenthequick: CODE_main_bat_gen_r (Bat-spawner Main, on the side the camera scrolls toward)
 	LDA.w !RAM_YI_Level_NorSpr_BatGeneratorActiveFlagLo
 	BNE.b CODE_03DA88
 	JMP.w CODE_remove_special_spr
@@ -12290,8 +12288,8 @@ CODE_init_speardance_stop:                           ; Raidenthequick: CODE_init
 ;---------------------------------------------------------------------------
 
 CODE_03DDB8:
-CODE_init_firelakitu_stop:                           ; Raidenthequick: CODE_init_firelakitu_stop (clear fire-lakitu flag, free slot)
-	STZ.w !RAM_YI_Level_NorSpr_FireLakituActiveFlagLo
+CODE_init_thunderlakitu_stop:                           ; Raidenthequick: CODE_init_firelakitu_stop (clear thunder-lakitu flag, free slot)
+	STZ.w !RAM_YI_Level_NorSpr_ThunderLakituActiveFlagLo
 	JMP.w CODE_remove_special_spr
 
 ;---------------------------------------------------------------------------
@@ -13005,7 +13003,7 @@ CODE_init_hscroll_lock:                              ; Raidenthequick: CODE_init
 ;---------------------------------------------------------------------------
 
 CODE_03E2C6:
-CODE_init_goonie_stop:                             ; Goonie-spawn stop: clear $0C7C, the Goonie flock-counter / level-edge respawn latch (set+read by NorSpr $0E8 Goonie Init+Main; see docs/yi/sprites/goonies.md). Formerly unknown3_stop.
+CODE_init_goonie_stop:                             ; Goonie stop: clear $0C7C, which the Goonie generators ($0E8 on an odd row) set and need to go on; each then despawns. See docs/yi/sprites/goonies.md.
 	STZ.w $0C7C
 	JMP.w CODE_remove_special_spr
 
@@ -13121,7 +13119,7 @@ CODE_03E3B0:
 ;---------------------------------------------------------------------------
 
 CODE_03E3B1:
-CODE_init_horizontal_scroll_stop:                    ; Raidenthequick: CODE_init_horizontal_scroll_stop (clear hscroll-lock state)
+CODE_init_boo_balloon_stop:                    ; Raidenthequick: CODE_init_horizontal_scroll_stop (clear $0C7E: Boo Balloons $1AB fly off)
 	STZ.w $0C7E
 	JMP.w CODE_remove_special_spr
 
@@ -13190,7 +13188,8 @@ CODE_init_kamek_chasing:                             ; Raidenthequick: CODE_init
 
 ;-------------------------------------------------------------------------
 ; Kamek Main: branches via the variant byte ($701900,x) to either the
-; chasing-Kamek body (CODE_main_kamek_ending) or the ending-cinematic body (CODE_main_kamek_chasing).
+; ending-cinematic body (1, CODE_main_kamek_ending) or the chasing one
+; (3, CODE_main_kamek_chasing).
 ; Raidenthequick: main_kamek + DATA_kamek_main_ptr table
 ;-------------------------------------------------------------------------
 YI_NorSpr125_AttackingAndEndingKamek_Main:
@@ -13203,8 +13202,8 @@ main_kamek:                                     ; Raidenthequick: main_kamek
 
 DATA_03E411:
 DATA_kamek_main_ptr:                                 ; Raidenthequick: DATA_kamek_main_ptr
-	dw CODE_main_kamek_ending                              ; chasing  variant
-	dw CODE_main_kamek_chasing                              ; ending   variant
+	dw CODE_main_kamek_ending                              ; ending   variant
+	dw CODE_main_kamek_chasing                              ; chasing  variant
 
 CODE_03E415:
 CODE_main_kamek_ending:                              ; Raidenthequick: CODE_main_kamek_ending (ending-cinematic Kamek Main body)
@@ -13645,16 +13644,16 @@ CODE_main_kamek_chasing:                             ; Raidenthequick: CODE_main
 
 DATA_03E79B:
 DATA_kamek_chasing_state_ptr:                        ; 4-entry dispatch for chasing-Kamek phase ($16,x)
-	dw CODE_kamek_chasing_phase0_fly_in                              ; phase 0: fly in / wait
-	dw CODE_kamek_chasing_phase1_cast                              ; phase 1: cast spell
-	dw CODE_kamek_chasing_phase2_post_cast                              ; phase 2: post-cast wait
-	dw CODE_kamek_chasing_phase3_fly_out                              ; phase 3: fly out
+	dw CODE_kamek_chasing_phase0_fly_in                              ; $00: wait, then appear off the right edge
+	dw CODE_kamek_chasing_phase1_fly_left                              ; $02: cross to the left, in the background
+	dw CODE_kamek_chasing_phase2_wait_and_return                              ; $04: wait, then appear off the left edge at Yoshi's height
+	dw CODE_kamek_chasing_phase3_fly_out                              ; $06: cross to the right, in front, then back to $00
 
 DATA_03E7A3:
 	dw $0120,$FFD0
 
 CODE_03E7A7:
-CODE_kamek_chasing_phase0_fly_in:                    ; phase 0: spawn off-screen right, set initial position + flip palette
+CODE_kamek_chasing_phase0_fly_in:                    ; $00: after the pause, appear off the right edge, fly left behind the scenery
 	LDX.b $12
 	LDA.w $7A96,x
 	BNE.b CODE_03E7F7
@@ -13693,7 +13692,7 @@ CODE_03E7F7:
 	RTL
 
 CODE_03E7F8:
-CODE_kamek_chasing_phase1_cast:                      ; phase 1: stop at x=FFD0, play cast-spell anim, set $003C wait timer
+CODE_kamek_chasing_phase1_fly_left:                      ; $02: crosses the screen to the left; once past its edge, hide and wait $3C frames
 	LDX.b $12
 	LDA.b $14
 	LSR
@@ -13718,7 +13717,7 @@ CODE_03E826:
 	RTL
 
 CODE_03E827:
-CODE_kamek_chasing_phase2_post_cast:                 ; phase 2: snap to player Y, set $0480 XSpeed for fly-out, play SoundID $9A
+CODE_kamek_chasing_phase2_wait_and_return:                 ; $04: after the wait, appear off the left edge at Yoshi's height, fly right in front
 	LDX.b $12
 	LDA.w $7A96,x
 	BNE.b CODE_03E881
@@ -13767,7 +13766,7 @@ CODE_03E88D:
 	RTL
 
 CODE_03E88E:
-CODE_kamek_chasing_phase3_fly_out:                   ; phase 3: physics tick, fly off right edge (x >= $0120), then return to phase 0
+CODE_kamek_chasing_phase3_fly_out:                   ; $06: hurts Yoshi on contact; past the right edge, hide, wait $3C frames and go to $00
 	LDX.b $12
 	JSL.l CODE_03A5B7
 	LDA.b $14
@@ -13793,27 +13792,27 @@ CODE_03E8BB:
 ;---------------------------------------------------------------------------
 
 DATA_03E8BC:
-DATA_inflating_balloon_state_ptr:                    ; 8-entry dispatch for Mock-Up/Inflating-Balloon Main, indexed by phase byte $18,x
-	dw CODE_inflating_balloon_phase0_wait_proximity                              ; phase 0: wait for player proximity, then advance
-	dw CODE_inflating_balloon_phase2_range_check                              ; phase 2: range check; player too far -> phase 4
-	dw CODE_inflating_balloon_phase6_inflate                              ; phase 6: inflate (advance opacity byte $701901)
-	dw CODE_inflating_balloon_phase8_pop                              ; phase 8: pop/flash effect + score-pop spawn
-	dw CODE_03EB50                              ; phase A: cleanup / despawn
-	dw CODE_inflating_balloon_phase4_player_gone                              ; phase 4: player-too-far recovery -> set anim, advance to $0C
-	dw CODE_03E9E4                              ; phase C: wait until $701901 reaches $80, advance to $0E
-	dw CODE_03E9F5                              ; phase E: chase player + inflate
+DATA_inflating_balloon_state_ptr:                    ; 8-entry dispatch for the Inflating Balloon's Main, by $18,x
+	dw CODE_inflating_balloon_state_00_wait_then_fall                              ; $00: hang until Yoshi is near, fall, land
+	dw CODE_inflating_balloon_state_02_wait_on_ground                              ; $02: on the ground, wait until Yoshi is near
+	dw CODE_inflating_balloon_state_04_inflate                              ; $04: swell (size byte $701901) to bursting size
+	dw CODE_inflating_balloon_state_06_pop                              ; $06: flash, then burst and spawn a Fly Guy
+	dw CODE_03EB50                              ; $08: knocked away by a thrown sprite, burst on contact
+	dw CODE_inflating_balloon_state_0A_wait_for_yoshi                              ; $0A: the odd-column type's start: wait until Yoshi is near
+	dw CODE_03E9E4                              ; $0C: wait until the size is $80
+	dw CODE_03E9F5                              ; $0E: drift away from Yoshi while swelling
 
 DATA_03E8CC:
 	dw $0000,$0002
 
 ;-------------------------------------------------------------------------
-; Mock-Up / Inflating Balloon (sprite $08B) -- the balloon target that pops
-; with sound during the "balloon-shoot" minigame.  CODE_03D3F8 checks "is
-; this spawned from a generator?"; if so, JML to CODE_03A31E (despawn handler).
+; Inflating Balloon (sprite $08B) -- an enemy balloon that
+; swells, bursts and lets out a Fly Guy.  Init despawns it if the item memory
+; says it is gone (CODE_03D3F8).  Its column's parity picks the type,
+; $701900,x: an odd one starts in state $0A.
 ; Raidenthequick: init_inflating_balloon
 ;-------------------------------------------------------------------------
-YI_NorSpr08B_InflatingBalloon_Init:              ; friendly alias of YI_NorSpr08B_MockUp_Init
-YI_NorSpr08B_MockUp_Init:
+YI_NorSpr08B_InflatingBalloon_Init:
 init_inflating_balloon:                         ; Raidenthequick: init_inflating_balloon
 ;$03E8D0
 	JSL.l CODE_03D3F8
@@ -13864,8 +13863,7 @@ ADDR_03E922:
 
 ;---------------------------------------------------------------------------
 
-YI_NorSpr08B_InflatingBalloon_Main:              ; friendly alias of YI_NorSpr08B_MockUp_Main
-YI_NorSpr08B_MockUp_Main:
+YI_NorSpr08B_InflatingBalloon_Main:
 ;$03E925
 	JSL.l CODE_03AA52
 	JSR.w CODE_03EC0B
@@ -13888,7 +13886,7 @@ CODE_03E94E:
 	JMP.w (DATA_inflating_balloon_state_ptr,x)
 
 CODE_03E954:
-CODE_inflating_balloon_phase0_wait_proximity:        ; phase 0 Main: wait for player within $C0 range, then advance to phase 2
+CODE_inflating_balloon_state_00_wait_then_fall:        ; state $00: with Yoshi within 96 px on each axis, fall; on the ground, state $02
 	LDX.b $12
 	JSR.w CODE_03EC91
 	LDA.w $7860,x
@@ -13921,7 +13919,7 @@ CODE_03E98E:
 	RTL
 
 CODE_03E993:
-CODE_inflating_balloon_phase2_range_check:           ; phase 2 Main: if player out of range, jump to phase 4
+CODE_inflating_balloon_state_02_wait_on_ground:           ; state $02: with Yoshi in range, state $04
 	LDX.b $12
 	JSR.w CODE_03EC91
 	JSR.w CODE_inflating_balloon_player_in_range
@@ -13932,7 +13930,7 @@ CODE_03E9A1:
 	RTL
 
 CODE_03E9A2:
-CODE_inflating_balloon_phase6_inflate:               ; phase 6 Main: tick opacity byte $701901 by +2; overflow -> phase 8 (pop)
+CODE_inflating_balloon_state_04_inflate:               ; state $04: add 2 to the size $701901; past $FF, state $06
 	LDX.b $12
 	SEP.b #$20
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701901|!EXRAMBankMirror,x
@@ -13956,7 +13954,7 @@ CODE_03E9B4:
 	RTL
 
 CODE_03E9CC:
-CODE_inflating_balloon_phase4_player_gone:           ; phase 4 Main: when player back in range, set $0010 X+Y wind speeds, advance to phase $0C
+CODE_inflating_balloon_state_0A_wait_for_yoshi:           ; state $0A: with Yoshi in range, set the X+Y accelerations to $10, state $0C
 	LDX.b $12
 	JSR.w CODE_03EC91
 	JSR.w CODE_inflating_balloon_player_in_range
@@ -13970,7 +13968,7 @@ CODE_03E9E3:
 	RTL
 
 CODE_03E9E4:
-CODE_inflating_balloon_phaseC_wait_inflate:          ; phase C Main: idle until opacity byte reaches $80, advance to phase $0E
+CODE_inflating_balloon_state_0C_wait_for_size_80:          ; state $0C: once the size is $80, state $0E
 	LDX.b $12
 	JSR.w CODE_03EC91
 	LDY.w !EXRAM_YI_Level_NorSpr_GenericTable701901|!EXRAMBankMirror,x
@@ -13982,10 +13980,10 @@ CODE_03E9F4:
 	RTL
 
 CODE_03E9F5:
-CODE_inflating_balloon_phaseE_chase_inflate:         ; phase E Main: SuperFX-driven chase-player vector update, then fall into phase 6 inflate
+CODE_inflating_balloon_state_0E_drift_away:         ; state $0E: target speeds away from Yoshi (CODE_03E9FD negates the vector to him), then swell as state $04
 	LDX.b $12
 	JSR.w CODE_03E9FD
-	JMP.w CODE_inflating_balloon_phase6_inflate
+	JMP.w CODE_inflating_balloon_state_04_inflate
 
 CODE_03E9FD:
 	LDA.w $611C
@@ -14013,7 +14011,7 @@ CODE_03E9FD:
 	RTS
 
 CODE_03EA3B:
-CODE_inflating_balloon_player_in_range:              ; returns carry set if player is within $C0 px X+Y of the balloon
+CODE_inflating_balloon_player_in_range:              ; returns carry clear if Yoshi is within 96 px of the balloon on each axis
 	LDA.w $70E2,x
 	SEC
 	SBC.w !EXRAM_YI_Player_XPosLo|!EXRAMBankMirror
@@ -14033,11 +14031,11 @@ CODE_03EA59:
 ;---------------------------------------------------------------------------
 
 DATA_03EA5A:
-DATA_inflating_balloon_pop_priority_mask:            ; 4 priority-bit values to ORA into $7042 (palette select) during pop flash
+DATA_inflating_balloon_pop_palettes:            ; 4 palettes to ORA into $7042 during the flash
 	dw $0000,$0002,$0004,$0008
 
 CODE_03EA62:
-CODE_inflating_balloon_phase8_pop:                   ; phase 8 Main: pop flash sequence (palette flicker + score-pop spawn at timer end)
+CODE_inflating_balloon_state_06_pop:                   ; state $06: flash until $7A96 is 0, then burst (CODE_03EA89): hurt Yoshi within 40 px, spawn a Fly Guy
 	LDX.b $12
 	LDA.w $7A96,x
 	BEQ.b CODE_03EA89
@@ -14053,7 +14051,7 @@ CODE_03EA77:
 	TAY
 	LDA.w $7042,x
 	AND.w #$FFF1
-	ORA.w DATA_inflating_balloon_pop_priority_mask,y
+	ORA.w DATA_inflating_balloon_pop_palettes,y
 	STA.w $7042,x
 	RTL
 
@@ -14140,7 +14138,7 @@ DATA_03EB4C:
 	dw $0800,$F800
 
 CODE_03EB50:
-CODE_inflating_balloon_phaseA_collide:               ; phase A Main: collision check vs Yoshi-Egg/swallow; if hit, pop; else bounce-off motion
+CODE_inflating_balloon_state_08_knocked_away:               ; state $08: knocked away, turning; bursts when stopped or turned back by a wall, or on a sprite or Yoshi
 	LDX.b $12
 	LDA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	EOR.b $76,x
@@ -14395,9 +14393,9 @@ main_flyguy:                                    ; Raidenthequick: main_flyguy
 	JMP.w (DATA_flyguy_top_state_ptr,x)
 
 DATA_03ED27:
-DATA_flyguy_top_state_ptr:                           ; 2-entry: alive | swallowed -- top-level dispatch on $701900,x for Flyguy Main
-	dw CODE_03ED2B                              ; alive: normal Flyguy behaviour
-	dw CODE_03F0D1                              ; swallowed: in-Yoshi-mouth post-swallow logic
+DATA_flyguy_top_state_ptr:                           ; 2-entry dispatch on $701900,x for Flyguy Main: carrying its payload | flying off without one
+	dw CODE_03ED2B                              ; $00: with its payload
+	dw CODE_03F0D1                              ; $02: payload given (by a hit), or let out of a burst balloon $08B
 
 CODE_03ED2B:
 	LDX.b $12
@@ -14414,12 +14412,12 @@ CODE_03ED2B:
 	JMP.w (DATA_flyguy_alive_state_ptr,x)
 
 DATA_03ED4C:
-DATA_flyguy_alive_state_ptr:                         ; 5-entry dispatch for alive-Flyguy sub-phase, indexed by $18,x
-	dw CODE_03ED5A                              ; sub 0: enter (spawn at screen edge, set drift speed)
-	dw CODE_03ED95                              ; sub 2: drift
-	dw CODE_03EE0B                              ; sub 4: detect player below
-	dw CODE_03EE56                              ; sub 6: drop bomb / item
-	dw CODE_03EEB3                              ; sub 8: turn around / leave
+DATA_flyguy_alive_state_ptr:                         ; 5-entry dispatch for the payload-carrying Flyguy, indexed by $18,x
+	dw CODE_03ED5A                              ; sub 0: wait, then appear beyond a screen edge
+	dw CODE_03ED95                              ; sub 2: fly to its spawn position
+	dw CODE_03EE0B                              ; sub 4: bob there
+	dw CODE_03EE56                              ; sub 6: fly a loop
+	dw CODE_03EEB3                              ; sub 8: fly off
 
 DATA_03ED56:
 	dw $0120,$FFD0
@@ -14991,9 +14989,9 @@ DATA_03F2FA:
 	dw $FF80,$0080
 
 ;-------------------------------------------------------------------------
-; Kaboomba (sprite $00A) -- the cannon-shooting tortoise enemy.  Init seeds
-; the state byte $18,x = 7 (initial idle phase) and primes a frame counter
-; at $7A96,x from DATA_kaboomba_aim_durations,y.
+; Kaboomba (sprite $00A) -- walks with a cannon on its back and fires at
+; random; Yoshi can stand on it ($76,x).  $16,x is the state, $18,x the step of
+; its animation, counted down from 7 in the walk, and $7A96,x the step's time.
 ; Raidenthequick: init_kaboomba
 ;-------------------------------------------------------------------------
 YI_NorSpr00A_Kaboomba_Init:
@@ -15003,9 +15001,9 @@ init_kaboomba:                                  ; Raidenthequick: init_kaboomba
 	STA.b $18,x
 	SEP.b #$20
 	TAY
-	LDA.w DATA_kaboomba_aim_durations,y
+	LDA.w DATA_kaboomba_walk_durations,y
 	STA.w $7A96,x
-	LDA.w DATA_kaboomba_aim_frames,y
+	LDA.w DATA_kaboomba_walk_frames,y
 	STA.w $7402,x
 	TAY
 	LDA.w DATA_03F2D0,y
@@ -15071,20 +15069,20 @@ CODE_03F380:
 
 DATA_03F388:
 DATA_kaboomba_phase_ptr:                             ; 3-entry dispatch for Kaboomba Main, indexed by $16,x
-	dw CODE_kaboomba_phase0_aim                              ; phase 0: aim cycle (rotate cannon angle, fire on player Yoshi-shot)
-	dw CODE_03F422                              ; phase 2: fire animation
-	dw CODE_03F4A9                              ; phase 4: cool-down / recoil
+	dw CODE_kaboomba_phase0_walk                              ; $00: walk; stops to fire on one frame in 64, at random
+	dw CODE_03F422                              ; $02: dip under Yoshi landing on it
+	dw CODE_03F4A9                              ; $04: fire
 
 DATA_03F38E:
-DATA_kaboomba_aim_frames:                            ; 8-entry: anim frame per cannon angle ($18,x = 7..0 cycle)
+DATA_kaboomba_walk_frames:                            ; 8-entry: anim frame per step of the walk ($18,x = 7..0)
 	db $07,$06,$05,$04,$03,$02,$01,$00
 
 DATA_03F396:
-DATA_kaboomba_aim_durations:                         ; 8-entry: frame count per cannon angle (palindromic)
+DATA_kaboomba_walk_durations:                         ; 8-entry: time per step of the walk (palindromic)
 	db $04,$04,$03,$02,$02,$03,$04,$04
 
 CODE_03F39E:
-CODE_kaboomba_phase0_aim:                            ; phase 0 Main: cycle aim angle through 8 positions, fire when Yoshi shoots
+CODE_kaboomba_phase0_walk:                            ; state $00: step the walk cycle; when the random $10 AND $3F is 0, stop and go to state $04
 	LDX.b $12
 	JSR.w CODE_03F531
 	LDA.b $10
@@ -15099,9 +15097,9 @@ CODE_kaboomba_phase0_aim:                            ; phase 0 Main: cycle aim a
 CODE_03F3B8:
 	SEP.b #$20
 	LDY.b $18,x
-	LDA.w DATA_kaboomba_aim_durations,y
+	LDA.w DATA_kaboomba_walk_durations,y
 	STA.w $7A96,x
-	LDA.w DATA_kaboomba_aim_frames,y
+	LDA.w DATA_kaboomba_walk_frames,y
 	STA.w $7402,x
 	TAY
 	LDA.w DATA_03F2D0,y
@@ -15189,9 +15187,9 @@ CODE_03F458:
 	STA.b $18,x
 	SEP.b #$20
 	TAY
-	LDA.w DATA_kaboomba_aim_durations,y
+	LDA.w DATA_kaboomba_walk_durations,y
 	STA.w $7A96,x
-	LDA.w DATA_kaboomba_aim_frames,y
+	LDA.w DATA_kaboomba_walk_frames,y
 	STA.w $7402,x
 	TAY
 	LDA.w DATA_03F2D0,y
@@ -15330,10 +15328,9 @@ DATA_03F57A:
 	dw $0080,$00C0
 
 ;-------------------------------------------------------------------------
-; Fuzzy (sprite $129) -- the floating black pollen enemy that causes
-; mosaic-effect intoxication if eaten.  Init seeds Y-speed $FF40 (slow drift
-; up) and stashes the variant byte from $7400,x to drive the wave-motion
-; tables (DATA_03F572 / DATA_03F57A).
+; Fuzzy (sprite $129) -- floats in a wave around a home Y $20 below its spawn
+; ($18,x). Touching or swallowing it makes the screen sway; a thrown sprite
+; pops it. Init sets the target Y speed and the X speed by facing (DATA_03F57A).
 ; See also: ys_enmy3.asm.
 ;-------------------------------------------------------------------------
 YI_NorSpr129_Fuzzy_Init:
@@ -15504,7 +15501,7 @@ CODE_03F6D2:
 ;---------------------------------------------------------------------------
 
 DATA_03F6DE:
-DATA_ride_yoshi_x_carry_offsets:                     ; 256-byte table read by CODE_spr_state_ride_yoshi, indexed by Yoshi's anim frame ($60BE) -- per-frame X carry-attach offset
+DATA_ride_yoshi_x_carry_offsets:                     ; 515 signed bytes read by CODE_spr_state_ride_yoshi, indexed by Yoshi's anim frame ($60BE) -- X carry-attach offset
 	db $06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06
 	db $06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$BC,$BC,$BC,$09,$09,$09
 	db $09,$04,$04,$04,$04,$04,$04,$04,$05,$05,$05,$06,$03,$BE,$00,$00
@@ -15540,7 +15537,7 @@ DATA_ride_yoshi_x_carry_offsets:                     ; 256-byte table read by CO
 	db $FD,$FD,$BD
 
 DATA_03F8E1:
-DATA_ride_yoshi_y_carry_offsets:                     ; 256-byte table read by CODE_spr_state_ride_yoshi, indexed by Yoshi's anim frame ($60BE) -- per-frame Y carry-attach offset
+DATA_ride_yoshi_y_carry_offsets:                     ; 516 signed bytes read by CODE_spr_state_ride_yoshi, indexed by Yoshi's anim frame ($60BE), one byte in -- Y carry-attach offset
 	db $FD,$05,$05,$06,$06,$05,$05,$04,$04,$04,$05,$06,$05,$04,$04,$04
 	db $04,$03,$06,$08,$04,$04,$04,$04,$04,$03,$04,$00,$FF,$FE,$02,$02
 	db $02,$02,$F8,$F8,$F8,$F8,$FB,$FE,$00,$06,$06,$06,$06,$06,$01,$00
@@ -15576,7 +15573,7 @@ DATA_ride_yoshi_y_carry_offsets:                     ; 256-byte table read by CO
 	db $04,$05,$05,$04
 
 DATA_03FAE5:
-DATA_egg_carry_x_offsets:                            ; 512-byte u16 table indexed by Yoshi anim frame ($60BE) -- carried-egg X offset relative to Yoshi origin (used in main_egg / giant egg)
+DATA_egg_carry_x_offsets:                            ; 516 signed bytes indexed by Yoshi's anim frame ($60BE), one byte in -- carried-egg X offset relative to Yoshi origin (used in main_egg / giant egg)
 	db $05,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
 	db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
 	db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$0D,$0B
@@ -15612,7 +15609,7 @@ DATA_egg_carry_x_offsets:                            ; 512-byte u16 table indexe
 	db $46,$47,$48,$07
 
 DATA_03FCE9:
-DATA_egg_carry_y_offsets:                            ; 512-byte u16 table indexed by Yoshi anim frame ($60BE) -- carried-egg Y offset relative to Yoshi origin (used in main_egg / giant egg)
+DATA_egg_carry_y_offsets:                            ; 516 signed bytes indexed by Yoshi's anim frame ($60BE), one byte in -- carried-egg Y offset relative to Yoshi origin (used in main_egg / giant egg)
 	db $47,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
 	db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
 	db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$0F,$0D

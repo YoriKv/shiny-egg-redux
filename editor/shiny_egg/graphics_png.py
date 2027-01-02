@@ -5,12 +5,12 @@ Standard library only: the format is a signature, a run of length-tagged
 CRC'd chunks and one zlib stream of filtered scanlines, a hundred lines of
 ``struct`` and ``zlib``.
 
-- :func:`write_indexed` writes colour type 3, 8 bits a pixel, not interlaced:
+- :func:`write_indexed` writes color type 3, 8 bits a pixel, not interlaced:
   the pixel value is the color index, ``PLTE`` the palette the picture was
   drawn under and nothing more, color 0 an ordinary entry with no ``tRNS``.
   A ``tEXt`` record under :data:`KEYWORD` says what the picture is.
-- :func:`read_png` reads colour types 0, 2, 3, 4 and 6, bit depths 1-8 for
-  the indexed and greyscale kinds and 8 for the rest, no interlace, every CRC
+- :func:`read_png` reads color types 0, 2, 3, 4 and 6, bit depths 1-8 for
+  the indexed and grayscale kinds and 8 for the rest, no interlace, every CRC
   checked.
 - :func:`match_pixels` is the base-aware rule a flattened picture is read
   back by.
@@ -34,11 +34,11 @@ BLACK: Color = (0, 0, 0)
 #: The ``tEXt`` keyword a written picture records what it is under.
 KEYWORD = b"shiny-egg"
 
-#: Colour type 3: the pixel value is an index into ``PLTE``.
+#: Color type 3: the pixel value is an index into ``PLTE``.
 INDEXED = 3
 
 _SIGNATURE = b"\x89PNG\r\n\x1a\n"
-#: Colour type -> samples a pixel.
+#: Color type -> samples a pixel.
 _CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 
 
@@ -192,7 +192,7 @@ def read_png(data: bytes) -> Png:
         raise GraphicsError(f"the PNG's image data is corrupt: {error}") from None
     if len(raw) != (stride + 1) * height:
         raise GraphicsError("the PNG's image data is not the size its header says")
-    # A sub-byte grey sample is a fraction of white, so it is scaled to the
+    # A sub-byte gray sample is a fraction of white, so it is scaled to the
     # byte it stands for; an indexed one is an index and is not.
     scale = 255 // ((1 << depth) - 1) if color_type == 0 and depth < 8 else 1
     rows: list[bytes] = []
@@ -252,7 +252,7 @@ def _unpack(line: bytes, depth: int, width: int) -> bytes:
 
 
 def rgba_line(line: bytes, channels: int, width: int) -> bytes:
-    """One decoded scanline as RGBA, whatever its colour type gave: grey is
+    """One decoded scanline as RGBA, whatever its color type gave: gray is
     read into all three channels, a picture without alpha is opaque."""
     if channels == 4:
         return line
@@ -301,7 +301,7 @@ def match_pixels(
 
 
 def nearest_index(
-    color: Color, palette: Sequence[Color], cache: dict[Color, int], first: int = 0
+    color: Color, palette: Sequence[Color], cache: dict[Color, int], first: int
 ) -> int:
     """Which of ``palette`` from index ``first`` up is nearest ``color`` by
     :func:`redmean`, the lowest index among equals. ``cache`` is one the

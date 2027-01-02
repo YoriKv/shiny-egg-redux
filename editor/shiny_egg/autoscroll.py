@@ -38,6 +38,7 @@ from shiny_egg.preview import AUTOSCROLL_TAIL as TAIL
 from shiny_egg.preview import SourceTable
 from shiny_egg.project_history import edit_files
 from shiny_egg.uses import Target, UseIndex
+from shiny_egg.wording import ids
 from yi_tools.asm_data import AsmDataError
 
 if TYPE_CHECKING:
@@ -402,9 +403,7 @@ DATA_autoscroller_tail:
 
 #: The starts table's last line: a word for ``$1D5``, which is no
 #: autoscroller.
-_UNREAD_START = (
-    "\tdw $0000\t; $1D5, unread: its Init is CODE_init_horizontal_scroll_stop"
-)
+_UNREAD_START = "\tdw $0000\t; $1D5, unread: its Init is CODE_init_boo_balloon_stop"
 
 
 def _starts_text(offsets: Iterable[int]) -> str:
@@ -542,9 +541,8 @@ def remove(model: Autoscroll, sprite: int, number: int) -> Autoscroll:
             other for other in sprites() if model.start(other) == Start(index, record)
         ]
         if stranded:
-            names = ", ".join(f"${one:03X}" for one in stranded)
             raise AutoscrollError(
-                f"{names} would have no checkpoint left: a track keeps one"
+                f"{ids(stranded, 3)} would have no checkpoint left: a track keeps one"
             )
     checkpoints = path.checkpoints[:record] + path.checkpoints[record + 1 :]
     moved = _with_path(model, index, replace(path, checkpoints=checkpoints))

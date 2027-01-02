@@ -142,8 +142,8 @@
 !RAM_YI_Level_NorSpr_SpawnedBatGeneratorBatsLo = $000C4A
 !RAM_YI_Level_NorSpr_SpawnedBatGeneratorBatsHi = !RAM_YI_Level_NorSpr_SpawnedBatGeneratorBatsLo+$01
 
-!RAM_YI_Level_NorSpr_FireLakituActiveFlagLo = $000C68
-!RAM_YI_Level_NorSpr_FireLakituActiveFlagHi = !RAM_YI_Level_NorSpr_FireLakituActiveFlagLo+$01
+!RAM_YI_Level_NorSpr_ThunderLakituActiveFlagLo = $000C68
+!RAM_YI_Level_NorSpr_ThunderLakituActiveFlagHi = !RAM_YI_Level_NorSpr_ThunderLakituActiveFlagLo+$01
 !RAM_YI_Level_NorSpr_FlutterGeneratorActiveFlagLo = $000C6A
 !RAM_YI_Level_NorSpr_FlutterGeneratorActiveFlagHi = !RAM_YI_Level_NorSpr_FlutterGeneratorActiveFlagLo+$01
 

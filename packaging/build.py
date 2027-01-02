@@ -13,13 +13,13 @@ ships, with no second copy of the flags to drift out of step.
 PyInstaller is not a cross-compiler: it freezes the interpreter it runs under.
 So a build targets the OS it runs on, with one exception -- under WSL,
 ``--target windows`` reaches the Windows interpreter as ``uv.exe`` over interop,
-while every other step (the licence, the archive) runs here.
+while every other step (the license, the archive) runs here.
 
 Standard library only, and it drives ``uv run --with pyinstaller``, so it needs
 no environment of its own: any Python 3.9+ with ``uv`` on PATH will do.
 
 The output is not a release unless CI made it: nothing local versions, signs or
-notarises it, and ``THIRD-PARTY.md`` inside a local build is stamped as one, so
+notarizes it, and ``THIRD-PARTY.md`` inside a local build is stamped as one, so
 a binary handed to someone cannot be taken for a released one.
 """
 
@@ -75,7 +75,7 @@ CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 CORE_ROOT = "mesen-cores"
 
 # The AppImage's desktop file and AppStream metadata, both named after the
-# reverse-DNS id software centres key them by. The last segment is underscored
+# reverse-DNS id software centers key them by. The last segment is underscored
 # because AppStream discourages a hyphen there.
 LINUX_PACKAGING = REPO_ROOT / "packaging" / "linux"
 APP_ID = "io.github.yorikv.shiny_egg_redux"
@@ -165,7 +165,7 @@ class Target:
         return names
 
 
-#: One entry per release asset, keyed by (system, normalised machine). uv's
+#: One entry per release asset, keyed by (system, normalized machine). uv's
 #: Python is single-arch, so PyInstaller cannot emit a universal2 app: the two
 #: macOS assets come from two runners, told apart by the machine they ran on.
 #: The macOS assembler is one universal Mach-O that serves both.
@@ -332,12 +332,7 @@ def require_core(target: Target) -> None:
     for name in (target.library, "provenance.json"):
         if not (folder / name).is_file():
             die(f"no {CORE_ROOT}/{target.core}/{name}. {REFRESH_CORES}")
-    built = json.loads((folder / "provenance.json").read_text()).get("stamp")
-    if built is None:
-        die(
-            f"{CORE_ROOT}/{target.core}/provenance.json has no stamp, so the "
-            f"core cannot be held to the current pin and patches. {REFRESH_CORES}"
-        )
+    built = json.loads((folder / "provenance.json").read_text())["stamp"]
     if built != mesen_pin.stamp():
         die(
             f"{CORE_ROOT}/{target.core} was built from another pin or other "
@@ -493,7 +488,7 @@ def provenance_note(environ: Mapping[str, str], revision=git_revision) -> str:
 def bundle_licence(target: Target, *, dry_run: bool) -> None:
     """Put the terms and the directions beside the executable.
 
-    The GPL asks every binary handed out to carry a copy of the licence.
+    The GPL asks every binary handed out to carry a copy of the license.
     THIRD-PARTY.md travels with LICENSE because it does a different job: it is
     the "clear directions next to the object code" GPLv3 section 6d asks for
     when the corresponding source for a bundled component -- the Mesen core --
@@ -616,7 +611,7 @@ def assemble_appdir(target: Target, *, dry_run: bool) -> Path:
 
     The top-level desktop file, icon, ``.DirIcon`` and executable ``AppRun`` are
     what the AppImage format requires; the copies under ``usr/share`` are where
-    desktop integration and software catalogues look for them. LICENSE and the
+    desktop integration and software catalogs look for them. LICENSE and the
     stamped THIRD-PARTY.md come along inside the app folder.
     """
     appdir = BUILD / "AppDir"
@@ -646,7 +641,7 @@ def assemble_appdir(target: Target, *, dry_run: bool) -> Path:
         shutil.copy2(APP_ICON, where)
 
     # The legacy .appdata.xml name, not .metainfo.xml: it is the one appimagetool
-    # finds and the AppImage catalogue's lint validates.
+    # finds and the AppImage catalog's lint validates.
     version = read_version()
     date = release_date(
         CHANGELOG.read_text(encoding="utf-8"), version, datetime.date.today()
@@ -867,7 +862,7 @@ def main(argv: list[str] | None = None) -> int:
         env=env,
     )
 
-    info("Bundling the licence ...")
+    info("Bundling the license ...")
     bundle_licence(target, dry_run=args.dry_run)
 
     if target.system == "macos":

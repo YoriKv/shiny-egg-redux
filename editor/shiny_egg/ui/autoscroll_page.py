@@ -40,10 +40,10 @@ REMOVE_POINT = "Remove Point"
 PLAY = "Play Autoscroll"
 STOP = "Stop Autoscroll"
 PLAY_TIP = (
-    "Play the camera's path in Camera Preview at game speed, to the track's"
-    " end. Scrolling or Escape stops it."
+    "Play the camera's path at game speed, in Camera Preview.\n"
+    "Scrolling or Escape stops it."
 )
-STOP_TIP = "Stop the camera and leave Camera Preview, as Escape does."
+STOP_TIP = "Stop the camera and leave Camera Preview (Escape)."
 SELECT_AUTOSCROLLER = "Select Autoscroller"
 MAKE_OWN_COPY = "Make Own Copy"
 #: Said of an autoscroller that leaves Y to the player.
@@ -95,13 +95,17 @@ class CheckpointPage(QWidget):
             "Across, in cells: the camera's left edge on arriving.", self._moved
         )
         self.y = spin_box(
-            "Down, in cells: the camera's top edge on arriving, 28 pixels below"
-            " the cell's top.",
+            (
+                "Down, in cells: the camera's top edge on arriving.\n"
+                "It sits 28 pixels below the cell's top."
+            ),
             self._moved,
         )
         self.speed = spin_box(
-            "How fast the camera moves here from the previous checkpoint: 16 is"
-            " one pixel a frame along its main direction.",
+            (
+                "The camera's speed from the previous checkpoint to this one.\n"
+                "16 is one pixel a frame along its main direction."
+            ),
             self._speed_changed,
         )
         self.pixels = QLabel()
@@ -116,19 +120,17 @@ class CheckpointPage(QWidget):
         self.add = push_button(
             ADD_POINT,
             lambda: editors.editor.add_checkpoint(),
-            "Add a checkpoint after this one: halfway to the next, or one screen"
-            " further after the last.",
+            "Add a checkpoint halfway to the next one, or one screen past the last.",
         )
         self.remove = push_button(
             REMOVE_POINT,
             lambda: editors.editor.remove_checkpoint(),
-            "Remove this checkpoint from the track. Delete does the same.",
+            "Remove this checkpoint from the track (Delete).",
         )
         self.owner = push_button(
             SELECT_AUTOSCROLLER,
             lambda: editors.editor.select_track_sprite(),
-            "Select the autoscroller this track came from, at the other end of"
-            " the dashed line.",
+            "Select the autoscroller this track belongs to.",
         )
         self.play = PlayButton(editors)
         form = form_layout()
@@ -173,17 +175,16 @@ class TrackRows(QWidget):
         for end, text in ENDS:
             self.end.addItem(text, end)
         self.end.setToolTip(
-            "What the camera does at the track's last checkpoint: stay locked"
-            " there, or follow the player again. Every track that shares these"
-            " checkpoints ends the same way."
+            "What the camera does at the track's last checkpoint.\n"
+            "Tracks that share these checkpoints end the same way."
         )
         self.end.activated.connect(lambda _row: self._end_changed())
         self.count = QLabel()
         self.count.setToolTip("How many checkpoints the track has.")
         self.free = WrappedLabel()
         self.free.setToolTip(
-            "Space left for the checkpoints of all tracks: each checkpoint takes"
-            " 3 bytes, each track end 1."
+            "Space left for the checkpoints of all tracks.\n"
+            "Each checkpoint takes 3 bytes, each track end 1."
         )
         self.vertical = WrappedLabel(FREE_VERTICAL_LINE)
         self.placing = WrappedLabel()
@@ -192,8 +193,10 @@ class TrackRows(QWidget):
         self.copy = push_button(
             MAKE_OWN_COPY,
             lambda: editors.editor.own_copy(),
-            "Give this track its own copy of the checkpoints, so editing them"
-            " changes only this track.",
+            (
+                "Give this track its own copy of the checkpoints, so edits change only "
+                "this track."
+            ),
         )
         self.add = push_button(
             ADD_POINT,
@@ -236,8 +239,9 @@ class TrackRows(QWidget):
         self.placing.setText(
             "Placed in no other level."
             if not others
-            else f"Also placed in {', '.join(others)}. The track is the same in"
-            " every level, so edits change it there too."
+            else (
+                f"Also placed in {', '.join(others)}. Edits change the track there too."
+            )
         )
         sharing = model.sharing(sprite)
         self.sharing.setText(

@@ -63,9 +63,10 @@ class GradientWindow(ColorWindow):
         self.fill_button = push_button(
             "&Fill Gradient",
             self.fill,
-            "Blend the black keyframes between each pair of other colors.\n"
-            "Black keyframes count as empty; those before the first color and "
-            "after the last stay black.",
+            (
+                "Blend the black keyframes between each pair of other colors.\n"
+                "Those before the first color and after the last stay black."
+            ),
         )
         self.clear_button = push_button(
             "C&lear", self.clear, "Make every keyframe black."

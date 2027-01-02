@@ -17,7 +17,7 @@ tile (:attr:`CustomTilesPanel.opened`).
 
 The tab is offered while the current tab's level was loaded from a
 cartridge with the direct tile (:attr:`CustomTilesPanel.offer`); the main
-window greys it otherwise, its tooltip saying why. Hidden, it reads nothing.
+window grays it otherwise, its tooltip saying why. Hidden, it reads nothing.
 ``docs/editor/custom-tiles.md`` is the design.
 """
 
@@ -28,7 +28,6 @@ from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from shiny_egg.custom_tiles import (
-    COLUMNS,
     Arranged,
     CustomTilesError,
     feature_on,
@@ -36,7 +35,6 @@ from shiny_egg.custom_tiles import (
 )
 from shiny_egg.custom_tiles_sheet import (
     direct_record,
-    entry_name,
     held_at,
     pattern_record,
     place_of,
@@ -46,7 +44,13 @@ from shiny_egg.custom_tiles_sheet import (
 from shiny_egg.objects import LevelObject, Pattern
 from shiny_egg.tilemap_stamps import Cell
 from shiny_egg.tilemap_tools import Box
-from shiny_egg.ui.custom_tiles_parts import CollisionSwitch, CustomTileSheet
+from shiny_egg.ui.custom_tiles_parts import (
+    CollisionSwitch,
+    CustomTileSheet,
+    cell_word,
+    sheet_box,
+    tile_tip,
+)
 from shiny_egg.ui.custom_tiles_window import (
     FEATURE_OFF,
     NO_DIRECT_TILE,
@@ -55,9 +59,8 @@ from shiny_egg.ui.custom_tiles_window import (
 from shiny_egg.ui.level_pane import LevelPane
 from shiny_egg.ui.messages import NO_LEVEL_LOADED, note
 from shiny_egg.ui.render import backdrop
-from shiny_egg.ui.settings import load_int_setting, save_int_setting
 from shiny_egg.ui.sheet_marks import MarkedArea
-from shiny_egg.ui.tile_sheet import ZOOMS, zoom_box
+from shiny_egg.ui.tile_sheet import remembered_zoom_box
 from shiny_egg.ui.workspace_follower import WorkspaceFollower
 from yi_tools.custom_tiles import DIRECT_TILE, PATTERN_SIDES, TILE_PATTERN
 from yi_tools.level_data import word_carried
@@ -66,15 +69,17 @@ from yi_tools.level_data import word_carried
 TITLE = "Custom Tiles"
 #: The tab's tooltip while it is offered, and why it is not.
 TAB_TIP = (
-    "The project's custom tiles: click one to place it, or right-drag a "
-    "rectangle to place a tile pattern"
+    "The project's custom tiles:\n"
+    "• Click one to place it\n"
+    "• Right-drag a rectangle to place a tile pattern"
 )
-FEATURE_OFF_TIP = f"{FEATURE_OFF} Its switch is in Project > Features."
+FEATURE_OFF_TIP = FEATURE_OFF
 NOT_BUILT_TIP = f"{NO_DIRECT_TILE}."
 #: The line under the legend with nothing of it in hand.
 HINT = (
-    "Click a tile to place it as a direct tile; right-drag a rectangle to "
-    "place a tile pattern. Double-click a tile to edit it."
+    "• Click a tile: place it as a direct tile\n"
+    "• Right-drag a rectangle: place a tile pattern\n"
+    "• Double-click a tile: edit it"
 )
 #: What is in hand, said under the legend.
 IN_HAND = "Placing {what}: click the level to place it, Shift+click to keep placing."
@@ -86,10 +91,6 @@ ZOOM = 1
 ZOOM_SETTING = "custom-tiles/legend-zoom"
 #: The most a tile pattern holds a side.
 PATTERN_SIDE = PATTERN_SIDES.stop - 1
-
-
-def _word(word: int) -> str:
-    return f"${word:04X}"
 
 
 def _size(box: Box) -> str:
@@ -126,13 +127,7 @@ class CustomTilesPanel(QWidget):
 
         self.collision = CollisionSwitch()
         self.collision.toggled.connect(lambda: self._show())
-        self.zoom = zoom_box(ZOOM)
-        zoom = load_int_setting(ZOOM_SETTING, self.zoom.currentIndex())
-        if 0 <= zoom < len(ZOOMS):
-            self.zoom.setCurrentIndex(zoom)
-        self.zoom.currentIndexChanged.connect(
-            lambda index: save_int_setting(ZOOM_SETTING, index)
-        )
+        self.zoom = remembered_zoom_box(ZOOM, ZOOM_SETTING)
         top = QHBoxLayout()
         top.addWidget(self.collision)
         top.addWidget(self.zoom)
@@ -283,7 +278,7 @@ class CustomTilesPanel(QWidget):
             return
         self.sheet.set_rings(() if self.held is None else held_at(self.held, one))
         if one.pattern is None:
-            what = f"a direct tile of {_word(one.word)}"
+            what = f"a direct tile of {cell_word(one.word)}"
         else:
             what = f"a tile pattern of {one.pattern}"
             if (one.width, one.height) != (one.pattern.width, one.pattern.height):
@@ -311,15 +306,7 @@ class CustomTilesPanel(QWidget):
         """The rectangle of places a right drag sweeps, inside the sheet and
         cut from its top left to what a tile pattern holds; and the
         rectangle before the cut, where it was cut."""
-        rows = sheet_rows(self.held)
-
-        def inside(cell: Cell) -> Cell:
-            return (
-                min(max(cell[0], 0), COLUMNS - 1),
-                min(max(cell[1], 0), rows - 1),
-            )
-
-        whole = Box.between(inside(start), inside(reached))
+        whole = sheet_box(start, reached, sheet_rows(self.held))
         box = Box(
             whole.left,
             whole.top,
@@ -351,16 +338,8 @@ class CustomTilesPanel(QWidget):
         self._arm(record)
 
     def _pointed(self, cell: Cell | None) -> None:
-        one = (
-            None
-            if cell is None or self.held is None
-            else self.held.tile_at(place_of(cell))
-        )
-        if one is None:
-            self.sheet.setToolTip("")
-            return
-        entry = self.held.entry_of(one.cell_word)
-        self.sheet.setToolTip(f"{_word(one.cell_word)}  {entry_name(entry)}")
+        place = None if cell is None else place_of(cell)
+        self.sheet.setToolTip(tile_tip(self.held, place))
 
     def _double_clicked(self, cell: Cell | None) -> None:
         if cell is None or self.held is None:

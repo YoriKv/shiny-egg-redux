@@ -41,7 +41,7 @@
 ;#   $047 ShyguyPushingRoger         -- $0CE5E9 / $0CE658
 ;#   $1AF FloatingCoin               -- $0CE961 / $0CE98B
 ;#   $065 RedCoin                    -- $0CEA06 / $0CEA40
-;#   $1B0 DeflatingBalloon           -- $0CEB10 / $0CEBBA
+;#   $1B0 RideableBalloon           -- $0CEB10 / $0CEBBA
 ;#   $073 BalloonPump                -- $0CEFC4 / $0CF005
 ;#   $072 TrainBandit                -- $0CF18C / $0CF1D5
 ;#   $12C FlyOrWhirlyGuy             -- $0CF38B / $0CF42B   (+ StompRt at $0CF848)
@@ -82,7 +82,7 @@ DATA_0C8006:
 
 ;---------------------------------------------------------------------------
 ; Sprite $190: Falling Icicle. Spawn-time setup -- zero vertical speed and
-; mark the sprite as "not yet falling" via $74A2 = $FFFF (see Main's BMI gate).
+; hide the sprite (draw priority $74A2 = $FFFF): level tiles show the hanging icicle.
 ; Raiden: init_falling_icicle.
 ;---------------------------------------------------------------------------
 YI_NorSpr190_FallingIcicle_Init:
@@ -96,11 +96,12 @@ init_falling_icicle:
 ;---------------------------------------------------------------------------
 
 ;---------------------------------------------------------------------------
-; Sprite $190 main: dispatches on $16,x state through DATA_falling_icicle_state_ptr:
-;   0 -- waiting (player-proximity test, transitions to falling)
-;   1 -- falling (gravity tick via JSL CODE_03AF23 piggybacking the shared engine)
-;   2-3 -- impact and despawn states
-; Tables DATA_0C8000 / DATA_0C8006 index x/y shake offsets via $7402,x animation frame.
+; Sprite $190 main: dispatches on $16,x (a byte offset) through DATA_falling_icicle_state_ptr:
+;   $00 -- hangs until Yoshi is in reach
+;   $02 -- breaks off: replaces the level's icicle tiles and shows the sprite
+;   $04 -- shakes sideways (DATA_0C807B), then turns on gravity
+;   $06 -- falls and shatters on the floor
+; DATA_0C8000 / DATA_0C8006 give the hitbox's Y offset and half height by frame ($7402,x).
 ; Raiden: main_falling_icicle.
 ;---------------------------------------------------------------------------
 YI_NorSpr190_FallingIcicle_Main:
@@ -119,7 +120,7 @@ main_falling_icicle:
 	JMP.w (DATA_falling_icicle_state_ptr,x)
 
 DATA_0C8031:
-DATA_falling_icicle_state_ptr:                  ; 4-entry Falling Icicle state ptr: hang / wobble / fall / shatter
+DATA_falling_icicle_state_ptr:                  ; 4-entry Falling Icicle state ptr: hang / break off / shake / fall and shatter
 	dw CODE_0C8039
 	dw CODE_0C8065
 	dw CODE_0C80AD
@@ -519,7 +520,7 @@ main_goomba:
 	JMP.w (DATA_goomba_state_ptr,x)
 
 DATA_0C837B:
-DATA_goomba_state_ptr:                          ; 6-entry Goomba state ptr (walk / turn / fall / squashed / kicked / despawn)
+DATA_goomba_state_ptr:                          ; 6-entry Goomba state ptr (walk / turn at a wall / fall and land / flattened, still walking / pressed by Yoshi / pop back up)
 	dw CODE_0C83EE
 	dw CODE_0C8425
 	dw CODE_0C8450
@@ -800,7 +801,9 @@ CODE_0C858B:
 	BRA.b CODE_0C8606
 
 ;---------------------------------------------------------------------------
-; Sprite $062 head-bop: Yoshi-stomped Goomba squish + score. Raiden: head_bop_goomba.
+; Sprite $062 head-bop: squashes the Goomba flat, then returns it to status $10 as
+; a platform that still walks and that Yoshi can ride (CODE_0C85B3, CODE_0C84E6)
+; until it pops back up. Raiden: head_bop_goomba.
 ;---------------------------------------------------------------------------
 YI_NorSpr062_Goomba_StompRt:
 head_bop_goomba:
@@ -880,7 +883,7 @@ CODE_0C8606:
 	RTL
 
 DATA_0C8630:
-DATA_goomba_stomp_state_ptr:                    ; 2-entry Goomba head-bop state ptr: squish-anim / score-popup
+DATA_goomba_stomp_state_ptr:                    ; 2-entry Goomba head-bop state ptr: first squash pose / the rest, then flattened
 	dw CODE_0C8593
 	dw CODE_0C85B3
 
@@ -2560,7 +2563,7 @@ main_bumpty:
 	JMP.w (DATA_bumpty_state_ptr,x)
 
 DATA_0C931B:
-DATA_bumpty_state_ptr:                          ; 4-entry Bumpty state ptr (walk / collide-recover / bumped / despawn)
+DATA_bumpty_state_ptr:                          ; 4-entry Bumpty state ptr (wander / chase Baby Mario / catch him / run off with him)
 	dw CODE_0C9323
 	dw CODE_0C9379
 	dw CODE_0C93EF
@@ -2593,7 +2596,7 @@ CODE_0C9345:
 	BEQ.b CODE_0C935C
 	LDA.b $18,x
 	TAX
-	JSR.w (DATA_bumpty_floor_substate_ptr,x)
+	JSR.w (DATA_bumpty_wander_substate_ptr,x)
 	RTL
 
 CODE_0C935C:
@@ -2601,7 +2604,7 @@ CODE_0C935C:
 	RTL
 
 DATA_0C9360:
-DATA_bumpty_floor_substate_ptr:                 ; 2-entry Bumpty floor-hit sub-state ptr (slide / bounce)
+DATA_bumpty_wander_substate_ptr:                 ; 2-entry Bumpty wander sub-state ptr (stand / walk)
 	dw CODE_0C9583
 	dw CODE_0C9487
 
@@ -2695,11 +2698,11 @@ CODE_0C93EF:
 	JSR.w CODE_0C93FF
 	LDA.b $18,x
 	TAX
-	JSR.w (DATA_bumpty_bumped_substate_ptr,x)
+	JSR.w (DATA_bumpty_catch_substate_ptr,x)
 	RTL
 
 DATA_0C93FB:
-DATA_bumpty_bumped_substate_ptr:                ; 2-entry Bumpty bumped sub-state ptr (skid / land)
+DATA_bumpty_catch_substate_ptr:                ; 2-entry Bumpty catch sub-state ptr (wait for the tossed baby / look about)
 	dw CODE_0C9414
 	dw CODE_0C944A
 
@@ -3135,7 +3138,7 @@ main_bumpty_tackling:
 	JMP.w (DATA_bumpty_tackling_state_ptr,x)
 
 DATA_0C972B:
-DATA_bumpty_tackling_state_ptr:                 ; 6-entry Tackling Bumpty state ptr (walk / charge / tackle / recover / fall / despawn)
+DATA_bumpty_tackling_state_ptr:                 ; 6-entry Tackling Bumpty state ptr (run / hop / slide / get up / look about / pushed by Yoshi)
 	dw CODE_0C9737
 	dw CODE_0C9797
 	dw CODE_0C9845
@@ -3937,7 +3940,7 @@ main_skeleton_goonie_flightless:
 	JMP.w (DATA_skeleton_goonie_flightless_state_ptr,x)
 
 DATA_0C9D0B:
-DATA_skeleton_goonie_flightless_state_ptr:      ; 3-entry Wingless Skeleton Goonie state ptr (walk / fall / despawn)
+DATA_skeleton_goonie_flightless_state_ptr:      ; 3-entry Wingless Skeleton Goonie state ptr (fall / wait / run)
 	dw CODE_0C9D11
 	dw CODE_0C9D26
 	dw CODE_0C9D3B
@@ -4381,9 +4384,8 @@ CODE_0CA07D:
 ;
 ; See docs/yi/sprites/misc.md §4 for the full Mouser family breakdown -- this
 ; bank carries the $02F nest + $030 walking mouse + $032 peeking + $033
-; exiting choreography. The 8-substate exit ($033) only runs in castle
-; tileset (LevelHeaderBG1Tileset == 3) -- the most expensive Mouser
-; animation in the game runs in exactly one tileset.
+; exiting choreography. Under BG1 tileset 3 (LevelHeaderBG1Tileset) $033 travels
+; from hole to hole instead of leaving its own.
 ;---------------------------------------------------------------------------
 YI_NorSpr02F_LittleMouserHole_Init:
 init_little_mouser_nest:
@@ -4525,7 +4527,7 @@ CODE_0CA143:
 	JMP.w (DATA_peeking_mouser_emerge_substate_ptr,x)
 
 DATA_0CA14B:
-DATA_peeking_mouser_emerge_substate_ptr:        ; 5-entry Peeking Mouser emerge sub-state ptr (lift / hop / lunge / land / vanish)
+DATA_peeking_mouser_emerge_substate_ptr:        ; 5-entry Peeking Mouser hop sub-state ptr (rise / look around / wait, then fall / land / wait, then leap again)
 	dw CODE_0CA155
 	dw CODE_0CA197
 	dw CODE_0CA1D4
@@ -4889,7 +4891,7 @@ CODE_0CA41B:
 	RTL
 
 DATA_0CA420:
-DATA_little_mouser_state_ptr:                   ; 8-entry Little Mouser state ptr (walk / chase / sniff / grab-egg / carry / drop / squashed / vanish)
+DATA_little_mouser_state_ptr:                   ; 8-entry Little Mouser state ptr (run / look around / flee Yoshi / crouch / in the air / chase an egg / catch it / run off with it)
 	dw CODE_0CA433
 	dw CODE_0CA475
 	dw CODE_0CA4CC
@@ -5605,7 +5607,7 @@ CODE_0CA9BB:
 	JMP.w (DATA_mouser_from_nest_state_ptr,x)
 
 DATA_0CA9C8:
-DATA_mouser_from_nest_state_ptr:                ; 3-entry "exiting nest" Little Mouser state ptr (exit-sequence / carry-egg / leave)
+DATA_mouser_from_nest_state_ptr:                ; 3-entry "exiting nest" Little Mouser state ptr (BG1 tileset 3: climbs up first / rises out and drops; $04 any other tileset: leaves the nest and runs)
 	dw CODE_0CA9CE
 	dw CODE_0CAC25
 	dw CODE_0CAEE1
@@ -5920,10 +5922,10 @@ CODE_0CAC25:
 	LDX.b $12
 	LDY.b $18,x
 	TYX
-	JMP.w (DATA_mouser_from_nest_carry_substate_ptr,x)
+	JMP.w (DATA_mouser_from_nest_rise_out_substate_ptr,x)
 
 DATA_0CAC2D:
-DATA_mouser_from_nest_carry_substate_ptr:       ; 9-entry carry-egg sub-state ptr (carry / position / drop / etc.)
+DATA_mouser_from_nest_rise_out_substate_ptr:       ; 9-entry sub-state ptr for state $02, which carries no egg (rise out / look around / drop / look around in an opening / drop on / leave the opening / reach a nest / enter it / peek from inside)
 	dw CODE_0CAC3F
 	dw CODE_0CACC1
 	dw CODE_0CAD09
@@ -7689,7 +7691,7 @@ CODE_0CBA71:
 	JMP.w (DATA_hot_lips_state_ptr,x)
 
 DATA_0CBA7E:
-DATA_hot_lips_state_ptr:                        ; 9-entry Hot Lips state ptr (idle / pucker / inhale / blow / cool-off variants)
+DATA_hot_lips_state_ptr:                        ; 9-entry Hot Lips state ptr (idle / rise / open / spit / retract the stream / rest / sink / hit / come back up)
 	dw CODE_0CBA9C
 	dw CODE_0CBAF3
 	dw CODE_0CBB2F
@@ -9359,11 +9361,8 @@ CODE_0CC793:
 YI_NorSpr1AD_MagicShootingKamek_StompRt:
 head_bop_kamek_magic:
 ;$0CC795
-; note: bare RTL = $1AD is "immortal but physically present". Yoshi's
-; head-bop on Magic-Shooting Kamek does nothing AND doesn't play a
-; "denied" cue -- Yoshi simply passes through the sprite. The only
-; YI enemy with this exact pattern; other immortals either block
-; (Brick-Block) or aren't tangible. See docs/yi/sprites/kamek.md.
+; Bare RTL: $1AD's Main acts on no contact, so Yoshi passes through the sprite.
+; See docs/yi/sprites/kamek.md.
 	RTL
 
 ;---------------------------------------------------------------------------
@@ -9411,7 +9410,7 @@ CODE_0CC7CD:
 	JMP.w (DATA_kamek_magic_state_ptr,x)
 
 DATA_0CC7D3:
-DATA_kamek_magic_state_ptr:                     ; 2-entry magic-shot state ptr (travel / explode)
+DATA_kamek_magic_state_ptr:                     ; 2-entry magic-shot state ptr (aim at Yoshi / keep the course)
 	dw CODE_0CC7D7
 	dw CODE_0CC839
 
@@ -9470,9 +9469,8 @@ DATA_0CC83C:
 	dw !Define_YI_NorSpr13E_FlyingFang
 	dw !Define_YI_NorSpr108_Milde
 	dw !Define_YI_NorSpr01E_Shyguy
+	dw !Define_YI_NorSpr1A2_HealthStar
 
-CODE_0CC842:
-	LDX.b #$01
 CODE_0CC844:
 	REP.b #$10
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
@@ -13012,6 +13010,8 @@ CODE_0CE550:
 CODE_0CE568:
 	RTS
 
+; Long pointers to the 15 colors of palette row 14: read by $76,x for the boss in
+; CODE_0CE5B1, by the caller's Y in CODE_0CE5D6.
 DATA_0CE569:
 	dl DATA_5FA5CA
 	dl $702122
@@ -13811,10 +13811,9 @@ DATA_0CEB04:
 	dw DATA_0CEF14,DATA_0CEF14,DATA_0CEF14,DATA_0CEF14,DATA_0CEF14,DATA_0CEF14
 
 ;---------------------------------------------------------------------------
-; Sprite $1B0: Deflating BG3 balloon. Raiden: init_balloon_bg3.
+; Sprite $1B0: the pump's balloon ($073), which Yoshi rides. Raiden: init_balloon_bg3.
 ;---------------------------------------------------------------------------
-YI_NorSpr1B0_InflatingBG3Balloon_Init:           ; friendly alias of YI_NorSpr1B0_DeflatingBalloon_Init (template name inverts actual behavior)
-YI_NorSpr1B0_DeflatingBalloon_Init:
+YI_NorSpr1B0_RideableBalloon_Init:
 init_balloon_bg3:
 ;$0CEB10
 	STZ.b $16,x
@@ -13897,8 +13896,7 @@ DATA_0CEBB6:
 ;---------------------------------------------------------------------------
 ; Sprite $1B0 main. Raiden: main_balloon_bg3.
 ;---------------------------------------------------------------------------
-YI_NorSpr1B0_InflatingBG3Balloon_Main:           ; friendly alias of YI_NorSpr1B0_DeflatingBalloon_Main (template name inverts actual behavior)
-YI_NorSpr1B0_DeflatingBalloon_Main:
+YI_NorSpr1B0_RideableBalloon_Main:
 main_balloon_bg3:
 ;$0CEBBA
 	JSR.w CODE_0CEDE1
@@ -14016,10 +14014,10 @@ CODE_0CECA0:
 CODE_0CECB0:
 	LDY.b $18,x
 	TYX
-	JMP.w (DATA_deflating_balloon_state_ptr,x)
+	JMP.w (DATA_rideable_balloon_state_ptr,x)
 
 DATA_0CECB6:
-DATA_deflating_balloon_state_ptr:               ; 4-entry Deflating Balloon state ptr (inflate / drift / pop / cleanup)
+DATA_rideable_balloon_state_ptr:               ; 4-entry Rideable Balloon state ptr (bob, can be pumped / carry Yoshi right / sink under him, then launch / fall, empty)
 	dw CODE_0CECBE
 	dw CODE_0CECE0
 	dw CODE_0CECE6
@@ -14334,12 +14332,12 @@ CODE_0CF05C:
 	JMP.w (DATA_balloon_pump_state_ptr,x)
 
 DATA_0CF062:
-DATA_balloon_pump_state_ptr:                    ; 3-entry Balloon Pump state ptr (idle / pumping / cleanup)
+DATA_balloon_pump_state_ptr:                    ; 3-entry Balloon Pump state ptr (rise and wait / go down under Yoshi, pumping / stay down, balloon full)
 	dw CODE_0CF06C
 	dw CODE_0CF0A9
 	dw CODE_0CF135
 
-DATA_0CF068:                                    ; flavor: data (followed by dw); CODE_ name is a documentation bug
+DATA_0CF068:                                    ; first push speed ($76,x) by $19,x: landed on / ground-pounded
 	dw $FFFC,$FFE0
 
 CODE_0CF06C:
@@ -14430,7 +14428,7 @@ CODE_0CF0F1:
 	CMP.w #$0010
 	BNE.b CODE_0CF134
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,y
-	CMP.w #!Define_YI_NorSpr1B0_DeflatingBalloon
+	CMP.w #!Define_YI_NorSpr1B0_RideableBalloon
 	BNE.b CODE_0CF134
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701978|!EXRAMBankMirror,y
 	AND.w #$00FF
@@ -14484,7 +14482,7 @@ CODE_0CF160:
 	CMP.w #$0010
 	BNE.b CODE_0CF177
 	LDA.w !EXRAM_YI_Level_NorSpr_SpriteID|!EXRAMBankMirror,y
-	CMP.w #!Define_YI_NorSpr1B0_DeflatingBalloon
+	CMP.w #!Define_YI_NorSpr1B0_RideableBalloon
 	BNE.b CODE_0CF177
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701978|!EXRAMBankMirror,y
 	BEQ.b CODE_0CF15F
@@ -14514,6 +14512,7 @@ init_train_bandit:
 
 ;---------------------------------------------------------------------------
 
+; Passable track tiles (FXCODE_0AE9AE): 19 entries of a low-byte mask and a tile number.
 DATA_0CF19C:
 	db $FF,$00,$1F,$FF,$02,$1F,$00,$00,$20,$00,$00,$21,$00,$00,$22,$00
 	db $00,$23,$00,$00,$24,$00,$00,$25,$00,$00,$26,$00,$00,$27,$00,$00
@@ -14783,7 +14782,7 @@ CODE_0CF3BF:
 	JMP.w (DATA_fly_guy_init_variant_ptr,x)
 
 DATA_0CF3C4:
-DATA_fly_guy_init_variant_ptr:                  ; 2-entry Fly Guy / Whirly Guy init variant (by spawn-bit: fly / whirl)
+DATA_fly_guy_init_variant_ptr:                  ; 2-entry Fly Guy / Whirly Guy init variant (by spawn X bit 4: fly / whirl)
 	dw CODE_0CF3C8
 	dw CODE_0CF405
 
@@ -14858,7 +14857,7 @@ CODE_0CF44B:
 	LDY.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
 	DEY
 	TYX
-	JMP.w (DATA_fly_guy_stomp_state_ptr,x)
+	JMP.w (DATA_fly_guy_variant_tongue_ptr,x)
 
 CODE_0CF45B:
 	LDY.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
@@ -15063,7 +15062,7 @@ CODE_0CF5EC:
 	JMP.w (DATA_whirly_guy_state_ptr,x)
 
 DATA_0CF60E:
-DATA_whirly_guy_state_ptr:                      ; 3-entry Whirly Guy state ptr (hover / dive / recover)
+DATA_whirly_guy_state_ptr:                      ; 3-entry Whirly Guy state ptr (hover / rise / flee Yoshi)
 	dw CODE_0CF614
 	dw CODE_0CF66A
 	dw CODE_0CF698
@@ -15279,7 +15278,7 @@ CODE_0CF7A4:
 	JML.l CODE_kill_sprite_by_hit_special_cases
 
 DATA_0CF7B4:
-DATA_fly_guy_stomp_state_ptr:                   ; 2-entry Fly Guy head-bop state ptr (drop-coin / despawn)
+DATA_fly_guy_variant_tongue_ptr:                   ; 2-entry ptr for status $08, on Yoshi's tongue, by variant; both become a Shy Guy (Fly Guy: drops its coin first / Whirly Guy). Not the head-bop
 	dw CODE_0CF7B8
 	dw CODE_0CF82F
 
@@ -15661,7 +15660,7 @@ CODE_0CFB7A:
 	RTS
 
 DATA_0CFB7B:
-DATA_woozy_guy_state_ptr:                       ; 6-entry Woozy Guy state ptr (walk-cycle phases / dizzy / fall)
+DATA_woozy_guy_state_ptr:                       ; 6-entry Woozy Guy state ptr (squash / jump / in the air / squash / wait / rise out of the ground)
 	dw CODE_0CFC5F
 	dw CODE_0CFCA5
 	dw CODE_0CFCC2

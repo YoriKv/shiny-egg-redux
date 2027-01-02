@@ -1,5 +1,5 @@
 """The Custom Tiles window's drawn parts: the sheet of tiles, the tile being
-edited, and a behaviour's collision shape.
+edited, and a behavior's collision shape.
 
 - :class:`CustomTileSheet` is the sheet the person arranges, drawn in a
   level's graphics with the collision view, independent of the window, so
@@ -15,6 +15,8 @@ edited, and a behaviour's collision shape.
   its overlay, over the level's backdrop.
 - :func:`laid` is a picture with its collision cells over it, painted as
   the canvas paints its overlay over the level.
+- :func:`sheet_box` is a drag over the sheet as a rectangle of its places,
+  and :func:`tile_tip` its tooltip over one.
 - :class:`CollisionSwitch` is the collision view's switch, one remembered
   setting for the window and the tab.
 
@@ -40,6 +42,7 @@ from PySide6.QtWidgets import QSizePolicy, QToolButton, QWidget
 from shiny_egg.custom_tiles import COLUMNS, Arranged, Entry
 from shiny_egg.custom_tiles_sheet import (
     QUARTERS,
+    entry_name,
     sheet_collision,
     sheet_picture,
     sheet_rows,
@@ -47,6 +50,7 @@ from shiny_egg.custom_tiles_sheet import (
 from shiny_egg.level import CELL_SIDE
 from shiny_egg.level_snapshot import LevelSnapshot
 from shiny_egg.raster import Raster
+from shiny_egg.tilemap_stamps import Cell
 from shiny_egg.tilemap_tools import Box
 from shiny_egg.ui.canvas import LINE
 from shiny_egg.ui.icon_font import palette_icon
@@ -60,14 +64,36 @@ from shiny_egg.ui.tilemap_canvas import EditSheet
 #: The collision view's switch: the canvas's wording, mark and key.
 COLLISION = "Collision"
 COLLISION_KEY = "4"
-COLLISION_TIP = (
-    f"Show each tile's collision, as View > Collision shows the level ({COLLISION_KEY})"
-)
+COLLISION_TIP = f"Show each tile's collision ({COLLISION_KEY})"
 #: Where the collision view is remembered, for the window and the tab.
 COLLISION_SETTING = "custom-tiles/collision"
 #: The collision switch's side, and its mark's.
 SWITCH = QSize(26, 26)
 SWITCH_ICON = QSize(18, 18)
+
+
+def cell_word(word: int) -> str:
+    """A tile's cell word as the person reads it."""
+    return f"${word:04X}"
+
+
+def sheet_box(start: Cell, reached: Cell, rows: int) -> Box:
+    """The places from ``start`` to ``reached``, each held to a sheet of
+    ``rows`` rows."""
+
+    def inside(cell: Cell) -> Cell:
+        return min(max(cell[0], 0), COLUMNS - 1), min(max(cell[1], 0), rows - 1)
+
+    return Box.between(inside(start), inside(reached))
+
+
+def tile_tip(held: Arranged | None, place: int | None) -> str:
+    """The sheet's tooltip over ``place``: its tile's cell word and what it
+    is; none over an empty one, or off the sheet."""
+    one = None if held is None or place is None else held.tile_at(place)
+    if one is None:
+        return ""
+    return f"{cell_word(one.cell_word)}  {entry_name(held.entry_of(one.cell_word))}"
 
 
 def laid(picture: Raster, overlay: Raster | None) -> QImage:
@@ -87,11 +113,11 @@ class CollisionSwitch(QToolButton):
     """The collision view's switch, as the canvas's View > Collision wears
     it, remembered under :data:`COLLISION_SETTING`."""
 
-    def __init__(self, tip: str = COLLISION_TIP, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setCheckable(True)
         self.setText(COLLISION)
-        self.setToolTip(tip)
+        self.setToolTip(COLLISION_TIP)
         self.setFixedSize(SWITCH)
         self.setIconSize(SWITCH_ICON)
         self.setChecked(load_bool_setting(COLLISION_SETTING, False))
@@ -169,7 +195,7 @@ class CustomTileSheet(EditSheet):
     ) -> None:
         """Draw ``held``'s sheet in ``snapshot``'s graphics, each place as
         ``words_at`` gives it (by default its tile's words), under each
-        tile's collision where ``collision``; a tile of another behaviour
+        tile's collision where ``collision``; a tile of another behavior
         than ``dimmed`` faded where that is an entry."""
         rows = sheet_rows(held)
         if words_at is None:

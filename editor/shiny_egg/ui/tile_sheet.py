@@ -57,6 +57,7 @@ from PySide6.QtWidgets import (
 from shiny_egg.graphics_rows import AUTOMATIC
 from shiny_egg.ui.device_pixels import Magnification
 from shiny_egg.ui.icon_font import swatch_icon
+from shiny_egg.ui.messages import top_label
 from shiny_egg.ui.picture_view import (
     Panner,
     PictureArea,
@@ -67,8 +68,10 @@ from shiny_egg.ui.searchable_combo import SearchableComboBox
 from shiny_egg.ui.settings import (
     load_color_setting,
     load_enum_setting,
+    load_int_setting,
     save_color_setting,
     save_enum_setting,
+    save_int_setting,
 )
 from shiny_egg.ui.theme import follow_theme
 from shiny_egg.wording import quantity
@@ -79,7 +82,7 @@ ZOOMS = (1 / 4, 1 / 2, *range(1, 9))
 DEFAULT_ZOOM = 2
 #: The outline a changed cell wears.
 CHANGED_PEN = QColor(0xFF, 0x40, 0x40)
-#: The checkerboard's two greys, and its square in the picture's own pixels.
+#: The checkerboard's two grays, and its square in the picture's own pixels.
 CLEAR_LIGHT = QColor(0xB0, 0xB0, 0xB0)
 CLEAR_DARK = QColor(0x98, 0x98, 0x98)
 CLEAR_SQUARE = 4
@@ -93,9 +96,8 @@ ZERO_COLOR_KEY = "sheet/color-0-custom"
 SWATCH = QSize(16, 16)
 #: A palette picker's tooltip on a row the file is drawn with in the level.
 USED_TIP = (
-    "The current level draws {tiles} of this file in these colors, counting "
-    "its layers and sprites but not animated tiles or graphics loaded during "
-    "play."
+    "The current level draws {tiles} of this file in these colors.\n"
+    "Animated tiles and graphics loaded during play are not counted."
 )
 
 _clear: QBrush | None = None
@@ -129,7 +131,7 @@ def zero_region(pixels: bytes, width: int, height: int) -> QRegion:
     return QRegion(QBitmap.fromImage(mask))
 
 
-def zoom_box(start: float = DEFAULT_ZOOM, zooms: Sequence[float] = ZOOMS) -> QComboBox:
+def zoom_box(start: float, zooms: Sequence[float] = ZOOMS) -> QComboBox:
     """A sheet's zoom box over ``zooms``, :data:`ZOOMS` (``25%`` to
     ``800%``) unless a window offers a longer ladder, at ``start``."""
     box = QComboBox()
@@ -137,6 +139,17 @@ def zoom_box(start: float = DEFAULT_ZOOM, zooms: Sequence[float] = ZOOMS) -> QCo
         box.addItem(zoom_text(zoom), zoom)
     box.setCurrentIndex(list(zooms).index(start))
     box.setToolTip("Zoom (Ctrl+wheel over the sheet)")
+    return box
+
+
+def remembered_zoom_box(start: float, key: str) -> QComboBox:
+    """A :func:`zoom_box` over :data:`ZOOMS` at the zoom remembered under
+    ``key``, ``start`` at first."""
+    box = zoom_box(start)
+    kept = load_int_setting(key, box.currentIndex())
+    if 0 <= kept < len(ZOOMS):
+        box.setCurrentIndex(kept)
+    box.currentIndexChanged.connect(lambda index: save_int_setting(key, index))
     return box
 
 
@@ -222,17 +235,14 @@ class ZeroBox(QWidget):
         self.modes = QComboBox()
         for mode in ZeroMode:
             self.modes.addItem(mode.value, mode)
-        self.modes.setToolTip(
-            "Draw color 0, which the game leaves transparent, in its original "
-            "color, in a custom color, or as a checkerboard"
-        )
+        self.modes.setToolTip("How to show color 0, which is transparent in the game.")
         mode = load_enum_setting(ZERO_MODE_KEY, ZeroMode.ORIGINAL)
         self.modes.setCurrentIndex(list(ZeroMode).index(mode))
         self.modes.currentIndexChanged.connect(self._mode_changed)
         row.addWidget(self.modes)
         self.color_button = QToolButton()
         self.color_button.setIconSize(SWATCH)
-        self.color_button.setToolTip("Choose the custom color for color 0")
+        self.color_button.setToolTip("Choose the custom color for color 0.")
         self.color_button.setAccessibleName("Custom color for color 0")
         self.color_button.clicked.connect(self._pick_color)
         # In the row before it is shown: with no parent it would be a window.
@@ -567,15 +577,10 @@ class SheetView(QStackedWidget):
         zero.changed.connect(lambda: self.sheet.set_zero_brush(zero.brush))
         self.area = SheetArea(self.sheet, zooms)
         self.addWidget(self.area)
-        self.message = QLabel()
-        self.message.setWordWrap(True)
-        self.message.setAlignment(
-            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
-        )
+        self.message = top_label(margin=8)
         self.message.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        self.message.setMargin(8)
         self.addWidget(self.message)
 
     def say(self, text: str) -> None:

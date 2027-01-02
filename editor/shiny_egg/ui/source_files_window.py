@@ -7,7 +7,7 @@ the include tree from the entry every pass assembles; a file shows under
 every file that includes it (:mod:`shiny_egg.source_files`). The files no
 step includes follow under their own title. A file the overlay holds is in
 bold with a mark in the theme's link color. **Copy to Project Overlay** writes the
-selected stock files into the overlay at once and selects them on the
+selected stock files into the overlay immediately and selects them on the
 right.
 
 Right, **Project overlay**: the overlay's source files, a row each with its
@@ -40,12 +40,10 @@ from PySide6.QtCore import (
     QPoint,
     QPointF,
     Qt,
-    QUrl,
     Signal,
 )
 from PySide6.QtGui import (
     QColor,
-    QDesktopServices,
     QFont,
     QIcon,
     QPainter,
@@ -83,9 +81,12 @@ from shiny_egg.ui.file_list import cells, file_table
 from shiny_egg.ui.files_window import COPY_TO_OVERLAY, OPEN_FOLDER, REVERT, REVERT_TIP
 from shiny_egg.ui.messages import (
     button_row,
+    came_forward,
+    clear_layout,
     failure_text,
     heading,
     note,
+    open_file,
     push_button,
     show_folder,
 )
@@ -97,9 +98,9 @@ from yi_tools.includes import IncludeError
 
 TITLE = "Files"
 HINT = (
-    "The game's source files the build uses, and the project's overlay: the "
-    "build uses the overlay's copy of a file instead of the original. Copy a "
-    "file to the overlay to edit it in your own editor."
+    "The source files the build uses. A copy in the project's overlay is used in "
+    "place of the original.\n"
+    "To edit a file, copy it to the overlay and open it in your own editor."
 )
 READING = "Reading..."
 UNREAD = "The source files could not be read: {reason}"
@@ -109,8 +110,8 @@ HELD_TIP = "The project's overlay has its own copy of this file."
 EXPAND_ALL_KEY = "Alt+Right"
 COLLAPSE_ALL_KEY = "Alt+Left"
 TREE_TIP = (
-    f"{EXPAND_ALL_KEY} expands a row and everything under it, "
-    f"{COLLAPSE_ALL_KEY} collapses it."
+    f"• {EXPAND_ALL_KEY}: expand a row and everything under it\n"
+    f"• {COLLAPSE_ALL_KEY}: collapse it"
 )
 COLUMNS = ("File", "Status")
 GAME_DATA = "Game data"
@@ -121,8 +122,8 @@ KIND_BUTTONS = {
     Kind.LEVELS: "Levels...",
     Kind.OTHER: "Open Folder",
 }
-COPY_TIP = "Copy the original file into the project's overlay to edit it there"
-FOLDER_TIP = "Open the selected file's folder in the overlay, or the overlay's folder"
+COPY_TIP = "Copy the original file to the project's overlay, to edit it there."
+FOLDER_TIP = "Open the selected file's folder in the overlay, or the overlay itself."
 #: What reading or writing may be refused with, as a message.
 REFUSALS = (ProjectError, IncludeError, OSError)
 #: The gutter's width, in pixels.
@@ -337,12 +338,8 @@ class SourceFilesWindow(ProjectWindow):
         """Coming back to the window reads again where the overlay's files
         moved: an edit made outside, a file added by hand."""
         super().changeEvent(event)
-        # Not once hidden: the activation its showing queued can arrive
-        # after a close.
         if (
-            event.type() == QEvent.Type.ActivationChange
-            and self.isVisible()
-            and self.isActiveWindow()
+            came_forward(self, event)
             and self.listing is not None
             and not self.reading
             and stamps(self._workspace.project) != self.listing.stamps
@@ -440,18 +437,14 @@ class SourceFilesWindow(ProjectWindow):
     def _show_assets(self) -> None:
         """A row per kind of game data the overlay holds, with its button;
         none, and the section hidden, with none held."""
-        while self._data_rows.count():
-            widget = self._data_rows.takeAt(0).widget()
-            if widget is not None:
-                widget.deleteLater()
+        clear_layout(self._data_rows)
         self.asset_buttons = {}
         summaries = () if self.listing is None else self.listing.assets
         for at, summary in enumerate(summaries):
             label = QLabel(f"{summary.kind.value}: {quantity(summary.count, 'file')}")
-            button = QPushButton(KIND_BUTTONS[summary.kind])
-            button.setAutoDefault(False)
-            button.clicked.connect(
-                lambda _=False, kind=summary.kind: self._asset_asked(kind)
+            button = push_button(
+                KIND_BUTTONS[summary.kind],
+                lambda kind=summary.kind: self._asset_asked(kind),
             )
             self._data_rows.addWidget(label, at, 0)
             self._data_rows.addWidget(button, at, 1)
@@ -785,7 +778,7 @@ class SourceFilesWindow(ProjectWindow):
     def _open(self, path: Path) -> bool:
         """Open ``path`` with the desktop's application for it; a method so a
         test can stand in."""
-        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        return open_file(path)
 
     def _show_folder(self, folder: Path) -> None:
         """Show ``folder`` in the desktop's file browser; a method so a test

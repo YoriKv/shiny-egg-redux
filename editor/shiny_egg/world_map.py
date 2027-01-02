@@ -116,7 +116,7 @@ YOSHI_COLOR_NAMES = (
 )
 YOSHI_COLOR_COUNT = len(YOSHI_COLOR_NAMES)
 #: The path Yoshi's palettes: ``DATA_map_active_yoshi_color_ptr``'s entries,
-#: the palette catalogue's world map Yoshi family.
+#: the palette catalog's world map Yoshi family.
 PATH_YOSHI_COLOR_COUNT = 10
 #: The tile word of each look a stage's standing Yoshi can wear, by look: a
 #: look is numbered by the path Yoshi color it pairs with in the stock game
@@ -140,7 +140,7 @@ BAND_END = 225
 BAND_HEIGHT = BAND_END - BAND_TOP
 #: A walk point is in the walking Yoshi's own position: the dot less this.
 WALK_OFFSET = (8, 4)
-#: A stage's Yoshi body round its dot: left, top, right and bottom past it.
+#: A stage's Yoshi body around its dot: left, top, right and bottom past it.
 BODY = (-8, 4, 8, 20)
 #: The dot x the camera never settles on while odd: the H of
 #: ``x - 8 - $74`` strictly between 0 and 256.

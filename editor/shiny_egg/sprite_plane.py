@@ -62,7 +62,7 @@ def placed(sprite: LevelSprite, art: SpriteArt | None) -> tuple[int, int]:
 
 def covers(sprite: LevelSprite, art: SpriteArt | None) -> Box:
     """What ``sprite`` covers in picture pixels, its outline and what a
-    marquee catches: the box round its cell and its art. Art may be drawn
+    marquee catches: the box around its cell and its art. Art may be drawn
     far from the record's cell, which is where the record is."""
     left, top = sprite.x * CELL_SIDE, sprite.y * CELL_SIDE
     if art is None:

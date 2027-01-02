@@ -247,7 +247,7 @@ class PlaySupervisor(Supervisor):
             self._ask(protocol.SetInvincible(on), self.pump_deadline)
 
     def set_muted(self, on: bool) -> None:
-        """Silence the run while ``on``, at once and in every run after,
+        """Silence the run while ``on``, immediately and in every run after,
         until the run is idled. Asked with no run up, it holds for the
         next."""
         with self._lock:

@@ -103,8 +103,9 @@ class SpriteInfo:
 #: the first or a clone.
 CHANGER = SpriteInfo(
     "Sprite Graphics Changer",
-    "Loads other graphics files into the level's sprite slots, for the sprites "
-    "that appear after it, and another sprite palette, when the camera reaches it.",
+    "Changes the sprite graphics when the camera reaches it.\n"
+    "• Loads other graphics files for the sprites that appear after it\n"
+    "• Loads another sprite palette",
     SpriteKind.COMMAND,
 )
 

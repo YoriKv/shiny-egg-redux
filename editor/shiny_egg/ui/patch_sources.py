@@ -13,7 +13,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
-    QLabel,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -26,7 +25,7 @@ from shiny_egg.project import Project, ProjectError
 from shiny_egg.stock_build import stock, stock_seconds
 from shiny_egg.ui.editor_settings_dialog import preferences as editor_preferences
 from shiny_egg.ui.job_dialog import JobDialog
-from shiny_egg.ui.messages import answered
+from shiny_egg.ui.messages import answered, top_label
 from shiny_egg.wording import quantity
 from yi_tools.patches import PatchError
 from yi_tools.progress import Meter
@@ -140,12 +139,8 @@ class CatalogDialog(QDialog):
             group.setExpanded(True)
         self._tree.currentItemChanged.connect(lambda *_: self._describe())
         self._tree.itemDoubleClicked.connect(lambda *_: self._accept_chosen())
-        self._detail = QLabel()
+        self._detail = top_label()
         self._detail.setTextFormat(Qt.TextFormat.PlainText)
-        self._detail.setWordWrap(True)
-        self._detail.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-        )
         self._buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self._add = self._buttons.addButton(
             "Add", QDialogButtonBox.ButtonRole.AcceptRole

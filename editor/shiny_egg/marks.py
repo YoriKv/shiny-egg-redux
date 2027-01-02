@@ -1,4 +1,4 @@
-"""The geometry of what is drawn over a level: outlines traced round cells,
+"""The geometry of what is drawn over a level: outlines traced around cells,
 corners filled, what lies under a point, and which edge of a box a pointer
 is on.
 
@@ -161,7 +161,7 @@ def moved(box: Box, by: tuple[int, int]) -> Box:
 
 
 def middle(box: Box) -> tuple[float, float]:
-    """The point at the centre of ``box``."""
+    """The point at the center of ``box``."""
     x, y, width, height = box
     return x + width / 2, y + height / 2
 
@@ -175,7 +175,7 @@ def touching(cells: Iterable[tuple[int, int]], box: Box) -> bool:
 def next_in_stack[T](stack: Sequence[T], selected: Collection[T]) -> T:
     """What a click on ``stack``, everything under a point from the top down,
     takes: the top when nothing there is selected, else the one under the
-    first selected, round to the top again."""
+    first selected, around to the top again."""
     for index, thing in enumerate(stack):
         if thing in selected:
             return stack[(index + 1) % len(stack)]

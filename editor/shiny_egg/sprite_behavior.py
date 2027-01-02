@@ -15,7 +15,7 @@ under ``docs/yi/sprites/`` has the account. Two sources:
 A zone is where Yoshi's middle has to be, the point every distance check
 measures to: ``!EXRAM_YI_Player_CenterXLo``, the player's X plus 8, and
 ``!EXRAM_YI_Player_CenterYLo``, his Y plus 20 standing. A sprite's own
-middle is its position plus its hitbox shape's centre offset
+middle is its position plus its hitbox shape's center offset
 (``DATA_sprite_hitbox_shapes``), 8 and 8 for every sprite here.
 
 Qt-free.
@@ -245,7 +245,7 @@ def _down(reach: int, label: str, verb: str) -> Callable[..., list[Mark]]:
 
 def _mace(record: LevelSprite, _: LevelSnapshot | None) -> list[Mark]:
     """``CODE_0D8065``: the chain's points at radius ``$FFE9`` and that
-    plus ``$FFC8``, round the mace's middle; the ball is the second."""
+    plus ``$FFC8``, around the mace's middle; the ball is the second."""
     radius = 23 + 56
     return [
         Ring(
@@ -266,8 +266,8 @@ def _platforms(record: LevelSprite, _: LevelSnapshot | None) -> list[Mark]:
     ``$064`` the tight one when bit 4 of its Y is clear, the rest the wide
     one, through ``CODE_04C433``. ``init_four_rotating_platforms`` lifts
     the sprite 8 pixels first, and the tops of the platforms' 16-pixel
-    tiles ride the ring round its X plus 8 and that Y: their middles ride
-    it round the hub, 8 pixels lower (``CODE_04C4C7``)."""
+    tiles ride the ring around its X plus 8 and that Y: their middles ride
+    it around the hub, 8 pixels lower (``CODE_04C4C7``)."""
     y = record.y * CELL_SIDE - 8
     words = ""
     id = sprite_catalog.stock(record.id)
@@ -275,7 +275,7 @@ def _platforms(record: LevelSprite, _: LevelSnapshot | None) -> list[Mark]:
         radius = TIGHT
     elif id == 0x064:
         radius = WIDE if y & 0x10 else TIGHT
-        words = " On an even row the ring is wide, on an odd one tight."
+        words = " Even Y: wide. Odd Y: small."
     else:
         radius = WIDE
     return [

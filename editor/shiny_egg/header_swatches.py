@@ -2,7 +2,7 @@
 window shows them under its combo.
 
 A value below ``$10`` is one backdrop color, its own one-color entry; from
-``$10`` it is a gradient, an entry of the palette catalogue
+``$10`` it is a gradient, an entry of the palette catalog
 (:func:`shiny_egg.palettes.catalogue`) found by its place in the family, never
 by offsets written here. The colors are the blob a caller reads as the
 document has it (:class:`~shiny_egg.level_colors.WorkspaceColors`).
@@ -25,7 +25,7 @@ GRADIENT_ROW = 8
 
 
 def entry(families: Sequence[Family], value: int) -> Entry:
-    """The catalogue entry Background Color ``value`` selects: a backdrop
+    """The catalog entry Background Color ``value`` selects: a backdrop
     color its own one-color entry, a gradient its keyframes."""
     if value >= GRADIENT_COLORS:
         gradients = palettes.family(families, palettes.GRADIENT_FAMILY)

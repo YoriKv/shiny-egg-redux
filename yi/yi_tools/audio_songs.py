@@ -1361,15 +1361,14 @@ def _slots(
 
 def upload_stream(
     tables: Tables,
-    setting: int | audio_layout.Where,
+    spot: audio_layout.Where,
     layout: audio_layout.Layout,
-    given: GivenUp | None = None,
-    restored: Sequence[int] = (),
-    silent: Sequence[int] = (),
+    given: GivenUp | None,
+    restored: Sequence[int],
+    silent: Sequence[int],
 ) -> bytes:
-    """The stream that leaves ``setting``'s audio RAM, after its route
-    (:class:`~yi_tools.audio_layout.Where`; a bare setting's, the world
-    map), as the blocks it replaces and ``layout`` would: what those blocks
+    """The stream that leaves ``spot``'s audio RAM, after its route, as the
+    blocks it replaces and ``layout`` would: what those blocks
     write in the engine's tables, the stock entries ``restored`` and their
     samples as the world map leaves them (the tail's that the song keeps, which another
     song may have taken), ``layout``'s pieces, which write over what a song
@@ -1383,7 +1382,6 @@ def upload_stream(
     (:func:`~yi_tools.audio_layout.kept_songs`) are written back as the
     replaced blocks wrote them."""
     addresses = tables.addresses
-    spot = audio_layout.where(setting)
     setting = spot.setting
     base = audio_layout.base_tables(tables, spot)
     aram, _ = audio.residency(base, spot.route)
@@ -1695,7 +1693,7 @@ def write(
 #: What every part's name starts with: the module's own, which no other
 #: feature's part names start with.
 PART_PREFIX = "song:"
-#: What the parts hold, as :func:`yi_tools.msu.owner` says it.
+#: What the parts hold, as the editor's memory map says it.
 PART_OWNER = "imported songs"
 
 

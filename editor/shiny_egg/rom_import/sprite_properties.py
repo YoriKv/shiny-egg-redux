@@ -29,7 +29,8 @@ from collections.abc import Mapping
 
 from shiny_egg import sprite_catalog
 from shiny_egg import sprite_properties as model
-from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
+from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading, overwritten
+from shiny_egg.wording import and_list
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.foreign import CannotLocate, Range, Rom, Site
 
@@ -154,7 +155,7 @@ class SpritePropertiesKind:
             tables = [
                 table for table in model.TABLES if sprite in writes.get(table.key, {})
             ]
-            named = _listed([table.title for table in tables])
+            named = and_list([table.title for table in tables])
             back = all(
                 target[table.key][sprite] == cartridge.word(table, sprite)
                 for table in tables
@@ -170,14 +171,8 @@ class SpritePropertiesKind:
             table.source.path
             for index, table in enumerate(model.TABLES)
             if view.holds(table.source.path)
-            and any(
-                mine not in (held, final)
-                for mine, held, final in zip(
-                    have.words[index],
-                    cartridge.words[index],
-                    target[table.key],
-                    strict=True,
-                )
+            and overwritten(
+                have.words[index], cartridge.words[index], target[table.key]
             )
         )
         return KindPlan(
@@ -239,13 +234,6 @@ def _wanted(theirs: Content, stock: Content) -> dict[str, tuple[int, ...]]:
             assert isinstance(data, tuple)
         out[table.key] = data
     return out
-
-
-def _listed(titles: list[str]) -> str:
-    """``titles`` as a phrase: ``A``, ``A and B``, ``A, B and C``."""
-    if len(titles) == 1:
-        return titles[0]
-    return f"{', '.join(titles[:-1])} and {titles[-1]}"
 
 
 SPRITE_PROPERTIES = SpritePropertiesKind()

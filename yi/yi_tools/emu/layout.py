@@ -535,12 +535,3 @@ def mismatches(probe_output: str) -> list[str]:
         elif measured[key] != value:
             wrong.append(f"{key}: header {measured[key]}, yi_tools.emu {value}")
     return wrong
-
-
-def unmirrored_fields() -> list[str]:
-    """``ctypes`` fields :data:`MIRRORS` does not name: every one must be."""
-    missing = []
-    for name, (mirror, fields) in MIRRORS.items():
-        named = {py for _, py in fields}
-        missing += [f"{name}.{f}" for f, *_ in mirror._fields_ if f not in named]
-    return missing

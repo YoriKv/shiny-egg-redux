@@ -292,18 +292,21 @@ TIPS = {
     "jump_speed": "The speed a jump starts with. A larger negative number jumps "
     "higher.",
     "jump_x_speed_limit": "Yoshi's horizontal speed is cut to this as he jumps.",
-    "gravity_held": "How fast Yoshi falls faster while jump is held. Lower gives "
+    "gravity_held": "How fast Yoshi falls faster while jump is held. Lower makes "
     "higher, floatier jumps.",
-    "gravity_released": "The same once jump is let go. Higher makes a short tap a "
-    "smaller jump.",
+    "gravity_released": "How fast Yoshi falls faster once jump is let go. Higher "
+    "makes a short tap a smaller jump.",
     "fall_speed_limit": "The fastest Yoshi falls. At or under Flutter start speed "
     "he can never flutter.",
-    "flutter_start_speed": "With jump held, a flutter starts once Yoshi falls faster "
-    "than this. It must be under Fall speed limit for any flutter to start.",
-    "flutter_lift": "How hard a flutter pushes Yoshi upward. A fast fall adds more. "
-    "Max speed is halved while he flutters.",
+    "flutter_start_speed": "How fast Yoshi must fall, with jump held, before a "
+    "flutter starts. At or over Fall speed limit he can never flutter.",
+    "flutter_lift": "How hard a flutter pushes Yoshi upward.\n"
+    "• A fast fall adds more\n"
+    "• Max speed is halved while he flutters",
     "flutter_end_speed": "A flutter ends once Yoshi rises faster than this.",
-    "extended_flutter_end_speed": "The same for an extended flutter.",
+    "extended_flutter_end_speed": (
+        "An extended flutter ends once Yoshi rises faster than this."
+    ),
     "reflutter_delay": "The wait after a flutter before the next one. At 7 or less, "
     "any new press of jump flutters again.",
     "water_jump_speed": "The speed of a jump out of the water at the surface.",
@@ -318,13 +321,14 @@ TIPS = {
 }
 #: What each ground table does, by its id.
 TABLE_TIPS = {
-    "max_speed": "The speed Yoshi runs up to with a direction held. It is halved "
-    "while his tongue is out or his mouth is busy, and while he flutters.",
+    "max_speed": "The speed Yoshi runs up to with a direction held. Halved:\n"
+    "• While his tongue is out or his mouth is busy\n"
+    "• While he flutters",
     "acceleration": "What each frame adds to the speed with a direction held. "
     "Turning is for moving the other way.",
     "coast_speed": "The speed friction brings Yoshi to with no direction held: 0 "
     "where the ground does not slide.",
-    "friction": "What each frame adds toward the coast speed with no direction "
-    "held. It is four times as strong while Yoshi ducks, and half while he is "
-    "dizzy.",
+    "friction": "What each frame adds toward the coast speed with no direction held.\n"
+    "• Four times as strong while Yoshi ducks\n"
+    "• Half while he is dizzy",
 }

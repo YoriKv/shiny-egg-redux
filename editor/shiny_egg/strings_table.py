@@ -28,8 +28,8 @@ from pathlib import Path
 
 from shiny_egg.project import STRINGS_TABLE
 from shiny_egg.project_history import record_files
-from shiny_egg.stages import FONT_TABLE
 from shiny_egg.strings_font import (
+    FONT_TABLE,
     HEX_CONTROL,
     HEX_GLYPH,
     Codec,

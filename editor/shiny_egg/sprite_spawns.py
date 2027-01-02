@@ -18,6 +18,7 @@ Qt-free.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from shiny_egg import sprite_catalog
@@ -40,7 +41,7 @@ class Spawns:
 #: ``CODE_spawn_sprite_active`` or ``CODE_spawn_sprite_init``.
 GENERATORS: dict[int, Spawns] = {
     0x1D7: Spawns((0x0E6,), "Gustys"),  # CODE_main_gusty_gen
-    0x1DC: Spawns((0x13E,), "Flying Fangs"),  # CODE_main_bat_gen_r
+    0x1DC: Spawns((0x13E,), "Flying Fangs"),  # CODE_main_bat_gen_ahead
     0x1DE: Spawns((0x13E,), "Flying Fangs"),  # CODE_main_bat_gen_rl
     0x1E0: Spawns((0x157,), "Wall Lakitus"),  # CODE_main_wall_lakitu_gen
     0x1E5: Spawns((0x152,), "Flutters"),  # CODE_main_flutter_gen
@@ -115,6 +116,12 @@ def pictured(id: int) -> int | None:
     ``None`` for any other."""
     found = generators(id)
     return GENERATORS[found[0]].sprites[0] if found else None
+
+
+def all_pictured(ids: Iterable[int]) -> set[int]:
+    """Each sprite whose art any of sprites ``ids`` is drawn by
+    (:func:`pictured`)."""
+    return {found for id in ids if (found := pictured(id)) is not None}
 
 
 def said(id: int) -> str:

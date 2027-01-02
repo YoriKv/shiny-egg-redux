@@ -4,8 +4,9 @@ tabs.
 Deleting and restoring levels (:mod:`shiny_egg.level_usage`) is a
 :class:`FilesChange`, each file's content before and after; an arrival
 marker's edit of a warp in another level is a :class:`LandingChange`, the
-exit before and after. Each is recorded by content, so it outlives a save,
-and is applied only while what it starts from is still there. A
+exit before and after; a BG scroll setting's nickname, in ``project.json``, is
+a :class:`ScrollNicknameChange`. Each is recorded by content, so it outlives a
+save, and is applied only while what it starts from is still there. A
 :class:`TypingMarker` is a field's refused text: a step that changes no file,
 whose undo puts the field back, removed with no trace when the text goes. The
 :class:`ProjectHistory` shares the workspace's :class:`~shiny_egg.history.Clock`
@@ -26,7 +27,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from shiny_egg.history import Clock, History
 from shiny_egg.levels import level_files
 from shiny_egg.objects import ScreenExit
-from shiny_egg.project import Project
+from shiny_egg.project import Project, nickname
 
 if TYPE_CHECKING:
     from shiny_egg.workspace import Workspace
@@ -102,6 +103,28 @@ class LandingChange:
         return LandingChange(self.level, self.after, self.before)
 
 
+@dataclass(frozen=True)
+class ScrollNicknameChange:
+    """BG scroll setting ``setting``'s nickname ``before`` made ``after``,
+    ``""`` for none. It is written to ``project.json`` as it is made, undone
+    and redone, so it leaves nothing for Save."""
+
+    setting: int
+    before: str
+    after: str
+
+    def inverse(self) -> ScrollNicknameChange:
+        return ScrollNicknameChange(self.setting, self.after, self.before)
+
+    def applies(self, project: Project) -> bool:
+        """Whether the setting still has the nickname the change starts
+        from."""
+        return project.scroll_nicknames.get(self.setting, "") == self.before
+
+    def apply(self, project: Project) -> None:
+        project.set_scroll_nickname(self.setting, self.after)
+
+
 @dataclass(frozen=True, eq=False)
 class TypingMarker:
     """Text left in a window's ``field`` that was refused, so not kept: a
@@ -116,7 +139,7 @@ class TypingMarker:
         return self
 
 
-type Change = FilesChange | LandingChange | TypingMarker
+type Change = FilesChange | LandingChange | ScrollNicknameChange | TypingMarker
 
 
 class ProjectHistory:
@@ -236,12 +259,6 @@ def stock(project: Project, relative: Path) -> bytes | None:
         return None
 
 
-def put(workspace: Workspace, path: Path, data: bytes) -> None:
-    """:meth:`Workspace.put <shiny_egg.workspace.Workspace.put>`, for
-    :mod:`shiny_egg.rom_import.strings`."""
-    workspace.put(path, data)
-
-
 def apply_files(workspace: Workspace, change: FilesChange) -> None:
     """Make ``change`` in ``workspace``'s files: each put as it leaves it
     (:func:`put_content`). An undo applies :meth:`ProjectHistory.peek_undo`'s
@@ -309,3 +326,15 @@ def edit_files(workspace: Workspace, changes: Mapping[Path, str], label: str) ->
     for path, text in changes.items():
         workspace.put(path, text.encode("utf-8"))
     record_files(workspace, before, label)
+
+
+def nickname_scroll(workspace: Workspace, setting: int, text: str, label: str) -> None:
+    """Make ``text`` BG scroll setting ``setting``'s nickname, blank for none,
+    as one undo step called ``label``; none when it has it already."""
+    project = workspace.project
+    change = ScrollNicknameChange(
+        setting, project.scroll_nicknames.get(setting, ""), nickname(text)
+    )
+    if change.before != change.after:
+        change.apply(project)
+        workspace.history.record(change, label)

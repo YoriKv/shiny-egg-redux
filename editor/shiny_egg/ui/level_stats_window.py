@@ -51,11 +51,10 @@ from shiny_egg.ui.findings_view import (
     ISSUES,
     SeverityFilters,
     add_findings,
-    clear,
     text_label,
 )
 from shiny_egg.ui.level_pane import LevelPane
-from shiny_egg.ui.messages import close_box, scrolled
+from shiny_egg.ui.messages import clear_layout, close_box, scrolled
 from shiny_egg.ui.project_windows import ProjectWindow
 from shiny_egg.ui.report_source import ReportSource
 from shiny_egg.ui.theme import follow_theme
@@ -63,9 +62,10 @@ from shiny_egg.workspace import Workspace
 
 TITLE = "Statistics"
 STAGE_HINT = (
-    "Every level of the stage is counted. Stars are the most you can have at "
-    "the goal, including the {start} you start with; the score counts up to "
-    "{stars}. Double-click a level to open it, or click a finding to go to it."
+    "Counts every level of the stage.\n"
+    "• Stars: the most you can have at the goal, including the {start} you start "
+    "with; the score counts up to {stars}\n"
+    "• Double-click a level to open it, or click a finding to go to it"
 )
 STAGE_COLUMNS = ("Level", "Red coins", "Flowers", "Stars", "Coins", "Item Memory")
 RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -201,7 +201,7 @@ class LevelStatsWindow(ProjectWindow):
         self._changed()
 
     def _clear(self) -> None:
-        clear(self._sections)
+        clear_layout(self._sections)
         self.level_header = None
         self.level_counts = None
         self.stage_tables = []

@@ -3,17 +3,25 @@
 Camera Preview's math (``docs/editor/canvas.md``): the game derives BG2's
 and BG3's scroll from the camera every frame (``CODE_04FD28``, the multiply
 in ``FXCODE_0993B3``), each axis at a rate the header's BG scroll setting
-picks from ``DATA_04FB6E``'s tables, and the gradient's first line from the
-camera's Y. ``docs/yi/bg23-rendering.md`` §5 is the derivation. The camera is
-Layer 1's scroll: the level pixel at the screen's top-left corner.
+picks from its tables (:mod:`yi_tools.scroll_settings`), and the gradient's
+first line from the camera's Y. ``docs/yi/bg23-rendering.md`` §5 is the
+derivation. The camera is Layer 1's scroll: the level pixel at the screen's
+top-left corner.
 
 Qt-free.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
+
+from yi_tools.scroll_settings import (
+    BG3_Y,
+    follows_camera,
+    signed,
+    word,
+)
 
 #: The screen, in pixels.
 SCREEN_WIDE = 256
@@ -29,20 +37,18 @@ CAMERA_BOTTOM = 0x070C
 FLOOR = 0x070C
 BG2_ANCHOR = 0x0326
 BG3_ANCHOR = 0x0126
-#: The rate tables, ``DATA_04FB6E`` on: BG2 X, BG2 Y, BG3 X, BG3 Y, a word
-#: per BG scroll setting each.
-RATE_TABLES = 4
-SETTINGS = 32
-RATE_BYTES = RATE_TABLES * SETTINGS * 2
 #: Under BG1 tileset 3, BG3's X rate is 0; under BG3 tileset $1C, its Y rate
 #: (``CODE_04FE43``).
 STILL_BG3_X_TILESET = 0x03
 STILL_BG3_Y_TILESET = 0x1C
 #: BG3 tileset $2D puts BG3 on the camera, plus an eighth of a frame count
-#: on X that a still picture leaves out. BG3 tilesets $01 and $1A add a
-#: frame count and an offset taken at the load to BG3's scroll, also left
-#: out (``docs/yi/bg23-rendering.md`` §5.2).
+#: on X that a still picture leaves out. The drifting tilesets add a frame
+#: count and an offset taken at the load to BG3's scroll, also left out
+#: (``docs/yi/bg23-rendering.md`` §5.2). Under BG3 tileset $01 the rate
+#: tables never write BG3's Y: its bands put it on the camera's (§6.2).
 CAMERA_BG3_TILESET = 0x2D
+DRIFTING_ACROSS_TILESET = 0x01
+DRIFTING_TILESET = 0x1A
 #: The gradient's streams advance a line every this many camera rows.
 GRADIENT_ROWS_A_LINE = 8
 
@@ -61,21 +67,19 @@ class Rates:
 
 
 def rates(table: bytes, setting: int, bg1_tileset: int, bg3_tileset: int) -> Rates:
-    """The rates of BG scroll ``setting`` in ``table``
-    (:attr:`LevelSnapshot.scroll_rates`), as the tilesets change them."""
-    if len(table) != RATE_BYTES:
-        raise ValueError(f"the rate tables are {len(table)} bytes, not {RATE_BYTES}")
+    """The rates of BG scroll ``setting`` in ``table``, the bytes of
+    :data:`yi_tools.scroll_settings.TABLES`, as the tilesets change them."""
+    held = Rates(*(word(table, at, setting) for at in range(BG3_Y + 1)))
+    return under_tilesets(held, bg1_tileset, bg3_tileset)
 
-    def rate(at: int) -> int:
-        offset = (at * SETTINGS + setting) * 2
-        return int.from_bytes(table[offset : offset + 2], "little")
 
-    return Rates(
-        rate(0),
-        rate(1),
-        0 if bg1_tileset == STILL_BG3_X_TILESET else rate(2),
-        0 if bg3_tileset == STILL_BG3_Y_TILESET else rate(3),
-    )
+def under_tilesets(held: Rates, bg1_tileset: int, bg3_tileset: int) -> Rates:
+    """``held``, a setting's rates, as a level's tilesets change them."""
+    if bg1_tileset == STILL_BG3_X_TILESET:
+        held = replace(held, bg3_x=0)
+    if bg3_tileset == STILL_BG3_Y_TILESET:
+        held = replace(held, bg3_y=0)
+    return held
 
 
 class Snap(Enum):
@@ -115,8 +119,7 @@ def camera_at(x: float, y: float, snap: Snap = Snap.NONE) -> tuple[int, int]:
 def _scaled(distance: int, rate: int) -> int:
     """``FXCODE_0993B3``'s multiply of a whole ``distance`` by a signed 8.8
     ``rate``, as a word."""
-    signed = rate - 0x10000 if rate & 0x8000 else rate
-    return distance * signed >> 8 & 0xFFFF
+    return distance * signed(rate) >> 8 & 0xFFFF
 
 
 def scroll_x(camera: int, rate: int) -> int:
@@ -130,7 +133,7 @@ def scroll_y(camera: int, rate: int, anchor: int) -> int:
     camera's own Y for a rate with its top bit set."""
     if rate == 0:
         return 0
-    if rate & 0x8000:
+    if follows_camera(rate):
         return camera
     return max(0, anchor - _scaled(FLOOR - camera, rate))
 
@@ -139,7 +142,7 @@ def scroll_y(camera: int, rate: int, anchor: int) -> int:
 class Scroll:
     """BG2's and BG3's scroll, X then Y, as the game keeps it
     (``!RAM_YI_Global_Layer2XPosLo`` on): the layer's pixel at the screen's
-    top-left corner, wrapping round its tilemap. The PPU holds Y modulo
+    top-left corner, wrapping around its tilemap. The PPU holds Y modulo
     1024."""
 
     bg2: tuple[int, int]
@@ -157,6 +160,8 @@ def scroll(
     pixel more."""
     if bg3_tileset == CAMERA_BG3_TILESET:
         bg3 = (x, y)
+    elif bg3_tileset == DRIFTING_ACROSS_TILESET:
+        bg3 = (scroll_x(x, level_rates.bg3_x), y)
     else:
         bg3 = (
             scroll_x(x, level_rates.bg3_x),

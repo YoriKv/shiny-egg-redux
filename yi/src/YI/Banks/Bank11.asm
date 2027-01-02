@@ -2,10 +2,10 @@
 ;# Bank11.asm -- bank $11 mini-battle / mini-game code + per-mini-battle level data blobs.
 ;#
 ;# Bank $11 holds the dispatcher and per-type state code for the two "side activity" game modes:
-;#   * gamemode $2E -- "bandit minigame" (chase / coin-grab / item-card / watermelon minigames after a level)
-;#   * gamemode $30 -- "miniboss / mini battle" (cave room with a small enemy crew, e.g. Bandit fights)
-;# Both modes are entered through CODE_gm2e_main_bandit_minigame and CODE_gm30_miniboss_battle; the per-instance variant (which specific
-;# minigame or which mini battle) is selected by `!RAM_YI_Level_BanditMinigameLo` (the "sub-mode" index) and indexed through
+;#   * gamemode $2E -- sets up a mini-battle against the Bandit, entered by a level's exit or the world map's menu
+;#   * gamemode $30 -- runs it
+;# The modes are CODE_gm2e_main_bandit_minigame and CODE_gm30_miniboss_battle; which battle is
+;# `!RAM_YI_Level_BanditMinigameLo` (the "sub-mode", twice the battle's number), which indexes
 ;# the pointer tables that follow each entry point.
 ;#
 ;# After all the dispatch + per-variant code, the bank's tail is a run of level files, listed in
@@ -18,7 +18,7 @@
 ;#                        - red-balloon mini-battle (init + main)
 ;#                        - bandit_2 / bandit_3 / bandit_4 mini-battles
 ;#                        - coin cannon, coin mini-battle, watermelon-pot mini-battle
-;#                        - item card (post-level pick-a-prize screen)
+;#                        - item card (the prize for winning)
 ;#   $11:CA15-$11:FD91  per-mini-battle LevelData blobs (object/sprite/exit streams)
 ;#   $11:FD92+          garbage data (V1.1) or free-space pad (V1.0)
 ;#
@@ -43,10 +43,11 @@ macro YIBank11Macros(StartBank, EndBank)
 ;   CODE_119D5A                -- bank-local pre-init.
 ;   CODE_init_oam_and_bg3_tilemap                -- CODE_init_oam_and_bg3_tilemap.
 ;   CODE_prepare_in_level_states                -- CODE_prepare_in_level_states.
-;   CODE_init_oam_buffer                -- CODE_clear_all_sprites / CODE_init_oam_buffer.
+;   CODE_clear_all_sprites      -- the sprite slots.
+;   CODE_init_oam_buffer        -- the OAM buffer.
 ;   !RAM_YI_Global_BeginSuperFXProcessingRt  (with FXCODE_08B1EF) -- GSU init.
-; Exits with M=8/X=16, sets gamemode to $2F (in-level handler) so the
-; next NMI tick continues into normal-level processing.
+; Opens the battle's title message and sets gamemode to $2F, the fade before
+; CODE_gm30_miniboss_battle.
 ;-------------------------------------------------------------------------
 CODE_118000:
 CODE_gm2e_main_bandit_minigame:
@@ -145,8 +146,8 @@ DATA_bandit_minigame_init_ptrs:                                  ; descriptive a
 	dw CODE_1180F4
 	dw CODE_11B6DC
 	dw CODE_init_mini_battle_gather_coins
-	dw CODE_init_mini_battle_pop_balloons_left
-	dw CODE_init_mini_battle_pop_balloons_right
+	dw CODE_init_mini_battle_pop_balloons_still
+	dw CODE_init_mini_battle_pop_balloons_moving
 	dw CODE_11B764
 	dw CODE_1180E5
 	dw CODE_init_mini_battle_watermelon_spit
@@ -268,9 +269,8 @@ CODE_118194:
 ; Raidenthequick alias: CODE_gm30_miniboss_battle.
 ; If a message box is open, ticks the message subsystem (CODE_message_box_handler_entry);
 ; otherwise dispatches into the per-variant tick at DATA_mini_battle_main_ptrs,x where
-; x = `!RAM_YI_Level_BanditMinigameLo` (sub-mode). The variant pointers reuse the same routines
-; as the gamemode $2E dispatcher (DATA_bandit_minigame_init_ptrs), confirming gm$2E and
-; gm$30 share their per-variant Main bodies.
+; x = `!RAM_YI_Level_BanditMinigameLo` (sub-mode), whose inits are
+; DATA_bandit_minigame_init_ptrs.
 ;-------------------------------------------------------------------------
 CODE_1181D9:
 CODE_gm30_miniboss_battle:                                       ; descriptive alias
@@ -286,7 +286,7 @@ CODE_1181EA:
 	PLB
 	RTL
 
-; Per-variant Main pointer table for gamemodes $2E/$30. Indexed by `!RAM_YI_Level_BanditMinigameLo`.
+; Per-variant Main pointer table for gamemode $30. Indexed by `!RAM_YI_Level_BanditMinigameLo`.
 DATA_1181F2:
 DATA_mini_battle_main_ptrs:                                      ; descriptive alias
 	dw CODE_11825E
@@ -1975,10 +1975,9 @@ CODE_119178:
 ; the result wallpaper, music and banner queued; 2, CODE_1192B6: BG2 moved
 ; onto the wallpaper; 3, CODE_1191DF: the wallpaper drifting until the
 ; battle leaves. A battle's main calls it each frame once it has ended
-; (gather coins' CODE_11AEAC); so does the AmbSpr $22D popup tail on its first
-; frame. Does NOT itself award the 1up -- the 1up SFX was queued earlier by
-; CODE_009A96 (= CODE_ambient_helper_init_1up_popup_state) at $22B's spawn
-; site.
+; (gather coins' CODE_11AEAC); in Popping Balloons AmbSpr $22D does, once its
+; timer has run out. Gives no life: the 1up sound that goes with $22D is queued by
+; CODE_ambient_helper_init_winning_balloon_end as it spawns.
 CODE_1191B8:
 CODE_bonus_game_state_dispatcher:
 	SEP.b #$20
@@ -3051,20 +3050,21 @@ CODE_119D62:
 	RTL
 
 ;-------------------------------------------------------------------------
-; CODE_init_mini_battle_pop_balloons_left / CODE_init_mini_battle_pop_balloons_right -- Per-variant init for the popping-balloons
+; CODE_init_mini_battle_pop_balloons_still / CODE_init_mini_battle_pop_balloons_moving -- Per-variant init for the popping-balloons
 ; mini-battle (gm2e/gm30 sub-mode slots 5 and 6 in DATA_bandit_minigame_init_ptrs). The two
-; entry points just seed $113C with 0 vs 1 (left/right facing variant)
-; then drop into the shared init body at CODE_119D9D. Spawns 2x sprite
+; entry points seed $113C with 0 (platforms still, prize 10 stars) or 1
+; (platforms moving, 20 stars), then share the body at CODE_119D9D.
+; Spawns 2x sprite
 ; $1B4 (CheckeredPlatform), 10x sprite $1B6 (Balloon), and 1x sprite
 ; $1B5 (PoppingBalloonsBandit) to populate the arena.
 ;-------------------------------------------------------------------------
-CODE_init_mini_battle_pop_balloons_left:
+CODE_init_mini_battle_pop_balloons_still:
 CODE_119D91:
 	REP.b #$20
 	LDA.w #$0000
 	BRA.b CODE_119D9D
 
-CODE_init_mini_battle_pop_balloons_right:
+CODE_init_mini_battle_pop_balloons_moving:
 CODE_119D98:
 	REP.b #$20
 	LDA.w #$0001
@@ -3166,9 +3166,10 @@ CODE_119E4E:
 ;-------------------------------------------------------------------------
 ; CODE_main_mini_battle_pop_balloons -- Per-variant main tick for the popping-balloons mini-battle
 ; (gm2e/gm30 sub-mode slots 5 and 6 in DATA_mini_battle_main_ptrs). Each frame: clears
-; OAM, latches the player coords for the bandit's projectile AI, and
-; advances per-sub-state from $7E:1104 with the standard render+SuperFX
-; pipeline.
+; OAM and copies Yoshi's position to $1142/$1144 for the Bandit. While
+; $7E:1104 is set (a balloon or the Bandit has thrown Yoshi) his input is
+; cleared until he lands. Then, unless the battle is won ($10F4), moves
+; Yoshi, and runs the sprites when no message is open.
 ;-------------------------------------------------------------------------
 CODE_main_mini_battle_pop_balloons:
 CODE_119E88:
@@ -3406,12 +3407,13 @@ CODE_11A05F:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Sprite $1B4 -- Checkered Platform (mini-battle "Watch out below!"-style room).
+; Sprite $1B4 -- Checkered Platform (mini-battle "Pop the balloons" room).
 ; Raidenthequick alias: init_mini_battle_checkered_platform.
 ; Init: pulls per-slot X/Y from DATA_11A0B2/DATA_11A0CA using a slot counter
-; at $10FE, optionally seeds the X-speed from DATA_11A0E2 (alternating
-; left/right via $113C), and stamps its OAM index into $1100,y so the
-; "main" tick can find this platform by slot.
+; at $10FE, takes its X-speed from DATA_11A0E2 if $113C is set and stands
+; still if not, and puts its sprite slot in $1100 (the first platform) or
+; $1102 (the second), for the balloons on it and for Yoshi's footing
+; (CODE_119FD2).
 ;-------------------------------------------------------------------------
 YI_NorSpr1B4_MinigameCheckeredPlatform_Init:
 ;$11A08D
@@ -3447,8 +3449,8 @@ DATA_11A0E2:
 ;-------------------------------------------------------------------------
 ; Sprite $1B6 -- Red Balloon (mini-battle "Pop the balloons" room).
 ; Raidenthequick alias: init_mini_battle_red_balloon.
-; Same slot-pull pattern as $1B4 but uses $1100/$1102 to remember the
-; first two balloons by OAM index (mini-battle scoring tracks them).
+; Takes its X/Y as $1B4 does, from the same counter. The first two balloons
+; keep a platform's sprite slot, $1100 or $1102, in $78,x and ride on it.
 ;-------------------------------------------------------------------------
 YI_NorSpr1B6_MinigameBalloon_Init:
 ;$11A0E6
@@ -3479,8 +3481,8 @@ CODE_11A10D:
 ;-------------------------------------------------------------------------
 ; Sprite $1B4 Main tick -- Checkered Platform.
 ; Raidenthequick alias: main_mini_battle_checkered_platform.
-; Drives left/right motion + edge-bounce; clears the platform once the
-; mini-battle's win condition flag ($10F4) is set.
+; Turns the platform around at the ends of its half of the room, and stops
+; it once the mini-battle is won ($10F4).
 ;-------------------------------------------------------------------------
 YI_NorSpr1B4_MinigameCheckeredPlatform_Main:
 ;$11A111
@@ -3538,7 +3540,10 @@ CODE_11A174:
 ;-------------------------------------------------------------------------
 ; Sprite $1B6 Main tick -- Red Balloon.
 ; Raidenthequick alias: main_mini_battle_red_balloon.
-; Idle bob; on pop, awards minigame points and despawns.
+; Keeps a riding balloon over its platform, then runs DATA_11A193 by $76,x:
+; idle, tilting or sinking under whoever lands on it, and the two pops
+; (Yoshi's CODE_11A514, the Bandit's CODE_11A22B), which despawn it and ask
+; CODE_bandit_minigame_balloon_result whether it was the winning one.
 ;-------------------------------------------------------------------------
 YI_NorSpr1B6_MinigameBalloon_Main:
 ;$11A175
@@ -3641,7 +3646,7 @@ CODE_11A22B:
 	CMP.w #$0060
 	BCS.b CODE_11A2B5
 	JSL.l CODE_03A31E
-	JSR.w CODE_bandit_minigame_coin_result_rng
+	JSR.w CODE_bandit_minigame_balloon_result
 	CMP.w #!Define_YI_AmbSpr22B
 	BNE.b CODE_11A256
 	INC.w $10F4
@@ -3993,7 +3998,7 @@ CODE_11A514:
 
 CODE_11A527:
 	JSL.l CODE_03A31E
-	JSR.w CODE_bandit_minigame_coin_result_rng
+	JSR.w CODE_bandit_minigame_balloon_result
 	NOP
 	CMP.w #!Define_YI_AmbSpr22B
 	BNE.b CODE_11A5B3
@@ -4102,14 +4107,14 @@ CODE_11A5FA:
 	JSR.w CODE_11A4F4
 	RTL
 
-; Bandit minigame coin-result RNG. Returns either $022B (jackpot row
-; head) or $022C (regular row head) -- the consumer code at
-; CODE_11A22B / CODE_11A527 then JSL CODE_spawn_ambient_sprite with
-; the result. Selected outcome cascades into the bonus-game 1up popup
-; chain (see CODE_ambient_main_bonus_1up_jackpot_head /
-; CODE_ambient_main_bonus_1up_regular_head in Bank00).
+; Decides, at each pop of the Popping Balloons mini-battle,
+; whether the balloon is the winning one. It is when a random number from 0
+; to 31 is below DATA_11A657's entry for the pop, counted by $1130; the 10th
+; always is. Returns the ambient sprite the balloon leaves, for the callers
+; CODE_11A22B and CODE_11A527 to spawn: $022B for the winning one, $022C for
+; any other. A win leaves $1130 negative, so nothing wins after it.
 CODE_11A61A:
-CODE_bandit_minigame_coin_result_rng:
+CODE_bandit_minigame_balloon_result:
 	PHY
 	JSL.l CODE_random_number_gen
 	LDY.w $1130
@@ -4287,7 +4292,7 @@ CODE_11A775:
 ;-------------------------------------------------------------------------
 ; Sprite $1B5 -- Bandit (popping-balloons mini-battle variant).
 ; Raidenthequick alias: init_mini_battle_bandit_2 / main_mini_battle_bandit_2.
-; Companion sprite to $1B6 (red balloons): the bandit pops/scores balloons.
+; Races Yoshi to pop the winning balloon ($1B6), by landing on them.
 ;-------------------------------------------------------------------------
 YI_NorSpr1B5_PoppingBalloonsBandit_Init:
 ;$11A77A
@@ -7946,8 +7951,8 @@ CODE_11C506:
 ; CODE_main_mini_battle_watermelon_spit_2p -- Per-variant main tick for the two-player watermelon
 ; seed-spit mini-battle (gm2e/gm30 sub-mode slot 10 in DATA_mini_battle_main_ptrs).
 ; Per-frame OAM clear + render + SuperFX tick, with a victory-pose branch
-; once $7E:1100 / $7E:1102 (the two players' remaining-watermelon counts)
-; resolve.
+; once $7E:1100 or $7E:1102, the two players' health, is 0. It starts at 8
+; and a seed takes 2.
 ;-------------------------------------------------------------------------
 CODE_main_mini_battle_watermelon_spit_2p:
 CODE_11C5FA:
@@ -7984,9 +7989,9 @@ CODE_11C632:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Sprite $1B9 -- Bandit phase-2 (advanced seed-spitting mini-battle).
+; Sprite $1B9 -- Bandit moved by controller 2 (two-player seed-spitting mini-battle).
 ; Raidenthequick aliases: init_mini_battle_bandit_4 / main_mini_battle_bandit_4.
-; A faster / harder seed-spit bandit variant (the "P2" suggests phase 2).
+; The second player's side in place of $1B7; its health is $1102.
 ;-------------------------------------------------------------------------
 YI_NorSpr1B9_P2SeedSpittingMinigameBandit_Init:
 ;$11C640
@@ -8308,25 +8313,21 @@ DATA_11C8C0:
 	dw FXDATA_538000+$0070,FXDATA_538000+$2070,FXDATA_538000+$008C,FXDATA_538000+$0054,FXDATA_538000+$00A8,FXDATA_538000+$001C,FXDATA_538000+$208C,FXDATA_538000+$208C
 	dw FXDATA_538000+$20A8,FXDATA_538000+$2000,FXDATA_538000+$201C,FXDATA_538000+$2038
 
-; Item-Card card-face graphic-data pointers, indexed by the sprite's wildcard
-; slot ($18,x). NOT a prize selector -- only 3 distinct pointers populate the
-; 12 slots (DATA_5FC860 x9, DATA_5FDFFC x2, DATA_5FC87E x1), so the variant
-; byte picks which of three card-face graphic blobs to render, not which
-; prize the card awards. (The actual prize selection is driven by
-; $701978,x and the ($1170 - $03) + $0A formula in the bonus-game dispatcher.)
-DATA_item_card_face_graphic_ptr:
+; The Item Card's palette for each prize, 1 to 12, by the prize number in
+; $18,x ($701978). The faces' graphics are DATA_11C8C0, by the same
+; number.
+DATA_item_card_palette_ptr:
 DATA_11C8D8:
 	dw DATA_5FC860,DATA_5FDFFC,DATA_5FC860,DATA_5FC860,DATA_5FC860,DATA_5FC860,DATA_5FC87E,DATA_5FC860
 	dw DATA_5FDFFC,DATA_5FC860,DATA_5FC860,DATA_5FC860
 
 ;-------------------------------------------------------------------------
-; Sprite $011 -- Item Card (the post-level pick-a-prize screen sprite).
+; Sprite $011 -- Item Card (the prize for winning a mini-battle).
 ; Raidenthequick alias: init_item_card / main_item_card.
-; Picks one of three card-face graphic blobs from DATA_item_card_face_graphic_ptr
-; (NOT a prize selector -- only 3 distinct pointers for 12 slots; the real prize
-; lookup happens elsewhere via $701978,x), then copies $1C bytes of card-face
-; graphic data into the SuperFX scratch RAM at $7021C2 (used by CODE_03AE60
-; to render the spinning card).
+; Copies the prize's palette (DATA_item_card_palette_ptr, by the prize
+; number in $18,x, which the spawner writes as $701978), 15 colors, to the
+; palette mirror from color $E1, then draws the prize's face (DATA_11C8C0)
+; with FXCODE_089BE1.
 ;-------------------------------------------------------------------------
 YI_NorSpr011_ItemCard_Init:
 ;$11C8F0

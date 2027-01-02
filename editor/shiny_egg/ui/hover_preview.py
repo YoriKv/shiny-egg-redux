@@ -26,7 +26,7 @@ from shiny_egg.ui.device_pixels import Magnification
 #: or a small sprite is zoomed many times, a screen-wide object shown 1:1.
 PREVIEW_BOX = 192
 
-#: The room round the picture, inside the border.
+#: The room around the picture, inside the border.
 PREVIEW_PADDING = 6
 
 #: How long the pointer rests on a row with no picture before one is asked

@@ -21,7 +21,7 @@ from typing import Any
 from yi_tools import rom_map
 from yi_tools.build_outputs import symbol_files
 from yi_tools.patches import GENERATED_DIR, SUFFIX
-from yi_tools.symbols import SymbolTable, names_a_place
+from yi_tools.symbols import SymbolTable, format_address, names_a_place
 
 #: The 65816's status bits, high to low: upper case where set.
 STATUS_FLAGS = "NVMXDIZC"
@@ -94,11 +94,6 @@ def _hex(value: int, digits: int = 2) -> str:
     return f"${value:0{digits}X}"
 
 
-def bus_address(address: int) -> str:
-    """``$BB:AAAA``."""
-    return f"${address >> 16:02X}:{address & 0xFFFF:04X}"
-
-
 @dataclass(frozen=True)
 class Call:
     """A frame of the call chain: the ``JSR``/``JSL`` at :attr:`source`, or
@@ -122,7 +117,7 @@ class Call:
 
 
 def _place(address: int, label: str) -> str:
-    return f"{bus_address(address)} ({label})" if label else bus_address(address)
+    return f"{format_address(address)} ({label})" if label else format_address(address)
 
 
 @dataclass(frozen=True)
@@ -136,7 +131,7 @@ class Traced:
 
     def as_text(self) -> str:
         label = f"  {self.label}" if self.label else ""
-        return f"{bus_address(self.pc)}  {self.text}{label}"
+        return f"{format_address(self.pc)}  {self.text}{label}"
 
 
 #: What the hardware makes of a register, for those it gives a role
@@ -193,11 +188,11 @@ class SuperFX:
     def where(self) -> str:
         """Its program counter, with the label or the memory it is in."""
         if self.in_ram:
-            return f"{bus_address(self.pc)} (in SuperFX RAM)"
+            return f"{format_address(self.pc)} (in SuperFX RAM)"
         if not self.label:
-            return bus_address(self.pc)
+            return format_address(self.pc)
         offset = f"+{_hex(self.label_offset)}" if self.label_offset else ""
-        return f"{bus_address(self.pc)} ({self.label}{offset})"
+        return f"{format_address(self.pc)} ({self.label}{offset})"
 
     def flags(self) -> str:
         return ", ".join(name for bit, name in SFR_BITS if self.sfr >> bit & 1)
@@ -238,7 +233,9 @@ class SuperFX:
             )
         if self.ram_executed:
             runs = ", ".join(
-                bus_address(a) if a == b else f"{bus_address(a)}-{bus_address(b)}"
+                format_address(a)
+                if a == b
+                else f"{format_address(a)}-{format_address(b)}"
                 for a, b in self.ram_executed
             )
             rows.append(f"It executed its RAM this run: {runs}.")
@@ -303,7 +300,7 @@ class CrashReport:
     #: The innermost :data:`MAX_CALLS` frames of the debugger's call stack,
     #: outermost first.
     calls: tuple[Call, ...] = ()
-    #: For a hang, the frames run without the game's loop going round; for
+    #: For a hang, the frames run without the game's loop going around; for
     #: :data:`SUPERFX_RUNNING`, the frames the SuperFX ran through.
     stalled: int = 0
     #: The SuperFX as the stop found it.
@@ -328,9 +325,9 @@ class CrashReport:
         """The 65816's address, ``$BB:AAAA``, with its label when it has
         one."""
         if not self.label:
-            return bus_address(self.address)
+            return format_address(self.address)
         offset = f"+{_hex(self.label_offset)}" if self.label_offset else ""
-        return f"{bus_address(self.address)} ({self.label}{offset})"
+        return f"{format_address(self.address)} ({self.label}{offset})"
 
     @property
     def place(self) -> int:
@@ -359,7 +356,7 @@ class CrashReport:
     @property
     def _guarded_at(self) -> str:
         if self.access is not None and self.cause in (SUPERFX_WRITE, SUPERFX_READ):
-            return bus_address(self.access)
+            return format_address(self.access)
         if self.cause in SUPERFX_CAUSES:
             return self.superfx.where
         return self.where

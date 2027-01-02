@@ -260,9 +260,6 @@ class SymbolTable:
             base = self.names[base]
         return base + offset
 
-    def names_at(self, addr: int) -> list[str]:
-        return self.by_addr.get(fold_mirror(addr), [])
-
     def label_at(
         self, addr: int, keep: Callable[[str], bool] | None = None
     ) -> Located | None:
@@ -365,7 +362,7 @@ def free_runs(
     runs = []
     for number, pair in halves.items():
         if not {"start", "end"} <= pair.keys():
-            raise ValueError(f"free bytes run {number} is labelled at one end only")
+            raise ValueError(f"free bytes run {number} is labeled at one end only")
         name, start = pair["claimed" if "claimed" in pair else "start"]
         end = pair["end"][1]
         if not pair["start"][1] <= start <= end:

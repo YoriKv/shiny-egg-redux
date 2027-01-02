@@ -51,7 +51,7 @@ through a :class:`~shiny_egg.workspace.Reads`, so a staged edit counts.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -186,17 +186,23 @@ def loaded_graphics(reads: Reads, level: int) -> Graphics | None:
     return level_graphics(reads, level) if feature_on(reads) else None
 
 
+def _shown[T](
+    loaded: Callable[[Reads, int], T | None], reads: Reads | None, level: int | None
+) -> T | None:
+    if reads is None or level is None:
+        return None
+    try:
+        return loaded(reads, level)
+    except LevelSettingsError:
+        return None
+
+
 def shown_graphics(reads: Reads | None, level: int | None) -> Graphics | None:
     """:func:`loaded_graphics` for a reader beside the canvas, the current
     level's: ``None`` with no workspace or level, and for a records file that
     cannot be read, whose reason the level pane's gather says in the status bar
     (:mod:`shiny_egg.settings_preview`)."""
-    if reads is None or level is None:
-        return None
-    try:
-        return loaded_graphics(reads, level)
-    except LevelSettingsError:
-        return None
+    return _shown(loaded_graphics, reads, level)
 
 
 def every_loaded_graphics(reads: Reads) -> dict[int, Graphics]:
@@ -358,12 +364,7 @@ def loaded_tilemaps(reads: Reads, level: int) -> Tilemaps | None:
 def shown_tilemaps(reads: Reads | None, level: int | None) -> Tilemaps | None:
     """:func:`loaded_tilemaps` for a reader beside the canvas, as
     :func:`shown_graphics` is."""
-    if reads is None or level is None:
-        return None
-    try:
-        return loaded_tilemaps(reads, level)
-    except LevelSettingsError:
-        return None
+    return _shown(loaded_tilemaps, reads, level)
 
 
 def every_loaded_tilemaps(reads: Reads) -> dict[int, Tilemaps]:

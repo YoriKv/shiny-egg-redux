@@ -120,7 +120,7 @@ class NameDialog(QDialog):
 
     @classmethod
     def ask(cls, root: Path, parent: QWidget | None = None) -> str | None:
-        """The name typed, or ``None`` if cancelled."""
+        """The name typed, or ``None`` if canceled."""
         dialog = cls(root, parent)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
@@ -132,7 +132,7 @@ class ChooseProjectDialog(QDialog):
 
     Shown whenever no project is open, so its dismiss button is **Quit**:
     there is no answer that leaves the editor running without a project. A
-    project that cannot be opened is listed greyed, with the reason as its
+    project that cannot be opened is listed grayed, with the reason as its
     tooltip; it can be selected and deleted, never opened. Delete moves the
     selected project's folder to the system trash, once confirmed.
     """

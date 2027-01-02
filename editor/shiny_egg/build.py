@@ -105,7 +105,7 @@ import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
@@ -153,6 +153,7 @@ from shiny_egg.project import (
     file_stamps,
     prune_empty,
 )
+from shiny_egg.track_files import link_or_copy
 from shiny_egg.workspace import saved
 from yi_tools.advanced_level_settings import LevelSettings, SettingsError
 from yi_tools.asar import AsarError
@@ -251,24 +252,24 @@ class Merged:
     fingerprint: str
     #: The same, less what the preview layer shows without a build: equal
     #: digests show equal levels, the preview's sets laid over the ROM.
-    shown: str = ""
+    shown: str
     #: The stamp of each file of the overlay's :data:`ASSET_FOLDERS`, by its
     #: path relative to the overlay as POSIX.
-    assets: dict[str, Stamp] = field(default_factory=dict)
+    assets: dict[str, Stamp]
     #: The same of each level file of the overlay.
-    levels: dict[str, Stamp] = field(default_factory=dict)
+    levels: dict[str, Stamp]
     #: The project's enabled patches, in apply order.
-    patches: tuple[Path, ...] = ()
+    patches: tuple[Path, ...]
     #: The project's custom sprites, by ID, and each file's SHA-256 by its
     #: stem (:func:`shiny_egg.custom_sprites.digests`).
-    sprites: tuple[CustomSprite, ...] = ()
-    sprite_files: dict[str, str] = field(default_factory=dict)
+    sprites: tuple[CustomSprite, ...]
+    sprite_files: dict[str, str]
     #: Each ID's enabled sprite patches
     #: (:func:`shiny_egg.custom_sprites.patch_digests`).
-    sprite_patches: dict[str, list[list[str]]] = field(default_factory=dict)
+    sprite_patches: dict[str, list[list[str]]]
     #: The music folder's files, by path in it, with their stamps
     #: (:func:`shiny_egg.project_audio.stamps`); empty without one.
-    music: dict[str, Stamp] = field(default_factory=dict)
+    music: dict[str, Stamp]
 
 
 @dataclass(frozen=True)
@@ -322,13 +323,6 @@ def _stamps(root: Path) -> dict[Path, Stamp]:
     return found
 
 
-def _link_or_copy(source: Path, destination: Path) -> None:
-    try:
-        os.link(source, destination)
-    except OSError:
-        shutil.copy2(source, destination)
-
-
 def _source_stamps(root: Path) -> dict[Path, Stamp]:
     """:func:`_stamps` of a checkout root, less a partial file a killed
     ``yi extract`` left (:func:`~yi_tools.paths.is_partial`): it is never
@@ -359,7 +353,7 @@ def _reconcile(
         parent.mkdir(parents=True, exist_ok=True)
 
     def copy(relative: Path) -> None:
-        replace_file(destination / relative, partial(_link_or_copy, source / relative))
+        replace_file(destination / relative, partial(link_or_copy, source / relative))
 
     _spread(copy, stale)
     for relative in have.keys() - want.keys() - overlaid:
@@ -419,7 +413,8 @@ def _check_added_levels(project: Project) -> None:
 
     if found := added_levels.leads(project, {}):
         raise BuildError(
-            f"{project.name}: {' '.join(found)} Switch it on in Project > Features."
+            f"{project.name}: {' '.join(found)} Turn on {ADDITIONAL_LEVEL_IDS.name} "
+            "in Project > Features to build it."
         )
 
 

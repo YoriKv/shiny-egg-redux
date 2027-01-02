@@ -145,6 +145,7 @@ class _Held:
                     request.sprites,
                     request.wanted,
                     dict(request.changed),
+                    request.bg2_rates,
                 )
             )
         return protocol.encode_snapshot(
@@ -267,7 +268,7 @@ def _read_requests(stream: BinaryIO, held: _Held, inbox: queue.SimpleQueue) -> N
         except protocol.ProtocolError:
             inbox.put(None)
             return
-        if header.get("op") == protocol.BUTTONS_OP:
+        if header.get("op") == protocol.HoldButtons.op:
             held.hold_buttons(int(header["buttons"]))
             continue
         inbox.put((header, blobs))

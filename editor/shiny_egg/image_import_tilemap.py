@@ -50,6 +50,7 @@ from shiny_egg.tilemap_layers import LayerPicture
 from shiny_egg.tilemap_tools import Box
 from shiny_egg.tilemaps import LevelKey, Shown, Sources, placement, scenes
 from shiny_egg.tiles import CHARACTER_SIDE, TILE_NUMBER, character_address
+from shiny_egg.wording import quantity
 
 #: The step of the window's history an import is, and the step of the
 #: project's its made colors are.
@@ -66,7 +67,7 @@ class Overwrite(Enum):
     picture's area uses now and nothing else uses, and blank ones no
     tilemap uses; any no tilemap uses outside the area; or any this tilemap
     does not use outside the area, whatever other tilemaps draw. "No
-    tilemap" is every tilemap the catalogue lists, on the scenes that show
+    tilemap" is every tilemap the catalog lists, on the scenes that show
     it (:func:`others_use`)."""
 
     AREA_AND_BLANK = auto()
@@ -366,7 +367,7 @@ class Plan:
     warnings: tuple[str, ...]
 
     @property
-    def passes(self) -> bool:
+    def passed(self) -> bool:
         return all(limit.passed for limit in self.limits)
 
 
@@ -437,12 +438,10 @@ def plan(
     tiles = {target.keys[number]: character(picture, number) for number in written}
     edits = _edits(target, result) if make else {}
     if make and colors.passed:
-        changed = len(edits)
         colors = Limit(
             "Colors",
             True,
-            f"{colors.text}; {changed} color{'' if changed == 1 else 's'} "
-            f"change in the project",
+            f"{colors.text}; {quantity(len(edits), 'color')} change in the project",
         )
     shared = sorted({name for key in tiles for name in target.others.get(key, ())})
     if shared:

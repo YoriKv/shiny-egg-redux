@@ -48,6 +48,7 @@ from pathlib import Path
 from yi_tools.asm_lex import unquoted
 from yi_tools.features import ADDITIONAL_LEVEL_IDS, ID_PATTERN
 from yi_tools.level_data import ANY_LEVEL, FIRST_SPECIAL_SPRITE, built_levels
+from yi_tools.project_file import read_text
 
 #: A patch's extension; the file's stem is its id.
 SUFFIX = ".asm"
@@ -351,10 +352,7 @@ def _wrapped(text: str, indent: int) -> list[str]:
 def read_source(path: Path) -> str:
     """The text of the patch at ``path``; :class:`PatchError` naming the file
     when it is not UTF-8: a patch file is put in a folder from anywhere."""
-    try:
-        return path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as error:
-        raise PatchError(f"{path.name} is not UTF-8 text: {error}") from None
+    return read_text(path, PatchError)
 
 
 def load_patch(path: Path) -> Patch:

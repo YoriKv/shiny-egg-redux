@@ -23,13 +23,11 @@ from enum import Enum
 from yi_tools.emu import objects, ram
 from yi_tools.emu.core import CallStopped, MesenCore
 from yi_tools.emu.frame import Frame
-from yi_tools.emu.game import PLAYER_X, PLAYER_Y
+from yi_tools.emu.game import PLAYER_X, PLAYER_Y, SPRITE_ID
 from yi_tools.level_data import (
     FIRST_SPECIAL_SPRITE,
     MAX_SPRITE_RECORDS,
-    SPRITE_RECORD_LENGTH,
-    SPRITE_TERMINATOR,
-    decode_sprite_record,
+    sprite_records,
 )
 from yi_tools.symbols import SymbolTable
 
@@ -41,11 +39,9 @@ AMBIENT_SLOTS = 16
 SLOT = 4
 STATUS = ram.gsuram("EXRAM_YI_Level_NorSpr_CurrentStatus")
 AMBIENT_EXISTS = ram.gsuram("EXRAM_YI_Level_AmbSpr_SpriteExistsFlag")
-SPRITE_ID = ram.gsuram("EXRAM_YI_Level_NorSpr_SpriteID")
 AMBIENT_OAM = ram.gsuram("EXRAM_YI_Level_AmbSpr_OAMIndex")
 OAM_INDEX = ram.gsuram("EXRAM_YI_Level_NorSpr_OAMIndex")
 STAGE_ID = ram.gsuram("EXRAM_YI_Level_NorSpr_StageID")
-X_POSITION = ram.gsuram("EXRAM_YI_Level_NorSpr_XPosLo")
 #: The slot's dynamic-tile slot, negative for none.
 DYNAMIC_SLOT = ram.gsuram("EXRAM_YI_Level_NorSpr_DynTileIdxLo")
 #: The slot tables (``SRAM_SpriteSlots.asm``): pages of an ambient table and
@@ -224,7 +220,7 @@ SCREEN_WIDTH = 256
 SCREEN_HEIGHT = 224
 
 #: Where the record's cell is put on the screen: its top-left pixel, the cell
-#: centred.
+#: centered.
 SCREEN_CELL_X = 0x78
 SCREEN_CELL_Y = 0x68
 SCREEN_CELL = (SCREEN_CELL_X, SCREEN_CELL_Y)
@@ -240,7 +236,7 @@ LONG_FRAMES = 120
 DIFFERENCE_FRAMES = 4
 #: The first line of the picture the core outputs that is the screen's line 0.
 PICTURE_TOP = 6
-#: The band round the screen's edge left out of the comparison: the rows and
+#: The band around the screen's edge left out of the comparison: the rows and
 #: columns of Layer 1 the camera streams in are drawn there a frame apart.
 SCREEN_EDGE = 16
 #: A group of differing pixels thinner than this is noise.
@@ -282,15 +278,8 @@ class Record:
 
 def records(stream: bytes) -> list[Record]:
     """The records of a sprite stream, to its terminator
-    (:func:`yi_tools.level_data.decode_sprite_record`)."""
-    found = []
-    for at in range(0, len(stream), SPRITE_RECORD_LENGTH):
-        if stream[at : at + 2] == SPRITE_TERMINATOR:
-            return found
-        found.append(
-            Record(*decode_sprite_record(stream[at : at + SPRITE_RECORD_LENGTH]))
-        )
-    raise ValueError(f"the sprite stream has no $FF $FF after {len(found)} records")
+    (:func:`yi_tools.level_data.sprite_records`)."""
+    return [Record(*one) for one in sprite_records(stream)]
 
 
 @dataclass(frozen=True)
@@ -348,7 +337,7 @@ class Ended(Enum):
 
 @dataclass(frozen=True)
 class Shown:
-    """What a record changed on the screen: the box round the pixels that
+    """What a record changed on the screen: the box around the pixels that
     differ, as the PPU output them (RGB555 words, little-endian, row-major),
     and which of them differ (1) and which are the screen's own (0). ``x``,
     ``y`` is the box's top-left pixel in the level."""
@@ -842,7 +831,6 @@ def draw(
             symbols,
             slot,
             player_slots,
-            record,
             max_frames,
             whole,
             ambient,
@@ -858,7 +846,6 @@ def _harvest(
     symbols: SymbolTable,
     slot: int,
     player_slots: set[int],
-    record: Record,
     max_frames: int,
     whole: bool,
     ambient: bool,
@@ -964,17 +951,15 @@ def difference(
             pictures.append(core.frame_image())
     finally:
         core.hide_layers()
-    return _differing(*pictures, pinned, SCREEN_CELL)
+    return _differing(*pictures, pinned)
 
 
 def _point_camera(core: MesenCore, record: Record, screen: tuple[int, int]) -> None:
     _set_camera(core, (record.x * 16 - screen[0], record.y * 16 - screen[1]))
 
 
-def _differing(
-    shown: Frame, plain: Frame, camera: tuple[int, int], cell: tuple[int, int]
-) -> Shown | None:
-    """The box round the pixels of the visible picture that differ: the
+def _differing(shown: Frame, plain: Frame, camera: tuple[int, int]) -> Shown | None:
+    """The box around the pixels of the visible picture that differ: the
     group of them, joined through the 8 by 8 blocks they fall in, nearest to
     the record's cell on screen, inside :data:`SCREEN_EDGE`. A group thinner
     than :data:`LEAST_SHOWN` on either axis is the picture's own noise."""
@@ -1012,9 +997,8 @@ def _differing(
         return None
 
     def apart(box: tuple[int, int, int, int]) -> int:
-        return max(0, box[0] - cell[0] - 16, cell[0] - box[2]) + max(
-            0, box[1] - cell[1] - 16, cell[1] - box[3]
-        )
+        x, y = SCREEN_CELL
+        return max(0, box[0] - x - 16, x - box[2]) + max(0, box[1] - y - 16, y - box[3])
 
     left, top, right, bottom = min(groups, key=apart)
     if right - left > MOST_OF_SCREEN[0] or bottom - top > MOST_OF_SCREEN[1]:

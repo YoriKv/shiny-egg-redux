@@ -55,11 +55,9 @@ from yi_tools.changer_tables import patched_ids, spelled
 from yi_tools.features import CUSTOM_SPRITES
 from yi_tools.level_data import (
     FIRST_SPECIAL_SPRITE,
-    SPRITE_RECORD_LENGTH,
-    SPRITE_TERMINATOR,
-    decode_sprite_record,
     level_file,
     level_label,
+    sprite_records,
 )
 from yi_tools.patches import (
     KIND_ENTRIES,
@@ -72,6 +70,7 @@ from yi_tools.patches import (
     entry_label,
 )
 from yi_tools.paths import GAME_FOLDER, write_overlay
+from yi_tools.project_file import json_object, name_of, read_text
 from yi_tools.sites import (
     JSL,
     LDA_LONG_X,
@@ -147,7 +146,7 @@ POINTER_TABLES = tuple(table.label for table in TABLES[:4])
 #: Each pointer table's entry point in a sprite patch.
 POINTER_ENTRIES = dict(zip(POINTER_TABLES, KIND_ENTRIES[SPRITE], strict=True))
 #: The pointer rows of a sprite with no base and no patch's entry point:
-#: stub ``$04D``'s, which return at once.
+#: stub ``$04D``'s, which return immediately.
 INERT = dict(
     zip(
         POINTER_TABLES,
@@ -332,15 +331,8 @@ def parse(path: Path, text: str) -> CustomSprite:
     sprite's ID, a stub's own ID, which has no rows to keep, and graphics
     past a file number. A base absent or ``null`` is none."""
     id = sprite_id(path)
-    try:
-        held = json.loads(text)
-    except json.JSONDecodeError as error:
-        raise CustomSpriteError(f"{path.name} is not JSON: {error}") from None
-    if not isinstance(held, dict):
-        raise CustomSpriteError(f"{path.name} does not hold a JSON object")
-    name = held.get("name")
-    if not isinstance(name, str) or not name.strip() or "\n" in name:
-        raise CustomSpriteError(f"{path.name}: name is not a line of text")
+    held = json_object(path, text, CustomSpriteError)
+    name = name_of(path, held, CustomSpriteError)
     description = held.get("description", "")
     if not isinstance(description, str):
         raise CustomSpriteError(f"{path.name}: description is not text")
@@ -366,8 +358,9 @@ def parse(path: Path, text: str) -> CustomSprite:
 
 
 def read(path: Path) -> CustomSprite:
-    """The custom sprite in file ``path`` (:func:`parse`)."""
-    return parse(path, path.read_text(encoding="utf-8"))
+    """The custom sprite in file ``path`` (:func:`parse`), refused by name
+    when it is not UTF-8 too."""
+    return parse(path, read_text(path, CustomSpriteError))
 
 
 def text(sprite: CustomSprite) -> str:
@@ -458,15 +451,7 @@ def special_table_rows(text: str, table: Table, name: str) -> list[str]:
     found = asm_lex.label_lines(text, table.label)
     if len(found) != 1:
         raise CustomSpriteError(f"{name} has {len(found)} labels {table.label}")
-    rows: list[str] = []
-    for line in text[found[0] :].split("\n")[1:]:
-        code = asm_lex.code(line).strip()
-        if not code:
-            continue
-        directive = asm_lex.directive(code)
-        if directive is None or directive.mnemonic != "dw":
-            break
-        rows += [operand.written for operand in directive.operands()]
+    rows = asm_lex.table(text, table.label, "dw") or []
     stock = NEW_SPECIAL_SPRITE_IDS.start - SPECIAL_SPRITE_IDS.start
     if len(rows) != stock:
         raise CustomSpriteError(
@@ -543,17 +528,17 @@ def check_command_sprites(
     found = []
     for level in levels:
         data = (assets_dir / level_file(level_label(level, "spr"))).read_bytes()
-        placed = set()
-        for at in range(0, len(data) - 2, SPRITE_RECORD_LENGTH):
-            if data[at : at + 2] == SPRITE_TERMINATOR:
-                break
-            id, _, _ = decode_sprite_record(data[at : at + SPRITE_RECORD_LENGTH])
-            if id in NEW_SPECIAL_SPRITE_IDS and id not in coded:
-                placed.add(id)
+        if not data:  # a blank level (:data:`~yi_tools.level_data.BLANK_SPRITES`)
+            continue
+        try:
+            ids = {id for id, _, _ in sprite_records(data)}
+        except ValueError as error:
+            raise PatchError(f"level ${level:02X}: {error}") from None
+        placed = {id for id in ids if id in NEW_SPECIAL_SPRITE_IDS and id not in coded}
         if placed:
-            ids = ", ".join(spelled(id) for id in sorted(placed))
+            named = ", ".join(spelled(id) for id in sorted(placed))
             noun = "command sprite" if len(placed) == 1 else "command sprites"
-            found.append(f"level ${level:02X} places {noun} {ids}")
+            found.append(f"level ${level:02X} places {noun} {named}")
     if found:
         raise PatchError(
             f"{', '.join(found)}, which no enabled sprite patch gives code"

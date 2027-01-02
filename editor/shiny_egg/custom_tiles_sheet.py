@@ -6,7 +6,7 @@ tile.
 
 - The sheet is :data:`COLUMNS` places a row, as tall as
   :func:`sheet_rows` says: :func:`sheet_picture` and :func:`sheet_collision`
-  draw each place's tile in the level's graphics and its behaviour as the
+  draw each place's tile in the level's graphics and its behavior as the
   canvas's collision overlay draws its cell
   (:func:`shiny_egg.collision.collision_cell`); an empty place draws
   nothing.
@@ -25,7 +25,7 @@ tile.
   them loaded, a :class:`~shiny_egg.tilemap_layers.CharacterSource`.
 - :func:`ghost_pieces` draws a direct tile or a tile pattern in hand on the
   canvas as what it places; :func:`level_cell` is a cell of the level as a
-  tile's words and behaviour.
+  tile's words and behavior.
 
 ``docs/editor/custom-tiles.md`` is the design. Qt-free.
 """
@@ -64,9 +64,9 @@ from shiny_egg.level import (
 from shiny_egg.level_snapshot import LevelSnapshot, cell_index, drawn_row
 from shiny_egg.object_collision import TAGS
 from shiny_egg.objects import LevelObject, ObjectError, Pattern
-from shiny_egg.raster import BYTES_PER_PIXEL, Raster, faded, lay_cells
+from shiny_egg.raster import Raster, faded, lay_cells
 from shiny_egg.sprite_plane import Piece
-from shiny_egg.tilemap_layers import EVERY_ROW, character_sheet
+from shiny_egg.tilemap_layers import EVERY_ROW, character_sheet, stamp_raster
 from shiny_egg.tilemap_stamps import Cell, Stamp, flipped, mirrored
 from shiny_egg.tilemap_tools import Box
 from shiny_egg.tiles import CHARACTER_SIDE
@@ -83,7 +83,7 @@ from yi_tools.custom_tiles import (
 
 #: The quarters of a tile, across and down: a place is this many cells.
 QUARTERS = 2
-#: How opaque a tile of another behaviour than the filter's is drawn, of 255.
+#: How opaque a tile of another behavior than the filter's is drawn, of 255.
 DIMMED_ALPHA = 64
 #: The cell word an empty place gives a tile pattern: a transparent cell.
 EMPTY_WORD = 0x0000
@@ -94,7 +94,7 @@ GHOST_ALPHA = 153
 
 def entries_in_use(declared: CustomTiles) -> tuple[Entry, ...]:
     """The collision entries ``declared``'s pages carry, each once: those
-    a behaviour is in :data:`~shiny_egg.custom_tiles.BEHAVIOURS`' order,
+    a behavior is in :data:`~shiny_egg.custom_tiles.BEHAVIOURS`' order,
     then any other ascending."""
     held = {one.bg_type for one in declared.pages}
     named = [one.entry for one in BEHAVIOURS if one.entry in held]
@@ -102,7 +102,7 @@ def entries_in_use(declared: CustomTiles) -> tuple[Entry, ...]:
 
 
 def entry_name(entry: Entry) -> str:
-    """The behaviour's name, or an entry no behaviour is as its bytes."""
+    """The behavior's name, or an entry no behavior is as its bytes."""
     found = behaviour_of(entry)
     if found is not None:
         return found.name
@@ -111,7 +111,7 @@ def entry_name(entry: Entry) -> str:
 
 def room(declared: CustomTiles) -> tuple[int, int]:
     """The tiles' room used and the room, in tiles: a hole a deleted tile
-    left holds its room until a tile of its behaviour fills it."""
+    left holds its room until a tile of its behavior fills it."""
     return declared.used // TILE_BYTES, ROOM // TILE_BYTES
 
 
@@ -222,7 +222,7 @@ def sheet_picture(
 def sheet_collision(
     snapshot: LevelSnapshot, rows: int, entry_at: Callable[[int], Entry | None]
 ) -> Raster:
-    """Each place's behaviour, as ``entry_at`` gives it, drawn as the
+    """Each place's behavior, as ``entry_at`` gives it, drawn as the
     canvas's collision overlay draws a cell, laid as :func:`sheet_picture`
     lays the tiles; an empty place draws nothing."""
     raster = Raster.blank(COLUMNS * CELL_SIDE, rows * CELL_SIDE)
@@ -317,7 +317,7 @@ class PlaceSelection:
 @dataclass(frozen=True)
 class TileClip:
     """Tiles copied at the tiles grain: a rectangle of places, row by row,
-    each its tile's words and behaviour or ``None`` for an empty one."""
+    each its tile's words and behavior or ``None`` for an empty one."""
 
     width: int
     height: int
@@ -329,7 +329,7 @@ class TileClip:
 
 
 def _behaviour(entry: Entry) -> Behaviour:
-    """The behaviour offered with ``entry``, or one named by its bytes for an
+    """The behavior offered with ``entry``, or one named by its bytes for an
     entry none is, which a tile keeps where it is copied."""
     return behaviour_of(entry) or Behaviour(entry_name(entry), entry)
 
@@ -349,7 +349,7 @@ def copied(held: Arranged, box: Box) -> TileClip:
 
 def pasted(held: Arranged, clip: TileClip, corner: Cell) -> tuple[Batch, Box, int]:
     """``clip`` laid with its first place at ``corner``: a new tile with the
-    copied words and behaviour on each empty place, and a tile there given
+    copied words and behavior on each empty place, and a tile there given
     them; an empty place copied leaves its place as it is. The batch, the
     rectangle it landed on and how many copied tiles fell off the sheet's
     right edge."""
@@ -644,16 +644,7 @@ class LevelCharacters:
 
     def stamp(self, stamp: Stamp) -> Raster:
         """``stamp`` drawn a character a word: the hand's ghost."""
-        side = CHARACTER_SIDE
-        raster = Raster.blank(stamp.width * side, stamp.height * side)
-        pixels, stride = raster.pixels, raster.stride
-        span = side * BYTES_PER_PIXEL
-        for dx, dy, word in stamp.cells():
-            start = dy * side * stride + dx * span
-            for line in self._tiles.tile(word):
-                pixels[start : start + span] = line
-                start += stride
-        return raster
+        return stamp_raster(stamp, CHARACTER_SIDE, self._tiles.tile)
 
 
 # -- the canvas ------------------------------------------------------------------------
@@ -700,6 +691,6 @@ def ghost_pieces(items: Iterable[object], snapshot: LevelSnapshot) -> tuple:
 
 def level_cell(snapshot: LevelSnapshot, cell: Cell) -> tuple[Words, Behaviour | None]:
     """Layer 1's cell ``cell`` of ``snapshot``'s level as a tile: its four
-    tilemap words, and its page's behaviour where one is offered."""
+    tilemap words, and its page's behavior where one is offered."""
     word = cell_word(snapshot, cell_index(*cell))
     return map16_words(snapshot, word), behaviour_of(page_entry(snapshot, word))

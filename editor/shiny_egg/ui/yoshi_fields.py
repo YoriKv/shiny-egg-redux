@@ -42,15 +42,15 @@ from yi_tools.yoshi_modes import (
 )
 
 RESET = "Reset"
-RESET_TIP = "Back to the original game's: {number}"
-RESET_ROW_TIP = "This ground's numbers back to the original game's, on every slope"
+RESET_TIP = "Reset to the original game's: {number}"
+RESET_ROW_TIP = "Reset this ground to the original game's numbers, on every slope."
 #: A column that is not one number: its lowest and highest.
 VARIES = "{low} to {high}, by slope"
 VARIES_TIP = "This differs from slope to slope. Open Slopes to change it."
 SLOPES_TEXT = "Slopes"
-SLOPES_TIP = "Show this ground's numbers for each slope"
+SLOPES_TIP = "Show this ground's numbers for each slope."
 FROM_FLAT = "Use Flat for Every Slope"
-FROM_FLAT_TIP = "Give every slope of this ground the numbers flat ground has"
+FROM_FLAT_TIP = "Give every slope of this ground the numbers flat ground has."
 #: What a number counts, after it in its field.
 SUFFIXES = {
     Unit.FRAMES: " frames",

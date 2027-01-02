@@ -46,13 +46,23 @@ class Raster:
         return bytes(self.pixels[at : at + BYTES_PER_PIXEL])
 
 
+def lay_cell(raster: Raster, left: int, top: int, rows: Iterable[bytes]) -> None:
+    """Write one cell into ``raster``, its top-left corner at pixel (``left``,
+    ``top``): ``rows``, its rows of pixels."""
+    pixels, stride = raster.pixels, raster.stride
+    at = top * stride + left * BYTES_PER_PIXEL
+    for line in rows:
+        pixels[at : at + len(line)] = line
+        at += stride
+
+
 def lay_cells(
     raster: Raster, top: int, cells: Iterable[tuple[bytes, ...] | None]
 ) -> None:
     """Write a row of square cells into ``raster`` from its left edge, their
     tops on pixel row ``top``: each cell its rows of pixels, or ``None`` for
     one that draws nothing, whose pixels are left as they are. Each run of
-    neighbouring cells is written a pixel row at a time."""
+    neighboring cells is written a pixel row at a time."""
     pixels, stride = raster.pixels, raster.stride
     origin = top * stride
     width = 0

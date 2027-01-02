@@ -53,7 +53,7 @@ from shiny_egg.rom_import.kind import Item, Kind, KindPlan, Reading
 from shiny_egg.rom_import.registry import KINDS
 from shiny_egg.stages import read_stage_map
 from shiny_egg.stock_build import Stock
-from shiny_egg.wording import plural
+from shiny_egg.wording import quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.cartridge_ram import STOCK_RAM, ram_name
 from yi_tools.features import ADVANCED_LEVEL_SETTINGS, MSU1, checked, feature
@@ -82,7 +82,7 @@ CHECKSUM: Range = image_span(0x00FFDC, 0x00FFE0)
 def labels(stock: Stock) -> dict[str, int]:
     """The stock build's main-pass labels by name, the first of a name
     kept, then the SuperFX pass's the main pass lacks: the files in the
-    SuperFX's banks are labelled there, at the same ROM addresses."""
+    SuperFX's banks are labeled there, at the same ROM addresses."""
     found: dict[str, int] = {}
     for name, address in (*stock.symbols.labels, *stock.superfx.labels):
         found.setdefault(name, address)
@@ -383,7 +383,7 @@ def unclaimed(
     rom: Rom,
     stock: Stock,
     claims: Iterable[Range],
-    named: Iterable[tuple[Range, str]] = (),
+    named: Iterable[tuple[Range, str]],
 ) -> Unclaimed:
     """What ``rom`` changes outside ``claims``, by place: a run starting in
     one of ``named``'s ranges by its name there."""
@@ -423,7 +423,7 @@ def _places(
         held[0] += 1
         held[1] += len(span.data)
     return tuple(
-        Item(where, f"{size:,} {plural(size, 'byte')} in {runs} {plural(runs, 'run')}")
+        Item(where, f"{quantity(size, 'byte')} in {quantity(runs, 'run')}")
         for where, (runs, size) in by_label.items()
     )
 

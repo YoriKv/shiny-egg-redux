@@ -9,8 +9,8 @@ is the stock cartridge. The same id reaches the compile step
 an asset is compiled.
 
 **A feature is a declaration**: its id, the words a person reads, a technical
-paragraph for whoever asks, the defines that switch it on, and the features
-it is built on or cannot be combined with, and the cartridge RAM it needs.
+paragraph for whoever asks, the defines that switch it on, the features it is
+built on, and the cartridge RAM it needs.
 :attr:`Feature.described` is the
 plain words in reading order, which every surface renders rather than
 assembling its own; :attr:`Feature.technical` is offered apart. What
@@ -60,9 +60,6 @@ class Feature:
     defines: tuple[tuple[str, str], ...] = ()
     #: Features that must be on with it.
     requires: tuple[str, ...] = ()
-    #: Features it cannot be combined with. Either side naming the other
-    #: refuses the pair (:func:`conflicting`).
-    conflicts: tuple[str, ...] = ()
     #: What it lets a person do, a phrase each; no period.
     enables: tuple[str, ...] = ()
     #: How it works and what it costs, for whoever asks: empty, or prose
@@ -116,16 +113,14 @@ class Feature:
     def described(self) -> tuple[str, ...]:
         """This feature as a reader is shown it, a paragraph each, under a
         title the surface gives it: the detail, what it enables
-        as one paragraph of ``- `` lines, then what it is built on, what it
-        cannot be combined with and the cartridge RAM it needs past the
-        original's. :attr:`technical` is the surface's to offer apart."""
+        as one paragraph of ``• `` lines, then what it is built on and the
+        cartridge RAM it needs past the original's. :attr:`technical` is the
+        surface's to offer apart."""
         paragraphs = [self.detail]
         if self.enables:
-            paragraphs.append("\n".join(f"- {text}" for text in self.enables))
+            paragraphs.append("\n".join(f"• {text}" for text in self.enables))
         if self.requires:
             paragraphs.append(f"Built on: {_names(self.requires)}")
-        if against := conflicting(self.id):
-            paragraphs.append(f"Conflicts with: {_names(against)}")
         if self.cartridge_ram > STOCK_RAM:
             paragraphs.append(f"Needs cartridge RAM: {ram_name(self.cartridge_ram)}")
         return tuple(paragraphs)
@@ -153,9 +148,9 @@ EXPANDABLE_LEVELS = Feature(
     name="Expandable levels",
     detail="Lets levels grow as large as free space allows.",
     enables=(
-        "Level data is managed automatically to fit available free space",
-        "Fix structural issues with some stock levels to make them editable",
-        "Levels can be deleted in Project > Levels to clear out room",
+        "Levels are fitted into the free space automatically",
+        "Original levels the editor could not change become editable",
+        "Levels can be deleted in Project > Levels to make room",
         "Autoscroll tracks can grow",
     ),
     technical=(
@@ -173,7 +168,7 @@ ADDITIONAL_LEVEL_IDS = Feature(
     detail="Adds 22 empty levels to build in, on top of the game's own.",
     enables=(
         "22 new level IDs for additional levels",
-        "Screen exits fix to work with the new IDs",
+        "Screen exits can lead to the new levels",
     ),
     technical=(
         "The levels are $EA-$FF. Without this, a screen exit leads only to the game's "
@@ -223,8 +218,8 @@ REMOVE_UNUSED_ASSETS = Feature(
     id="remove-unused-assets",
     name="Remove unused assets",
     detail=(
-        "Frees room by leaving out French and German graphics that the game never "
-        "shows as well as a few other unused graphics."
+        "Frees room by leaving out graphics the game never shows: the French and "
+        "German ones, and a few others."
     ),
     technical=(
         "The graphics come from the European release. Their room becomes free space "
@@ -240,9 +235,9 @@ ADVANCED_LEVEL_SETTINGS = Feature(
     detail="Gives each level settings beyond its header.",
     enables=(
         "Choose the graphics file each of a level's thirteen slots loads",
-        "Choose how the player arrives from the world map",
-        "Give each middle ring its own checkpoint instead of item memory checkpoints",
-        "Give a level a music ID its header has no room for, with Custom audio on",
+        "Choose how Yoshi arrives from the world map",
+        "Give each middle ring a checkpoint of its own",
+        "Play an added music ID in a level, with Custom audio on",
         "Lock or unlock the pause menu's items in a level",
         "Choose where each of a level's four Rotating Doors leads",
     ),
@@ -302,9 +297,8 @@ CUSTOM_SPRITES = Feature(
         "Copy another sprite to a new ID",
         "Keep a stock sprite under a new name with a graphics file of its own",
         "Give a new sprite custom code using a sprite patch",
-        "Change a level's sprite graphics files and sprite palette partway through "
-        "it: place command sprite $1F5, choose what it loads in Project > Sprites, "
-        "and clone it there to load something else",
+        "Change a level's sprite graphics files and palette partway through it, with "
+        "command sprite $1F5 and its clones, set up in Project > Sprites",
         "Choose the Layer 1 graphics files and palette each Graphic/Palette Changer "
         "loads",
     ),
@@ -321,10 +315,7 @@ CUSTOM_SPRITES = Feature(
 CUSTOM_AUDIO = Feature(
     id="custom-audio",
     name="Custom audio",
-    detail=(
-        "Lets the game play imported songs, and reorganizes audio memory "
-        "so there's more room for music data."
-    ),
+    detail="Lets the game play imported songs, and makes more room for music.",
     enables=("44 more music IDs for imported songs, with Advanced level settings on",),
     technical=(
         "Without this, the game's sound engine plays only what its own songs use. "
@@ -443,22 +434,11 @@ def _names(ids: Iterable[str]) -> str:
     return ", ".join(feature(held).name for held in ids)
 
 
-def conflicting(feature_id: str) -> tuple[str, ...]:
-    """The features ``feature_id`` cannot be combined with: the ones it names
-    and the ones that name it."""
-    found = feature(feature_id)
-    return tuple(
-        other.id
-        for other in FEATURES.values()
-        if other.id in found.conflicts or feature_id in other.conflicts
-    )
-
-
 def checked(ids: Iterable[str]) -> tuple[str, ...]:
     """``ids`` as a set that can be built, in :data:`FEATURES` order.
 
-    Refuses, by id, one this build does not declare, one whose requirement is
-    not among them, and two that cannot be combined.
+    Refuses, by id, one this build does not declare and one whose requirement
+    is not among them.
     """
     asked = set(ids)
     for feature_id in sorted(asked):
@@ -470,9 +450,6 @@ def checked(ids: Iterable[str]) -> tuple[str, ...]:
                 raise FeatureError(
                     f"{feature_id} is built on {needed}, which is not switched on"
                 )
-        for other in conflicting(feature_id):
-            if other in asked:
-                raise FeatureError(f"{feature_id} cannot be combined with {other}")
     return ordered
 
 

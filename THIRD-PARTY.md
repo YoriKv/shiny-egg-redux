@@ -25,7 +25,7 @@ Bundled as a shared library for the release's platform, under
 | | |
 |---|---|
 | Upstream | [MesenCE](https://github.com/nesdev-org/MesenCE), the community-maintained continuation of [SourMesen/Mesen2](https://github.com/SourMesen/Mesen2) |
-| Licence | GPL-3.0-or-later |
+| License | GPL-3.0-or-later |
 | Version | see `packaging/mesen-pin.json` |
 | Exact commit | see `provenance.json` beside the library, and the pin file |
 | Modified | yes: the patches in `packaging/mesen-patches/`, listed in `provenance.json` |
@@ -59,11 +59,11 @@ release's platform: `asar.exe` (Windows), `asar` (Linux), `asar-macos`
 | | |
 |---|---|
 | Upstream | [RPGHacker/asar](https://github.com/RPGHacker/asar) |
-| Licence | LGPL-3.0-or-later, with a permissive summary in `asar-licenses/LICENSE` |
+| License | LGPL-3.0-or-later, with a permissive summary in `asar-licenses/LICENSE` |
 | Version | 1.91 |
 | Modified | no |
 
-Its licence texts travel with it in `asar-licenses/`, which the release bundles
+Its license texts travel with it in `asar-licenses/`, which the release bundles
 beside the binary. asar runs as a separate program, so it can be replaced with
 another build of the same version.
 
@@ -76,7 +76,7 @@ repository, `Global/` and `YI/` together.
 | | |
 |---|---|
 | Upstream | Yoshifanatic's [SNES-ROM-Framework](https://github.com/Yoshifanatic1/SNES-ROM-Framework) and [Yoshi's Island disassembly](https://github.com/Yoshifanatic1/Yoshi-s-Island-Disassembly), reached through the original Shiny Egg's fork of both |
-| Licence | GPL-3.0 *(unverified for the disassembly repository; the framework's is)* |
+| License | GPL-3.0 *(unverified for the disassembly repository; the framework's is)* |
 | Version | the tree as committed at the tag stamped at the bottom of this file |
 | Modified | yes: the commentary, labels, file splits and define-guarded features are this repository's |
 
@@ -94,7 +94,7 @@ package, `shiny_egg/resources/fonts/material-symbols-subset.ttf`.
 | | |
 |---|---|
 | Upstream | [google/material-design-icons](https://github.com/google/material-design-icons), the `variablefont/` outlined face |
-| Licence | Apache-2.0, in `shiny_egg/resources/fonts/material-symbols-license.txt` |
+| License | Apache-2.0, in `shiny_egg/resources/fonts/material-symbols-license.txt` |
 | Modified | subset only: the glyph set is cut down, no outline is touched |
 
 `packaging/subset_icon_font.py` cuts the upstream variable font to the
@@ -106,7 +106,7 @@ To regenerate it from the upstream face:
 uv run packaging/subset_icon_font.py <the upstream .ttf>
 ```
 
-The licence ships beside the font, and Help > About names the set.
+The license ships beside the font, and Help > About names the set.
 
 ## PromptFont
 
@@ -117,7 +117,7 @@ with. Bundled as one font file inside the package,
 | | |
 |---|---|
 | Upstream | [PromptFont](https://github.com/Shinmera/promptfont) by Yukari Hafner |
-| Licence | SIL OFL 1.1, in `shiny_egg/resources/fonts/promptfont-license.txt` |
+| License | SIL OFL 1.1, in `shiny_egg/resources/fonts/promptfont-license.txt` |
 | Version | 1.0 |
 | Modified | subset only: twelve glyphs, no outline is touched |
 
@@ -132,10 +132,10 @@ repository's `promptfont.sfd`:
 uv run packaging/subset_prompt_font.py <promptfont.sfd>
 ```
 
-The OFL lets the font be bundled with a program under another licence, as a
+The OFL lets the font be bundled with a program under another license, as a
 separate work, so long as the font is not sold by itself and travels with its
-licence. The subset ships inside the editor under the family name
-`PromptFont Subset`, with the licence beside it, and Help > About names the
+license. The subset ships inside the editor under the family name
+`PromptFont Subset`, with the license beside it, and Help > About names the
 set.
 
 ## The AppImage runtime
@@ -148,7 +148,7 @@ image; no other release asset contains it.
 | | |
 |---|---|
 | Upstream | [AppImage/type2-runtime](https://github.com/AppImage/type2-runtime) |
-| Licence | MIT, for the runtime's own code; it is a static executable and carries the libraries it links (among them libfuse, LGPL-2.1, and squashfuse) under their own terms |
+| License | MIT, for the runtime's own code; it is a static executable and carries the libraries it links (among them libfuse, LGPL-2.1, and squashfuse) under their own terms |
 | Version | the runtime the `appimagetool` release `.github/workflows/release.yml` pins puts in place |
 | Modified | no |
 
@@ -159,7 +159,7 @@ The GUI toolkit. Bundled by PyInstaller as part of the application.
 | | |
 |---|---|
 | Upstream | <https://download.qt.io/official_releases/QtForPython/> |
-| Licence | LGPL-3.0 |
+| License | LGPL-3.0 |
 | Version | pinned in `uv.lock` |
 
 Unmodified; the released application links the upstream wheels, whose source
@@ -168,7 +168,7 @@ is available from the upstream above at the version `uv.lock` records.
 ## System libraries
 
 PyInstaller bundles the shared libraries Qt and the Mesen core link that are
-not part of the base system, among them SDL2 (zlib licence) and the X11 and
+not part of the base system, among them SDL2 (zlib license) and the X11 and
 XCB client libraries (MIT) on Linux. On macOS, SDL2 is sdl2-compat, and the
 build adds the SDL3 it loads; both are under the zlib license. They are
 unmodified copies of the build machine's distribution packages.
@@ -180,7 +180,7 @@ The interpreter, bundled by PyInstaller.
 | | |
 |---|---|
 | Upstream | <https://www.python.org/downloads/> |
-| Licence | PSF License Agreement |
+| License | PSF License Agreement |
 | Version | 3.15 (`.python-version`) |
 
 ## Keeping this file true

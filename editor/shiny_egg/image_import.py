@@ -31,7 +31,6 @@ standard library and shiny_egg's Qt-free modules that know no project.
 from __future__ import annotations
 
 import struct
-import sys
 from array import array
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
@@ -470,8 +469,6 @@ def _read(canvas: Picture, side: int) -> list[_Read]:
     width = canvas.width
     values = array("I")
     values.frombytes(canvas.rgba)
-    if sys.byteorder == "big":
-        values.byteswap()
     cells = []
     for top in checked(range(0, canvas.height, side)):
         for left in range(0, width, side):
@@ -700,7 +697,7 @@ def _made(
     read: Sequence[_Read],
     spec: LayerSpec,
     rows: Sequence[Row],
-    edge_colors: EdgeColors = EdgeColors.OFF,
+    edge_colors: EdgeColors,
 ) -> tuple[Row, ...]:
     order = sorted(rows, key=_value)
     drawn = [cell.counts for cell in read if cell.counts]

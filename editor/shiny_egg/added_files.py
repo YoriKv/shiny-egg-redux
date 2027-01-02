@@ -21,6 +21,7 @@ from shiny_egg.graphics import needs_expandable
 from shiny_egg.graphics_catalog import ADDED_RECORDS, added_records
 from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.project import Project
+from shiny_egg.wording import ids
 from shiny_egg.workspace import Reads
 from yi_tools.added_graphics import (
     AddedFile,
@@ -64,9 +65,7 @@ def addable(project: Project, one: AddedFile) -> tuple[AddedFile, ...]:
     number taken, and for rows past the room
     (:func:`yi_tools.added_graphics.rows_refusal`)."""
     name = one.name
-    needs_expandable(
-        project, f"{name} cannot be added: a file the original game does not have"
-    )
+    needs_expandable(project, f"add {name}")
     if (refused := refusal(one)) is not None:
         raise GraphicsError(refused)
     held = declared(project)
@@ -114,7 +113,7 @@ def said_levels(levels: list[int]) -> str:
     """The levels whose setting names a file, as a refusal says them, and
     where to give them another: ``level $00 loads it; give it another file
     in Level > Level Graphics first``."""
-    named = ", ".join(f"${level:02X}" for level in levels)
+    named = ids(levels)
     many = len(levels) > 1
     return (
         f"level{'s' if many else ''} {named} load{'' if many else 's'} it; "

@@ -276,6 +276,10 @@ ENGINE_LABELS = {
 
 SAMPLES = "samples"
 SONG_DATA = "song data"
+#: The kinds of the engine stream's chunks that hold its code.
+ENGINE_CODE = "engine code"
+SFX_CODE = "SFX data and code"
+CODE_KINDS = (ENGINE_CODE, SFX_CODE)
 
 #: A BRR block: a header whose bit 0 ends the sample, then eight bytes.
 BRR_BLOCK = 9
@@ -389,9 +393,9 @@ def read_engine(labels: Mapping[str, int], engine: Stream) -> EngineAddresses:
         )
 
     named = [
-        (*chunk_at("boot"), "engine code"),
-        (*chunk_at("sfx_code"), "SFX data and code"),
-        (*chunk_at("sfx_command"), "engine code"),
+        (*chunk_at("boot"), ENGINE_CODE),
+        (*chunk_at("sfx_code"), SFX_CODE),
+        (*chunk_at("sfx_command"), ENGINE_CODE),
         (*chunk_at("sfx_chain"), "SFX chain table"),
         (*chunk_at("note_table"), "note table"),
         (at["directory"], at["instruments"], "sample directory"),

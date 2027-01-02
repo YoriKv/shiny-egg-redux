@@ -70,10 +70,9 @@ LOADED_STATES = 2
 _NAMES = {bit: bit.name.lower() for bit in Buttons if bit}
 #: The sprite each :class:`Item` puts on Yoshi's trail.
 _ITEMS = {Item.EGG: game.GREEN_EGG, Item.KEY: game.KEY}
-#: Why a debug control did nothing, as the window's status bar says it.
-#: What ``CODE_GameLoop`` adds one to each time round: the run's progress.
+#: What ``CODE_GameLoop`` adds one to each time around: the run's progress.
 LOOP_COUNTER = ram.wram("RAM_YI_Global_FrameCounterLo")
-#: Frames finished without the loop going round before a run is taken to
+#: Frames finished without the loop going around before a run is taken to
 #: hang: past the longest stall stock play makes, with a margin
 #: (``docs/editor/test-debugging.md``).
 HANG_FRAMES = 900
@@ -81,7 +80,7 @@ HANG_FRAMES = 900
 #: taken to have it stuck: past the longest streak stock play makes, with a
 #: margin (``docs/editor/test-debugging.md``).
 SUPERFX_FRAMES = 60
-
+#: Why a debug control did nothing, as the window's status bar says it.
 NOT_IN_LEVEL = "not in a level"
 TRAIL_FULL = "Yoshi cannot carry any more eggs or keys"
 NO_SPRITE_SLOT = "too many sprites are on screen"
@@ -132,7 +131,7 @@ class PlaySession(Session):
         #: when it last moved: the watchdog's and the lag count's marks.
         self._loop: tuple[int, int, int] | None = None
         #: Frames finished since the run began less the times the loop went
-        #: round: the frames it lagged.
+        #: around: the frames it lagged.
         self._lag = 0
         #: Frame boundaries in a row the SuperFX was running at: counted on
         #: Mesen's emulation thread.
@@ -183,7 +182,7 @@ class PlaySession(Session):
         going keeps the ROM it was entered with, and the next lays the set
         out with its levels (:meth:`_lay_out`). A kept state stays, under a
         key that names the set it was made with (:meth:`_key`). Where a level
-        is entered follows the set at once (:meth:`Session._enter_under`),
+        is entered follows the set immediately (:meth:`Session._enter_under`),
         and every stream is tried again under it (:meth:`_trial`)."""
         if patches != self._patches:
             self._enter_under(patches)
@@ -458,7 +457,7 @@ class PlaySession(Session):
         places the camera first (``docs/yi/level-canvas.md``) keeps its state
         by the start, and the position its load left is not written over. A
         run not ``clean`` loads the objects on the 65816 alone and writes the result in
-        (:func:`objects.load_in_place`), and ends the arrival's iris at once
+        (:func:`objects.load_in_place`), and ends the arrival's iris immediately
         (:func:`game.end_iris`); its load is its tested level's trial."""
         level = levels[0].level
         x, y, state = entry
@@ -765,7 +764,7 @@ class PlaySession(Session):
 
     def _watch(self) -> None:
         """Count the frames finished since the last turn in which the game's
-        loop did not go round, and halt the run as hung, raising
+        loop did not go around, and halt the run as hung, raising
         :class:`Hung`, once it has not for :data:`HANG_FRAMES`, or once the
         SuperFX has been running at :data:`SUPERFX_FRAMES` frame boundaries
         in a row. Read once a frame, without the debugger flag: free."""
@@ -863,7 +862,7 @@ class PlaySession(Session):
         self._invincible = on
 
     def set_muted(self, on: bool) -> None:
-        """Keep the sound off while ``on``: at once in a run that sounds
+        """Keep the sound off while ``on``: immediately in a run that sounds
         (:meth:`_go`), and in every run entered after, until :meth:`idle`.
         Called on the serving thread while Mesen's may run the machine free,
         as Mesen's own front end sets the sound from its window's."""

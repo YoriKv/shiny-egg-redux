@@ -50,7 +50,7 @@ from shiny_egg.tilemap_stamps import (
     Stamp,
     word_of,
 )
-from shiny_egg.tilemap_tools import Box
+from shiny_egg.tilemap_tools import Box, Tools
 from shiny_egg.tiles import (
     CHARACTER_SIDE,
     H_FLIP,
@@ -62,6 +62,7 @@ from shiny_egg.tiles import (
 )
 from shiny_egg.ui.render import backdrop, raster_to_image
 from shiny_egg.ui.sheet_marks import MarkedArea
+from shiny_egg.ui.swatch_grid import draw_rings
 from shiny_egg.ui.tile_sheet import zoom_box
 from shiny_egg.ui.tilemap_canvas import EditSheet
 
@@ -77,7 +78,7 @@ FLAG_CONTROLS = (
 PALETTE_ROWS = palette_row(PALETTE) + 1
 #: Said on the controls while a Mode 7 map is edited.
 MODE7_CONTROLS = "Mode 7 tiles have no palette, priority or flips"
-ROW_TIP = "The palette row of the tiles you are placing, or of the selection"
+ROW_TIP = "The palette row of the tiles you are placing, or of the selection."
 #: A swatch of the palette view, in logical pixels.
 SWATCH = 14
 #: The palette view's swatches a line: a 4bpp palette's, or four 2bpp ones.
@@ -250,13 +251,7 @@ class PaletteRows(QWidget):
         span = self._count() * SWATCH
         for column in range(1, self._across()):
             painter.drawLine(column * span, 0, column * span, self._lines() * SWATCH)
-        # Two rings, the text's color and the ground's: one alone
-        # disappears into a palette of its color.
-        where = self.swatches(self._selected)
-        painter.setPen(QPen(chrome.text().color(), 2))
-        painter.drawRect(where.adjusted(1, 1, -1, -1))
-        painter.setPen(QPen(chrome.base().color(), 1))
-        painter.drawRect(where.adjusted(3, 3, -3, -3))
+        draw_rings(painter, self.swatches(self._selected), chrome)
         painter.end()
 
 
@@ -316,6 +311,14 @@ class CharacterPicker(QWidget):
         self.palettes.drag_began.connect(self.palette_drag_began)
         self.palettes.drag_ended.connect(self.palette_drag_ended)
         column.addWidget(self.palettes, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def drive(self, tools: Tools) -> None:
+        """Have the attribute controls set what ``tools`` holds or has
+        selected."""
+        self.palette_changed.connect(tools.palette_changed)
+        self.palette_drag_began.connect(tools.palette_drag_began)
+        self.palette_drag_ended.connect(tools.palette_drag_ended)
+        self.flag_changed.connect(tools.flag_changed)
 
     # -- what is shown -------------------------------------------------------------
 

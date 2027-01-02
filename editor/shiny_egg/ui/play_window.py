@@ -308,13 +308,14 @@ class PlayWindow(QMainWindow):
         self.close_action.triggered.connect(self.close)
         self.options_action = QAction("Test &Options...", self)
         self.options_action.setToolTip(
-            "Change the test options. Window loses focus applies right away; "
-            "the rest apply on the next restart."
+            "Change the test options.\n"
+            "• Window loses focus: applies right away\n"
+            "• Everything else: applies on the next restart"
         )
         self.options_action.triggered.connect(lambda: self.options_requested.emit())
         self.controls_action = QAction("Edit Test &Controls...", self)
         self.controls_action.setToolTip(
-            "Change the keys and gamepad buttons used to play"
+            "Change the keys and gamepad buttons used to play."
         )
         self.controls_action.triggered.connect(lambda: self.controls_requested.emit())
 
@@ -601,7 +602,7 @@ class PlayWindow(QMainWindow):
 
     def reload_options(self) -> None:
         """Take up test options stored while the window was open: what the
-        run does when the window loses focus applies at once."""
+        run does when the window loses focus applies immediately."""
         self._follow_front()
 
     def _in_front(self) -> bool:

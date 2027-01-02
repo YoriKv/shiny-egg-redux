@@ -1,9 +1,9 @@
 ; The per-tileset Map16 template-slot table: 77 records of 35 bytes, then a $00 terminator. Each record is
 ;	db count				; how many consecutive WRAM slots the family fills
-;	dw ram_slot_addr			; the family's first slot, $19DA-$1DFC
+;	dw ram_slot_addr			; the family's first slot, in $19DA-$1DFF
 ;	dw anchor[0], ..., anchor[$F]		; a Map16 cell word per BG1 tileset
 ; CODE_init_per_tileset_template_slots stores anchor[BG1 tileset], +1, +2, ... into count adjacent words from
-; ram_slot_addr, by long addresses off this label (docs/yi/level-data-engine.md S5). Included by
+; ram_slot_addr, by long addresses off this label (docs/yi/level-data-engine.md S3.9). Included by
 ; Banks/Bank4C.asm, or with Custom tiles on by %YI_InsertFeatureCode() into bank $01's patch freespace.
 
 DATA_per_tileset_template_table:

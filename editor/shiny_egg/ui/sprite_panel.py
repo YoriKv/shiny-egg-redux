@@ -39,9 +39,9 @@ from shiny_egg.ui.catalog_panel import (
     SEEK_TIP,
     SOUGHT,
     CatalogPanel,
-    remembered_switch,
 )
 from shiny_egg.ui.editing_kinds import Editors
+from shiny_egg.ui.messages import remembered_switch
 from shiny_egg.uses import Target
 
 #: The heading of the open project's custom sprites, listed first.
@@ -63,15 +63,17 @@ class SpritePanel(CatalogPanel):
     def __init__(self, editors: Editors, parent: QWidget | None = None) -> None:
         in_spriteset = remembered_switch(
             "In this spriteset",
-            "Only the sprites whose graphics the level's spriteset loads"
-            " or a Sprite Graphics Changer placed in it",
+            (
+                "Only sprites whose graphics are loaded by the level's spriteset or by "
+                "a Sprite Graphics Changer placed in it."
+            ),
             IN_SPRITESET_KEY,
         )
         used = remembered_switch(
-            "Used in this level", "Only the sprites the level places", USED_KEY
+            "Used in this level", "Only sprites the level places.", USED_KEY
         )
         exits = remembered_switch(
-            EXITS_SWITCH, "Only the sprites that start a screen exit", EXITS_KEY
+            EXITS_SWITCH, "Only sprites that start a screen exit.", EXITS_KEY
         )
         super().__init__(
             editors, "Filter by name or ID", in_spriteset, used, exits, parent

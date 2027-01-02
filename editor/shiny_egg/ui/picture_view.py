@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from math import floor
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QImage, QMouseEvent, QPainter, QWheelEvent
@@ -47,6 +47,9 @@ from PySide6.QtWidgets import (
 
 from shiny_egg.ui import editor_settings_dialog
 
+if TYPE_CHECKING:
+    from shiny_egg.ui.canvas import CanvasView
+
 #: One detent of a mouse wheel, in Qt's eighths of a degree.
 WHEEL_NOTCH = 120
 #: How far a held button travels, in logical pixels on either axis, before
@@ -55,7 +58,7 @@ DRAG_THRESHOLD = 4
 
 
 def past_drag(start: QPointF, now: QPointF) -> bool:
-    """Whether a button held from ``start`` to ``now`` has travelled
+    """Whether a button held from ``start`` to ``now`` has traveled
     :data:`DRAG_THRESHOLD` on either axis: a drag, not a click."""
     travelled = now - start
     return max(abs(travelled.x()), abs(travelled.y())) >= DRAG_THRESHOLD
@@ -67,8 +70,8 @@ def zoom_text(zoom: float) -> str:
 
 
 class ZoomBox(QComboBox):
-    """A row per zoom of ``steps``. Asking for one is the caller's, on
-    ``activated``; :meth:`set_zoom` shows the one in effect."""
+    """A row per zoom of ``steps``, picking one for the view it drives
+    (:meth:`drive`); :meth:`set_zoom` shows the one in effect."""
 
     def __init__(self, steps: Sequence[float], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -79,6 +82,11 @@ class ZoomBox(QComboBox):
 
     def set_zoom(self, zoom: float) -> None:
         self.setCurrentIndex(self._steps.index(zoom))
+
+    def drive(self, view: CanvasView) -> None:
+        """Zoom ``view`` to the row picked, and follow its zoom."""
+        self.activated.connect(lambda at: view.set_zoom(self._steps[at]))
+        view.zoom_changed.connect(self.set_zoom)
 
 
 def scroll_lines(bar: QScrollBar, event: QWheelEvent) -> None:
@@ -132,7 +140,7 @@ def block_average(image: QImage, per: int, fill: QColor | Qt.GlobalColor) -> QIm
     """``image`` with every ``per`` by ``per`` block averaged into one pixel;
     a part block past its edge averages in ``fill``. A painter's smooth
     scale samples instead, and drops a lone pixel at a quarter; and a
-    nearest-neighbour one turns a dither into one of its colors."""
+    nearest-neighbor one turns a dither into one of its colors."""
     width = -(-image.width() // per)
     height = -(-image.height() // per)
     if (image.width(), image.height()) != (width * per, height * per):

@@ -169,13 +169,6 @@ def trimmed(data: bytes, loop: int) -> bytes:
 # --- Encode -------------------------------------------------------------------
 
 
-def encoded_size(samples: int, loop: int | None = None) -> int:
-    """The bytes :func:`encode` makes of ``samples`` samples looping from
-    sample ``loop``."""
-    pad = 0 if loop is None else -loop % BLOCK_SAMPLES
-    return -(-(samples + pad) // BLOCK_SAMPLES) * BRR_BLOCK
-
-
 def encode(pcm: Sequence[int], loop: int | None = None) -> Sample:
     """``pcm`` as BRR, looping from sample ``loop`` when given.
 

@@ -30,15 +30,15 @@
 ; scroll/window/color registers ($7E:5040-$7E:5D97).
 ;-----------------------------------------------------------------------------
 
-!RAM_YI_Global_HDMA_BG3VScrollTable = $7E5040			; 420 bytes; $2112 (BG2 $2110 when OPT)
-!RAM_YI_Global_HDMA_BG3HScrollTable = $7E51E4			; 420 bytes; $2111 (BG2 $210F when OPT)
+!RAM_YI_Global_HDMA_BG3VScrollTable = $7E5040			; 420 bytes, channel 4; $2112 (BG2 $210F in LevelMode $03)
+!RAM_YI_Global_HDMA_BG3HScrollTable = $7E51E4			; 420 bytes, channel 3; $2111 (BG2 $2110 in LevelMode $03)
 !RAM_YI_Global_HDMA_WindowTable = $7E56D0			; 840 bytes, 4 bytes/scanline; $2126-$2129
 
 !RAM_YI_Global_HDMA_IndirectTable0 = $7E5A18			; 128 bytes; native SNES HDMA indirect format
 !RAM_YI_Global_HDMA_IndirectTable1 = $7E5A98
 !RAM_YI_Global_HDMA_IndirectTable2 = $7E5B18
-!RAM_YI_Global_HDMA_IndirectTable3 = $7E5B98			; default Ch4: BG3 V-scroll (BG2 for OPT)
-!RAM_YI_Global_HDMA_IndirectTable4 = $7E5C18			; common Ch3: BG3 H-scroll (BG2 for OPT)
+!RAM_YI_Global_HDMA_IndirectTable3 = $7E5B98			; default Ch4: BG3 V-scroll (BG2 H-scroll in LevelMode $03)
+!RAM_YI_Global_HDMA_IndirectTable4 = $7E5C18			; common Ch3: BG3 H-scroll (BG2 V-scroll in LevelMode $03)
 !RAM_YI_Global_HDMA_IndirectTable5 = $7E5C98			; common Ch2: BG-gradient green & red
 !RAM_YI_Global_HDMA_IndirectTable6 = $7E5D18			; common Ch1: BG-gradient blue
 

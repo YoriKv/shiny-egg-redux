@@ -24,8 +24,8 @@ from pathlib import Path
 from shiny_egg import strings
 from shiny_egg.sprite_variants import variant
 from shiny_egg.sprites import LevelSprite
-from shiny_egg.stages import FONT_TABLE, StageMap
-from shiny_egg.strings_font import Codec
+from shiny_egg.stages import StageMap
+from shiny_egg.strings_font import FONT_TABLE, Codec
 from shiny_egg.strings_slots import FIXED_SLOTS, HINTS_PER_SLOT
 from shiny_egg.strings_table import read_codec
 from yi_tools import asm_text

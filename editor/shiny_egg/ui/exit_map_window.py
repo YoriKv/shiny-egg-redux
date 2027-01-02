@@ -105,7 +105,7 @@ UNBUILT = "Build the project (File > Build) to map its exits."
 
 #: The ink of a title, a stub's name and the legend, in points.
 POINT_SIZE = 8
-#: How far round a degree of hue a mini-battle's fill is from a warp's.
+#: How far around a degree of hue a mini-battle's fill is from a warp's.
 BATTLE_HUE = 70
 #: An edge's ink, out of 255, and its width, and the selected edge's.
 EDGE_ALPHA = 150
@@ -125,7 +125,7 @@ def warp_color(palette: QPalette) -> QColor:
 
 
 def battle_color(palette: QPalette) -> QColor:
-    """A mini-battle's fill: the highlight turned round the hue, as light."""
+    """A mini-battle's fill: the highlight turned around the hue, as light."""
     hue, saturation, lightness, _ = warp_color(palette).getHsl()
     return QColor.fromHsl((max(hue, 0) + BATTLE_HUE) % 360, saturation, lightness)
 
@@ -630,16 +630,14 @@ class ExitMapWindow(QDialog):
         for layout in Layout:
             self.layout_box.addItem(layout.label)
         self.layout_box.setToolTip(
-            "How the levels are arranged; choose one again to undo dragged levels"
+            "How the levels are arranged.\nChoose one again to undo dragged levels."
         )
         self.layout_box.activated.connect(
             lambda row: self.choose_layout(list(Layout)[row])
         )
         #: The zoom in effect, in percent.
         self.zoom_label = QLabel(zoom_text(1.0))
-        self.zoom_label.setToolTip(
-            "The zoom; change it with the wheel or the View keys"
-        )
+        self.zoom_label.setToolTip("Zoom (also the wheel, or the View menu's keys)")
         top = QHBoxLayout()
         top.addWidget(self.heading, 1)
         top.addWidget(self.zoom_label)
@@ -822,7 +820,7 @@ class ExitMapWindow(QDialog):
             tab.reveal((), (), arrivals=(hit.arrival,))
 
     def _double_clicked(self, hit: Hit) -> None:
-        """Go to the level under the pointer, centred on its screen, and
+        """Go to the level under the pointer, centered on its screen, and
         select the exit or the arrival marker clicked."""
         pane = self._pane
         if hit.screen is None:

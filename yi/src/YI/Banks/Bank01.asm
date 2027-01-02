@@ -5,8 +5,8 @@
 ;#   $01:8000             -- TYX/RTS stub (referenced by Boo Guy pulley state table at $01:AE89)
 ;#   $01:8002-$01:A226    -- Hookbill the Koopa (sprite $0AE) Init + Main + ~50-state machine
 ;#                            (fog cinematic -> crawl/walk -> egg-hit cycles -> ground pound -> death)
-;#   $01:A248-$01:A57E    -- Naval Piranha closer wall (sprite $0DD) Init + Main, including
-;#                            boss-fight closer states (camera, salvo, naval, hookbill)
+;#   $01:A248-$01:A57E    -- Boss arena setup (sprite $0DD) Init + Main: the script that opens the
+;#                            Salvo, Naval Piranha and Hookbill fights
 ;#   $01:A5C9-$01:AEB8    -- Misc normal sprites: Georgette Jelly ($111), Jelly Goo ($112),
 ;#                            Harry Hedgehog ($085), Gusty ($0E6), Watermelon Seed ($107),
 ;#                            Boo Guy on Pulley ($10D)
@@ -15,7 +15,7 @@
 ;#   $01:C098-$01:C453    -- Screen-shake offset tables and gamemode $0F dispatcher (in-level main loop)
 ;#   $01:C454-$01:CA3C    -- Palette-animation ptr table + animation runtime
 ;#   $01:CA3D-$01:D572    -- Pause menu (state machine, tilemap generation, score/star/coin/flower writeout)
-;#   $01:D573-$01:D915    -- Per-level BG3 gradient HDMA setup + 7-channel HDMA init blocks
+;#   $01:D573-$01:D915    -- Per-level sky gradient setup + 7-channel HDMA init blocks
 ;#   $01:D916-$01:DBD4    -- Per-tile-mode offset routines (fuzzied / moving platforms / item handlers)
 ;#   $01:DBD5-$01:DE53    -- Pause item menu (arrows, item-box tilemap + animation)
 ;#   $01:DE54-$01:E26C    -- Message-box handler + state ptrs + tilemap data
@@ -30,7 +30,7 @@
 ;#                                ~240 named labels in this bank (28.3 percent descriptive coverage).
 ;#   Raidenthequick docs/named_main_labels.txt -- index of those names
 ;#   docs/yi/engine-core.md         -- gamemode dispatcher, DATA_game_mode_pointers table, fade routines
-;#   docs/yi/boss-engine.md  -- standalone Hookbill / closer / gm$0F deep dive
+;#   docs/yi/boss-engine.md  -- standalone Hookbill / arena setup / gm$0F deep dive
 ;#   ys_koopa.asm              -- Hookbill ("Koopa") state-machine reference (Init/Main + ~50 states)
 ;#   ys_boss1.asm, ys_boss2.asm -- general boss state-machine conventions (parallel to Hookbill's
 ;#                                $76,x / $18,x dispatch)
@@ -90,22 +90,25 @@ CODE_unused_8000_stub:                       ; cross-ref: DATA_01AE89[3] = CODE_
 ;   Phase 1 (Init): pre-fight cinematic (fog opens, graphics decompress,
 ;     Kamek arrives, grows the shell). 8-state dispatch via DATA_hookbill_init_state_ptr.
 ;   Phase 2 (Main): combat loop. Per-frame dispatch through DATA_hookbill_state_ptr
-;     (DATA_hookbill_state_ptr) -- ~50 states for crawl/walk, head/shell spit,
+;     (DATA_hookbill_state_ptr) -- ~50 states for crawl/walk, a stomp on the head or shell,
 ;     egg-hit reaction, dive, turnaround, ground pound, death.
 ;
-; State variable: $18,x (NorSpr wildcard 4, doubled into state index).
+; State variable: Init's is $18,x, a byte offset into its table; Main's is
+; $76,x, an entry index doubled at the dispatch. States below are named by
+; offset ($02 = entry 1); what is stored in $76,x is the entry index.
 ;=========================================================================
 
 ;-------------------------------------------------------------------------
 ; Hookbill Init.
-; Loads state $18,x -> table DATA_hookbill_init_state_ptr, then sets sprite-state = 2
-; (active) and snapshots BG1 X-scroll for the camera-pin during fog.
+; Loads state $18,x -> table DATA_hookbill_init_state_ptr, then writes status 2
+; (Init) back, so Init runs again next frame, and snapshots BG1 X-scroll for the
+; camera-pin during fog.
 ;
 ; INPUTS:    M=$20 X=$20 (16-bit A and X)
 ;            X (CPU reg) = sprite slot offset (sprite-table base index)
 ;            $18,x = Hookbill init-state byte ($00 / $02 / ... / $0E)
 ; OUTPUTS:   $7E18 = !RAM_YI_Global_Layer1XPosLo (camera-pin snapshot)
-;            !EXRAM_YI_Level_NorSpr_CurrentStatus|EXRAMBankMirror,x = $0002 (active)
+;            !EXRAM_YI_Level_NorSpr_CurrentStatus|EXRAMBankMirror,x = $0002 (Init)
 ; MODIFIES:  A, X, Y, $7E18 plus all state set by per-init handler
 ; CALLERS:   Sprite Init dispatcher (Bank03 / Bank05 sprite-spawn pipeline)
 ;            via NormalSpriteIDs.asm entry for sprite $0AE.
@@ -118,13 +121,13 @@ init_hookbill:                          ; Raidenthequick: init_hookbill
 	JSR.w (DATA_hookbill_init_state_ptr,x)               ; dispatch to one of the 8 fog/init states
 	LDA.w !RAM_YI_Global_Layer1XPosLo   ; \ pin camera left boundary to current BG1 X
 	STA.w $7E18                         ; /
-	LDA.w #$0002                        ; \ NorSpr state = 2 (active)
+	LDA.w #$0002                        ; \ NorSpr status = 2 (Init again)
 	STA.w !EXRAM_YI_Level_NorSpr_CurrentStatus|!EXRAMBankMirror,x  ; /
 	RTL
 
 ;-------------------------------------------------------------------------
 ; Hookbill init-phase state table (8 entries, dispatched by Init above).
-; Indexed by $18,x (doubled). Comments per state from Raidenthequick.
+; Indexed by $18,x, a byte offset. Comments per state from Raidenthequick.
 ;-------------------------------------------------------------------------
 DATA_018015:
 DATA_hookbill_init_state_ptr:                ; Raidenthequick equivalent: hookbill init state table
@@ -138,13 +141,14 @@ DATA_hookbill_init_state_ptr:                ; Raidenthequick equivalent: hookbi
 	dw CODE_hookbill_init_boss                      ; 0E = init the boss sprite itself    (CODE_hookbill_init_boss)
 
 ;-------------------------------------------------------------------------
-; Init state $02: start fog sequence. Clears BG3 X/Y, sets TM=$1304
-; (BG3 + BG1 on main), enables color-math (subtract) for fog overlay.
+; Init state $00: start fog sequence. Clears BG3 X/Y, puts BG3 alone on the
+; main screen and BG1, BG2 and the sprites on the subscreen, and adds the two
+; for the fog overlay.
 ;
 ; INPUTS:    M=$20 X=$20; $12 = sprite slot index
 ; OUTPUTS:   $6098/!RAM_Layer3XPos/$60A0/!RAM_Layer3YPos = 0 (BG3 origin)
-;            !RAM_YI_Global_MainScreenLayers = $1304 (BG1+BG3 main, sprites off)
-;            !RAM_YI_Global_ColorMathSelectAndEnable = $24 (color-math subtract)
+;            !RAM_YI_Global_MainScreenLayers = $04 (BG3), SubScreenLayers = $13
+;            !RAM_YI_Global_ColorMathSelectAndEnable = $24 (add, on BG3 and backdrop)
 ;            $18,x advanced by 2 (via JMP CODE_hookbill_init_advance tail)
 ; MODIFIES:  A, Y, X (X reloaded from $12)
 ; CALLERS:   DATA_hookbill_init_state_ptr[0] (DATA_hookbill_init_state_ptr) via Hookbill Init.
@@ -164,7 +168,7 @@ CODE_018027:
 	JMP.w CODE_hookbill_init_advance
 
 ;-------------------------------------------------------------------------
-; Init state $02 (entered as $18,x = $02): fog sweeps in left-to-right.
+; Init state $02: the fog moves left until it covers the screen.
 ; Each frame advances the fog column count, runs two SuperFX routines:
 ;   FXCODE_08AA7F: paints fog column data into scratch RAM
 ;   FXCODE_089208: advances fog density / parameters
@@ -259,12 +263,15 @@ CODE_0180B9:
 	RTS
 
 ;-------------------------------------------------------------------------
-; Init state $04: fog stays opaque while Hookbill graphics decompress.
-; Every 8 frames runs FXCODE_08B4A9 (fog hold). When $7E:336C >= $20
-; (fog-density accumulator), advances state to fade.
+; Init state $04: under the full fog, steps the colors (FXCODE_08B4A9) every 8
+; frames. At step $20 ($70:336C) turns the fog's HDMA and BG2 off, loads the
+; arena's palette row (DATA_5FDABE), spawns the background sprite $0D5 and
+; advances.
 ;
-; INPUTS:    $14 = frame counter low; $7E:336C = fog accumulator (live)
-; OUTPUTS:   $0948 = palette mirror byte (BG2 row 10)
+; INPUTS:    $14 = frame counter low; $70:336C = color step (live)
+; OUTPUTS:   $0948 = the fixed color, from CGRAM mirror entry $10
+;            !RAM_YI_Global_HDMAEnable bit 3 ($08) cleared
+;            !RAM_YI_Global_SubScreenLayers bit 1 ($02) cleared
 ; MODIFIES:  A, X, Y, SuperFX R0/R12
 ; CALLERS:   DATA_hookbill_init_state_ptr[2] (DATA_hookbill_init_state_ptr).
 ;-------------------------------------------------------------------------
@@ -315,13 +322,12 @@ CODE_018155:
 	RTS
 
 ;-------------------------------------------------------------------------
-; Init state $06: fog fades out. Clears HDMA bit 3, SubScreen bit 1,
-; resets fog SuperFX scratch RAM, then advances $18,x via CODE_hookbill_init_advance.
+; Init state $06: fog fades out, by the same color steps. Then ends the level's
+; own BG3 animation and palette effects and advances $18,x via
+; CODE_hookbill_init_advance.
 ;
-; INPUTS:    $14 = frame counter low; $7E:336C = fog accumulator
-; OUTPUTS:   !RAM_YI_Global_HDMAEnable bit 3 ($08) cleared
-;            !RAM_YI_Global_SubScreenLayers bit 1 ($02) cleared
-;            !RAM_YI_Level_LevelHeaderAnimationTilesetLo = $04
+; INPUTS:    $14 = frame counter low; $70:336C = color step
+; OUTPUTS:   !RAM_YI_Level_LevelHeaderAnimationTilesetLo = $04
 ;            !RAM_YI_Level_LevelHeaderAnimationPaletteLo = $00
 ;            $0C14 / $0C16 / $0D2B / $0D3B = 0
 ;            $18,x advanced by 2 via CODE_hookbill_init_advance tail
@@ -395,21 +401,20 @@ CODE_0181BA:
 	BRA.b CODE_hookbill_init_advance
 
 ;-------------------------------------------------------------------------
-; Init state $0C: spawn Kamek + ancillary sprites for the boss intro.
+; Init state $0C: spawn the arena setup and Kamek.
 ;   - JSL CODE_0181FB: decompresses gfx $F8 into VRAM $3400 and copies
 ;     DATA_5FC13A (7 colors) to CGRAM 9-15 -- the colors Kamek's message-box
 ;     window draws with. The same call is made by Baby Bowser's small phase
 ;     (Bank0D) where the cutscene Kamek ($048) spawns. Not Hookbill's palette.
-;   - Queues music fade (!Define_YI_MusicID_FadeMusicCommand) and the
-;     boss-intro "magic" Kamek (sprite $DD via CODE_spawn_sprite_active).
-;   - Plays sound $48 (boss-music intro).
-;   - Sets up the Kamek's $701978 / $701902 extension words and
-;     initial X velocity in $70E2,y.
-;   - Spawns the Kamek "magic flash" effect via CODE_04F74A.
+;   - Queues music fade (!Define_YI_MusicID_FadeMusicCommand).
+;   - Spawns the arena setup $0DD (main_boss_arena_setup) with its script's start
+;     $42 ($18,y) and end $74 ($701902,y), and clears $105A, which it raises
+;     when the arena is ready.
+;   - Spawns Kamek $048 at X $10.
+;   - Resets Yoshi via CODE_04F74A.
 ;
 ; INPUTS:    Sprite slot index in X (live)
-; OUTPUTS:   Y = newly-spawned Kamek slot
-;            Kamek slot's $7A36,y / $701902,y / $701978,y / $70E2,y / $105A / $0B7B initialized
+; OUTPUTS:   Y = newly-spawned Kamek slot; $105A = 0; $0B7B incremented
 ;            Music = queued fade
 ;            $18,x advanced by 2 via CODE_hookbill_init_advance tail
 ; MODIFIES:  A, X, Y
@@ -478,19 +483,19 @@ CODE_018235:
 ; Init state $0E: spawn Hookbill himself (the actual boss sprite goes
 ; "active" and gets a starting position / facing / state).
 ; Final init step -- the PLA / RTL at the end consumes the parent
-; dispatcher's return address, terminating the call chain so the boss
-; immediately runs Main on the next frame.
+; dispatcher's return address, so status 2 is not written back and the boss
+; runs Main on the next frame.
 ;
-; INPUTS:    Sprite slot X (live); $12 = slot; $105A = Kamek-spawn flag
+; INPUTS:    Sprite slot X (live); $12 = slot; $105A = arena ready (waits for it)
 ; OUTPUTS:   Hookbill position:
 ;              $70E2,x = Layer1XPos + $0120 (1.5 screens right of camera)
 ;              $7182,x = player Y (matched to player)
 ;              $7E18 = Layer1XPos (camera-left-edge pin)
 ;              $7E1A = Layer1XPos + $0100 (camera-right-edge pin)
-;              $1082 = right-edge pin (mirrored)
+;              $1082 = the arena's center
 ;            Velocities / acceleration / scale:
-;              $7542,x = $0040 (initial X-speed)
-;              $75E2,x = $0400 (Y gravity)
+;              $7542,x = $0040 (Y acceleration)
+;              $75E2,x = $0400 (the Y speed it stops at)
 ;              $106E = $0400, $74A2,x = $04 (high byte XBA)
 ;              EXRAM XSpeed = $FF80 (moving left)
 ;            !RAM_YI_Global_MainScreenLayers = $0015 (BG1+sprites+BG3)
@@ -669,10 +674,10 @@ DATA_0189A4:
 DATA_hookbill_state_ptr:                     ; Raidenthequick: DATA_hookbill_state_ptr
 	dw CODE_hookbill_start_crawl                      ; 00 CODE_hookbill_start_crawl
 	dw CODE_hookbill_crawl_forward                      ; 02 CODE_hookbill_crawl_forward
-	dw CODE_hookbill_head_spit_egg                      ; 04 CODE_hookbill_head_spit_egg
+	dw CODE_hookbill_head_stomped                      ; 04 CODE_hookbill_head_stomped
 	dw CODE_hookbill_head_nudge_up                      ; 06 CODE_hookbill_head_nudge_up
 	dw CODE_hookbill_head_back                      ; 08 CODE_hookbill_head_back
-	dw CODE_hookbill_shell_spit_egg                      ; 0A CODE_hookbill_shell_spit_egg
+	dw CODE_hookbill_shell_stomped                      ; 0A CODE_hookbill_shell_stomped
 	dw CODE_hookbill_shell_nudge_up                      ; 0C CODE_hookbill_shell_nudge_up
 	dw CODE_hookbill_head_back                      ; 0E (re-uses head_back)
 	dw CODE_hookbill_stand_up                      ; 10 CODE_hookbill_stand_up
@@ -680,7 +685,7 @@ DATA_hookbill_state_ptr:                     ; Raidenthequick: DATA_hookbill_sta
 	dw CODE_hookbill_stand_up                      ; 14 (re-uses stand_up)
 	dw CODE_hookbill_walk_forward                      ; 16 CODE_hookbill_walk_forward
 	dw CODE_hookbill_hunch_forward                      ; 18 CODE_hookbill_hunch_forward
-	dw CODE_hookbill_egg_hit_while_running                      ; 1A CODE_hookbill_egg_hit_while_running
+	dw CODE_hookbill_egg_hit_on_head                      ; 1A CODE_hookbill_egg_hit_on_head
 	dw CODE_hookbill_run_forward                      ; 1C CODE_hookbill_run_forward
 	dw CODE_hookbill_dive                      ; 1E CODE_hookbill_dive
 	dw CODE_hookbill_dive_land                      ; 20 CODE_hookbill_dive_land
@@ -1721,11 +1726,11 @@ CODE_019311:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; State $00: CODE_hookbill_start_crawl. Pre-walk; sets $7A98 timer, waits for
-; player to step in close (X-pos compare against Layer1XPos + $00A0),
-; then transitions to state $08 (head_back) and starts the crawl cycle.
-; INPUTS:   X = slot; $7A98,x = countdown; $10 = frame; $70E2,x = X-pos
-; OUTPUTS:  $76,x = $08 on transition; $18,x = $0020; $7A98,x = $40
+; State $00: CODE_hookbill_start_crawl. Goes to state $02 (crawl_forward) for
+; $40 frames; or, on a random bit, when he is within $A0 pixels of the arena's
+; center or faces it, to state $10 (stand_up).
+; INPUTS:   X = slot; $10 = random number; $70E2,x = X-pos; $1082 = center
+; OUTPUTS:  $76,x = $01, $7A98,x = $40; or $76,x = $08, $18,x = $20
 ; CALLERS:  DATA_hookbill_state_ptr[0]
 ;-------------------------------------------------------------------------
 CODE_019312:
@@ -1778,9 +1783,9 @@ CODE_019366:
 ; $7A96 and $7A36 expire and $7A98 is 0 -> back to state $00.
 ; If $7A98 nonzero, advances anim frame (INC $78,x), every $0008 frames
 ; plays "thunder-lakitu-attacking-6" sound (== Hookbill footstep).
-; Then JSR CODE_hookbill_check_wall_turn for wall-collision check -> may write $76,x.
+; Then JSR CODE_hookbill_turn_toward_yoshi, which turns him when Yoshi is behind.
 ; INPUTS:   X = slot; $7A96,x, $7A36,x, $7A98,x timers
-; OUTPUTS:  Anim frame on $78,x; possibly $76,x = new state on collision
+; OUTPUTS:  Anim frame on $78,x; possibly $76,x = a turning state
 ; CALLERS:  DATA_hookbill_state_ptr[1]
 ;-------------------------------------------------------------------------
 CODE_019367:
@@ -1820,25 +1825,25 @@ CODE_019391:
 	INC.w $7A36,x
 	STZ.b $18,x
 CODE_0193B6:
-	JSR.w CODE_hookbill_check_wall_turn
+	JSR.w CODE_hookbill_turn_toward_yoshi
 	RTS
 
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_hookbill_check_wall_turn: wall-collision sub. Reads $77C2,x (collision flags low),
-; compares against $7400,x (current facing); if equal, return (no wall).
+; CODE_hookbill_turn_toward_yoshi: compares Yoshi's side, $77C2,x, against
+; $7400,x (current facing); if equal, return (Yoshi is ahead).
 ; Otherwise marks $1070 / $106E for turn, sets $78,x = $18 (turn anim
 ; frame), $105E = $03 (turn motion), $18,x = $10, and either:
-;   - $76,x = $16 (turn) if currently $01 (just-walking)
-;   - $76,x = $18 (jump-fall) otherwise, plus EXRAM YSpeed = $FC00
+;   - state $2C (turnaround_retract) if crawling (state $02)
+;   - state $30 (turnaround_stand_retract) otherwise, plus EXRAM YSpeed = $FC00
 ; INPUTS:   $77C2,x, $7400,x
 ; OUTPUTS:  $76,x possibly written
 ; MODIFIES: A, X (intact), Y
 ; CALLERS:  CODE_hookbill_crawl_forward, CODE_hookbill_walk_forward
 ;-------------------------------------------------------------------------
 CODE_0193BA:
-CODE_hookbill_check_wall_turn:
+CODE_hookbill_turn_toward_yoshi:
 	LDA.w $77C2,x
 	AND.w #$00FF
 	CMP.w $7400,x
@@ -1875,12 +1880,12 @@ CODE_0193FF:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; State $04: CODE_hookbill_head_spit_egg. When $7A36 timer expires, sets
+; State $04: CODE_hookbill_head_stomped. When $7A36 timer expires, sets
 ; $18,x = $40 (squat anim length), $7A96 = $30 (cooldown), INC $76,x.
 ; CALLERS:  DATA_hookbill_state_ptr[2]
 ;-------------------------------------------------------------------------
 CODE_019400:
-CODE_hookbill_head_spit_egg:
+CODE_hookbill_head_stomped:
 	TYX
 	LDA.w $7A36,x
 	BNE.b CODE_019416
@@ -1935,13 +1940,13 @@ CODE_019438:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; State $0A: CODE_hookbill_shell_spit_egg. Mirror of head_spit but uses the
+; State $0A: CODE_hookbill_shell_stomped. As CODE_hookbill_head_stomped, for the
 ; shell. Sets $78,x = $7402 - $28 (shell anim base), $18,x = $40,
 ; $7A96 = $30, INC $76,x.
 ; CALLERS:  DATA_hookbill_state_ptr[5]
 ;-------------------------------------------------------------------------
 CODE_019439:
-CODE_hookbill_shell_spit_egg:
+CODE_hookbill_shell_stomped:
 	TYX
 	LDA.w $7A36,x
 	BNE.b CODE_019458
@@ -1994,9 +1999,9 @@ CODE_019472:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; State $12: CODE_hookbill_stare_forward. After stand_up, holds the "looking
-; at player" anim until $7A96 expires; configures animation frame range
-; ($78,x = $7402 base + (-$29 & $07) | $08), $105E = $01.
+; State $12: CODE_hookbill_stare_forward. Waits for $7A96 to expire, then sets
+; the walking pose ($78,x = (($78,x - $29) & $07) | $08, $105E = $01,
+; $18,x = $08), INC $76,x (-> state $14, stand_up).
 ; CALLERS:  DATA_hookbill_state_ptr[9]
 ;-------------------------------------------------------------------------
 CODE_019473:
@@ -2024,10 +2029,10 @@ CODE_019493:
 ;-------------------------------------------------------------------------
 ; State $16: CODE_hookbill_walk_forward. Faster "ready to attack" walk.
 ; Per frame: sets $105C/$105E = 1 (walk anim speed),
-; clears $7A38 (Y vel hi accumulator). When $7A98 zero and $7A36 zero,
-; if collision check $77C2 matches $7400 and Y-pos OK, transition to
-; state $1A (egg_hit_while_running == prepare for combat). Else advance
-; anim and play footstep sound. Then JSR CODE_hookbill_check_wall_turn (wall-turn check).
+; clears $7A38. When $7A98 zero and $7A36 zero, if he faces Yoshi ($77C2
+; matches $7400) and Yoshi is within $70 pixels ($7C16), sets the hunched pose
+; and goes to state $18 (hunch_forward). Else advance anim and play footstep
+; sound. Then JSR CODE_hookbill_turn_toward_yoshi (turn toward Yoshi).
 ; CALLERS:  DATA_hookbill_state_ptr[11]
 ;-------------------------------------------------------------------------
 CODE_019494:
@@ -2098,14 +2103,15 @@ CODE_0194FE:
 	INC.w $7A36,x
 	STZ.b $18,x
 CODE_019525:
-	JSR.w CODE_hookbill_check_wall_turn
+	JSR.w CODE_hookbill_turn_toward_yoshi
 	RTS
 
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; State $18: CODE_hookbill_hunch_forward. After collision-jump; when $7A36
-; expires, sets $7A96 = $40, $7A98 = $C0, $76,x = $0E (head_back).
+; State $18: CODE_hookbill_hunch_forward. The crouch before the run; when
+; $7A36 is 0, sets $7A96 = $40, $7A98 = $C0 and goes to state $1C
+; (run_forward).
 ; CALLERS:  DATA_hookbill_state_ptr[12]
 ;-------------------------------------------------------------------------
 CODE_019529:
@@ -2125,13 +2131,13 @@ CODE_01953F:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; State $1A: CODE_hookbill_egg_hit_while_running. When $7A96 expires, sets
-; $1070 += 1, $1074 = 0, $76,x = $0A (shell_spit), then JMP to
-; CODE_01947B (sets up stare anim).
+; State $1A: CODE_hookbill_egg_hit_on_head. When $7A96 expires, sets
+; $1070 += 1, $1074 = 0, goes to state $14 (stand_up) and JMPs to
+; CODE_01947B (sets up the walking pose).
 ; CALLERS:  DATA_hookbill_state_ptr[13]
 ;-------------------------------------------------------------------------
 CODE_019540:
-CODE_hookbill_egg_hit_while_running:
+CODE_hookbill_egg_hit_on_head:
 	TYX
 	LDA.w $7A96,x
 	BNE.b CODE_01953F
@@ -2150,13 +2156,11 @@ DATA_019557:
 	dw $FD80,$0280,$FF40,$00C0,$FF00,$0100
 
 ;-------------------------------------------------------------------------
-; State $1C: CODE_hookbill_run_forward. Charge-attack run. Sets X-vel from
-; DATA_019557 table (6 entries pick speed by current state), runs
-; SuperFX FXCODE_0B86B6 twice to compute lookahead distance and
-; predict player-X collision. If predicted to land on player, sets
-; $7AF6,x = $20 (i-frames), state -> $0D (dive prep). If predicted to
-; clear player, transitions to state $1E (CODE_hookbill_dive) via
-; JMP CODE_019669 + INC $76.
+; State $1C: CODE_hookbill_run_forward. Charge-attack run. Leaps into state $1E
+; (CODE_hookbill_dive) at the arena's edge, once he has passed Yoshi and $7A98
+; has run out, or when Yoshi is $20 to $50 pixels away: FXCODE_0B86B6, run
+; twice, gives the X speed that lands on him, which is used if it is in range
+; and otherwise replaced from DATA_019557.
 ; CALLERS:  DATA_hookbill_state_ptr[14]
 ;-------------------------------------------------------------------------
 CODE_019563:
@@ -2326,8 +2330,8 @@ DATA_0196AA:
 ;-------------------------------------------------------------------------
 ; State $1E: CODE_hookbill_dive. After charge, dives. When $7A36 expires and
 ; $7860,x & 1 (grounded), reads X-vel from DATA_0196AA[$7400], sets
-; gravity $75E2 = $0400, drag $7542 = $0040, $78,x = $1B (dive anim),
-; $18,x = $20 (dive timer), $61C6 = $20 (small screen-shake), plays
+; Y speed limit $75E2 = $0400, Y acceleration $7542 = $0040, $78,x = $1B
+; (dive anim), $18,x = $20 (pose blend step), $61C6 = $20 (small screen-shake), plays
 ; sound $47 (explosion), INC $76,x.
 ; CALLERS:  DATA_hookbill_state_ptr[15]
 ;-------------------------------------------------------------------------
@@ -2555,10 +2559,10 @@ CODE_0197E2:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; State $2E: CODE_hookbill_turnaround_jump. Checks $7223,x (sprite-on-ground
-; flag) -- if grounded, sets $78,x = $02, $18 = $10, RTS. Otherwise,
-; when $7A36 = 0 and $7860&1 (re-landing), sets $106E |= $FF00,
-; $7A98 = $40, $76 = $01 (back to crawl).
+; State $2E: CODE_hookbill_turnaround_jump. Waits while he rises ($7223,x, the
+; Y speed's high byte, is negative). Then sets $78,x = $02, $18 = $10 once,
+; and when $7A36 = 0 and $7860&1 (landed), sets $106E |= $FF00,
+; $7A98 = $40, $76 = $01 (state $02, back to crawl).
 ; CALLERS:  DATA_hookbill_state_ptr[23]
 ;-------------------------------------------------------------------------
 CODE_0197E3:
@@ -2595,9 +2599,9 @@ CODE_01981C:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; State $30: CODE_hookbill_turnaround_stand_retract. When grounded,
-; zeros EXRAM YSpeed and $7542 drag, DEC $78,x (frame back), $105E = $03,
-; $18,x = $20, INC $76.
+; State $30: CODE_hookbill_turnaround_stand_retract. At the top of the hop,
+; zeros EXRAM YSpeed and the Y acceleration $7542, so he hangs there,
+; DEC $78,x (frame back), $105E = $03, $18,x = $20, INC $76.
 ; CALLERS:  DATA_hookbill_state_ptr[24]
 ;-------------------------------------------------------------------------
 CODE_01981D:
@@ -2622,10 +2626,10 @@ CODE_01983C:
 
 ;-------------------------------------------------------------------------
 ; State $32 (also $34): CODE_hookbill_turnaround_stand_rotate. Two-phase:
-;   - First time ($76 = $32): $78 = $0A, $7542 = $0040, $18 = $10,
-;     $105E = $0001, INC $76.
-;   - Second time ($76 = $34, == $19/2): INC $78, flip facing, $18 = $20,
+;   - State $32 ($76 = $19): INC $78, flip facing, $18 = $20,
 ;     $105E = $0004, INC $76.
+;   - State $34 ($76 = $1A): $78 = $0A, Y acceleration $7542 = $0040 (he
+;     falls again), $18 = $10, $105E = $0001, INC $76.
 ; CALLERS:  DATA_hookbill_state_ptr[25], DATA_hookbill_state_ptr[26]
 ;-------------------------------------------------------------------------
 CODE_01983D:
@@ -2750,7 +2754,7 @@ CODE_0198E7:
 
 ;-------------------------------------------------------------------------
 ; State $3C: CODE_hookbill_egg_hit_not_egged_again. Return to walk after a
-; minor hit. $1074 = 0, $107A = 0, $7A98 = $40, $76 = $09 ($12 stand_up).
+; minor hit. $1074 = 0, $107A = 0, $7A98 = $40, $76 = $09 (state $12, stare_forward).
 ; CALLERS: DATA_hookbill_state_ptr[30]
 ;-------------------------------------------------------------------------
 CODE_0198E8:
@@ -3039,9 +3043,10 @@ CODE_019A91:
 ;-------------------------------------------------------------------------
 ; State $4C: CODE_hookbill_hop_one. After wobble, if $16,x flag set, pulls
 ; X-vel from DATA_019A2D, sets YSpeed = $FA00, $105E = $03, $18 = $08
-; ($16 cleared). If grounded ($7860&1) and not in $75E0 (gravity flag),
-; sets gravity $75E2 = $0800, $7542 = $0060, plays sound $47, $16,x = 3
-; (count for next hops), $61C8 = $20, $7A96 = $04, INC $76.
+; ($16 cleared). Once the pose is reached he hangs still for $20 frames
+; ($75E0 marks it), then drops: YSpeed and its limit $75E2 = $0800,
+; Y acceleration $7542 = $0060. On the ground ($7860&1), plays sound $47,
+; $16,x = 3 (count for next hops), $61C8 = $20, $7A96 = $04, INC $76.
 ; CALLERS: DATA_hookbill_state_ptr[38]
 ;-------------------------------------------------------------------------
 CODE_019A92:
@@ -3117,7 +3122,8 @@ DATA_019B1F:
 ;-------------------------------------------------------------------------
 ; State $4E: CODE_hookbill_hop_two. Continued hopping pattern. Each "down"
 ; hop, plays sound $47 + DEC $16. Final bounce sets $7A96 = $80, $1072 = 0,
-; $7542 = $0040 drag, $75E2 = $0400 gravity, INC $76 (-> ground_pound).
+; Y acceleration $7542 = $0040, Y speed limit $75E2 = $0400, INC $76 (-> state
+; $50, ground_pound_and_body_out).
 ; CALLERS: DATA_hookbill_state_ptr[39]
 ;-------------------------------------------------------------------------
 CODE_019B23:
@@ -3182,8 +3188,9 @@ CODE_019BA3:
 ;-------------------------------------------------------------------------
 ; State $50 (also $64): CODE_hookbill_ground_pound_and_body_out. When
 ; grounded, $106E |= $FF00 (palette override), $107A = 0, $107E = $107C,
-; $7A96 = $40, $7A98 = $80. If $76,x was $28 (special), JMP CODE_019BF4;
-; else clear player state and $0B7B. Then $76,x = $01 (back to crawl).
+; $7A96 = $40, $7A98 = $80. State $64, the end of the opening, also clears
+; player state and $0B7B, which gives Yoshi back to the player. Then
+; $76,x = $01 (state $02, crawl).
 ; CALLERS: DATA_hookbill_state_ptr[40], DATA_hookbill_state_ptr[50]
 ;-------------------------------------------------------------------------
 CODE_019BA4:
@@ -3232,8 +3239,8 @@ CODE_019BF8:
 
 ;-------------------------------------------------------------------------
 ; State $52 (also $66): CODE_hookbill_ground_pounded_init. Player ground-
-; pounded Hookbill. Sets $78 = $27 (squash anim), $105E = $15,
-; $7A36 = $0001, $7A96 = $40 / $20. Each frame DECs $1078 by $0008
+; pounded Hookbill. $52: $16 = 0, $7A96 = $20. $66, the last pound: $78 = $27
+; (squash anim), $105E = $15, $7A36 = $0001, $7A96 = $40. Each frame DECs $1078 by $0008
 ; (boss height) while still > $00C0. SuperFX FXCODE_0B86B6 runs to
 ; rescale the boss body to the new height; result -> $7720,x (body bbox).
 ; CALLERS: DATA_hookbill_state_ptr[41], DATA_hookbill_state_ptr[51]
@@ -3287,12 +3294,13 @@ DATA_019C4D:
 
 ;-------------------------------------------------------------------------
 ; State $54: CODE_hookbill_ground_pounded_flash. Bounces $1078 back up
-; (re-grows boss). When $1078 >= $0101, applies KO physics:
+; (re-grows boss). When $1078 >= $0101, throws Yoshi off him:
 ;   - clears player state (out of cutscene)
-;   - reads DATA_019C4D[y] (where y = 0 if Hookbill X>=$80 else 2),
-;     writes camera-shake to $60A8 / $60B4 / $60AA / $60C0 / $60D2,
-;     resets $61B4 (player hit counter), $1074 = $02, $16 = $02.
-;   - $7A96 = $20, $78 = $18, $105E = $10, $76 = $24 (hop_wobble again).
+;   - Yoshi's X speed ($60A8 / $60B4) from DATA_019C4D[y] (y = 0, left, if
+;     Hookbill's screen X >= $80, else 2, right), his Y speed ($60AA) $FA00;
+;     $60C0 / $60D2 / $61B4 set, $1074 = $02, $16 = $02.
+;   - $7A96 = $20, $78 = $18, $105E = $10, $76 = $24 (state $48,
+;     egg_hit_final_freeze, from which he hops back up).
 ; CALLERS: DATA_hookbill_state_ptr[42]
 ;-------------------------------------------------------------------------
 CODE_019C51:
@@ -3512,18 +3520,17 @@ DATA_019DDD:
 	db $00,$00
 
 ;-------------------------------------------------------------------------
-; State $5C: CODE_hookbill_begin_init2. Continues VRAM upload from $0C18
-; until $0C18 >= $4000. Each pass: JSL CODE_00BF4A ($0800 bytes per
-; tick). When fully uploaded ($0C18 >= $4000), shifts to "Mode-7 boss
-; setup":
+; State $5C: CODE_hookbill_begin_init2. Clears the Mode-7 tilemap, $0800
+; words a frame (CODE_00BF4A), until $0C18 >= $4000. Then shifts to "Mode-7
+; boss setup":
 ;   - Loads sprite map data from DATA_019D99 (Hookbill's Mode-7 tilemap)
 ;     in 8 x 7 chunks via CODE_00BF16.
 ;   - Calls CODE_019291 (palette setup).
 ;   - Configures HDMA channel 6/7 from DATA_019DD1/D6/DD.
 ;   - Sets up Mode-7 matrix (A=D=$0100 identity, B=C=0).
 ;   - Sets Mode-7 center to $20/$1C.
-;   - $011C = $0A, BG2 addr/size = $69, MainScreen = $12 (BG1+BG3 only
-;     since Mode-7).
+;   - $011C = $0A, BG2 addr/size = $69, MainScreen = $12 (BG2+OBJ),
+;     subscreen off.
 ;   - $16,x = $04 (next-state countdown), YSpeed = $FD00, $7A98 = $0A.
 ;   - INC $76. CALLERS: DATA_hookbill_state_ptr[46]
 ;-------------------------------------------------------------------------
@@ -3624,7 +3631,7 @@ DATA_019EB2:
 
 ;-------------------------------------------------------------------------
 ; State $5E: CODE_hookbill_begin_koopa_crouch. Crouching anim before shell
-; spawns. While $7A98 ticks, $16,x cycles through 4 facing frames
+; grows. Every few frames ($7A98), $16,x steps through 4 facing frames
 ; (DATA_019EB2: $0F/$0B/$0C/$0D). When $16 < 0, sets up Mode-7 sprite
 ; via $6FA0/$6FA2/$7040 (the slot's collision / terrain / behaviour words, see
 ; DATA_0A9320 / DATA_0A971E / DATA_0A9B1C headers), nudges Y up by 4,
@@ -3800,8 +3807,8 @@ CODE_019FC0:
 ;-------------------------------------------------------------------------
 ; State $68: CODE_hookbill_dead_squish_down. The TERMINAL death sequence
 ; begin. Sets $16,x = $0A (pancake-tick count), INC $0B59 (death-
-; counter), INC $105C, INC $76. Snapshots position to $00/$02, calls
-; CODE_02E1A6 to queue large-area screen-shake ($340 frames worth).
+; counter), INC $105C, INC $76. Calls CODE_02E1A6 to spawn the boss explosion
+; $013 at his position ($00/$02), with a delay of $0340 frames.
 ; CALLERS: DATA_hookbill_state_ptr[52]
 ;-------------------------------------------------------------------------
 CODE_019FE5:
@@ -4065,10 +4072,9 @@ CODE_01A225:
 ;   - Clears HDMA channels 7+6 (TRB #$C0).
 ;   - $011C = 2, MainScreen = $0011 (BG1 + sprite, NO Mode-7 BG2).
 ;   - $7ECC = 0.
-;   - PLA + JML.l CODE_despawn_sprite_free_slot (the universal "boss defeated --
-;     queue closer-wall sprite, free this slot"). This consumes the
-;     dispatcher return address and exits the entire boss state
-;     machine for good. CALLERS: DATA_hookbill_state_ptr[55]
+;   - PLA + JML.l CODE_despawn_sprite_free_slot, which only frees this slot.
+;     This consumes the dispatcher return address and exits the entire boss
+;     state machine for good. CALLERS: DATA_hookbill_state_ptr[55]
 ;-------------------------------------------------------------------------
 CODE_01A226:
 CODE_hookbill_final:
@@ -4090,46 +4096,46 @@ CODE_hookbill_final:
 ;---------------------------------------------------------------------------
 
 ;=========================================================================
-; NAVAL PIRANHA CLOSING WALL / BOSS-FIGHT CLOSER (sprite $0DD).
+; BOSS ARENA SETUP (sprite $0DD).
 ; Raidenthequick: init_boss_closer / main_boss_closer / DATA_boss_closer_ptr.
 ; See also: ys_boss1.asm / ys_boss2.asm (parallel boss conventions).
-; Deep dive: docs/yi/boss-engine.md section 5 (closer-cinematic state diagram).
+; Deep dive: docs/yi/boss-engine.md section 5 (state table).
 ;
-; "Closer" is a stage closer cinematic sprite -- it sequences the
-; camera, spawns map16 effects (salvo of smoke/coins), and triggers the
-; next room transition. Used after both Naval Piranha and Hookbill.
-; State $18,x picks an 8-entry state ptr (DATA_boss_closer_ptr).
+; Runs a script at the start of the Salvo, Naval Piranha and Hookbill
+; fights: moves the camera and Yoshi into place, closes the arena with map16
+; stamps and raises $105A to tell the boss. Plays no part in a defeat.
+; The spawner sets the script's range: $18,x = current offset into
+; DATA_01A259, $701902,x = end. $76,x picks the step's handler from the
+; 8-entry DATA_boss_arena_setup_ptr.
 ;=========================================================================
 
 ;-------------------------------------------------------------------------
-; Init: trivial RTL -- this sprite needs no init beyond default sprite
-; spawn (state $18 already 0 = first closer entry).
+; Init: trivial RTL -- the spawner sets the script's range.
 ;
 ; INPUTS:   X = sprite slot
 ; OUTPUTS:  (none)
-; CALLERS:  Sprite Init dispatcher (when closer-wall sprite spawns
-;           via CODE_despawn_sprite_free_slot from a boss's final state).
+; CALLERS:  Sprite Init dispatcher.
 ;-------------------------------------------------------------------------
-YI_NorSpr0DD_CloseWallInNavalPiranhaRoom_Init:
-init_boss_closer:                       ; Raidenthequick: init_boss_closer
+YI_NorSpr0DD_BossArenaSetup_Init:
+init_boss_arena_setup:                       ; Raidenthequick: init_boss_closer
 ;$01A248
 	RTL
 
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Closer cinematic state pointers (8 entries) -- consumed by Main below.
+; Arena setup state pointers (8 entries), by $76,x -- consumed by Main below.
 ;-------------------------------------------------------------------------
 DATA_01A249:
-DATA_boss_closer_ptr:                        ; Raidenthequick: DATA_boss_closer_ptr
-	dw CODE_closer_wait                      ; 00 CODE_closer_wait      -- pause N frames
-	dw CODE_closer_camera_1                      ; 02 CODE_closer_camera_1  -- pan camera step 1
-	dw CODE_closer_camera_2                      ; 04 CODE_closer_camera_2  -- pan camera step 2
-	dw CODE_closer_arena                      ; 06 CODE_closer_arena     -- arrived at arena
-	dw CODE_closer_finish                      ; 08 CODE_closer_finish    -- end closer
-	dw CODE_closer_salvo                      ; 0A CODE_closer_salvo     -- spawn map16 salvo effects
-	dw CODE_closer_naval                      ; 0C CODE_closer_naval     -- Naval Piranha-specific
-	dw CODE_closer_hookbill                      ; 0E CODE_closer_hookbill  -- Hookbill-specific
+DATA_boss_arena_setup_ptr:                        ; Raidenthequick: DATA_boss_closer_ptr
+	dw CODE_boss_arena_setup_wait                      ; 00 CODE_boss_arena_setup_wait      -- wait, Yoshi walking by the row's input
+	dw CODE_boss_arena_setup_camera_1                      ; 02 CODE_boss_arena_setup_camera_1  -- pan until Yoshi is at a screen X
+	dw CODE_boss_arena_setup_camera_2                      ; 04 CODE_boss_arena_setup_camera_2  -- pan at a speed to a target
+	dw CODE_boss_arena_setup_camera_bounds                      ; 06 CODE_boss_arena_setup_camera_bounds     -- set the camera's bounds
+	dw CODE_boss_arena_setup_finish                      ; 08 CODE_boss_arena_setup_finish    -- arena ready ($105A)
+	dw CODE_boss_arena_setup_salvo                      ; 0A CODE_boss_arena_setup_salvo     -- stamp Salvo's slime blocks
+	dw CODE_boss_arena_setup_naval                      ; 0C CODE_boss_arena_setup_naval     -- raise Naval Piranha's wall
+	dw CODE_boss_arena_setup_hookbill                      ; 0E CODE_boss_arena_setup_hookbill  -- remove Hookbill's floor blocks
 
 DATA_01A259:
 	dw $0005,$FFFF,$01A0,$0760,$0000,$0000,$0020,$0000
@@ -4145,25 +4151,25 @@ DATA_01A2CD:
 	db $06,$06,$0A,$08,$04,$0A,$0A,$06
 
 ;-------------------------------------------------------------------------
-; Closer Main. Runs shared sprite housekeeping ($03AF23), checks the
-; timer at $7A96,x (return early if still ticking), seeds boss-fight
-; positions from the DATA_01A259 parameter table, sets the player
-; state, then dispatches via DATA_boss_closer_ptr on $18,x.
+; Arena setup Main. Runs shared sprite housekeeping ($03AF23). When the timer
+; $7A96,x is 0, reads the script's next row, or at its end gives Yoshi back
+; to the player and despawns. Then dispatches via DATA_boss_arena_setup_ptr on
+; $76,x.
 ;
-; State byte: $18,x. Each closer step reads the row at
-;   DATA_01A259 + $18,x  (8-byte rows packed by closer_camera type)
-; and advances $18,x by DATA_01A2CD[state] bytes per step (6 or 8).
+; A row at DATA_01A259 + $18,x is the state ($76,x), the wait ($7A96,x) and
+; the state's parameters ($78,x, $7A36,x, $7A38,x); $18,x advances by
+; DATA_01A2CD[state] bytes, the row's length (4 to $0A).
 ;
 ; INPUTS:   X = sprite slot; $18,x = current step row offset;
 ;           $7A96,x = timer (decremented externally);
-;           $701902,x = end-of-script sentinel
-; OUTPUTS:  Camera scroll, player state, OAM for boss debris;
+;           $701902,x = the script's end offset
+; OUTPUTS:  Camera scroll, player state;
 ;           on completion, JML CODE_03A31E (kill self).
-; MODIFIES: A, X, Y, all closer-internal sprite WRAM.
+; MODIFIES: A, X, Y, all its own sprite WRAM.
 ; CALLERS:  Bank03 sprite-list traversal (gamemode $0F).
 ;-------------------------------------------------------------------------
-YI_NorSpr0DD_CloseWallInNavalPiranhaRoom_Main:
-main_boss_closer:                       ; Raidenthequick: main_boss_closer
+YI_NorSpr0DD_BossArenaSetup_Main:
+main_boss_arena_setup:                       ; Raidenthequick: main_boss_closer
 ;$01A2D5
 	JSL.l CODE_03AF23                   ; shared sprite housekeeping
 	LDA.w $7A96,x                       ; \ timer still ticking?
@@ -4202,16 +4208,16 @@ CODE_01A324:
 	LDA.b $76,x
 	ASL
 	TAX
-	JSR.w (DATA_boss_closer_ptr,x)
+	JSR.w (DATA_boss_arena_setup_ptr,x)
 	RTL
 
 ;-------------------------------------------------------------------------
-; Closer state $00: CODE_closer_wait. Writes $78,x (countdown) to
-; $617A/$617C (camera-pin-X-left/right) and returns. Used as a
-; "hold this position" beat between camera pans.
+; State $00: CODE_boss_arena_setup_wait. Writes $78,x, controller buttons, to
+; $617A/$617C, Yoshi's input in a cutscene, and returns: he walks or stands
+; until the row's wait ends.
 ;-------------------------------------------------------------------------
 CODE_01A32D:
-CODE_closer_wait:
+CODE_boss_arena_setup_wait:
 	TYX
 	LDA.b $78,x
 	STA.w $617A
@@ -4219,12 +4225,12 @@ CODE_closer_wait:
 	RTS
 
 ;-------------------------------------------------------------------------
-; Closer state $02: CODE_closer_camera_1. Locks player to in-cutscene state,
-; pans Layer1XPos toward $60B0 by 1px/frame. When position matches
-; $78,x (target), zeros $7A96 to advance the closer.
+; State $02: CODE_boss_arena_setup_camera_1. Locks player to in-cutscene state, pans
+; Layer1XPos by 1px/frame until Yoshi's screen X, $60B0, is $78,x, then
+; zeros $7A96 to go on to the next row.
 ;-------------------------------------------------------------------------
 CODE_01A337:
-CODE_closer_camera_1:
+CODE_boss_arena_setup_camera_1:
 	TYX
 	STY.w $0C1E
 	LDA.w #!Define_YI_PlayerState02_InCutscene
@@ -4248,13 +4254,12 @@ CODE_01A356:
 	RTS
 
 ;-------------------------------------------------------------------------
-; Closer state $04: CODE_closer_camera_2. Pans by $78,x per frame instead of
-; 1px/frame, with wrap-around at $0100. When $7A36,x sign-bit changes
-; vs $7A38,x (XOR), the pan is complete -> zero $7A96 and $0C1E to
-; release player.
+; State $04: CODE_boss_arena_setup_camera_2. Pans by $78,x/256 steps a frame, each step
+; adding $7A38,x to Layer1XPos. Once past $7A36,x in that direction, zeros
+; $7A96 and $0C1E to let the camera go and go on to the next row.
 ;-------------------------------------------------------------------------
 CODE_01A35D:
-CODE_closer_camera_2:
+CODE_boss_arena_setup_camera_2:
 	TYX
 	STY.w $0C1E
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701900|!EXRAMBankMirror,x
@@ -4291,81 +4296,81 @@ CODE_01A392:
 	RTS
 
 ;-------------------------------------------------------------------------
-; Closer state $06: CODE_closer_arena. Locks the camera at $78,x / $7A36,x by
+; State $06: CODE_boss_arena_setup_camera_bounds. Locks the camera at $78,x / $7A36,x by
 ; writing them to $7E18 / $7E1A (Layer1 left/right edge clamps).
 ;-------------------------------------------------------------------------
 CODE_01A39C:
-CODE_closer_arena:
+CODE_boss_arena_setup_camera_bounds:
 	TYX
 	LDA.b $78,x
 	STA.w $7E18
 	LDA.w $7A36,x
 	STA.w $7E1A
 CODE_01A3A8:
-CODE_closer_return_1:
+CODE_boss_arena_setup_return_1:
 	RTS
 
 ;-------------------------------------------------------------------------
-; Closer state $08: CODE_closer_finish. INC $105A (room-cleared flag), then
-; PLA + JML CODE_03A31E (remove this sprite, exits boss-room logic).
+; State $08: CODE_boss_arena_setup_finish. INC $105A (the arena is ready: the boss
+; goes on), then PLA + JML CODE_03A31E (remove this sprite).
 ;-------------------------------------------------------------------------
 CODE_01A3A9:
-CODE_closer_finish:
+CODE_boss_arena_setup_finish:
 	TYX
 	INC.w $105A
 	PLA
 	JML.l CODE_03A31E
 
 DATA_01A3B2:
-DATA_closer_salvo_timer:
+DATA_boss_arena_setup_salvo_timer:
 	dw $0020,$0000,$001F,$0020,$0020
 
 DATA_01A3BC:
-DATA_closer_salvo_map16:
+DATA_boss_arena_setup_salvo_map16:
 	dw $015C,$015A,$015B,$015C,$015C
 
 DATA_01A3C6:
-DATA_closer_salvo_x_offset:
+DATA_boss_arena_setup_salvo_x_offset:
 	dw $0000,$0010,$FFF0,$0010,$FFF0
 
 DATA_01A3D0:
-DATA_closer_salvo_y_offset:
+DATA_boss_arena_setup_salvo_y_offset:
 	dw $0000,$0000,$0010,$0000,$0010
 
 DATA_01A3DA:
-DATA_closer_salvo_smoke:
+DATA_boss_arena_setup_salvo_smoke:
 	dw $0001,$0000,$0001,$0001,$0001
 
 ;-------------------------------------------------------------------------
-; Closer state $0A: CODE_closer_salvo. Spawns a "salvo" (multi-tile map16
-; stamp + ambient sprite explosions). Reads 5 parameter tables
-; (DATA_closer_salvo_timer / _map16 / _x_offset / _y_offset / _smoke)
-; per "shot" indexed by $7A38,x; stamps map16 tiles via CODE_change_map16
-; (Bank10 sprite stamp), and spawns AmbSpr $1E6 (explosion smoke).
-; When 5 shots fired (== reach $07B0/$01A0 sentinel), zero $7A96 to
-; advance the closer.
+; State $0A: CODE_boss_arena_setup_salvo. Fills the way into Salvo's room with slime
+; blocks (map16 stamp + ambient sprite explosions). Reads 5 parameter tables
+; (DATA_boss_arena_setup_salvo_timer / _map16 / _x_offset / _y_offset / _smoke)
+; by $7A38,x, which goes round the five; stamps one map16 tile via
+; CODE_change_map16 (Bank10 sprite stamp), and spawns AmbSpr $1E6 (explosion
+; smoke). When the next tile is at X $01A0, Y $07B0, zero $7A96 to go on to
+; the next row.
 ;-------------------------------------------------------------------------
 CODE_01A3E4:
-CODE_closer_salvo:
+CODE_boss_arena_setup_salvo:
 	TYX
 	LDA.w $7A98,x
-	BNE.b CODE_closer_return_1
+	BNE.b CODE_boss_arena_setup_return_1
 	LDY.w $7A38,x
-	LDA.w DATA_closer_salvo_timer,y
+	LDA.w DATA_boss_arena_setup_salvo_timer,y
 	STA.w $7A98,x
-	LDA.w DATA_closer_salvo_smoke,y
+	LDA.w DATA_boss_arena_setup_salvo_smoke,y
 	PHP
 	LDA.w $7A36,x
 	STA.w $0093
 	CLC
-	ADC.w DATA_closer_salvo_y_offset,y
+	ADC.w DATA_boss_arena_setup_salvo_y_offset,y
 	STA.w $7A36,x
 	LDA.b $78,x
 	STA.w $0091
 	CLC
-	ADC.w DATA_closer_salvo_x_offset,y
+	ADC.w DATA_boss_arena_setup_salvo_x_offset,y
 	STA.b $78,x
-	LDA.w DATA_closer_salvo_map16,y
+	LDA.w DATA_boss_arena_setup_salvo_map16,y
 	STA.w $0095
 	LDA.w #$0001
 	STA.w $008F
@@ -4388,7 +4393,7 @@ CODE_01A433:
 CODE_01A440:
 	STA.w $7A38,x
 	PLP
-	BEQ.b CODE_closer_return_2
+	BEQ.b CODE_boss_arena_setup_return_2
 	LDA.w #!Define_YI_SoundID47_Explosion
 	JSL.l CODE_push_sound_queue
 	LDA.w #!Define_YI_AmbSpr1E6
@@ -4407,7 +4412,7 @@ CODE_01A440:
 	STA.w $73C2,y
 	STA.w $7E4C,y
 CODE_01A477:
-CODE_closer_return_2:
+CODE_boss_arena_setup_return_2:
 	RTS
 
 DATA_01A478:
@@ -4418,16 +4423,15 @@ DATA_naval_map16:
 	db $00,$00,$3C,$79
 
 ;-------------------------------------------------------------------------
-; Closer state $0C: CODE_closer_naval. Naval-Piranha-specific closing
-; cinematic. Stamps a 28-byte tile sequence (DATA_naval_map16)
-; column-by-column to grow the closing wall. Each step DECs $7A38 (column
-; counter); when 0, $7A96 = 0, INC $105A.
+; State $0C: CODE_boss_arena_setup_naval. Raises the wall behind Yoshi in Naval
+; Piranha's room, a row every $20 frames, with tiles from DATA_naval_map16.
+; Each step DECs $7A38 (rows left); when 0, $7A96 = 0, INC $105A.
 ;-------------------------------------------------------------------------
 CODE_01A494:
-CODE_closer_naval:
+CODE_boss_arena_setup_naval:
 	TYX
 	LDA.w $7AF8,x
-	BNE.b CODE_closer_return_2
+	BNE.b CODE_boss_arena_setup_return_2
 	LDA.w #$0020
 	STA.w $7AF8,x
 	LDA.w #!Define_YI_SoundID47_Explosion
@@ -4479,27 +4483,26 @@ CODE_01A4FB:
 	SBC.w #$0010
 	STA.w $7A36,x
 	DEC.w $7A38,x
-	BNE.b CODE_closer_return_3
+	BNE.b CODE_boss_arena_setup_return_3
 	STZ.w $60A8
 	STZ.w $60B4
 	STZ.w $7A96,x
 	INC.w $105A
 CODE_01A51E:
-CODE_closer_return_3:
+CODE_boss_arena_setup_return_3:
 	RTS
 
 ;-------------------------------------------------------------------------
-; Closer state $0E: CODE_closer_hookbill. Hookbill-specific closing
-; cinematic. Stamps a 2x2 grid of "rising platform" map16 tiles below
-; the player at Y = Layer1YPos + $B0, and spawns AmbSpr $20C (the
-; rising-platform AmbSpr). On each pass, decrements $701900,x; when 0,
-; $7A96 = 0 and closer advances.
+; State $0E: CODE_boss_arena_setup_hookbill. Before Hookbill's fight, removes three
+; 2x2 floor blocks (map16 tile 0) at Y = Layer1YPos + $B0, each with an
+; AmbSpr $20C (debris). On each pass, decrements $701900,x; when 0,
+; $7A96 = 0 and the script goes on.
 ;-------------------------------------------------------------------------
 CODE_01A51F:
-CODE_closer_hookbill:
+CODE_boss_arena_setup_hookbill:
 	TYX
 	LDA.w $7A98,x
-	BNE.b CODE_closer_return_3
+	BNE.b CODE_boss_arena_setup_return_3
 	LDA.b $78,x
 	BNE.b CODE_01A541
 	LDA.w #$0003
@@ -4574,14 +4577,10 @@ CODE_01A5BC:
 ;=========================================================================
 
 ;-------------------------------------------------------------------------
-; Georgette Jelly Init.
-; Self-replicates "Georgette" type from one slot to another: when
-; $701900,x == $701902,x (paired), DEC $701900, $76,x = X (slot),
-; $7A98,x = $0002, INC $7402,x (advance facing).
-;
-; INPUTS:   X = sprite slot
-; OUTPUTS:  $76,x, $7A98,x, $7402,x initialised
-; CALLERS:  Sprite Init dispatcher for sprite $111.
+; Georgette Jelly Init. One that comes back into the slot with
+; GenericTable701900 equal to GenericTable701902 restarts in the state that
+; number names, on its next frame ($7402) after 2 frames ($7A98). A placed one
+; has both at 0 and starts in state $0.
 ;-------------------------------------------------------------------------
 YI_NorSpr111_GeorgetteJelly_Init:
 init_flan:                              ; Raidenthequick: init_flan
@@ -4608,17 +4607,12 @@ DATA_01A5E0:
 	dw CODE_01AA6B
 
 ;-------------------------------------------------------------------------
-; Georgette Jelly Main. 6-state machine via DATA_01A5E0.
-; Calls CODE_georgette_jelly_per_frame_l (frozen/fuzzy-aware sprite update), then
-; CODE_01A740 (per-frame egg/projectile damage detector + Yoshi
-; bounce / mount logic), then dispatches state via DATA_01A5E0 on
-; $76,x. Final step writes the collision word $6FA0 = $0620 (small) or $0660
-; (large) based on $76,x range (DATA_0A9320 bits: projectile-immune + not
-; tongueable, plus sprite-collision target for $0620).
-;
-; INPUTS:   X = slot; $76,x = state; $7A36/$7A96/$7A98 timers
-; OUTPUTS:  Per-state behaviour; OAM updated
-; CALLERS:  Bank03 sprite-list traversal.
+; Georgette Jelly Main. 6-state machine on $76,x (DATA_01A5E0).
+; CODE_georgette_jelly_per_frame_l updates the sprite and CODE_01A740 tests its
+; contacts: landed on, it splashes into drops and re-forms; a thrown sprite does
+; not defeat it. The final step writes the collision word $6FA0 = $0620 or
+; $0660 by state (DATA_0A9320 bits: projectile-immune + not tongueable, plus
+; sprite-collision target for $0620).
 ;-------------------------------------------------------------------------
 YI_NorSpr111_GeorgetteJelly_Main:
 main_flan:                              ; Raidenthequick: main_flan
@@ -5306,14 +5300,12 @@ DATA_01AAE8:
 	dw CODE_01AC06
 
 ;-------------------------------------------------------------------------
-; Harry Hedgehog Main. 2-state machine via DATA_01AAE8:
+; Harry Hedgehog Main. 2-state machine on $76,x via DATA_01AAE8:
 ;   $00 = walking (CODE_01AB6A)
-;   $01 = rolling/curled (CODE_01AC06)
-; Calls CODE_03AA52 (egg-on-spikes special) if $7040,x bit 0 set, then
-; CODE_03AF23 (housekeeping), state dispatch, CODE_01AB13 (per-frame
-; SuperFX OAM build), and CODE_03A858 (hit-flash) when stomped.
-; INPUTS:   X = slot; $76,x = state.
-; CALLERS:  Bank03 sprite-list traversal.
+;   $01 = standing puffed up (CODE_01AC06)
+; Puffed up it is drawn scaled by CODE_01AB13 from a dynamic tile slot, which
+; CODE_03AA52 uploads ($7040,x bit 0). Any contact with Yoshi, a stomp too,
+; hurts him (CODE_03A858).
 ;-------------------------------------------------------------------------
 YI_NorSpr085_HarryHedgehog_Main:
 main_hedgehog:                          ; Raidenthequick: main_hedgehog
@@ -5856,7 +5848,7 @@ DATA_01AE89:
 ;   $04 CODE_01AF10 -- pulley pause (4-tick cycles cycling $7402 EOR $07)
 ;   $05 CODE_01AF49 -- pulley winding back ($7402 from DATA_01AF3F:
 ;                       $04/$05/$06/$07/$08*7 -> back to $00)
-; Plays pulley-squeak sound every 4 frames during states 1..4.
+; Plays pulley-squeak sound every 4 frames in states $00 and $05.
 ; INPUTS:  X = slot; $76,x state; $7A98 timer; $7402 anim frame.
 ; CALLERS: Bank03 sprite-list traversal.
 ;-------------------------------------------------------------------------
@@ -6037,9 +6029,9 @@ CODE_prepare_in_level_states:                ; Raidenthequick: CODE_prepare_in_l
 ; mode $05, vanilla 1-1's, is row 7 with MainScreenLayers $15 = BG1+BG3+OBJ; row 5 is
 ; mode $03's offset-per-tile row with $11). Rows 0/1 are the non-level scenes (title,
 ; Nintendo-presents), which is why the level modes start at +2.
-; Every user feeds CODE_init_scene_regs: CODE_load_level_data_pointers ($01:B084),
-; the gm0c load-scene block ($01:B1BC), and CODE_retry_setup_shared ($01:E59A, which
-; takes the table's first entry outright = scene row 2). See docs/yi/bg23-rendering.md S3.
+; Every user feeds CODE_init_scene_regs: CODE_01B10A (a level's load),
+; CODE_load_levelmode_09_settings (Raphael's) and CODE_retry_setup_shared (which takes
+; the table's first entry outright = scene row 2). See docs/yi/bg23-rendering.md S3.
 ;-------------------------------------------------------------------------
 DATA_01AF80:
 DATA_levelmode_index:                        ; Raidenthequick: DATA_levelmode_index
@@ -6069,7 +6061,8 @@ DATA_levelmode_index:                        ; Raidenthequick: DATA_levelmode_in
 ; INPUTS:    !RAM_YI_Level_CurrentLevelFromMapLo = level to load
 ;            !RAM_YI_Level_EntranceTypeLo = where the entrance comes from
 ; OUTPUTS:   Player position seeded; level pointers loaded; gamemode
-;            advances to $0F (in-level run loop) at end of init chain.
+;            advances at the end of the init chain: to $0E (fade-in), or
+;            to $0D (the iris) for a screen exit.
 ; CALLERS:   Master gamemode dispatcher (Bank00 or Bank03 via
 ;            $0083E2 / 1083E2 path).
 ;-------------------------------------------------------------------------
@@ -6642,8 +6635,7 @@ CODE_01B333:
 ;   8. INC $0C1E + $0C20 (Raphael-cinematic flags).
 ;   9. JSL CODE_raphael_set_rotation_player_pos: the player's X wrapped,
 ;      and the camera and the rotation taken from it.
-;   10. JSL CODE_spawn_sprite_init -- spawn AmbSpr $000C (Raphael himself? or
-;       moon-stomp particles).
+;   10. JSL CODE_spawn_sprite_init -- spawn normal sprite $00C, Raphael.
 ;
 ; It runs before the object stream is loaded (CODE_load_level_object_stream),
 ; so in this mode the arrival's start has placed the camera by then; in every
@@ -8291,17 +8283,19 @@ CODE_main_gamemode_0F_l:
 ; docs/yi/boss-engine.md section 6.2 for the detailed call list.
 ;
 ; Critical calls for sprite/boss ticking:
-;   JSL CODE_check_new_row_column (Bank10) -- per-frame level update.
-;   JSL CODE_108C9A (Bank10) -- sprite spawn / despawn from
-;                                  level stream (camera window).
-;   JSL CODE_0397DF (Bank03) -- sprite list traversal: calls each
+;   JSL CODE_check_new_row_column (Bank10) -- the tiles the camera reaches.
+;   JSL CODE_108C9A (Bank10) -- BG3 tileset $0A's tilemap; nothing
+;                                  for another tileset.
+;   JSL CODE_0397DF (Bank03) -- spawns the level's sprites as the
+;                                  camera nears them, then calls each
 ;                                  active sprite's Main handler. THIS
 ;                                  is where every boss's Main runs.
 ;
 ; Also: applies screen-shake offsets from DATA_small_shake_offsets / DATA_large_shake_offsets
 ; (small/large), runs per-tile-mode handler from DATA_offset_per_tile_mode_ptr
 ; (fuzzied / moving-platforms / unused), animation-palette dispatch
-; from DATA_animation_palette_ptr (21-entry per-frame palette anim), mosaic ticking
+; from DATA_animation_palette_ptr (21-entry per-frame palette anim), which
+; level mode $09 skips, mosaic ticking
 ; from DATA_01C0B8, star-timer warning logic.
 ;
 ; INPUTS:    All per-frame state (sprites, player, camera, etc.).
@@ -11075,17 +11069,19 @@ DATA_bg_gradient_ptrs:
 ; CODE_hdma_and_gradient_init.
 ; See also: ys_dma.asm (DMA/HDMA register-block conventions).
 ; Deep dive: docs/yi/boss-engine.md section 4 (per-channel HDMA layout).
-; Called once per level-load by gm0c to arm HDMA channels 1..7 and
-; populate the BG3 gradient tables. Sets DB = $01.
+; Called once per level-load by gm0c, and by gm2e, to set up HDMA channels
+; 1..7 and make the sky gradient (fixed color, by scanline) of background
+; colors $10 and up. Only channels 1 and 2, the gradient's, are enabled here.
+; Sets DB = $01.
 ;
 ; Per-channel setup loop ($1D5B8): for each of the 7 channels, writes
 ; a 5-byte HDMA control block (mode/dest/indirect-source-LO/MI) from
 ; DATA_01D66B/70/75/81/8D/99/A5 (one block per channel). The
-; indirect-source-bank for channels 3..7 is $7E (the WRAM gradient
-; table); for channels 1..2 it is $7F.
+; indirect-source-bank for channels 3..7 is $7E; for channels 1..2, the
+; gradient's, it is $7F.
 ;
 ; Then copies the per-channel "indirect-table head + tail" 7-byte
-; records from DATA_hdma_indirect_table_1/86/92/9E/AA into the WRAM gradient buffer
+; records from DATA_hdma_indirect_table_1 to _5 into the HDMA tables in WRAM
 ; at $7E:5B18 / 5B98 / 5C18 / 5C98 / 5D18.
 ;
 ; If !RAM_YI_Level_LevelHeaderBackgroundColorLo >= $10 (custom
@@ -11094,14 +11090,16 @@ DATA_bg_gradient_ptrs:
 ; CODE_dma_wram_gen_purpose DMAs it to $7F:56DE. Otherwise X = 0 (HDMAEnable stays
 ; off for the gradient channels).
 ;
-; Finally: !RAM_YI_Global_HDMAEnable = X (the channel-enable mask).
+; Finally: !RAM_YI_Global_HDMAEnable = X: $06 (channels 1 and 2) with a
+; gradient, else 0.
 ;
 ; INPUTS:    !RAM_YI_Level_LevelHeaderBackgroundColorLo
-; OUTPUTS:   HDMA channels 1..7 armed; gradient data populated;
+; OUTPUTS:   HDMA channels 1..7 set up; gradient data populated;
 ;            !RAM_YI_Global_HDMAEnable = channel mask
 ; MODIFIES:  A, X, Y, DB, ALL HDMA channel-config registers, $7E:5B18..$5D18,
 ;            $7F:56DE+0x522, !REGISTERSuperFX scratch
-; CALLERS:   CODE_gm0c_level_fadein_and_name (via CODE_01B118 path).
+; CALLERS:   CODE_gm0c_level_fadein_and_name (via CODE_01B118 path);
+;            CODE_gm2e_main_bandit_minigame (CODE_11801A).
 ;-------------------------------------------------------------------------
 CODE_01D5B3:
 CODE_hdma_and_gradient_init:
@@ -11241,7 +11239,7 @@ DATA_hdma_indirect_table_5:
 ;---------------------------------------------------------------------------
 
 CODE_01D6B1:
-CODE_hdma_per_frame_dispatch:                  ; gm$0F per-frame HDMA selector: if $0D2D/$0D3D/$0D27/$0D2B/$0D45/$0D3B set, dispatch to fuzzy/sun/wavy/clouds and update BG3 stripe via FXCODE_08BE12
+CODE_hdma_per_frame_dispatch:                  ; gm$0F per-frame HDMA selector: if $0D2D/$0D3D/$0D27/$0D2B/$0D45/$0D3B set, build that effect's table (fuzzy, BG3 X bands, BG3 split, BG2 waves, the sun's BG3 Y); with $0D3B, BG3's bands of rows (FXCODE_08BE12, channel 7) and for BG3 tileset $01 channel 6's TM/TS
 	LDA.w $0D2D
 	BEQ.b CODE_01D6BB
 	JSR.w CODE_hdma_per_frame_fuzzy
@@ -11250,11 +11248,11 @@ CODE_hdma_per_frame_dispatch:                  ; gm$0F per-frame HDMA selector: 
 CODE_01D6BB:
 	LDA.w $0D3D
 	BEQ.b CODE_01D6C3
-	JSR.w CODE_hdma_per_frame_sun
+	JSR.w CODE_hdma_per_frame_bg3_x_bands
 CODE_01D6C3:
 	LDX.w $0D27
 	BEQ.b CODE_01D6CD
-	JSR.w CODE_hdma_per_frame_layer1_y_stripe
+	JSR.w CODE_hdma_per_frame_bg3_split
 	BRA.b CODE_01D6DF
 
 CODE_01D6CD:
@@ -11266,7 +11264,7 @@ CODE_01D6CD:
 CODE_01D6D7:
 	LDA.w $0D45
 	BEQ.b CODE_01D6DF
-	JSR.w CODE_hdma_per_frame_clouds
+	JSR.w CODE_hdma_per_frame_bg3_sun_y
 CODE_01D6DF:
 	LDX.w $0D3B
 	BNE.b CODE_01D6E5
@@ -11352,7 +11350,7 @@ CODE_01D791:
 	RTS
 
 CODE_01D795:
-CODE_hdma_per_frame_layer1_y_stripe:           ; per-frame BG2 hor-mod build for "moving stripe" effect: SuperFX FXCODE_08DD23 reads DATA_01EC96, output -> $7E:5040 via CODE_queue_dma_3args_plus_a
+CODE_hdma_per_frame_bg3_split:           ; channel 4's two registers (CODE_setup_special_hdma) by line: FXCODE_08DC26 takes the values of $0D28's table, which change at a row of BG3's picture, from Layer 3's Y (X = $0D27), into $7E:5040
 	REP.b #$20
 	DEX
 	LDA.b !RAM_YI_Global_Layer1YPosLo,x
@@ -11376,7 +11374,7 @@ CODE_hdma_per_frame_layer1_y_stripe:           ; per-frame BG2 hor-mod build for
 ;---------------------------------------------------------------------------
 
 CODE_01D7CD:
-CODE_hdma_per_frame_fuzzy:                     ; per-frame fuzzy-effect HDMA setup: SuperFX FXCODE_08DD23 builds BG3 wavy indirect table, enables HDMA bit $08
+CODE_hdma_per_frame_fuzzy:                     ; a swallowed Fuzzy's Y waves (armed by CODE_opt_fuzzied): FXCODE_08DD23 fills channel 3's table, for BG2 in LevelMode $03 and BG3 in any other
 	REP.b #$20
 	LDA.w $0D2D
 	AND.w #$0002
@@ -11438,7 +11436,7 @@ CODE_hdma_per_frame_wavy:                      ; per-frame wavy-water HDMA setup
 ;---------------------------------------------------------------------------
 
 CODE_01D86D:
-CODE_hdma_per_frame_sun:                       ; per-frame sun-rays HDMA setup: SuperFX FXCODE_08DC4D builds BG3 indirect-source for sun gradient, enables HDMA bit $08
+CODE_hdma_per_frame_bg3_x_bands:                       ; BG3's X in bands, for BG3 actions $81-$84, $86 and $87: FXCODE_08DC4D fills channel 3's table from $0D3F's bands; the first line's X becomes Layer 3's
 	REP.b #$20
 	LDA.w $0D3D
 	AND.w #$0002
@@ -11472,7 +11470,7 @@ CODE_hdma_per_frame_sun:                       ; per-frame sun-rays HDMA setup: 
 ;---------------------------------------------------------------------------
 
 CODE_01D8C6:
-CODE_hdma_per_frame_clouds:                    ; per-frame cloud-mist HDMA setup: SuperFX FXCODE_08DD23 builds BG2 horizontal mod via DATA_01ECD2, enables HDMA bit $10
+CODE_hdma_per_frame_bg3_sun_y:                    ; the sun levels' BG3 Y by line (CODE_setup_bg3_sun_hdma): FXCODE_08DD23 fills channel 4's table from DATA_01ECD2
 	REP.b #$20
 	LDA.w $0D45
 	AND.w #$0002
@@ -11813,9 +11811,9 @@ CODE_magnifying_glass_item:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_full_egg_item. Spawns 6 follower eggs (sprite $00AB)
-; behind Yoshi. First call: $039A == 0, spawn one egg via CODE_spawn_sprite_active
-; + CODE_029AC6, INC $039A.
+; CODE_full_egg_item. Spawns sprite $00AB, which fills the egg trail to six.
+; First call only ($039A == 0): CODE_spawn_sprite_active + CODE_029AC6,
+; INC $039A.
 ;-------------------------------------------------------------------------
 CODE_01DB0E:
 CODE_full_egg_item:
@@ -13989,7 +13987,7 @@ DATA_01EC6A:
 
 ;-------------------------------------------------------------------------
 ; CODE_setup_bg3_wavy_mist_hdma. Arms BG3 horiz-scroll HDMA
-; (channel 4) for the wavy-mist effect. $0D43 = 4 (wavy mist mode).
+; (channel 3) for the wavy-mist effect. $0D43 = 4 (wavy mist mode).
 ;-------------------------------------------------------------------------
 CODE_01EC78:
 CODE_setup_bg3_wavy_mist_hdma:
@@ -13999,9 +13997,8 @@ CODE_setup_bg3_wavy_mist_hdma:
 
 ;-------------------------------------------------------------------------
 ; CODE_setup_bg3_screen_des_hdma. Arms a screen-designation
-; HDMA via CODE_setup_special_hdma(X=0): writes to !REGISTER_MainScreenLayers
-; via DATA_01EC96 (8-byte block). Used for per-scanline layer
-; enable/disable effects (mist, mosaic windows).
+; HDMA via CODE_setup_special_hdma(X=0): TM and TS by DATA_01EC96, so BG3
+; changes screen at a row of its picture. Runs on into the BG3 X bands.
 ;-------------------------------------------------------------------------
 CODE_01EC7F:
 CODE_setup_bg3_screen_des_hdma:
@@ -14011,7 +14008,7 @@ CODE_setup_bg3_screen_des_hdma:
 	PLX
 ;-------------------------------------------------------------------------
 ; CODE_setup_bg3_horiz_scroll_hdma. Common BG3 horiz-scroll
-; HDMA arming. Sets $0D3D = 1, $0D3F = DATA_01EC6A[X] (data ptr table
+; HDMA arming (channel 3, CODE_hdma_per_frame_bg3_x_bands). Sets $0D3D = 1, $0D3F = DATA_01EC6A[X] (data ptr table
 ; selection).
 ;-------------------------------------------------------------------------
 CODE_01EC86:
@@ -14045,10 +14042,11 @@ DATA_special_hdma_regs:
 	db !REGISTER_MainScreenLayers,!REGISTER_ColorMathInitialSettings
 
 ;-------------------------------------------------------------------------
-; CODE_setup_special_hdma. Generic helper to arm an HDMA
-; channel pre-set from DATA_special_hdma_enable_flag (enable mask -> $0D27), DATA_special_hdma_data_ptr
-; (data ptr -> $0D28), DATA_special_hdma_regs (target register byte). Sets HDMA
-; channel 4 parameters byte to $41 (indirect, 2-byte transfer per row).
+; CODE_setup_special_hdma. Points HDMA channel 4 at two registers a line: TM
+; and TS for X = 0, CGWSEL and CGADSUB for X = 1, filled each frame by
+; CODE_hdma_per_frame_bg3_split. Reads DATA_special_hdma_enable_flag (enable mask -> $0D27), DATA_special_hdma_data_ptr
+; (data ptr -> $0D28), DATA_special_hdma_regs (target register byte). The
+; parameters byte is $41 (indirect, 2-byte transfer per row).
 ;-------------------------------------------------------------------------
 CODE_01ECAE:
 CODE_setup_special_hdma:
@@ -14093,7 +14091,8 @@ DATA_01ED10:
 ; DATA_01ECDC or DATA_01ECF6 per BG3 palette parity), DMAs to $7F:56DE.
 ; Sets $0D47 = DATA_01ECD2 (sun-radius table), enables HDMA bit $06
 ; (channels 1+2 for sun mask), enables BG3 vert-scroll HDMA, INC $0D45
-; (sun-active flag), INC $0D0D (level frame counter).
+; (sun-active flag), INC $0D0D (sun flag: has CODE_irq_normal_level_mode
+; write the gradient channels' table addresses, as it does for a gradient sky).
 ;-------------------------------------------------------------------------
 CODE_01ED14:
 CODE_setup_bg3_sun_hdma:
@@ -14141,8 +14140,8 @@ CODE_01ED22:
 
 ;-------------------------------------------------------------------------
 ; CODE_setup_bg3_clouds_mist_hdma. MainScreen = $17 (BG1+2+3),
-; SubScreen = $04 (BG3 only), arms screen-des HDMA + horiz-scroll HDMA
-; for the multilevel-clouds effect.
+; SubScreen = $04 (BG3 only), arms color math by line (CGWSEL and
+; CGADSUB, CODE_setup_special_hdma X=1) + horiz-scroll HDMA.
 ;-------------------------------------------------------------------------
 CODE_01ED77:
 CODE_setup_bg3_clouds_mist_hdma:
@@ -14159,9 +14158,8 @@ CODE_setup_bg3_clouds_mist_hdma:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; CODE_setup_bg3_transparency. Color-math regs: $2130 = $A0
-; (subtract math, half result), $2131 = $64 (BG3 + obj on math, fixed
-; color = 0). Used for "see-through BG3" effects (water, mist).
+; CODE_setup_bg3_transparency. CGADSUB = $64: BG3 and the backdrop are
+; averaged (a halved add) with the fixed color, the sky gradient; CGWSEL = $A0.
 ;-------------------------------------------------------------------------
 CODE_01ED8C:
 CODE_setup_bg3_transparency:

@@ -3,7 +3,7 @@ the project is never left with a kind staged and not written.
 
 :func:`write` runs :func:`~shiny_egg.rom_import.importer.apply_import` on a
 workspace of its own over the project as saved, then saves it: the window
-opens the project again afterwards rather than mixing the import into the
+opens the project again afterward rather than mixing the import into the
 workspace it holds. Features are written as they are switched on, the kinds'
 files by the save, so a failure part-way says by name what was
 written and what was not (:class:`WriteFailed`).

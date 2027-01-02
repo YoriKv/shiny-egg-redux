@@ -2,7 +2,7 @@
 ``$51``'s messages, the intro story, the ending, the credits, the file
 select's text, the boot screens and the score rows.
 
-Each kind is a document, read once into a :class:`Reading` (its catalogue
+Each kind is a document, read once into a :class:`Reading` (its catalog
 and each body's bytes, :meth:`Kind.read`) with any file read beside it (a
 fixed kind's bank, :attr:`Kind.sources`), its markup, an edit of one body
 worked out per key (:meth:`Kind.edit`: why it is refused, its preview and
@@ -41,6 +41,7 @@ from shiny_egg.strings_font import (
     Token,
 )
 from shiny_egg.strings_slots import slot_owner
+from shiny_egg.wording import and_list, ids
 from yi_tools import asm_text, scene_text, screen_text, strings_layout
 from yi_tools.asm_text import Body, TextError
 from yi_tools.paths import GAME_FOLDER
@@ -184,7 +185,7 @@ class MessagesKind(Kind):
             owners = [
                 f"${slot:03X} {slot_owner(slot)}".rstrip() for slot in message.slots
             ]
-            slots = ", ".join(f"${slot:03X}" for slot in message.slots)
+            slots = ids(message.slots, 3)
             found.append(
                 Entry(
                     message.label,
@@ -221,10 +222,37 @@ class MessagesKind(Kind):
         return strings.with_message(reading.text, key, model, font)
 
 
+# -- the kinds edited as bodies ------------------------------------------------------
+
+
+class BodyKind(Kind):
+    """A kind of text whose entries are bodies of its document, each edited
+    in place."""
+
+    #: A body's bytes, from its model.
+    encode: Callable[[Any], bytes]
+
+    def rows(self, model: Any, font: Font) -> list[str]:
+        """``model`` as the source's rows."""
+        raise NotImplementedError
+
+    def parse(self, markup: str, font: Font) -> Any:
+        raise NotImplementedError
+
+    def with_body(self, text: str, key: str, model: Any, font: Font) -> str:
+        """``text`` with the body ``key`` heads made ``model``; every other
+        character stays."""
+        body = asm_text.body(text, key, font.table, self.document.as_posix())
+        return strings.rewritten(text, body, self.encode(model), self.rows(model, font))
+
+    def made(self, reading: Reading, key: str, model: Any, font: Font) -> str:
+        return self.with_body(reading.text, key, model, font)
+
+
 # -- the fixed kinds ----------------------------------------------------------------
 
 
-class FixedKind(Kind):
+class FixedKind(BodyKind):
     """A kind of text with a home (:attr:`home`): its bodies, its table
     file's, are edited in place; the bank that includes the file closes the
     home with its room and holds what places the bodies, a timeline or a page
@@ -234,7 +262,6 @@ class FixedKind(Kind):
     home: Home
     #: Its bytes, as the budget line names them.
     what = ""
-    encode: Callable[[Any], bytes]
 
     @property
     def document(self) -> Path:  # type: ignore[override]
@@ -268,13 +295,7 @@ class FixedKind(Kind):
         placing them."""
         raise NotImplementedError
 
-    def rows(self, model: Any, font: Font) -> list[str]:
-        raise NotImplementedError
-
     def markup(self, model: Any, font: Font) -> str:
-        raise NotImplementedError
-
-    def parse(self, markup: str, font: Font) -> Any:
         raise NotImplementedError
 
     def problems(self, model: Any, font: Font) -> list[str]:
@@ -282,12 +303,6 @@ class FixedKind(Kind):
 
     def picture(self, model: Any, font: Font) -> Raster:
         raise NotImplementedError
-
-    def with_body(self, text: str, key: str, model: Any, font: Font) -> str:
-        """``text`` with the body ``key`` heads made ``model``; every other
-        character stays."""
-        body = asm_text.body(text, key, font.table, self.document.as_posix())
-        return strings.rewritten(text, body, self.encode(model), self.rows(model, font))
 
     def edit(self, reading: Reading, key: str, markup: str, font: Font) -> Edit:
         try:
@@ -298,9 +313,6 @@ class FixedKind(Kind):
             return Edit(None, (str(error),))
         used = reading.used_with(key, size)
         return Edit(model, tuple(problems), self.picture(model, font), size, used)
-
-    def made(self, reading: Reading, key: str, model: Any, font: Font) -> str:
-        return self.with_body(reading.text, key, model, font)
 
 
 class IntroKind(FixedKind):
@@ -430,13 +442,17 @@ class CreditsKind(FixedKind):
         found = []
         for body in bodies:
             lines = scene_text.credits_page(body.data)
-            shows = [at for at, slot in enumerate(slots) if slot.target in body.labels]
+            shows = [
+                str(at) for at, slot in enumerate(slots) if slot.target in body.labels
+            ]
             first = font.codec.plain([one.code for one in lines[0].letters])
             words = " / ".join(
                 font.codec.plain([one.code for one in line.letters]) for line in lines
             )
             if len(shows) > 1:
-                detail = f"Shown by slots {_listed(shows)}: an edit changes all of them"
+                detail = (
+                    f"Shown by slots {and_list(shows)}: an edit changes all of them"
+                )
             elif shows:
                 detail = f"Shown by slot {shows[0]}"
             else:
@@ -444,7 +460,7 @@ class CreditsKind(FixedKind):
             found.append(
                 Entry(
                     body.labels[0],
-                    f"Slot {_listed(shows) or '-'}",
+                    f"Slot {and_list(shows) or '-'}",
                     first.strip() or words,
                     f"{body.labels[0]}: {detail}",
                     strings_scenes.credits_markup(lines, font),
@@ -469,7 +485,7 @@ class CreditsKind(FixedKind):
 # -- the kinds edited in their banks ---------------------------------------------
 
 
-class RoomsKind(Kind):
+class RoomsKind(BodyKind):
     """A kind of text whose document is the bank file whose code reads it:
     its bodies are edited in place there, in rooms: :attr:`homes`, each
     closed by its ``%TEXT_FILL``, whose bodies Expandable strings moves
@@ -478,7 +494,6 @@ class RoomsKind(Kind):
 
     bank: PurePosixPath
     homes: tuple[Home, ...] = ()
-    encode: Callable[[Any], bytes]
 
     @property
     def document(self) -> Path:  # type: ignore[override]
@@ -521,24 +536,12 @@ class RoomsKind(Kind):
         """The list's entry for ``body``, by ``key``, in ``room``."""
         raise NotImplementedError
 
-    def rows(self, model: Any, font: Font) -> list[str]:
-        raise NotImplementedError
-
-    def parse(self, markup: str, font: Font) -> Any:
-        raise NotImplementedError
-
     def problems(self, room: Room, model: Any, font: Font) -> list[str]:
         """Why the game would not draw ``model``, a body of ``room``."""
         raise NotImplementedError
 
     def picture(self, room: Room, model: Any, font: Font) -> Raster:
         raise NotImplementedError
-
-    def with_body(self, text: str, key: str, model: Any, font: Font) -> str:
-        """``text`` with the body ``key`` heads made ``model``; every other
-        character stays."""
-        body = asm_text.body(text, key, font.table, self.document.as_posix())
-        return strings.rewritten(text, body, self.encode(model), self.rows(model, font))
 
     def edit(self, reading: Reading, key: str, markup: str, font: Font) -> Edit:
         try:
@@ -550,9 +553,6 @@ class RoomsKind(Kind):
             return Edit(None, (str(error),))
         picture = self.picture(room, model, font)
         return Edit(model, tuple(problems), picture, size, reading.room_used(key, size))
-
-    def made(self, reading: Reading, key: str, model: Any, font: Font) -> str:
-        return self.with_body(reading.text, key, model, font)
 
 
 class FileSelectKind(RoomsKind):
@@ -615,8 +615,10 @@ class FileSelectKind(RoomsKind):
                 continue
             noun = "Title" if first == strings_layout.TITLES.first else "Prompt"
             body = asm_text.body(text, entry.key, font.table, self.document.as_posix())
-            slots = [at for at, one in enumerate(shows[first]) if one in body.labels]
-            listed = _listed(slots) or "-"
+            slots = [
+                str(at) for at, one in enumerate(shows[first]) if one in body.labels
+            ]
+            listed = and_list(slots) or "-"
             entries.append(
                 replace(
                     entry,
@@ -760,10 +762,6 @@ class ScoreRowsKind(RoomsKind):
 
     def picture(self, room, model, font):
         return strings_screens.score_picture(model, font)
-
-
-def _listed(numbers: Sequence[int]) -> str:
-    return " and ".join(", ".join(map(str, numbers)).rsplit(", ", 1))
 
 
 #: The kinds edited as bodies, in the window's order.

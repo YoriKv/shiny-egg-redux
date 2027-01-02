@@ -1,5 +1,5 @@
 """A project's custom tiles as the editor edits them: tiles a person paints
-and gives a behaviour, the pages that hold them, which nobody sees, and the
+and gives a behavior, the pages that hold them, which nobody sees, and the
 sheet the person arranges them on.
 
 The declaration is :data:`RECORDS`, the file :mod:`yi_tools.custom_tiles`
@@ -11,20 +11,18 @@ copy replaces it. Every reading goes through a
   entries a custom page can carry, each named.
 - :func:`add`, :func:`with_words`, :func:`deleted` and :func:`with_behaviour`
   are a declaration changed, each returning the new one: a tile goes in a
-  page of its behaviour, the page made when none has room, and a page left
+  page of its behavior, the page made when none has room, and a page left
   with no tile goes.
 - :class:`Arranged` is the declaration with each tile's place on the sheet,
   sixteen places a row, kept in :data:`SHEET`, an editor file no build reads
   (:func:`read_arranged`, :func:`sheet_bytes`).
 - :func:`apply` stages a :class:`Batch` -- tiles made, painted, given
-  another behaviour, deleted and moved, in any mix -- as one step of the
+  another behavior, deleted and moved, in any mix -- as one step of the
   project's history, the declaration and the sheet together, and
-  :func:`replace_all` a whole declaration and sheet;
-  :func:`add_tile`, :func:`set_words`, :func:`delete_tile` and
-  :func:`set_behaviour` are batches of one. A
-  tile's cell word is named by records in level files (:func:`placements`):
-  a behaviour changed moves the tile to another page, and every record
-  naming it follows in the same step.
+  :func:`replace_all` a whole declaration and sheet. A tile's cell word is
+  named by records in level files (:func:`placements`): a behavior changed
+  moves the tile to another page, and every record naming it follows in the
+  same step.
 - :func:`picture` is a tile drawn in a level's graphics.
 
 ``docs/editor/custom-tiles.md`` is the design. Qt-free.
@@ -39,7 +37,6 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from itertools import pairwise
 from pathlib import Path
-from typing import NamedTuple
 
 from shiny_egg.level import CELL_SIDE, cell_rows, layer_1_tiles
 from shiny_egg.level_snapshot import LevelSnapshot
@@ -49,6 +46,7 @@ from shiny_egg.project import CUSTOM_TILES_SHEET, json_bytes
 from shiny_egg.project_history import record_files
 from shiny_egg.project_levels import ProjectLevels
 from shiny_egg.raster import Raster
+from shiny_egg.wording import quantity
 from shiny_egg.workspace import Reads, Workspace
 from yi_tools import custom_tiles
 from yi_tools.custom_tiles import (
@@ -82,10 +80,6 @@ RECORDS = Path(custom_tiles.RECORDS)
 SHEET = CUSTOM_TILES_SHEET
 
 #: The undo steps an edit is recorded as.
-ADD_LABEL = "Add Custom Tile"
-WORDS_LABEL = "Paint Custom Tile"
-DELETE_LABEL = "Delete Custom Tile"
-BEHAVIOUR_LABEL = "Change Tile Behavior"
 MOVE_LABEL = "Move Custom Tiles"
 IMPORT_LABEL = "Import Custom Tiles"
 
@@ -108,7 +102,7 @@ class Behaviour:
     entry: Entry
 
 
-# -- the behaviours -------------------------------------------------------------
+# -- the behaviors --------------------------------------------------------------
 
 #: What each of ``DATA_slope_panels_table``'s 32 panels is, from its surface
 #: bytes: ground for a page without MD, read by the foot probes, a ceiling for
@@ -152,7 +146,7 @@ SLOPES: dict[int, str] = {
 
 
 def _slopes(shape: int, tag: int, words: str, indexes: Iterable[int]) -> tuple:
-    """A slope behaviour for each panel of ``indexes``, its page's byte 0
+    """A slope behavior for each panel of ``indexes``, its page's byte 0
     ``shape`` and secondary tag ``tag``, named with ``words`` after the
     panel's."""
     return tuple(
@@ -161,7 +155,7 @@ def _slopes(shape: int, tag: int, words: str, indexes: Iterable[int]) -> tuple:
     )
 
 
-#: The behaviours offered, in the order a person reads them: the stock
+#: The behaviors offered, in the order a person reads them: the stock
 #: collision table's distinct entries less those :data:`LEFT_OUT` names,
 #: named in the words of the collision overlay's legend
 #: (:class:`~shiny_egg.collision.Fill`, :class:`~shiny_egg.collision.Group`)
@@ -227,13 +221,13 @@ _NAMED = {one.entry: one for one in BEHAVIOURS}
 
 
 def behaviour_of(entry: Sequence[int]) -> Behaviour | None:
-    """The behaviour offered with ``entry``; ``None`` for an entry none is,
+    """The behavior offered with ``entry``; ``None`` for an entry none is,
     as a declaration written by hand may carry."""
     return _NAMED.get(tuple(entry))
 
 
 def directed(entry: Sequence[int]) -> bool:
-    """Whether the behaviour ``entry`` is has a direction its picture shows:
+    """Whether the behavior ``entry`` is has a direction its picture shows:
     a slope or stairs rising or a ceiling lowering one way, which a tile
     mirrored no longer matches."""
     found = behaviour_of(entry)
@@ -320,7 +314,7 @@ def add(
     declared: CustomTiles, behaviour: Behaviour, words: Sequence[int]
 ) -> tuple[CustomTiles, int]:
     """``declared`` with a tile of ``words`` that behaves as ``behaviour``,
-    and its cell word: in a page of that behaviour, at its lowest free
+    and its cell word: in a page of that behavior, at its lowest free
     number below its highest tile first, else after it, else in the next
     free page, made. Refused, in a sentence a person reads, past the room
     the cartridge has for tiles or when no page is left."""
@@ -365,7 +359,7 @@ def with_behaviour(
 ) -> tuple[CustomTiles, int]:
     """``declared`` with the tile whose cell word is ``cell_word`` behaving
     as ``behaviour``, and its cell word now: it moves to a page of that
-    behaviour as :func:`add` places a tile, and keeps its word when its own
+    behavior as :func:`add` places a tile, and keeps its word when its own
     page already has it."""
     held = tile(declared, cell_word)
     if page(declared, held.page).bg_type == behaviour.entry:
@@ -620,7 +614,7 @@ def sheet_bytes(held: Arranged) -> bytes:
 @dataclass(frozen=True)
 class Made:
     """A tile to make: its place (``None`` for the first empty one), its
-    behaviour and its four words."""
+    behavior and its four words."""
 
     place: int | None
     behaviour: Behaviour
@@ -630,7 +624,7 @@ class Made:
 @dataclass(frozen=True)
 class Batch:
     """Changes to the tiles, made together: by the cell word each tile has
-    before them, the tiles deleted, those given another behaviour, those
+    before them, the tiles deleted, those given another behavior, those
     drawn with other words and those moved to another place; and the tiles
     made, last."""
 
@@ -644,7 +638,7 @@ class Batch:
 @dataclass(frozen=True)
 class Result:
     """A batch applied: the sheet it leaves, each tile's cell word now by its
-    word before (where a behaviour moved it, another), and the words of the
+    word before (where a behavior moved it, another), and the words of the
     tiles made, in the batch's order."""
 
     arranged: Arranged
@@ -659,7 +653,7 @@ class Result:
 
 def applied(held: Arranged, batch: Batch) -> Result:
     """``held`` with ``batch`` applied: the deletions first, then the
-    behaviours (:func:`with_behaviour`), the words and the moves, then the
+    behaviors (:func:`with_behaviour`), the words and the moves, then the
     tiles made (:func:`add`). Refused, in a sentence a person reads, where a
     tile named is none, a move would land on a tile outside the moved set or
     off the sheet, a tile is made on a place that holds one, or the room or
@@ -695,9 +689,8 @@ def applied(held: Arranged, batch: Batch) -> Result:
         ]
         if covered:
             raise CustomTilesError(
-                f"The tiles cannot go there: {len(covered)} other tile"
-                f"{'' if len(covered) == 1 else 's'} would be under them. Move "
-                f"those first, or choose empty places."
+                f"The tiles cannot go there: {quantity(len(covered), 'other tile')} "
+                f"would be under them. Move those first, or choose empty places."
             )
     made = []
     for one in batch.made:
@@ -727,16 +720,6 @@ def moving(held: Arranged, places: Iterable[int], dx: int, dy: int) -> Batch:
 
 
 # -- the steps ---------------------------------------------------------------------
-
-
-class Retarget(NamedTuple):
-    """A tile's behaviour changed: its cell word now, how many records were
-    made to name it, and the levels they are in, whose open tabs are made
-    anew from their files (``LevelPane.follow_files``)."""
-
-    word: int
-    records: int
-    levels: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -771,9 +754,9 @@ def apply(
     """``batch`` applied to the sheet as ``workspace`` has it
     (:func:`applied`) and staged as one step of the project's history called
     ``label``: the declaration, the sheet, and each level file of
-    ``levels`` whose records name a tile a behaviour moved, rewritten to name
+    ``levels`` whose records name a tile a behavior moved, rewritten to name
     its new cell word. ``levels`` may be ``None`` for a batch that gives no
-    tile another behaviour. No step is made where nothing changes."""
+    tile another behavior. No step is made where nothing changes."""
     held = read_arranged(workspace)
     result = applied(held, batch)
     if result.arranged == held:
@@ -814,54 +797,6 @@ def replace_all(workspace: Workspace, held: Arranged, label: str) -> bool:
     _stage(workspace, before, held)
     record_files(workspace, files, label, ())
     return True
-
-
-def add_tile(
-    workspace: Workspace,
-    behaviour: Behaviour,
-    words: Sequence[int],
-    place: int | None = None,
-) -> int:
-    """A tile of ``words`` that behaves as ``behaviour`` added (:func:`add`)
-    at ``place``, or the first empty one, as one step called
-    :data:`ADD_LABEL`; its cell word."""
-    batch = Batch(made=(Made(place, behaviour, tuple(words)),))
-    (word,) = apply(workspace, None, batch, ADD_LABEL).result.made
-    return word
-
-
-def set_words(workspace: Workspace, cell_word: int, words: Sequence[int]) -> None:
-    """The tile ``cell_word`` drawn with ``words``, as one step called
-    :data:`WORDS_LABEL`; none when it already is."""
-    apply(workspace, None, Batch(words={cell_word: tuple(words)}), WORDS_LABEL)
-
-
-def delete_tile(workspace: Workspace, levels: ProjectLevels, cell_word: int) -> int:
-    """The tile ``cell_word`` deleted (:func:`deleted`), as one step called
-    :data:`DELETE_LABEL`; how many records still place it, which draw page
-    0's tile from now on and are left as they are."""
-    left, _ = placed(placements(levels), (cell_word,))
-    apply(workspace, levels, Batch(deleted=frozenset({cell_word})), DELETE_LABEL)
-    return left
-
-
-def set_behaviour(
-    workspace: Workspace,
-    levels: ProjectLevels,
-    cell_word: int,
-    behaviour: Behaviour,
-) -> Retarget:
-    """The tile ``cell_word`` behaving as ``behaviour`` (:func:`with_behaviour`)
-    and every record that places it naming its new cell word, the
-    declaration and each level file it touches one step called
-    :data:`BEHAVIOUR_LABEL`. A tile alone in its page may keep its word, its
-    page made again with the new behaviour: no record moves then. Nothing
-    changes, and no step is made, when the tile's page already has that
-    behaviour."""
-    done = apply(
-        workspace, levels, Batch(behaviours={cell_word: behaviour}), BEHAVIOUR_LABEL
-    )
-    return Retarget(done.result.renamed[cell_word], done.records, done.levels)
 
 
 # -- the picture --------------------------------------------------------------------

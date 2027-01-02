@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from yi_tools.emu import ram
+from yi_tools.symbols import format_address
 from yi_tools.symbols_memory import GSU_RAM_BANK, WRAM_BANK, canonical
 
 #: The bytes a memory's banks span, by the name a pump reads it by. A cartridge
@@ -89,11 +90,7 @@ def rows(start: Place, read: bytes) -> list[str]:
     """A viewer's bytes as rows of :data:`ROW_BYTES`, each led by its
     address."""
     return [
-        f"{_bus(start.address + at)}  "
+        f"{format_address(start.address + at)}  "
         + " ".join(f"{byte:02X}" for byte in read[at : at + ROW_BYTES])
         for at in range(0, len(read), ROW_BYTES)
     ]
-
-
-def _bus(address: int) -> str:
-    return f"${address >> 16:02X}:{address & 0xFFFF:04X}"

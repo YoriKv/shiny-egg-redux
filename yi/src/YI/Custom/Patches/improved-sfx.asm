@@ -1,10 +1,11 @@
 ; @name Improved SFX
-; @description Replaces some grating sound effects with gentler ones: the mouse squeak, the pulleys' squeak
-; @description and the star countdown's low-stars alarm; silences the chained spike ball's clank and Yoshi's
-; @description steps on ice. From Trisma's No Crying, Improved SFX and Red Coins.
+; @description Replaces grating sounds with gentler ones: the mouse squeak, the pulley squeak and
+; @description the low-stars alarm. Silences the chained spike ball's clank and Yoshi's steps on
+; @description ice.
 ; @author Trisma
 ; @category Sound
 ;
+; From Trisma's No Crying, Improved SFX and Red Coins.
 ; https://www.romhacking.net/hacks/3945/
 ;
 ; Each site is an LDA.w #<sound> before JSL CODE_push_sound_queue, unless it says otherwise. The tunables

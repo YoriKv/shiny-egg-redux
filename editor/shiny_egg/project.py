@@ -35,7 +35,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from shiny_egg import APP_ID
 from yi_tools.assets import STATE_FILE
@@ -52,6 +52,7 @@ from yi_tools.migrations import Migration, migrate
 from yi_tools.patches import ID_PATTERN as PATCH_ID_PATTERN
 from yi_tools.paths import ASSETS_DIR, GAME_FOLDER, GLOBAL_FOLDER, SRC_DIR
 from yi_tools.rom_versions import DEFAULT_VERSION, ROM_VERSIONS, RomVersion
+from yi_tools.scroll_settings import SETTINGS as SCROLL_SETTINGS
 
 PROJECT_FILE = "project.json"
 OVERLAY_DIR = "overlay"
@@ -141,6 +142,10 @@ NICKNAMES_KEY = "nicknames"
 #: name the sprite in the editor's lists and reach nothing the build reads.
 #: A file without it has none.
 SPRITE_NICKNAMES_KEY = "sprite_nicknames"
+#: The ``project.json`` key holding the BG scroll settings' nicknames: a
+#: setting's number in two upper-case hex digits to its nickname. Each is
+#: checked, kept and shown as a level's, beside the setting's own name.
+SCROLL_NICKNAMES_KEY = "scroll_nicknames"
 #: The ``project.json`` key that is ``true`` once the middle rings were given
 #: the stock game's checkpoints (:mod:`shiny_egg.ring_population`), which is
 #: done once. A file without it has not had them given.
@@ -149,6 +154,7 @@ RINGS_POPULATED_KEY = "rings_populated"
 NICKNAME_LENGTH = 32
 _NICKNAME_ID = re.compile(r"^[0-9A-F]{2}$")
 _SPRITE_NICKNAME_ID = re.compile(r"^[0-9A-F]{3}$")
+_SCROLL_NICKNAME_ID = re.compile(r"^[01][0-9A-F]$")
 
 #: The features :meth:`Project.create` switches on in a new project. Only
 #: creation sets them: an existing file without :data:`FEATURES_KEY` still
@@ -376,13 +382,20 @@ def _read_metadata(folder: Path) -> dict:
             f'{{"01E": "name", ...}}: a sprite\'s ID in three hex digits to a '
             f"name of 1 to {NICKNAME_LENGTH} characters, trimmed"
         )
+    if not _nicknames(found.get(SCROLL_NICKNAMES_KEY, {}), _SCROLL_NICKNAME_ID):
+        raise ProjectError(
+            f"{where} does not hold its BG scroll settings' nicknames as "
+            f'{{"0C": "name", ...}}: a setting, $00 to ${SCROLL_SETTINGS - 1:02X}, '
+            f"in two hex digits to a name of 1 to {NICKNAME_LENGTH} characters, "
+            f"trimmed"
+        )
     return found
 
 
 def _nicknames(held: object, key: re.Pattern = _NICKNAME_ID) -> bool:
     """Whether ``held`` is a :data:`NICKNAMES_KEY` value, or with ``key``
-    a :data:`SPRITE_NICKNAMES_KEY` one: each key an ID, each value a
-    nickname as :func:`nickname` leaves one."""
+    a :data:`SPRITE_NICKNAMES_KEY` or :data:`SCROLL_NICKNAMES_KEY` one: each
+    key an ID, each value a nickname as :func:`nickname` leaves one."""
     return isinstance(held, dict) and all(
         key.match(level) and type(name) is str and name and nickname(name) == name
         for level, name in held.items()
@@ -477,6 +490,14 @@ class Project:
     def metadata(self) -> dict:
         return _read_metadata(self.root)
 
+    def _record(self, key: str, value: object | None) -> None:
+        """Record ``value`` under ``key`` of the metadata, ``None`` taking the
+        key away, and stamp ``modified``."""
+        metadata = {**self.metadata, key: value, "modified": _now()}
+        if value is None:
+            del metadata[key]
+        write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
+
     @property
     def feature_state(self) -> tuple[str, ...]:
         """The features this project asks its build for, as ids in
@@ -488,12 +509,7 @@ class Project:
         """Record ``ids`` as the features the next build has, and stamp
         ``modified``. :func:`shiny_egg.features.enable` and ``disable`` are
         the switch; this is only the record."""
-        metadata = {
-            **self.metadata,
-            FEATURES_KEY: list(checked(ids)),
-            "modified": _now(),
-        }
-        write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
+        self._record(FEATURES_KEY, list(checked(ids)))
 
     @property
     def cartridge_ram(self) -> int:
@@ -509,12 +525,7 @@ class Project:
         """Record ``size``, in KB, as the cartridge RAM chosen, and stamp
         ``modified``; refused when a feature that is on needs more."""
         checked_ram(size, self.feature_state)
-        metadata = {
-            **self.metadata,
-            CARTRIDGE_RAM_KEY: size,
-            "modified": _now(),
-        }
-        write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
+        self._record(CARTRIDGE_RAM_KEY, size)
 
     @property
     def patch_state(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -531,8 +542,7 @@ class Project:
             "order": list(dict.fromkeys(order)),
             "enabled": list(dict.fromkeys(enabled)),
         }
-        metadata = {**self.metadata, PATCHES_KEY: manifest, "modified": _now()}
-        write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
+        self._record(PATCHES_KEY, manifest)
 
     @property
     def rings_populated(self) -> bool:
@@ -542,19 +552,12 @@ class Project:
 
     def set_rings_populated(self, done: bool) -> None:
         """Record whether the rings were given them, and stamp ``modified``."""
-        metadata = {**self.metadata, "modified": _now()}
-        metadata.pop(RINGS_POPULATED_KEY, None)
-        if done:
-            metadata[RINGS_POPULATED_KEY] = True
-        write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
+        self._record(RINGS_POPULATED_KEY, True if done else None)
 
     @property
     def nicknames(self) -> dict[int, str]:
         """Each nicknamed level's nickname, by level."""
-        return {
-            int(level, 16): name
-            for level, name in self.metadata.get(NICKNAMES_KEY, {}).items()
-        }
+        return self._nicknames_of(NICKNAMES_KEY)
 
     def set_nickname(self, level: int, text: str) -> str:
         """Record ``text`` as ``level``'s nickname, as :func:`nickname`
@@ -565,15 +568,26 @@ class Project:
     @property
     def sprite_nicknames(self) -> dict[int, str]:
         """Each nicknamed sprite's nickname, by ID."""
-        return {
-            int(id, 16): name
-            for id, name in self.metadata.get(SPRITE_NICKNAMES_KEY, {}).items()
-        }
+        return self._nicknames_of(SPRITE_NICKNAMES_KEY)
 
     def set_sprite_nickname(self, id: int, text: str) -> str:
         """Record ``text`` as sprite ``id``'s nickname, as :meth:`set_nickname`
         records a level's."""
         return self._set_nickname(SPRITE_NICKNAMES_KEY, f"{id:03X}", text)
+
+    @property
+    def scroll_nicknames(self) -> dict[int, str]:
+        """Each nicknamed BG scroll setting's nickname, by setting."""
+        return self._nicknames_of(SCROLL_NICKNAMES_KEY)
+
+    def set_scroll_nickname(self, setting: int, text: str) -> str:
+        """Record ``text`` as BG scroll setting ``setting``'s nickname, as
+        :meth:`set_nickname` records a level's. An edit is a step of the
+        project's history (:func:`shiny_egg.project_history.nickname_scroll`)."""
+        return self._set_nickname(SCROLL_NICKNAMES_KEY, f"{setting:02X}", text)
+
+    def _nicknames_of(self, key: str) -> dict[int, str]:
+        return {int(id, 16): name for id, name in self.metadata.get(key, {}).items()}
 
     def _set_nickname(self, key: str, id: str, text: str) -> str:
         name = nickname(text)
@@ -581,12 +595,7 @@ class Project:
         names.pop(id, None)
         if name:
             names[id] = name
-        metadata = {
-            **self.metadata,
-            key: dict(sorted(names.items())),
-            "modified": _now(),
-        }
-        write_atomic(self.root / PROJECT_FILE, json_bytes(metadata))
+        self._record(key, dict(sorted(names.items())))
         return name
 
     @property
@@ -672,7 +681,7 @@ class Project:
         """The files of ``folder`` by name, sorted: those of the root it is
         under and those the overlay adds. ``folder`` is relative to the
         overlay, as :attr:`changed` names a file."""
-        stock = self.roots[folder.parts[0]].joinpath(*folder.parts[1:])
+        stock = self.stock_path(folder)
         # The listing says which entries are files: a stat of each costs
         # seconds where the disk is far.
         found = set()
@@ -696,12 +705,17 @@ class Project:
             return saved.read_bytes()
         return self.stock(relative)
 
+    def stock_path(self, relative: PurePath) -> Path:
+        """Where the stock file or folder at ``relative``, a path in the
+        overlay, is."""
+        return self.roots[relative.parts[0]].joinpath(*relative.parts[1:])
+
     def stock(self, relative: Path) -> bytes:
         """The stock file at ``relative``, whatever the overlay holds; an
         editor file's is empty."""
         if relative in EDITOR_FILES:
             return b""
-        return self.roots[relative.parts[0]].joinpath(*relative.parts[1:]).read_bytes()
+        return self.stock_path(relative).read_bytes()
 
     def outside(self, paths: Iterable[Path]) -> list[Path]:
         """Those of ``paths``, relative to the overlay, that are not files
@@ -729,7 +743,7 @@ class Project:
             if data is None:
                 found[where] = None
             elif not self.kept(relative).is_file() or not base.is_file():
-                stock = self.roots[relative.parts[0]].joinpath(*relative.parts[1:])
+                stock = self.stock_path(relative)
                 found[where] = stock.read_bytes() if stock.is_file() else None
         return found
 

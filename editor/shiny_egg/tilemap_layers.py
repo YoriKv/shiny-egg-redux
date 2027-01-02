@@ -37,7 +37,7 @@ from typing import Protocol
 
 from shiny_egg.background import Layer
 from shiny_egg.mode7 import Mode7Layer, write_map
-from shiny_egg.raster import BYTES_PER_PIXEL, Raster
+from shiny_egg.raster import BYTES_PER_PIXEL, Raster, lay_cell
 from shiny_egg.tilemap_catalog import Scene, TilemapFile, title_loaded, with_title_loads
 from shiny_egg.tilemap_edit import CellCodec
 from shiny_egg.tilemap_rows import first_placement
@@ -130,7 +130,7 @@ def retitled_slot(slot: Slot, title: Loads) -> Slot:
 
 
 def placed_on(scene: Scene, known: Sources) -> list[Slot]:
-    """The files ``scene`` places on a layer, in the catalogue's order."""
+    """The files ``scene`` places on a layer, in the catalog's order."""
     found = []
     for file in known.files:
         if not addresses(file, scene, known.read):
@@ -218,15 +218,21 @@ def character_sheet(tiles: Tiles, row: int, flags: int, rows: Sequence[int]) -> 
     palette ``row`` with ``flags``."""
     side = CHARACTER_SIDE
     raster = Raster.blank(PICKER_COLUMNS * side, len(rows) * side)
-    pixels, stride = raster.pixels, raster.stride
-    span = side * BYTES_PER_PIXEL
     for line, first in enumerate(rows):
         for column in range(PICKER_COLUMNS):
-            number = first * PICKER_COLUMNS + column
-            start = line * side * stride + column * span
-            for drawn in tiles.tile(word_of(number, row, flags)):
-                pixels[start : start + span] = drawn
-                start += stride
+            word = word_of(first * PICKER_COLUMNS + column, row, flags)
+            lay_cell(raster, column * side, line * side, tiles.tile(word))
+    return raster
+
+
+def stamp_raster(
+    stamp: Stamp, side: int, cell: Callable[[int], tuple[bytes, ...]]
+) -> Raster:
+    """``stamp`` drawn, each word the cell of ``side`` pixels whose rows
+    ``cell`` gives."""
+    raster = Raster.blank(stamp.width * side, stamp.height * side)
+    for dx, dy, word in stamp.cells():
+        lay_cell(raster, dx * side, dy * side, cell(word))
     return raster
 
 
@@ -330,8 +336,6 @@ class LayerPicture:
         changed = []
         codec, side = self.codec, self.side
         address = self.slot.shown.address
-        pixels, stride = self.raster.pixels, self.raster.stride
-        span = side * BYTES_PER_PIXEL
         for cell, word in words.items():
             if self.word(cell) == word:
                 continue
@@ -342,10 +346,7 @@ class LayerPicture:
             for n, byte in enumerate(held):
                 self._vram[(where + n) % VRAM_BYTES] = byte
             x, y = cell
-            start = y * side * stride + x * span
-            for line in self._layer.cell(word):
-                pixels[start : start + span] = line
-                start += stride
+            lay_cell(self.raster, x * side, y * side, self._layer.cell(word))
             changed.append(cell)
         return changed
 
@@ -359,16 +360,7 @@ class LayerPicture:
 
     def stamp(self, stamp: Stamp) -> Raster:
         """``stamp`` drawn as this layer would lay it: the hand's ghost."""
-        side = self.side
-        raster = Raster.blank(stamp.width * side, stamp.height * side)
-        pixels, stride = raster.pixels, raster.stride
-        span = side * BYTES_PER_PIXEL
-        for dx, dy, word in stamp.cells():
-            start = dy * side * stride + dx * span
-            for line in self._layer.cell(word):
-                pixels[start : start + span] = line
-                start += stride
-        return raster
+        return stamp_raster(stamp, self.side, self._layer.cell)
 
     def characters(self, row: int, flags: int) -> Raster:
         """The characters of :attr:`rows`, from the layer's character base,
@@ -387,14 +379,9 @@ class LayerPicture:
         side = CHARACTER_SIDE
         count = self.slot.shown.loaded
         raster = Raster.blank(PICKER_COLUMNS * side, -(-count // PICKER_COLUMNS) * side)
-        pixels, stride = raster.pixels, raster.stride
-        span = side * BYTES_PER_PIXEL
         for number in range(count):
             line, column = divmod(number, PICKER_COLUMNS)
-            start = line * side * stride + column * span
-            for rows in self._layer.cell(number):
-                pixels[start : start + span] = rows
-                start += stride
+            lay_cell(raster, column * side, line * side, self._layer.cell(number))
         return raster
 
 

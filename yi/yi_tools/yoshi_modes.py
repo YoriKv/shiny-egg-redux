@@ -94,6 +94,20 @@ class Operand:
     #: What the instruction holds past the number: the rest of an opcode in
     #: ``SUB #n``, and the carry the flutter's addition leaves out.
     over: int = 0
+    #: How far a build with Advanced level Yoshi settings moves it, its label
+    #: with it.
+    moved: int = 0
+
+    def encoded(self, number: int) -> bytes:
+        """The bytes after :attr:`opcode` that hold ``number``."""
+        held = (number + self.over) % (1 << 8 * self.length)
+        return held.to_bytes(self.length, "little")
+
+    def decoded(self, held: bytes) -> int:
+        """The number the bytes after :attr:`opcode` hold, signed."""
+        bits = 8 * self.length
+        number = int.from_bytes(held, "little") - self.over
+        return _signed(number % (1 << bits), bits)
 
 
 @dataclass(frozen=True)
@@ -310,7 +324,7 @@ GAME_VALUES = (
         "Define_YI_Yoshi_SurfaceSink",
         1,
         8,
-        Operand("CODE_0BCA97", 0x00, 0xA3, 1),
+        Operand("CODE_0BCA97", 0x00, 0xA3, 1, moved=-1),
         Scope.GAME,
     ),
     Value(
@@ -321,7 +335,7 @@ GAME_VALUES = (
         "Define_YI_Yoshi_SurfaceRiseLimit",
         -128,
         -16,
-        Operand("CODE_0BCA90", 0x00, 0xA0, 1),
+        Operand("CODE_0BCA90", 0x00, 0xA0, 1, moved=-1),
         Scope.GAME,
     ),
     Value(
@@ -456,11 +470,18 @@ def _with_values(
 # -- the whole game's settings ----------------------------------------------------
 
 
+def checked_number(value: Value, number: int) -> int:
+    """``number``, one for ``value``; refuses, by name, one outside its
+    limits."""
+    _check(f"{value.group}: {value.name}", number, value.low, value.high)
+    return number
+
+
 def checked_game(numbers: tuple[int, ...]) -> tuple[int, ...]:
     """``numbers``, one for each of :data:`GAME_VALUES`; refuses, by name, one
     outside its limits."""
     for value, number in zip(GAME_VALUES, numbers, strict=True):
-        _check(f"{value.group}: {value.name}", number, value.low, value.high)
+        checked_number(value, number)
     return numbers
 
 

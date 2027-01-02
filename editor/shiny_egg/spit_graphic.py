@@ -25,7 +25,7 @@ from shiny_egg.graphics_png import GraphicsError
 from shiny_egg.raster import TRANSPARENT, Raster, rgb
 from shiny_egg.workspace import Reads
 
-#: The two halves of bank ``$54``, by their catalogue names, in bank order.
+#: The two halves of bank ``$54``, by their catalog names, in bank order.
 FILES = ("DATA_540000", "DATA_548000")
 #: Each half's length: 32 KB.
 HALF = 0x8000
@@ -87,7 +87,7 @@ def texels(bank: bytes, found: Source) -> bytes:
 
 
 def bitmap_files(reads: Reads) -> tuple[GraphicsFile, GraphicsFile]:
-    """The two halves of bank ``$54`` in ``reads``' project's catalogue.
+    """The two halves of bank ``$54`` in ``reads``' project's catalog.
     :class:`GraphicsError` naming the one that is missing."""
     named = {one.name: one for one in catalogue(reads.project)}
     missing = [name for name in FILES if name not in named]

@@ -16,7 +16,7 @@ Standard library only.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -180,12 +180,17 @@ def listed(found: Iterable[tuple[int, str]]) -> dict[int, list[str]]:
     return out
 
 
-def agreed(found: Mapping[int, list[str]], name: str) -> int:
+def agreed(
+    found: Mapping[int, list[str]],
+    name: str,
+    spelled: Callable[[int], str] = "${:06X}".format,
+) -> int:
     """The one address of ``name`` its readers found, each listed under the
-    address it found; :class:`CannotLocate` naming them where they disagree."""
+    address it found; :class:`CannotLocate` naming them where they disagree,
+    each address ``spelled``."""
     if len(found) > 1:
         said = "; ".join(
-            f"{', '.join(where)} at ${address:06X}" for address, where in found.items()
+            f"{', '.join(where)} at {spelled(at)}" for at, where in found.items()
         )
         raise CannotLocate(f"the readers of {name} disagree: {said}")
     return next(iter(found))

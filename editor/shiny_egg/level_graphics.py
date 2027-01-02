@@ -7,7 +7,7 @@ will hold it with the files chosen.
   is filled from one tileset table's row, and written by one entry of the
   level's scene program (:func:`slot_entry`).
 - **What fits a slot** (:func:`slot_fit`, :func:`offered`) is read from the
-  source and the catalogue, never written down here: a file of the table
+  source and the catalog, never written down here: a file of the table
   the slot's program entry decompresses from (LZ2 or LZ16), and of a kind,
   depth and length some file the slot's tileset tables name has. A setting
   naming any other file is kept and said (:func:`misfit`).
@@ -130,7 +130,7 @@ assert len(SLOTS) == GRAPHICS_SLOTS
 
 
 def file_name(lz16: bool, number: int) -> str:
-    """A compressed file named as the catalogue names it: ``LZ16 $3C``."""
+    """A compressed file named as the catalog names it: ``LZ16 $3C``."""
     return graphics_catalog.file_name(table_of(lz16), number)
 
 
@@ -205,7 +205,7 @@ def slot_fit(files: Sequence[GraphicsFile], read: Loading, slot: int) -> Fit:
 
 
 def offered(files: Sequence[GraphicsFile], fit: Fit) -> tuple[GraphicsFile, ...]:
-    """Every file of ``files`` that fits (:meth:`Fit.holds`), in catalogue
+    """Every file of ``files`` that fits (:meth:`Fit.holds`), in catalog
     order."""
     return tuple(one for one in files if fit.holds(one))
 
@@ -245,7 +245,7 @@ def slot_file(
 
 
 def slot_file_name(files: Sequence[GraphicsFile], fit: Fit, number: int) -> str:
-    """File ``number`` of the slot's table, named as the catalogue names
+    """File ``number`` of the slot's table, named as the catalog names
     it (``Added LZ2 $BE``); a number no file of ``files`` has, by its
     table (``LZ2 $C0``)."""
     held = slot_file(files, fit, number)
@@ -406,7 +406,7 @@ def animated(fields: Sequence[int]) -> tuple[Animated, ...]:
 @dataclass(frozen=True)
 class Placed:
     """One entry of a scene program and what it decompresses: the file
-    numbers it may be, and the catalogue's file where it is one."""
+    numbers it may be, and the catalog's file where it is one."""
 
     entry: ProgramEntry
     numbers: tuple[int, ...]
@@ -677,18 +677,27 @@ def _texts(runs: Iterable[Animated]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(one.text for one in runs))
 
 
-def _animated_band(band: Band, animation: Sequence[Animated]) -> Band:
-    """``band`` with the runs of it ``animation`` writes, each stretch of
-    adjacent runs one."""
+def _stretches(
+    animation: Sequence[Animated], start: int, end: int
+) -> list[tuple[int, int, list[Animated]]]:
+    """Each stretch of adjacent runs of ``animation`` from word ``start`` to
+    before ``end``: its first word, the word past it and its runs."""
     stretches: list[tuple[int, int, list[Animated]]] = []
     for one in animation:
-        low, high = max(one.start, band.start), min(one.end, band.end)
+        low, high = max(one.start, start), min(one.end, end)
         if low >= high:
             continue
         if stretches and stretches[-1][1] == low:
             stretches[-1] = (stretches[-1][0], high, [*stretches[-1][2], one])
         else:
             stretches.append((low, high, [one]))
+    return stretches
+
+
+def _animated_band(band: Band, animation: Sequence[Animated]) -> Band:
+    """``band`` with the runs of it ``animation`` writes, each stretch of
+    adjacent runs one."""
+    stretches = _stretches(animation, band.start, band.end)
     if not stretches:
         return band
     runs = tuple(
@@ -704,15 +713,7 @@ def _animated_gaps(
     """``gap`` split where ``animation``'s runs write it: the rest gaps, and
     each stretch of adjacent runs its first word, the word past it and the
     runs."""
-    stretches: list[tuple[int, int, list[Animated]]] = []
-    for one in animation:
-        low, high = max(one.start, gap.start), min(one.end, gap.end)
-        if low >= high:
-            continue
-        if stretches and stretches[-1][1] == low:
-            stretches[-1] = (stretches[-1][0], high, [*stretches[-1][2], one])
-        else:
-            stretches.append((low, high, [one]))
+    stretches = _stretches(animation, gap.start, gap.end)
     if not stretches:
         return [gap]
     found: list[Gap | tuple[int, int, list[Animated]]] = []
@@ -834,7 +835,7 @@ class Asked:
 
 @dataclass(frozen=True)
 class Reading:
-    """One reading for the window: the catalogue, what the loaders read,
+    """One reading for the window: the catalog, what the loaders read,
     each slot's fit and the files it offers, the header's file for each
     slot, VRAM as :func:`column` lays it out, and the two tilemaps'
     reading."""
@@ -847,16 +848,6 @@ class Reading:
     header: tuple[int, ...]
     column: tuple[Part, ...]
     tilemaps: TilemapsReading
-
-
-def _raw_or_nothing(reads: Reads, file: GraphicsFile) -> bytes:
-    """``file``'s bytes as ``reads`` has them; none for one it cannot read,
-    which Project > Graphics says is unreadable: no character of it is
-    matched or drawn."""
-    try:
-        return graphics.raw(reads, file)
-    except GraphicsError:
-        return b""
 
 
 def read(reads: Reads, asked: Asked) -> Reading:
@@ -878,7 +869,7 @@ def read(reads: Reads, asked: Asked) -> Reading:
 
     def file_bytes(file: GraphicsFile) -> bytes:
         if file not in held:
-            held[file] = _raw_or_nothing(reads, file)
+            held[file] = graphics.raw_or_nothing(reads, file)
         return held[file]
 
     vram = compose(captured, was, now, file_bytes)

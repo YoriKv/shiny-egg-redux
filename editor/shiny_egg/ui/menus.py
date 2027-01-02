@@ -295,12 +295,13 @@ def _pick_color(
 
 
 #: Level > Level Graphics' status tip.
-LEVEL_GRAPHICS_TIP = "Choose which graphics files the current level loads"
+LEVEL_GRAPHICS_TIP = "Choose which graphics files the current level loads."
 #: Level > Revert Level's status tip.
 REVERT_LEVEL_TIP = "Revert to the stock version of the level."
 #: Level > Custom Tiles' status tip.
 CUSTOM_TILES_TIP = (
-    "Paint your own tiles from the current level's graphics and choose how each behaves"
+    "Paint your own tiles from the current level's graphics and choose how each "
+    "behaves."
 )
 
 #: A kind's editing rows.
@@ -441,6 +442,9 @@ def build(window: MainWindow) -> Actions:
     )
     world_map = _action(project_menu, "&World Map...", None, window.view_world_map)
     levels = _action(project_menu, "&Levels...", None, window.view_levels)
+    scroll_settings = _action(
+        project_menu, "&BG Scroll Settings...", None, window.view_scroll_settings
+    )
     project_menu.addSeparator()
     yoshi = _action(project_menu, "&Yoshi...", None, window.view_yoshi)
     sprites = _action(project_menu, "Sp&rites...", None, window.view_sprites)
@@ -734,6 +738,7 @@ def build(window: MainWindow) -> Actions:
             memory_map,
             files,
             levels,
+            scroll_settings,
             palettes,
             graphics,
             tilemaps,

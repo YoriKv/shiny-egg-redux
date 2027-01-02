@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from yi_tools import audio
+from yi_tools import asm_lex, audio
 from yi_tools.audio import AudioError, Song, Tables
 from yi_tools.song_names import song_name
 
@@ -321,13 +321,6 @@ def _song_data(found: _Block, chunk: audio.Chunk) -> list[str]:
     return lines
 
 
-def _rows(data: bytes, size: int) -> list[str]:
-    return [
-        "\tdb " + ",".join(_byte(b) for b in data[at : at + size])
-        for at in range(0, len(data), size)
-    ]
-
-
 def _pointers(
     found: _Block, chunk: audio.Chunk, addresses: audio.EngineAddresses
 ) -> list[str]:
@@ -386,7 +379,9 @@ def block_source(tables: Tables, block: int) -> str:
                     f"block ${block:02X}: its {kind} at ${chunk.dest:04X}, not the "
                     "engine's"
                 )
-            body = _rows(chunk.data, audio.INSTRUMENT_SIZE if "instr" in kind else 8)
+            body = asm_lex.db_rows(
+                chunk.data, audio.INSTRUMENT_SIZE if "instr" in kind else 8
+            )
         elif kind == "song pointers":
             song = (chunk.dest - addresses.song_pointers) // 2 + audio.SONG_IDS.start
             base = f"{SONG_POINTERS}+2*(${song:02X}-1)"

@@ -39,9 +39,10 @@ from shiny_egg.ppu import Registers
 from shiny_egg.raster import Raster
 from shiny_egg.sprite_art import SpriteArt
 from shiny_egg.sprite_plane import pieces
+from shiny_egg.sprite_spawns import all_pictured
 from shiny_egg.status_log import Kind
 from shiny_egg.ui.autoscroll_play import Playback
-from shiny_egg.ui.canvas import CanvasView, Plane, Preview
+from shiny_egg.ui.canvas import JUMP_ZOOM, CanvasView, Plane, Preview
 from shiny_egg.ui.level_editing import LevelEditor
 from shiny_egg.ui.level_loader import Picture
 from shiny_egg.ui.render import (
@@ -157,15 +158,19 @@ class LevelTab(QWidget):
         #: The picture pixel the first picture opens on instead, while it
         #: is not yet placed: the first of the records revealed.
         self._centre: tuple[float, float] | None = None
-        #: Whether that picture opens at actual size on it.
-        self._actual = False
+        #: Whether that picture opens at the jump zoom: at least
+        #: ``JUMP_ZOOM``, or the closer zoom it would open at anyway.
+        self._close = False
+        #: The BG scroll rates as the project has them, which Camera Preview
+        #: scrolls by: the pane's to set, ``None`` with no built ROM.
+        self._rates: bytes | None = None
         #: Camera Preview: its settings while it is on, what the frame handed
         #: to the canvas was made of, the camera first, and the gradient's
         #: lines of :attr:`snapshot`, once read (``None`` for a flat
         #: backdrop).
         self._settings: CameraSettings | None = None
         self._framed: (
-            tuple[tuple[int, int], CameraSettings, LevelSnapshot, Level] | None
+            tuple[tuple[int, int], CameraSettings, bytes, LevelSnapshot, Level] | None
         ) = None
         self._gradient: tuple[LevelSnapshot, list[bytes] | None] | None = None
         #: Play Autoscroll's run while it drives the view; Camera Snap does
@@ -219,7 +224,12 @@ class LevelTab(QWidget):
         if self._look is None:
             return None
         zoom, x, y = self._look
-        return (1.0 if self._actual else zoom, *(self._centre or (x, y)))
+        return (self._opening_zoom(zoom), *(self._centre or (x, y)))
+
+    def _opening_zoom(self, zoom: float) -> float:
+        """The zoom the first picture opens at where ``zoom`` is the one it
+        would have without a jump."""
+        return max(JUMP_ZOOM, zoom) if self._close else zoom
 
     def _open(self) -> None:
         """Look where the level was last looked at; a level never looked at
@@ -227,7 +237,7 @@ class LevelTab(QWidget):
         Most of a level's grid is screens it does not use."""
         if self._look is not None:
             zoom, x, y = self._look
-            self.view.look_at(1 if self._actual else zoom, self._centre or (x, y))
+            self.view.look_at(self._opening_zoom(zoom), self._centre or (x, y))
             self._placed()
             return
         corners = [screen_cell(screen) for screen in used_screens(self.snapshot)]
@@ -239,7 +249,7 @@ class LevelTab(QWidget):
             right = max(x for x, _ in corners) * CELL_SIDE + SCREEN_SIDE
             bottom = max(y for _, y in corners) * CELL_SIDE + SCREEN_SIDE
         self.view.look_at(
-            1 if self._actual else self.view.zoom_showing(right - left, bottom - top),
+            self._opening_zoom(self.view.zoom_showing(right - left, bottom - top)),
             self._centre or ((left + right) / 2, (top + bottom) / 2),
         )
         self._placed()
@@ -248,7 +258,7 @@ class LevelTab(QWidget):
         """The first picture has opened, laid out where the tab shows."""
         if not self._unplaced:
             self._centre = None
-            self._actual = False
+            self._close = False
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
@@ -364,7 +374,7 @@ class LevelTab(QWidget):
     ) -> None:
         """Paint the game's planes alone with ``render_only``; with
         ``camera``, the game's screen in a frame at the camera whose screen
-        is centred on the middle of the view, the view's zoom pinned and its
+        is centered on the middle of the view, the view's zoom pinned and its
         middle held where that camera stays inside its bounds; and lock the
         editor for ``locked``. Turning the preview off leaves the zoom and
         the scroll where they are."""
@@ -383,13 +393,25 @@ class LevelTab(QWidget):
     def camera_preview(self) -> bool:
         return self._settings is not None
 
+    def set_rates(self, rates: bytes | None) -> None:
+        """Scroll Camera Preview by ``rates``, the BG scroll rates' tables
+        (:data:`yi_tools.scroll_settings.TABLES`), from now on; no frame while
+        they are ``None``."""
+        self._rates = rates
+        self._preview()
+
     def _preview(self) -> None:
         """Hand the canvas Camera Preview's frame at the camera the middle
         of the view makes, or none: a new one only when the camera, the
-        settings, the snapshot or the document changed."""
+        settings, the rates, the snapshot or the document changed."""
         document = self.editor.document
-        settings = self._settings
-        if settings is None or self.snapshot is None or document is None:
+        settings, rates = self._settings, self._rates
+        if (
+            settings is None
+            or rates is None
+            or self.snapshot is None
+            or document is None
+        ):
             if self._framed is not None:
                 self._framed = None
                 self.canvas.set_preview(None)
@@ -401,22 +423,21 @@ class LevelTab(QWidget):
         # wherever the frame would change with it.
         if (
             framed is not None
-            and framed[:2] == (camera, settings)
-            and framed[2] is self.snapshot
-            and framed[3] is document
+            and framed[:3] == (camera, settings, rates)
+            and framed[3] is self.snapshot
+            and framed[4] is document
         ):
             return
-        self._framed = (camera, settings, self.snapshot, document)
-        snapshot = self.snapshot
+        self._framed = (camera, settings, rates, self.snapshot, document)
         x, y = camera
         bg3_tileset = document.field(BG3_TILESET)
-        rates = parallax.rates(
-            snapshot.scroll_rates,
+        level_rates = parallax.rates(
+            rates,
             document.field(SCROLL_RATE),
             document.field(BG1_TILESET),
             bg3_tileset,
         )
-        scroll = parallax.scroll(rates, bg3_tileset, x, y)
+        scroll = parallax.scroll(level_rates, bg3_tileset, x, y)
         lines = self._gradient_lines()
         column = None
         if lines is not None:
@@ -476,7 +497,7 @@ class LevelTab(QWidget):
         self,
         objects: Iterable[int],
         sprites: Iterable[int],
-        actual: bool = False,
+        close: bool = False,
         exits: Iterable[int] = (),
         arrivals: Iterable[WarpKey] = (),
         landmarks: Iterable[LandmarkKey] = (),
@@ -486,7 +507,8 @@ class LevelTab(QWidget):
         ``exits``, a screen, or the arrival marker of ``arrivals``, a warp's
         key, or the landmark of ``landmarks``, its key, and bring the first
         of them into view: now, or once the first picture lands. With
-        ``actual`` the view zooms to actual size with it in the middle."""
+        ``close`` it is put in the middle at ``JUMP_ZOOM``, or at the closer
+        zoom the view has; a jump still to land keeps its own ``close``."""
         self._revealing = (
             tuple(objects),
             tuple(sprites),
@@ -494,33 +516,36 @@ class LevelTab(QWidget):
             tuple(arrivals),
             tuple(landmarks),
         )
-        self._actual = actual
+        self._close = self._close or close
         if self.snapshot is None:
             return
         box = self._select_revealed()
         if self._unplaced:
             # The first picture opens on it when the tab shows.
             self._centre = middle(box)
-        elif actual:
-            self._actual = False
-            self.view.look_at(1, middle(box))
+        elif close:
+            self._close = False
+            self.view.look_at(max(JUMP_ZOOM, self.canvas.zoom), middle(box))
         elif not self.view.visible_pixels().contains(QRectF(*box)):
             self.view.centre_on(middle(box))
 
     def centre_on(self, point: tuple[float, float], zoom: float | None = None) -> None:
-        """Put picture pixel ``point`` in the middle of the view, at ``zoom``
-        or the zoom it has: now, or as the first picture opens."""
+        """Put picture pixel ``point`` in the middle of the view, at ``zoom``,
+        or without one at ``JUMP_ZOOM`` or the closer zoom it has: now, or as
+        the first picture opens."""
         if self.snapshot is None or self._unplaced:
             self._centre = point
+            self._close = zoom is None
             if zoom is not None:
                 self._look = (zoom, *point)
-                self._actual = False
         else:
-            self.view.look_at(self.canvas.zoom if zoom is None else zoom, point)
+            if zoom is None:
+                zoom = max(JUMP_ZOOM, self.canvas.zoom)
+            self.view.look_at(zoom, point)
 
     def _select_revealed(self) -> Box:
         """Select the records :meth:`reveal` was given, by their uids in the
-        document; what the first of them is outlined round."""
+        document; what the first of them is outlined around."""
         objects, sprites, exits, arrivals, landmarks = self._revealing
         self._revealing = None
         if arrivals:
@@ -554,9 +579,16 @@ class LevelTab(QWidget):
             self._relay()
 
     def set_pictures(self, pictures: Mapping[int, Raster]) -> None:
-        """Draw generators by ``pictures``, sprites' art alone by ID."""
-        self.pictures = pictures
-        self._relay()
+        """Draw generators by ``pictures``, sprites' art alone by ID: laid
+        over again only where the art of one the level holds changed, as the
+        lists' fill brings a new mapping for every sprite."""
+        old, self.pictures = self.pictures, pictures
+        document = self.editor.document
+        if document is not None and any(
+            old.get(id) is not pictures.get(id)
+            for id in all_pictured(placed.sprite.id for placed in document.sprites)
+        ):
+            self._relay()
 
     def _relay(self) -> None:
         """Lay over the picture again the glyphs of the objects it shows

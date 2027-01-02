@@ -130,7 +130,7 @@ def _generator(words: str, badge: str) -> Kind:
 
 X, Y, XY = Selector.X, Selector.Y, Selector.XY
 
-#: The Shy Guy family's colours, OBJ palettes 0, 1, 2 and 4 as the levels
+#: The Shy Guy family's colors, OBJ palettes 0, 1, 2 and 4 as the levels
 #: that place them draw them.
 _SHY_GUY_COLORS = _entry(
     XY, ("green", "G"), ("red", "R"), ("yellow", "Y"), ("pink", "P")
@@ -155,11 +155,12 @@ _SINGLE_GOONIE = (
     ("one Goonie, ambushing from the right", "0"),
     ("one Goonie, ambushing from the left", "1"),
 )
+_BOO_BLAH = _entry(X, ("on the floor", "0"), ("on the ceiling, upside down", "1"))
 
 #: Sprite ID to its variants. ``docs/yi/sprite-variants.md`` cites the
 #: routine that reads the parity for each.
 VARIANTS: dict[int, Entry] = {
-    # Colours.
+    # Colors.
     0x01E: _SHY_GUY_COLORS,
     0x0F2: _SHY_GUY_COLORS,
     0x0F3: _SHY_GUY_COLORS,
@@ -227,6 +228,11 @@ VARIANTS: dict[int, Entry] = {
     0x144: _entry(
         X, ("bats Yoshi to the right", RIGHT), ("bats Yoshi to the left", LEFT)
     ),
+    0x155: _entry(
+        X,
+        ("comes in from the left as the camera moves left", RIGHT),
+        ("comes in from the right as the camera moves right", LEFT),
+    ),
     0x0BA: _entry(X, ("stairs climb right", RIGHT), ("stairs climb left", LEFT)),
     0x0BB: _entry(
         X, ("platform extends right", RIGHT), ("platform extends left", LEFT)
@@ -275,6 +281,9 @@ VARIANTS: dict[int, Entry] = {
     ),
     0x161: _entry(
         XY, ("a red coin", "C"), ("a key", "K"), ("a flower", "F"), ("a door", "D")
+    ),
+    0x0DA: _entry(
+        XY, ("a key", "K"), ("6 stars", "6"), ("6 coins", "C"), ("nothing", "0")
     ),
     0x1AB: _entry(X, ("pops a coin", "C"), ("pops a red switch", "S")),
     0x1A7: _entry(Y, ("throws bombs", "B"), ("throws needlenoses", "N")),
@@ -342,7 +351,39 @@ VARIANTS: dict[int, Entry] = {
     0x166: _entry(X, ("one Thunder Lakitu", "1"), ("two Thunder Lakitus", "2")),
     0x0E7: _entry(X, ("two Burts", "2"), ("one Burt", "1")),
     0x0E0: _entry(X, ("rises 3 flaps a cycle", "3"), ("rises 6 flaps a cycle", "6")),
-    0x0E2: _entry(X, ("on the floor", "0"), ("on the ceiling, upside down", "1")),
+    0x0E2: _BOO_BLAH,
+    0x0E3: _BOO_BLAH,
+    0x045: _entry(
+        XY,
+        ("the fight in his stomach", "F"),
+        ("the scene before the fight", "B"),
+        ("the fight in his stomach", "F"),
+        ("the scene after the fight", "A"),
+    ),
+    0x0A5: _entry(X, ("Nep-Enut, blue", "B"), ("Gargantua Blargg, red", "R")),
+    0x170: _entry(X, ("swims back and forth", "1"), ("stays in place", "0")),
+    0x156: _entry(
+        X,
+        ("stays one piece", "1"),
+        ("grows to three pieces, except on a pipe", "3"),
+    ),
+    0x15B: _entry(
+        X, ("dances with the first row", "1"), ("dances with the second row", "2")
+    ),
+    0x125: _entry(X, ("the ending's Kamek", "E"), ("chases Yoshi", "C")),
+    0x08B: _entry(
+        X,
+        ("falls, swells on the ground", "0"),
+        ("drifts away from Yoshi as it swells", "1"),
+    ),
+    # Which dance the trigger starts.
+    0x1E2: _entry(
+        XY,
+        ("starts dance 1", "1"),
+        ("starts dance 2", "2"),
+        ("starts dance 3", "3"),
+        ("starts dance 4", "4"),
+    ),
     # Which part of Layer 1 a Graphic/Palette Changer changes.
     **{
         id: _entry(

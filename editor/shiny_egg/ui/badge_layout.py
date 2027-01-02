@@ -194,7 +194,7 @@ def _content(
     content: tuple[Part, ...], height: int, family: str, share: float
 ) -> tuple[QPainterPath, float]:
     """``content`` as one outline ``height`` physical pixels tall with its
-    top-left at the origin, its text in ``family`` bold and centred on the
+    top-left at the origin, its text in ``family`` bold and centered on the
     capitals, each symbol ``share`` of the height; and how wide it is.
     Shared: never changed."""
     font = QFont(family)
@@ -244,7 +244,7 @@ def emits_path(side: float) -> QPainterPath:
     for reach in reaches:
         radius = side * reach
         box = QRectF(middle.x() - radius, middle.y() - radius, 2 * radius, 2 * radius)
-        # Qt's angles are degrees anticlockwise from three o'clock.
+        # Qt's angles are degrees counterclockwise from three o'clock.
         for start in (-span / 2, 180 - span / 2):
             waves.arcMoveTo(box, start)
             waves.arcTo(box, start, span)

@@ -17,10 +17,11 @@ from pathlib import Path
 
 from shiny_egg.project import ASSETS_NAME, TARGET
 from shiny_egg.raster import BYTES_PER_PIXEL, Raster
-from shiny_egg.stages import FONT_TABLE
 from yi_tools import asm_data, asm_text
 from yi_tools.paths import GAME_FOLDER
 
+#: The font table the game's text is written in, relative to the overlay.
+FONT_TABLE = Path(GAME_FOLDER) / asm_text.FONT_FILE
 #: The glyph widths, a byte each, between two labels of the GSU program.
 WIDTHS_FILE = Path(GAME_FOLDER, "SuperFX", "Banks", "Bank09.asm")
 WIDTHS = ("DATA_09BC2F", "DATA_09BD2F")

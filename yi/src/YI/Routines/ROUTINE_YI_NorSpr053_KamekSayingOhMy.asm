@@ -2,10 +2,10 @@
 ;# ROUTINE_YI_NorSpr053_KamekSayingOhMy.asm
 ;#
 ;# Init/Main handlers for normal sprite ID $053 -- "Kamek saying Oh My". This is the
-;# cutscene Kamek that appears on the world map and inside select stages (notably the
-;# end-of-level Bowser arena intro) to deliver his "OH MY!" line before the camera locks
-;# and the message box pops up. The sprite drives a 4-state per-frame state machine and
-;# triggers the !RAM_YI_Level_MessageBoxState handshake when the line completes.
+;# cutscene Kamek of Naval Piranha's room: he flies in when a thrown sprite hits the small
+;# Piranha Plant (slot $108A) before the fight starts (CODE_naval_pir_state_intro, Bank02),
+;# which skips the fight. He scrolls the camera to the plant, says his
+;# line, flies off, and the plant goes up in the castle-boss explosion.
 ;#
 ;# Emit sites (only ONE compiles per build, version-gated by !ROM_YI_U2):
 ;#   Banks/Bank00.asm    %ROUTINE_YI_NorSpr053_KamekSayingOhMy($0085DC)  -- V1.0
@@ -22,21 +22,21 @@
 ;#   yoshisisland-disassembly/docs/named_main_labels.txt  -- index entry "init_kamek_OH_MY / main_kamek_OH_MY".
 ;#
 ;# State machine ($76,x = state index, 0..3):
-;#   0 -- CODE_kamek_oh_my_state_0_wait_camera: hold position until X-speed turns negative (camera scrolled past
-;#                     spawn). When it does, zero motion, set anim frame 2, start timer.
+;#   0 -- CODE_kamek_oh_my_state_0_glide_in: glide in leftward until the speed runs out, then stop,
+;#                     set anim frame 2, start timer.
 ;#   1 -- CODE_kamek_oh_my_state_1_blink_talk: idle blink/talk. After timer expires, advance frame; on frame 4,
-;#                     queue sound $5B (Kamek talk) + spawn message-box state.
-;#   2 -- CODE_kamek_oh_my_state_2_await_msgbox: wait for message-box state to clear, then accelerate left.
-;#   3 -- CODE_kamek_oh_my_state_3_fly_despawn: in-flight. Pick anim frame based on speed, fly off-screen, then
-;#                     despawn (JML to CODE_03A31E).
+;#                     queue sound $5B (Kamek talk) + open message $82.
+;#   2 -- CODE_kamek_oh_my_state_2_await_msgbox: wait for the box to close, then swing left, accelerating right.
+;#   3 -- CODE_kamek_oh_my_state_3_fly_despawn: fly off the right edge, anim frame by speed, then explode the
+;#                     plant and despawn it and himself.
 ;-------------------------------------------------------------------------
 ;# Memory map (s_spr_* notation from Raidenthequick):
 ;#   $76,x   wildcard_5_lo_dp  -- state index (0..3); doubles as DATA_kamek_oh_my_state_table jump-table index
-;#   $78,x   wildcard_6_lo_dp  -- spawn-X reference / camera-X anchor
+;#   $78,x   wildcard_6_lo_dp  -- the plant's X, which the camera scrolls to
 ;#   $7402,x s_spr_anim_frame  -- current animation frame
 ;#   $7400,x s_spr_facing_dir  -- 2 when flying right (state 3)
 ;#   $7540,x s_spr_x_accel     -- per-frame X acceleration
-;#   $75E0,x s_spr_x_accel_ceiling -- terminal X speed
+;#   $75E0,x s_spr_x_accel_ceiling -- target X speed
 ;#   $7680,x s_spr_cam_x_pos   -- screen-space X (used to detect off-screen)
 ;#   $7A96,x s_spr_timer_1     -- talk-blink timer
 ;#   $7A98,x s_spr_timer_2     -- general timer (frame hold)
@@ -49,8 +49,8 @@ namespace YI_NorSpr053_KamekSayingOhMy
 %InsertMacroAtXPosition(<Address>)
 
 ;-------------------------------------------------------------------------
-; Init -- run once on sprite spawn. Nothing to set up (Kamek inherits his
-; placement and state-0 from the level-data spawn record).
+; Init -- run once on sprite spawn. Nothing to set up: CODE_naval_pir_state_intro,
+; which spawns him, gives him his place and speed.
 ; Raidenthequick: `init_kamek_OH_MY` at $00:85DC.
 ;-------------------------------------------------------------------------
 Init:
@@ -59,29 +59,29 @@ init_kamek_OH_MY:                 ; Raidenthequick: init_kamek_OH_MY
 
 ;-------------------------------------------------------------------------
 ; DATA_kamek_oh_my_state_table -- state-dispatch table. Indexed via ($76,x)*2 by Main below.
-; Each word is the address of one state handler (CODE_kamek_oh_my_state_0_wait_camera..CODE_kamek_oh_my_state_3_fly_despawn).
+; Each word is the address of one state handler (CODE_kamek_oh_my_state_0_glide_in..CODE_kamek_oh_my_state_3_fly_despawn).
 ;-------------------------------------------------------------------------
 DATA_0085DD:
 DATA_kamek_oh_my_state_table:          ; descriptive alias
-	dw CODE_kamek_oh_my_state_0_wait_camera                ; state 0 -- wait for camera, start talking
+	dw CODE_kamek_oh_my_state_0_glide_in                ; state 0 -- glide in, stop
 	dw CODE_kamek_oh_my_state_1_blink_talk                ; state 1 -- blink/talk anim, then queue sound + msgbox
-	dw CODE_kamek_oh_my_state_2_await_msgbox                ; state 2 -- wait for msgbox close, then launch
-	dw CODE_kamek_oh_my_state_3_fly_despawn                ; state 3 -- fly off, despawn when off-screen
+	dw CODE_kamek_oh_my_state_2_await_msgbox                ; state 2 -- wait for msgbox close, then take off
+	dw CODE_kamek_oh_my_state_3_fly_despawn                ; state 3 -- fly off right, explode the plant, despawn
 
 ;-------------------------------------------------------------------------
-; Main -- run every frame. Pins camera (sets auto-scroll active), then dispatches
-; to one of four state handlers via DATA_kamek_oh_my_state_table.
+; Main -- run every frame. Takes over the camera (auto-scroll active) and scrolls it
+; right until the plant is on screen, then dispatches to one of four state handlers via DATA_kamek_oh_my_state_table.
 ; Raidenthequick: `main_kamek_OH_MY` at $00:85E5.
 ;-------------------------------------------------------------------------
 Main:
 main_kamek_OH_MY:                 ; Raidenthequick: main_kamek_OH_MY
 	LDY.b #$01                    ; \ force auto-scroll-X active = 1
-	STY.w $0C1E                   ; / (camera locks while Kamek is talking)
-	LDA.b $78,x                   ; spawn-X anchor
+	STY.w $0C1E                   ; / (the scroll below moves the camera)
+	LDA.b $78,x                   ; the plant's X
 	SEC
-	SBC.w !RAM_YI_Global_Layer1XPosLo ; distance camera has scrolled past anchor
-	CMP.w #$00F0                  ; less than 240px past anchor?
-	BMI.b CODE_0085F8             ; yes -- don't advance camera
+	SBC.w !RAM_YI_Global_Layer1XPosLo ; the plant's place on screen
+	CMP.w #$00F0                  ; left of screen X 240?
+	BMI.b CODE_0085F8             ; yes -- the camera is there
 	INC.w !RAM_YI_Global_Layer1XPosLo ; no  -- push BG1 camera right by 1 per frame
 CODE_0085F8:
 	LDA.w !RAM_YI_Global_Layer1XPosLo
@@ -94,16 +94,16 @@ CODE_0085F8:
 	RTL
 
 ;-------------------------------------------------------------------------
-; CODE_kamek_oh_my_state_0_wait_camera -- STATE 0: wait for camera. When X-speed turns negative (camera
-; has scrolled past Kamek's spawn so he'd appear off to the right), freeze
-; motion, set the "ready to talk" animation and the 32-frame ($20) initial
-; idle timer, then advance to state 1.
+; CODE_kamek_oh_my_state_0_glide_in -- STATE 0: glide in. He is spawned right of the
+; screen moving left and slows down; while the speed is negative, pick the frame by
+; it: 5 once slower than $0100, else toggling every 2 frames. When it runs out, stop,
+; set frame 2 and the 32-frame ($20) idle timer, then advance to state 1.
 ;-------------------------------------------------------------------------
 CODE_008607:
-CODE_kamek_oh_my_state_0_wait_camera:  ; STATE 0: hold until camera scrolls past spawn, then queue talk
+CODE_kamek_oh_my_state_0_glide_in:  ; STATE 0: glide in leftward, then stop
 	TYX                           ; restore X = sprite slot
 	LDA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
-	BMI.b CODE_008622             ; speed still positive? handle blink/talk loop
+	BMI.b CODE_008622             ; still moving left? pick the frame
 	STZ.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	STZ.w $7540,x
 	LDA.w #$0002
@@ -163,11 +163,11 @@ CODE_00866F:
 
 ;-------------------------------------------------------------------------
 ; CODE_kamek_oh_my_state_2_await_msgbox -- STATE 2: wait for the player to dismiss the message box,
-; then launch leftward (Kamek vanishes off-screen). Sets X-speed = $FC00
-; (signed -$0400 LE = ~-4 pixels/frame), acceleration $0040, ceiling $0400.
+; then take off: X speed $FC00 (4 px a frame left), accelerating by $0040 toward
+; $0400, so he swings left and turns back right.
 ;-------------------------------------------------------------------------
 CODE_008670:
-CODE_kamek_oh_my_state_2_await_msgbox: ; STATE 2: wait for player to dismiss msgbox, then launch leftward
+CODE_kamek_oh_my_state_2_await_msgbox: ; STATE 2: wait for player to dismiss msgbox, then take off
 	TYX                           ; restore X = sprite slot
 	LDA.w !RAM_YI_Level_MessageBoxState
 	BNE.b CODE_008690             ; box still up -- RTS
@@ -178,15 +178,16 @@ CODE_kamek_oh_my_state_2_await_msgbox: ; STATE 2: wait for player to dismiss msg
 	LDA.w #$0040
 	STA.w $7540,x                 ; x acceleration
 	LDA.w #$0400
-	STA.w $75E0,x                 ; terminal-velocity ceiling
+	STA.w $75E0,x                 ; target speed, rightward
 	INC.b $76,x                   ; advance to state 3
 CODE_008690:
 	RTS
 
 ;-------------------------------------------------------------------------
 ; CODE_kamek_oh_my_state_3_fly_despawn -- STATE 3: flight + despawn. Pick anim frame from current
-; speed (slow/medium/fast => $0006/$0005/$0002). When sprite has flown past
-; X = $0140 (off-screen-right margin), despawn via JML CODE_03A31E.
+; speed (slow/medium/fast => $0006/$0005/$0002). Past screen X $0140, off the
+; right edge, set off the castle-boss explosion at the plant, then despawn the plant
+; and himself.
 ;-------------------------------------------------------------------------
 CODE_008691:
 CODE_kamek_oh_my_state_3_fly_despawn:  ; STATE 3: pick anim frame from current speed, despawn off-screen
@@ -219,19 +220,18 @@ CODE_0086C2:
 	LDA.w $7680,x                 ; screen-space X
 	CMP.w #$0140                  ; past right margin?
 	BMI.b CODE_008690             ; not yet -- RTS (still on screen)
-	LDX.w $108A                   ; \ Kamek-aux-slot pointer
+	LDX.w $108A                   ; \ the plant's slot
 	LDA.w $70E2,x                 ;  | grab his pixel position
 	STA.b $00                     ;  | (X = lo word)
 	LDA.w $7182,x                 ;  |
 	STA.b $02                     ; / (Y)
-	JSL.l CODE_02E1A3             ; spawn poof-of-smoke effect at saved location
+	JSL.l CODE_02E1A3             ; castle-boss explosion there, which leaves the key
                                   ; SMWC tweak target: the JSL operand's low byte
                                   ; emits at cart $00:86D8 (default $A3). Change to
-                                  ; $9C -> JSL $02:E19C (immediate RTL stub) skips the
-                                  ; key-scene ending of Naval Piranha when the player
-                                  ; uses the "OH MY!" trick. Verified cart byte: $A3.
-	LDX.w $108A                   ; reload aux-slot index
-	JSL.l CODE_03A31E             ; despawn the aux Kamek instance (CODE_despawn_sprite_stage_ID)
+                                  ; $9C -> CODE_02E19C, the mid-boss explosion, which
+                                  ; leaves no key. Verified cart byte: $A3.
+	LDX.w $108A                   ; the plant's slot again
+	JSL.l CODE_03A31E             ; despawn the plant
 	LDX.b $12                     ; restore original X = our sprite slot
 	PLA                           ; pop caller return (we tail-call)
 	JML.l CODE_03A31E             ; tail-despawn ourselves

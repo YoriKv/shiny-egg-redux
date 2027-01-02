@@ -31,6 +31,7 @@ from shiny_egg.project import Project
 from shiny_egg.project_history import edit_files
 from shiny_egg.rom_import.identify import held, identity
 from shiny_egg.rom_import.kind import Item, KindPlan, Reading
+from shiny_egg.wording import ids
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.added_graphics import AddedKind
 from yi_tools.changer_tables import KEEP, ChangerError, spelled
@@ -97,7 +98,7 @@ class ChangersKind:
                 wanted, lines = self._loadable(id, wanted, lengths)
                 skipped += lines
             elif mine is not None and id in placed:
-                named = ", ".join(f"${level:02X}" for level in placed[id])
+                named = ids(placed[id])
                 skipped.append(
                     Item(self._named(id), f"the project's, kept: placed in {named}")
                 )

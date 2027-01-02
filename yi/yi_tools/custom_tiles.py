@@ -2,7 +2,7 @@
 
 With Custom tiles on (:data:`yi_tools.features.CUSTOM_TILES`), a source tree
 may declare Map16 pages :data:`FIRST_PAGE` to :data:`LAST_PAGE`, each with
-the three bytes of its ``DATA_bg_type_table`` entry, its behaviour, and tiles
+the three bytes of its ``DATA_bg_type_table`` entry, its behavior, and tiles
 in them, each four tilemap words. They are declared in one file,
 :data:`RECORDS`: the source's own holds none, and an editor project's overlay
 replaces it at the same path. Both passes include it
@@ -21,7 +21,7 @@ page, below its highest tile, draws as cell word ``$0000`` does
 line number any line :func:`fragment` would not write; :func:`read` is the
 file as a source tree holds it, and :func:`checked` the refusals by name.
 :func:`region` and :func:`bg_type_entries` are the bytes the build lays, so a
-change of tiles or behaviours is a patch of fixed size over a built ROM.
+change of tiles or behaviors is a patch of fixed size over a built ROM.
 
 Two standard objects place cell words: :data:`DIRECT_TILE`, one word over a
 rectangle, and :data:`TILE_PATTERN`, a pattern of words tiled over it, whose
@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING
 from yi_tools.features import CUSTOM_TILES
 from yi_tools.level_data import PROPERTIES_READER, pattern_words
 from yi_tools.paths import DEFAULTS, GAME_FOLDER
+from yi_tools.project_file import read_shipped
 from yi_tools.sites import CannotLocate, Holding, Identified, Site, agreed, listed
 
 if TYPE_CHECKING:
@@ -132,7 +133,7 @@ def _byte(value: int) -> bool:
 @dataclass(frozen=True, order=True)
 class Page:
     """A custom page: its number and the three bytes of its collision entry,
-    ``DATA_bg_type_table``'s, its behaviour."""
+    ``DATA_bg_type_table``'s, its behavior."""
 
     number: int
     bg_type: tuple[int, int, int]
@@ -221,7 +222,7 @@ def _page_refusal(one: Page) -> str | None:
             f"${FIRST_PAGE:02X}-${LAST_PAGE:02X}"
         )
     if (refused := bg_type_refusal(one.bg_type)) is not None:
-        return f"{one.name}'s behaviour: {refused}"
+        return f"{one.name}'s behavior: {refused}"
     return None
 
 
@@ -235,7 +236,7 @@ def _tile_refusal(one: Tile) -> str | None:
 
 def checked(pages: Iterable[Page], tiles: Iterable[Tile]) -> CustomTiles:
     """``pages`` and ``tiles`` as a declaration, each ascending. Refuses, by
-    name, a page outside :data:`PAGES` or with a behaviour
+    name, a page outside :data:`PAGES` or with a behavior
     :func:`bg_type_refusal` refuses, a page or a tile given twice, a tile of
     a page not given, a page with no tile, and tiles past :data:`ROOM`,
     naming the bytes over."""
@@ -363,12 +364,7 @@ def read(src_dir: Path) -> CustomTiles:
     :func:`parse` refusing by line what it would not write. The source ships
     the file, so a tree without it is refused by name."""
     path = src_dir / RECORDS
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        raise CustomTilesError(
-            f"{path} is missing: the source ships it, declaring nothing"
-        ) from None
+    text = read_shipped(path, CustomTilesError, ", declaring nothing")
     try:
         return parse(text)
     except CustomTilesError as error:
@@ -475,7 +471,7 @@ def read_region(laid: bytes, start: int, entries: bytes) -> tuple[CustomTiles, R
     :data:`HOLE_WORD`\\ s below its page's last is a hole, and a tile of four
     ``$FFFF`` words ending the last page is the fill. A page is refused
     whose offset is not a whole tile of the room or does not come after the
-    page before's, whose tiles run past a page's 256, or whose behaviour
+    page before's, whose tiles run past a page's 256, or whose behavior
     :func:`bg_type_refusal` refuses."""
     if len(laid) != REGION_BYTES or len(entries) != len(PAGES) * BG_TYPE_BYTES:
         raise ValueError(
@@ -512,7 +508,7 @@ def read_region(laid: bytes, start: int, entries: bytes) -> tuple[CustomTiles, R
         at = (page - FIRST_PAGE) * BG_TYPE_BYTES
         bg_type = tuple(entries[at : at + BG_TYPE_BYTES])
         if (why := bg_type_refusal(bg_type)) is not None:  # type: ignore[arg-type]
-            refused[page] = f"its behaviour: {why}"
+            refused[page] = f"its behavior: {why}"
             continue
         pages.append(Page(page, bg_type))  # type: ignore[arg-type]
         for number in range(count):

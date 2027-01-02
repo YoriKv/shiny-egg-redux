@@ -43,14 +43,11 @@ UNBUILT = "In the cartridge at the next build."
 BROKEN = "Won't build"
 NO_SLOT = "Make it custom first: no sprite has this ID."
 UNREADABLE = "Its file can't be read."
-CHANGER = (
-    "A Sprite Graphics Changer has its own code: it takes no patch while it loads "
-    "files or a palette."
-)
-CLONE = "A Sprite Graphics Changer has its own code: a clone takes no patch."
+CHANGER = "A Sprite Graphics Changer takes no patch while it loads files or a palette."
+CLONE = "A clone of the Sprite Graphics Changer takes no patch."
 LAYER1 = (
-    "A Graphic/Palette Changer with files or a palette of your own takes no "
-    "patch: Reset Sprite puts the original game's back."
+    "A Graphic/Palette Changer with your own files or palette takes no patch. Reset "
+    "Sprite puts the original game's back."
 )
 #: Said beside Create Patch while the first changer loads nothing, and while a
 #: Graphic/Palette Changer is not edited.

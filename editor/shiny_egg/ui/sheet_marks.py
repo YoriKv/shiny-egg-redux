@@ -53,7 +53,7 @@ class MarkedSheet(TileSheet):
     def draw_ants(
         painter: QPainter, scale: Magnification, rect: QRect, color: QColor = HELD
     ) -> None:
-        """Ants round ``rect``, physical pixels: a black line with dashes of
+        """Ants around ``rect``, physical pixels: a black line with dashes of
         ``color``."""
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(LINE, 1))
@@ -63,7 +63,7 @@ class MarkedSheet(TileSheet):
 
     @staticmethod
     def draw_ring(painter: QPainter, rect: QRect) -> None:
-        """Two rings round ``rect``, physical pixels: black outside, white
+        """Two rings around ``rect``, physical pixels: black outside, white
         in."""
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(LINE, 1))
@@ -85,7 +85,7 @@ class MarkedArea(SheetArea):
         super().__init__(sheet, zooms, parent, sheet.set_passive)
 
     def middle(self) -> QPointF:
-        """The viewport's centre, in the sheet's coordinates."""
+        """The viewport's center, in the sheet's coordinates."""
         viewport = self.viewport()
         return QPointF(self.widget().mapFrom(viewport, viewport.rect().center()))
 

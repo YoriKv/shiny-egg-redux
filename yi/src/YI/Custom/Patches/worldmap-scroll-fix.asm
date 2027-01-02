@@ -1,6 +1,6 @@
 ; @name World Map Scroll Fix
-; @description Stops the world-map camera scrolling forever, the map visibly looping, when a level's Yoshi
-; @description position on the map has an odd X. Unmodified positions behave as before.
+; @description Stops the world map scrolling forever when a level's Yoshi position on the map has an
+; @description odd X.
 ; @author Shiny Egg
 ; @category Engine Fixes
 ;

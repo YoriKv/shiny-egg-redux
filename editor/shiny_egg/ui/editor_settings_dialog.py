@@ -49,47 +49,55 @@ SWAP_SHIFT_CTRL_KEY = "level-canvas/swap-shift-ctrl"
 CHECK_UPDATES_KEY = "updates/check-on-startup"
 
 PREPARE_AHEAD_TIP = (
-    "On, the editor keeps a second emulator running and gets the test ready "
-    "after every edit, so Test Level starts right away. Off saves about 265 MB "
-    "of memory and about a third of the processor time used while editing, "
-    "but Test Level takes a second or two longer to start."
+    "Get the test ready after every edit, in a second emulator.\n"
+    "• On: Test Level starts right away\n"
+    "• Off: saves about 265 MB of memory and a third of the processor time used "
+    "while editing, but Test Level takes a second or two longer"
 )
 BUILD_PROCESSES_TIP = (
-    "How many assembler processes a build runs in parallel. Fewer uses fewer "
-    "processor cores and less memory, but the build takes a few seconds longer."
+    "How many assemblers a build runs at the same time.\n"
+    "Fewer use less memory and fewer processor cores, but a build takes a few "
+    "seconds longer."
 )
 WHEEL_ZOOMS_TIP = (
-    "On, the wheel zooms the level canvas and the other editing views (the "
-    "World Map, the Exits Map, the Pixel and Tilemap Editors) at the pointer, "
-    "and Ctrl + wheel scrolls. Off, the reverse. Tile lists and previews "
-    "always scroll. Shift + wheel scrolls sideways either way."
+    "In the level canvas, the World Map, the Exits Map, and the Pixel and Tilemap "
+    "Editors:\n"
+    "• On: the wheel zooms at the pointer, Ctrl + wheel scrolls\n"
+    "• Off: the wheel scrolls, Ctrl + wheel zooms\n"
+    "Either way, Shift + wheel scrolls sideways, and tile lists and previews always "
+    "scroll."
 )
 WHEEL_STEPS_POPUP_TIP = (
-    "On, a notch of the wheel over an open dropdown moves its highlight one "
-    "option, as Up and Down do. Off, the wheel scrolls the dropdown's list. "
-    "A closed dropdown is the same either way."
+    "With the pointer over an open dropdown:\n"
+    "• On: the wheel moves the highlight one option at a time\n"
+    "• Off: the wheel scrolls the list"
 )
 WHEEL_TURNS_DROPDOWNS_TIP = (
-    "On, a notch of the wheel over a closed dropdown chooses its previous or "
-    "next option, as Up and Down do; over the level picker, that opens a "
-    "level. Off, the wheel scrolls the area around the dropdown. Dropdowns of "
-    "actions, such as the Strings tab's tokens, never change this way."
+    "With the pointer over a closed dropdown:\n"
+    "• On: the wheel chooses the previous or next option; on the level picker, this "
+    "opens a level\n"
+    "• Off: the wheel scrolls the area around it\n"
+    "Dropdowns of actions, such as the Strings tab's tokens, never change this way."
 )
 SWAP_SHIFT_CTRL_TIP = (
-    "On, on the level canvas, Ctrl + click and Ctrl + drag add to the "
-    "selection, and Shift + drag keeps a move to one axis or, like Shift + "
-    "arrow keys, takes an autoscroller's whole track along. Off, the reverse. "
-    "Every other use of Shift and Ctrl keeps its key."
+    "On the level canvas:\n"
+    "• On: Ctrl adds to the selection, Shift keeps a move to one axis\n"
+    "• Off: Shift adds to the selection, Ctrl keeps a move to one axis\n"
+    "The key that keeps a move to one axis also moves an autoscroller with its "
+    "whole track.\n"
+    "Other uses of Shift and Ctrl stay the same."
 )
 THUMBNAIL_SIZE_TIP = (
-    "The picture beside each name in the object and sprite lists. Large is "
-    "twice Normal's size. None shows names only and saves the processor time "
-    "spent drawing the pictures; hover over a row to still see its picture."
+    "The pictures in the object and sprite lists.\n"
+    "• None: names only, which saves processor time; hover over a row to see its "
+    "picture\n"
+    "• Large: twice the size of Normal"
 )
 CHECK_UPDATES_TIP = (
-    "On, the editor asks GitHub for the newest release each time it starts, "
-    "and tells you if it is newer than yours. Nothing about you or your "
-    "projects is sent. Off, only Help > Check for Updates asks."
+    "Ask GitHub for the newest release each time the editor starts.\n"
+    "• On: tells you if it is newer than yours; nothing about you or your projects "
+    "is sent\n"
+    "• Off: only Help > Check for Updates asks"
 )
 
 

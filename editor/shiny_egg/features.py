@@ -34,7 +34,7 @@ Qt-free.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -75,7 +75,7 @@ from shiny_egg.levels import LEVEL_FOLDER as OVERLAY_LEVEL_FOLDER
 from shiny_egg.levels import file_level
 from shiny_egg.project import ASSETS_NAME, Project
 from shiny_egg.stages import read_stage_map, rom_properties
-from shiny_egg.wording import quantity
+from shiny_egg.wording import ids, quantity
 from shiny_egg.workspace import WorkspaceView
 from yi_tools import strings_layout
 from yi_tools.added_graphics import AddedFile, filed
@@ -102,7 +102,6 @@ from yi_tools.features import (
     REMOVE_UNUSED_ASSETS,
     Feature,
     FeatureError,
-    conflicting,
     feature,
 )
 from yi_tools.level_data import ADDED_LEVELS
@@ -111,6 +110,7 @@ from yi_tools.level_layout import (
     DERIVED,
     LEVEL_FOLDER,
     NO_CLAIM,
+    Claim,
     LayoutError,
     after_graphics,
     overflowing_text,
@@ -138,10 +138,8 @@ class Limit:
 class FeatureBlocked(FeatureError):
     """A switch that will not move, and every reason it will not."""
 
-    def __init__(self, feature_id: str, limits: tuple[Limit, ...]) -> None:
+    def __init__(self, limits: tuple[Limit, ...]) -> None:
         super().__init__(" ".join(limit.reason for limit in limits))
-        self.feature_id = feature_id
-        self.limits = limits
 
 
 @dataclass(frozen=True)
@@ -177,7 +175,7 @@ class RamChoice:
     size: int
     #: Why it cannot be chosen: the features that need more; empty when it
     #: can.
-    limits: tuple[Limit, ...] = ()
+    limits: tuple[Limit, ...]
 
 
 def ram_choices(project: Project) -> tuple[RamChoice, ...]:
@@ -221,24 +219,13 @@ class FeatureLifecycle:
         return feature(self.feature_id)
 
     def enable_limits(self, project: Project) -> tuple[Limit, ...]:
-        """Why this cannot be switched on: a feature it is built on is off, or
-        one it cannot be combined with is on."""
+        """Why this cannot be switched on: a feature it is built on is off."""
         held = project.feature_state
         name = self.feature.name
-        return (
-            *(
-                Limit(f"{name} is built on {feature(needed).name}, which is off.")
-                for needed in self.feature.requires
-                if needed not in held
-            ),
-            *(
-                Limit(
-                    f"{name} cannot be combined with {feature(other).name}, "
-                    f"which is on."
-                )
-                for other in conflicting(self.feature_id)
-                if other in held
-            ),
+        return tuple(
+            Limit(f"{name} is built on {feature(needed).name}, which is off.")
+            for needed in self.feature.requires
+            if needed not in held
         )
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
@@ -361,9 +348,7 @@ class _ExpandableGraphics(FeatureLifecycle):
         try:
             with hold_tree(project) as merged:
                 tree = merged.tree
-                claim = NO_CLAIM
-                if _strings_on(project):
-                    claim = strings_layout.place(strings_layout.read(tree), True).claim
+                claim = _claim(tree, project)
                 room = price(
                     tree, tree / ASSETS_NAME, project.rom.parent, project.feature_state
                 ).room
@@ -421,16 +406,11 @@ class _Msu1(FeatureLifecycle):
                 room = price(tree, tree / ASSETS_NAME, project.rom.parent, rest).room
                 found = None
                 if room.over <= 0 and _levels_measured(project):
-                    claim = NO_CLAIM
-                    if _strings_on(project):
-                        claim = strings_layout.place(
-                            strings_layout.read(tree), True
-                        ).claim
                     found = plan(
                         tree,
                         tree / ASSETS_NAME,
                         True,
-                        claim,
+                        _claim(tree, project),
                         after_graphics(tree, room),
                         rest,
                     )
@@ -552,7 +532,7 @@ class _ExpandableLevels(FeatureLifecycle):
             - set(ADDED_LEVELS)
         )
         if blank:
-            levels = ", ".join(f"${level:02X}" for level in blank)
+            levels = ids(blank)
             limits = (
                 *limits,
                 Limit(
@@ -562,9 +542,7 @@ class _ExpandableLevels(FeatureLifecycle):
                 ),
             )
         if derived:
-            levels = ", ".join(
-                f"${level:02X}" for level in sorted({one.level for one in derived})
-            )
+            levels = ids(sorted({one.level for one in derived}))
             limits = (
                 *limits,
                 Limit(
@@ -575,10 +553,7 @@ class _ExpandableLevels(FeatureLifecycle):
         try:
             with hold_tree(project) as merged:
                 tree = merged.tree
-                claim = NO_CLAIM
-                if _strings_on(project):
-                    claim = strings_layout.place(strings_layout.read(tree), True).claim
-                found = plan(tree, tree / ASSETS_NAME, False, claim)
+                found = plan(tree, tree / ASSETS_NAME, False, _claim(tree, project))
         except (BuildError, AssetError, TextError) as error:
             return (*limits, Limit(f"The level data cannot be measured: {error}"))
         if not found.overflowing:
@@ -599,7 +574,7 @@ class _ExpandableLevels(FeatureLifecycle):
         feature has, read from the files as Save would leave them. The
         cartridge's starts are all in the home, so a project whose overlay
         holds none reads nothing."""
-        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        reads = WorkspaceView.of(project, pending)
         if not reads.holds(autoscroll.STARTS.path):
             return ()
         try:
@@ -609,7 +584,7 @@ class _ExpandableLevels(FeatureLifecycle):
             return (Limit(f"The autoscroll tracks cannot be read: {error}"),)
         if not held:
             return ()
-        names = ", ".join(f"${sprite:03X}" for sprite in held)
+        names = ids(held, 3)
         tracks = f"tracks {names} are" if len(held) > 1 else f"track {names} is"
         return (
             Limit(
@@ -637,7 +612,7 @@ class _AdditionalLevelIDs(FeatureLifecycle):
             limits = (
                 *limits,
                 Limit(
-                    f"Levels {_ids(levels)} have edits only a build with "
+                    f"Levels {ids(sorted(levels))} have edits only a build with "
                     f"{self.feature.name} reads: restore them in Project > "
                     f"Levels first."
                 ),
@@ -648,13 +623,16 @@ class _AdditionalLevelIDs(FeatureLifecycle):
         )
 
 
-def _ids(levels: Iterable[int]) -> str:
-    """``levels`` ascending, as a limit names them."""
-    return ", ".join(f"${level:02X}" for level in sorted(levels))
-
-
 def _strings_on(project: Project) -> bool:
     return EXPANDABLE_STRINGS.id in project.feature_state
+
+
+def _claim(tree: Path, project: Project) -> Claim:
+    """The bytes the text of ``tree``, ``project``'s merged tree, takes of
+    the level data's room: none without Expandable strings."""
+    if not _strings_on(project):
+        return NO_CLAIM
+    return strings_layout.place(strings_layout.read(tree), True).claim
 
 
 class _ExpandableStrings(FeatureLifecycle):
@@ -693,16 +671,16 @@ class _AdvancedLevelSettings(FeatureLifecycle):
     its music ID, and the setting stays in the file for the next way on."""
 
     def on_enable(self, project: Project, pending: Pending) -> None:
-        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        reads = WorkspaceView.of(project, pending)
         ring_population.switched_on(reads, read_stage_map(project, {}))
 
     def on_disable(self, project: Project, pending: Pending) -> None:
-        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        reads = WorkspaceView.of(project, pending)
         ring_population.switched_off(reads)
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
         limits = super().disable_limits(project, pending)
-        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        reads = WorkspaceView.of(project, pending)
         try:
             held = read_settings(reads)
         except LevelSettingsError as error:
@@ -717,7 +695,7 @@ class _AdvancedLevelSettings(FeatureLifecycle):
         ):
             levels = [lv for lv, one in held.items() if getattr(one, what) is not None]
             if levels:
-                named = ", ".join(f"${level:02X}" for level in sorted(levels))
+                named = ids(sorted(levels))
                 where.append(f"Levels {named} in {place}")
         if not where:
             return limits
@@ -739,7 +717,7 @@ class _AdvancedLevelYoshiSettings(FeatureLifecycle):
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
         limits = super().disable_limits(project, pending)
-        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        reads = WorkspaceView.of(project, pending)
         try:
             added = yoshi_modes.read(reads).added
             named = [
@@ -762,8 +740,8 @@ class _AdvancedLevelYoshiSettings(FeatureLifecycle):
             limits = (
                 *limits,
                 Limit(
-                    f"Levels {_ids(named)} name a Yoshi mode, which only a build "
-                    f"with {self.feature.name} reads: set the Yoshi Mode of "
+                    f"Levels {ids(sorted(named))} name a Yoshi mode, which only a "
+                    f"build with {self.feature.name} reads: set the Yoshi Mode of "
                     f"Level > Level Header to Default first."
                 ),
             )
@@ -778,7 +756,7 @@ class _CustomTiles(FeatureLifecycle):
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
         limits = super().disable_limits(project, pending)
-        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        reads = WorkspaceView.of(project, pending)
         try:
             declared = custom_tiles.read(reads)
         except CustomTilesError as error:
@@ -804,9 +782,7 @@ class _CustomTiles(FeatureLifecycle):
             return (*limits, Limit(f"The direct tiles cannot be read: {error}"))
         if not held:
             return limits
-        levels = ", ".join(
-            f"${level:02X}" for level in sorted({one.level for one in held})
-        )
+        levels = ids(sorted({one.level for one in held}))
         return (
             *limits,
             Limit(
@@ -838,7 +814,7 @@ class _CustomSprites(FeatureLifecycle):
                     f"first."
                 ),
             )
-        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        reads = WorkspaceView.of(project, pending)
         try:
             rows = sprite_graphics_changers.read(reads)
         except ChangerError as error:
@@ -867,7 +843,9 @@ class _CustomSprites(FeatureLifecycle):
             ),
         )
         if placed:
-            levels = _ids({level for found in placed.values() for level in found})
+            levels = ids(
+                sorted({level for found in placed.values() for level in found})
+            )
             limits += (
                 Limit(
                     f"Levels {levels} place a Sprite Graphics Changer, which only "
@@ -926,13 +904,13 @@ class _CustomAudio(FeatureLifecycle):
                     "music IDs No song in Project > Audio first."
                 ),
             )
-        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        reads = WorkspaceView.of(project, pending)
         try:
             held = every_loaded_music(reads)
         except LevelSettingsError as error:
             return (*limits, Limit(f"The level settings cannot be read: {error}"))
         if held:
-            levels = ", ".join(f"${level:02X}" for level in sorted(held))
+            levels = ids(sorted(held))
             music = ", ".join(spelled(one) for one in sorted(set(held.values())))
             limits += (
                 Limit(
@@ -1025,7 +1003,7 @@ class _AdvancedTitleScreenSettings(FeatureLifecycle):
 
     def disable_limits(self, project: Project, pending: Pending) -> tuple[Limit, ...]:
         limits = super().disable_limits(project, pending)
-        reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+        reads = WorkspaceView.of(project, pending)
         try:
             changed = [
                 world
@@ -1136,7 +1114,7 @@ def enable(
     switch = lifecycle(feature_id)
     held = project.feature_state
     if limits := switch.enable_limits(project):
-        raise FeatureBlocked(feature_id, limits)
+        raise FeatureBlocked(limits)
     switch.on_enable(project, pending)
     project.set_feature_state([*held, feature_id])
 
@@ -1147,6 +1125,6 @@ def disable(project: Project, feature_id: str, pending: Pending) -> None:
     switch = lifecycle(feature_id)
     held = project.feature_state
     if limits := switch.disable_limits(project, pending):
-        raise FeatureBlocked(feature_id, limits)
+        raise FeatureBlocked(limits)
     switch.on_disable(project, pending)
     project.set_feature_state([other for other in held if other != feature_id])

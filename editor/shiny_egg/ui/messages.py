@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from enum import Enum
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
@@ -21,12 +21,14 @@ from PySide6.QtGui import (
     QPalette,
 )
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -60,13 +62,21 @@ class Choice(Enum):
     CANCEL = "cancel"
 
 
-def warn(parent: QWidget | None, message: str, detail: str) -> None:
-    """Say that something did not work, and wait to be acknowledged."""
+def _box(
+    parent: QWidget | None, icon: QMessageBox.Icon, message: str, detail: str
+) -> QMessageBox:
+    """A message box as each of these asks with, its buttons still to add."""
     box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Warning)
+    box.setIcon(icon)
     box.setWindowTitle(APP_NAME)
     box.setText(message)
     box.setInformativeText(detail)
+    return box
+
+
+def warn(parent: QWidget | None, message: str, detail: str) -> None:
+    """Say that something did not work, and wait to be acknowledged."""
+    box = _box(parent, QMessageBox.Icon.Warning, message, detail)
     box.exec()
 
 
@@ -82,14 +92,16 @@ def aside(
     parent: QWidget, icon: QMessageBox.Icon, message: str, detail: str
 ) -> QMessageBox:
     """A box that does not wait, not shown yet, deleted as it closes."""
-    box = QMessageBox(parent)
+    box = _box(parent, icon, message, detail)
     box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     box.setWindowModality(Qt.WindowModality.NonModal)
-    box.setIcon(icon)
-    box.setWindowTitle(APP_NAME)
-    box.setText(message)
-    box.setInformativeText(detail)
     return box
+
+
+def open_file(path: Path) -> bool:
+    """Open ``path`` with the desktop's application for it, and say whether
+    it could."""
+    return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
 
 def show_folder(folder: Path, noun: str, warn: Callable[[str, str], None]) -> None:
@@ -101,7 +113,7 @@ def show_folder(folder: Path, noun: str, warn: Callable[[str, str], None]) -> No
     except OSError as error:
         warn(f"The {noun} could not be created.", str(error))
         return
-    if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+    if not open_file(folder):
         warn(f"The {noun} could not be shown.", str(folder))
 
 
@@ -109,11 +121,7 @@ def ask_to_save(parent: QWidget | None, message: str, detail: str) -> Choice:
     """Offer to save work about to be replaced. Save is the default and Cancel
     the escape button, so a reflexive Return or Escape keeps the work; only
     Discard, which has to be aimed at, loses it."""
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle(APP_NAME)
-    box.setText(message)
-    box.setInformativeText(detail)
+    box = _box(parent, QMessageBox.Icon.Warning, message, detail)
     buttons = QMessageBox.StandardButton
     box.setStandardButtons(buttons.Save | buttons.Discard | buttons.Cancel)
     box.setDefaultButton(buttons.Save)
@@ -128,11 +136,7 @@ def confirm(parent: QWidget | None, message: str, detail: str, action: str) -> b
     """Ask before a change that reads something differently. ``True`` for
     the button ``action``; Cancel is the default and the escape button, so
     a reflexive Return or Escape changes nothing."""
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle(APP_NAME)
-    box.setText(message)
-    box.setInformativeText(detail)
+    box = _box(parent, QMessageBox.Icon.Warning, message, detail)
     go = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
     cancel = box.addButton(QMessageBox.StandardButton.Cancel)
     box.setDefaultButton(cancel)
@@ -147,11 +151,7 @@ def offer(
     """Offer a step the person may take now or later. ``True`` for the
     button ``action``, the default; ``decline`` is the escape button and
     changes nothing."""
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Question)
-    box.setWindowTitle(APP_NAME)
-    box.setText(message)
-    box.setInformativeText(detail)
+    box = _box(parent, QMessageBox.Icon.Question, message, detail)
     go = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
     later = box.addButton(decline, QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(go)
@@ -165,11 +165,7 @@ def choose(
 ) -> int | None:
     """Ask which of ``actions`` to take, each a button: the index of the one
     pressed, ``None`` for Cancel, the default and the escape button."""
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Question)
-    box.setWindowTitle(APP_NAME)
-    box.setText(message)
-    box.setInformativeText(detail)
+    box = _box(parent, QMessageBox.Icon.Question, message, detail)
     buttons = [box.addButton(a, QMessageBox.ButtonRole.AcceptRole) for a in actions]
     cancel = box.addButton(QMessageBox.StandardButton.Cancel)
     box.setDefaultButton(cancel)
@@ -278,15 +274,27 @@ def push_button(text: str, act: Callable[[], object], tip: str = "") -> QPushBut
     return button
 
 
+def remembered_switch(text: str, tip: str, key: str) -> QCheckBox:
+    """A switch, off until it is first turned on, remembered under ``key``."""
+    switch = QCheckBox(text)
+    switch.setToolTip(tip)
+    switch.setChecked(load_bool_setting(key, False))
+    switch.toggled.connect(lambda on: save_bool_setting(key, on))
+    return switch
+
+
 def button_row(dialog: QDialog | None, buttons: Sequence[QPushButton]) -> QHBoxLayout:
     """A row of ``buttons`` at the left, then, given ``dialog``, Close at the
-    right, rejecting it."""
+    right, rejecting it. Close is never the dialog's default, so Return in a
+    field commits it and leaves the dialog open."""
     row = QHBoxLayout()
     for button in buttons:
         row.addWidget(button)
     row.addStretch(1)
     if dialog is not None:
-        row.addWidget(close_box(dialog))
+        close = close_box(dialog)
+        close.button(QDialogButtonBox.StandardButton.Close).setAutoDefault(False)
+        row.addWidget(close)
     return row
 
 
@@ -295,6 +303,15 @@ def note(text: str = "") -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
     label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+    return label
+
+
+def top_label(text: str = "", margin: int = 0) -> QLabel:
+    """A wrapped label that starts at the top left of its room."""
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+    label.setMargin(margin)
     return label
 
 
@@ -473,14 +490,14 @@ class FoldHeader(QWidget):
 
 class Fold(QWidget):
     """A section that opens and closes: a header band (:class:`FoldHeader`)
-    over :attr:`body`, :data:`SECTION_GAP` above it unless ``gap`` is off.
-    Open or closed is remembered under ``key``, open at first."""
+    over :attr:`body`, :data:`SECTION_GAP` above it. Open or closed is
+    remembered under ``key``, open at first."""
 
-    def __init__(self, title: str, key: str, *, gap: bool = True) -> None:
+    def __init__(self, title: str, key: str) -> None:
         super().__init__()
         self._key = key
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, SECTION_GAP if gap else 0, 0, 0)
+        layout.setContentsMargins(0, SECTION_GAP, 0, 0)
         layout.setSpacing(4)
         self.toggle = FoldHeader(title)
         self.body = QWidget()
@@ -519,12 +536,24 @@ def headed_section(
     return header, form
 
 
-def scrolled(page: QWidget) -> QScrollArea:
-    """``page`` in a scroll area that resizes it to fill the view."""
+def scrolled(page: QWidget | None = None, *, frame: bool = True) -> QScrollArea:
+    """``page`` in a scroll area that resizes it to fill the view, without
+    a border where ``frame`` is off; ``None`` for a page set later."""
     area = QScrollArea()
     area.setWidgetResizable(True)
-    area.setWidget(page)
+    if not frame:
+        area.setFrameShape(QFrame.Shape.NoFrame)
+    if page is not None:
+        area.setWidget(page)
     return area
+
+
+def clear_layout(layout: QLayout) -> None:
+    """Take every item out of ``layout``, its widgets deleted."""
+    while layout.count():
+        widget = layout.takeAt(0).widget()
+        if widget is not None:
+            widget.deleteLater()
 
 
 def raw_bytes(tip: str) -> QLabel:
@@ -541,3 +570,14 @@ def bring_forward(window: QWidget) -> None:
     window.show()
     window.raise_()
     window.activateWindow()
+
+
+def came_forward(window: QWidget, event: QEvent) -> bool:
+    """Whether ``event``, a change event of ``window``'s, is the person
+    coming back to it. Not once hidden: the activation its showing queued
+    can arrive after a close."""
+    return (
+        event.type() == QEvent.Type.ActivationChange
+        and window.isVisible()
+        and window.isActiveWindow()
+    )

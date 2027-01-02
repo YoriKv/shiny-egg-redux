@@ -43,7 +43,7 @@ CAPS: tuple[Cap, ...] = (
     # despawns while !RAM_YI_Level_NorSpr_IncomingChompsPlacedFlagLo is set
     # and sets it; nothing clears it.
     Cap(frozenset({0x0A7}), 1, CapKind.PLACEMENT),
-    # The BG3 sprites: CODE_028183 (the Falling Wall, the Grey Rotating
+    # The BG3 sprites: CODE_028183 (the Falling Wall, the Gray Rotating
     # Wooden Board and the Large Wheel through CODE_02813E), and the Large
     # Seesaw's and the Balloon Pump's own copies, despawn while
     # !RAM_YI_Level_NorSpr_BG3SpriteActiveFlagLo is set; each clears it as

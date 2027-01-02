@@ -18,7 +18,7 @@ DATA_sprite_spit_graphic_table:                      ; descriptive alias (main-s
 	dw $0000            	; $00D GoalRing
 	dw $0000            	; $00E GOALLetters
 	dw $0000            	; $00F BonusChallengeSign
-	dw $0000            	; $010 RoundedCagedGhost
+	dw $0000            	; $010 RoundGhost
 	dw $0000            	; $011 ItemCard
 	dw $0000            	; $012 BossDoor
 	dw $0000            	; $013 BossExplosion
@@ -43,7 +43,7 @@ DATA_sprite_spit_graphic_table:                      ; descriptive alias (main-s
 	dw $0000            	; $026 BowserFightGiantEgg
 	dw $0000            	; $027 Key
 	dw $0000            	; $028 HuffinPuffin
-	dw $8388	; $029 GiantEgg
+	dw $8388	; $029 YoshiAsEgg
 	dw $8388	; $02A RedGiantEgg
 	dw $8388	; $02B GreenGiantEgg
 	dw $0000            	; $02C LungeFish
@@ -137,11 +137,11 @@ DATA_sprite_spit_graphic_table:                      ; descriptive alias (main-s
 	dw $0000            	; $084 TeleportSprite
 	dw $0000            	; $085 HarryHedgehog
 	dw $0000            	; $086 GlitchedSprite
-	dw $0000            	; $087 MockUpLaidEgg
+	dw $0000            	; $087 Red1upEgg
 	dw $0000            	; $088 SuperStar
 	dw $0000            	; $089 HorizontalMovingRedPlatform
 	dw $0000            	; $08A VerticalMovingPinkPlatform
-	dw $0000            	; $08B MockUp
+	dw $0000            	; $08B InflatingBalloon
 	dw $0000            	; $08C YoshiAtGoal
 	dw $0000            	; $08D Flyguy
 	dw $0000            	; $08E BowserRoomKamek
@@ -223,7 +223,7 @@ DATA_sprite_spit_graphic_table:                      ; descriptive alias (main-s
 	dw $0000            	; $0DA FlowerPot
 	dw $0000            	; $0DB SoftBlock
 	dw $0000            	; $0DC Snowball
-	dw $0000            	; $0DD CloseWallInNavalPiranhaRoom
+	dw $0000            	; $0DD BossArenaSetup
 	dw $0000            	; $0DE FallingRockPlatform
 	dw $0000            	; $0DF PiscatoryPete
 	dw $0000            	; $0E0 PreyingMantas
@@ -291,14 +291,14 @@ DATA_sprite_spit_graphic_table:                      ; descriptive alias (main-s
 	dw $0000            	; $11E BrownArrowWheel
 	dw $0000            	; $11F BlueArrowWheel
 	dw $0000            	; $120 DoubledSidedArrowLift
-	dw $0000            	; $121 NumberPlatformExplosion
+	dw $0000            	; $121 NumberPlatformCountdown
 	dw $0000            	; $122 BucketWithBandit
 	dw $0000            	; $123 BucketWithCoins
 	dw $0000            	; $124 Stretch
 	dw $0000            	; $125 AttackingAndEndingKamek
 	dw $0000            	; $126 SpikedLogOnPulley
 	dw $0000            	; $127 PulleyOfSpikedLog
-	dw $0000            	; $128 GroundRippleInBabyBowerRoom
+	dw $0000            	; $128 GroundRippleInBabyBowserRoom
 	dw $0000            	; $129 Fuzzy
 	dw $0164	; $12A ShyGuyBanditTrap
 	dw $0000            	; $12B FatGuy
@@ -346,7 +346,7 @@ DATA_sprite_spit_graphic_table:                      ; descriptive alias (main-s
 	dw $0000            	; $155 FatGoonie
 	dw $0000            	; $156 CactusJack
 	dw $0000            	; $157 WallLakitu
-	dw $0000            	; $158 BowlingGoonie
+	dw $0000            	; $158 RollingFatGoonie
 	dw $004A	; $159 WalkingGrunt
 	dw $004A	; $15A RunningGrunt
 	dw $0000            	; $15B DancingSpearGuy
@@ -405,7 +405,7 @@ DATA_sprite_spit_graphic_table:                      ; descriptive alias (main-s
 	dw $0000            	; $190 FallingIcicle
 	dw $0000            	; $191 Bird
 	dw $0000            	; $192 PetalGuy
-	dw $0000            	; $193 SnakeCagedGhost
+	dw $0000            	; $193 LongGhost
 	dw $0000            	; $194 Blargg
 	dw $0000            	; $195 SmallUnstableSnowPlatform
 	dw $0000            	; $196 UnstableSnowPlatform
@@ -426,7 +426,7 @@ DATA_sprite_spit_graphic_table:                      ; descriptive alias (main-s
 	dw $0000            	; $1A5 RunAwayMonkey
 	dw $0000            	; $1A6 MonkeyWithWatermelon
 	dw $0000            	; $1A7 HangingMonkeyThrowingBombsOrNeedlenoses
-	dw $0000            	; $1A8 TheifMonkey
+	dw $0000            	; $1A8 ThiefMonkey
 	dw $0000            	; $1A9 HangingMonkeySpittingSeeds
 	dw $0000            	; $1AA HotLips
 	dw $0000            	; $1AB BooBalloon
@@ -434,7 +434,7 @@ DATA_sprite_spit_graphic_table:                      ; descriptive alias (main-s
 	dw $0000            	; $1AD MagicShootingKamek
 	dw $0000            	; $1AE MagicShot
 	dw $0000            	; $1AF FloatingCoin
-	dw $0000            	; $1B0 DeflatingBalloon
+	dw $0000            	; $1B0 RideableBalloon
 	dw $0000            	; $1B1 CoinCannon
 	dw $0000            	; $1B2 MinigameCoin
 	dw $0000            	; $1B3 GatherCoinsBandit

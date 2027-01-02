@@ -11,20 +11,20 @@ wrote:
   the run to the next label that is not a level file's;
 - **graphics**: the run of compressed streams
   (:data:`yi_tools.packed.RUN_START` to :data:`~yi_tools.packed.RUN_END`);
-- **free**: each run of free bytes either pass labelled
+- **free**: each run of free bytes either pass labeled
   (:func:`yi_tools.symbols.free_runs`);
 - **text**: the text Expandable strings moved and the fill it left in each
   home (:data:`yi_tools.symbols.MOVED_TEXT_LABEL`,
   :data:`~yi_tools.symbols.TEXT_FILL_LABEL`).
 
-Everything else is ``other``, and is not materialised: a bank is the ground
+Everything else is ``other``, and is not materialized: a bank is the ground
 its runs lie on. Runs are measured in image offsets, and one that crosses a
 bank is split there, so every segment lies inside one bank.
 
 **The MSU-1 data file** a build with MSU-1 data writes beside the ROM is a
 bar of its own (:class:`DataFile`), from the build state's record of its
 parts (:func:`shiny_egg.build.built_data_file`): the stamp, then each part,
-its kind what :func:`yi_tools.msu.owner` says it holds.
+its kind what :func:`_part_owner` says it holds.
 
 Qt-free: :mod:`shiny_egg.ui.memory_map_dialog` paints what this produces.
 """
@@ -38,7 +38,8 @@ from pathlib import Path
 
 from shiny_egg.build import built_data_file, needs_build
 from shiny_egg.project import TARGET, Project
-from yi_tools import msu, rom_map
+from shiny_egg.wording import quantity
+from yi_tools import added_graphics, audio_songs, msu, rom_map
 from yi_tools.build_outputs import symbol_files
 from yi_tools.packed import RUN_END, RUN_START
 from yi_tools.paths import GAME_FOLDER
@@ -139,7 +140,7 @@ class Named:
 class DataFile:
     """The MSU-1 data file of a project's last build: the stamp, then each
     part, as segments measured in offsets into the file, each part's kind
-    its owner (:func:`yi_tools.msu.owner`) and its name the part's. It has
+    its owner (:func:`_part_owner`) and its name the part's. It has
     no capacity: its size is what its parts take."""
 
     segments: tuple[Segment, ...]
@@ -160,13 +161,26 @@ class DataFile:
         return found
 
 
+def _part_owner(name: str) -> str:
+    """What the part named ``name`` holds, in a person's words, by the
+    feature that names it: ``added graphics``
+    (:func:`yi_tools.added_graphics.is_part`), ``imported songs``
+    (:func:`yi_tools.audio_songs.is_part`). :class:`ValueError` for a name
+    no feature gives a part."""
+    if added_graphics.is_part(name):
+        return added_graphics.PART_OWNER
+    if audio_songs.is_part(name):
+        return audio_songs.PART_OWNER
+    raise ValueError(f"no feature puts a part named {name!r} in the MSU-1 data file")
+
+
 def data_file(parts: Iterable[tuple[str, int]]) -> DataFile:
     """The data file of ``parts``, each a part's name and length in the
     file's order after the stamp."""
     segments = [Segment(STAMP, STAMP, 0, msu.STAMP_BYTES)]
     for name, length in parts:
         at = segments[-1].end
-        segments.append(Segment(msu.owner(name), name, at, length))
+        segments.append(Segment(_part_owner(name), name, at, length))
     return DataFile(tuple(segments))
 
 
@@ -279,7 +293,7 @@ def _graphics(main: SymbolFile) -> Segment:
 
 
 def _text(main: SymbolFile) -> list[Segment]:
-    """The runs of moved text and the homes' fills the build labelled; an
+    """The runs of moved text and the homes' fills the build labeled; an
     empty one is none."""
     halves: dict[tuple[str, str], dict[str, int]] = {}
     for name, address in main.labels:
@@ -292,7 +306,7 @@ def _text(main: SymbolFile) -> list[Segment]:
         start, end = rom_map.image_span(pair["start"], pair["end"])
         if end == start:
             continue
-        size = _count(end - start, "byte")
+        size = quantity(end - start, "byte")
         if kind == "moved":
             label = f"MOVED_TEXT_{name}_start"
             detail = f"{_MOVED[name]}, moved by Expandable strings, {size}"
@@ -308,9 +322,9 @@ def _level_run(run: rom_map.LevelRun, free: Segment | None) -> Segment:
     when that is free bytes."""
     files = sum(len(names) for names in run.files)
     size = run.end - run.start
-    detail = f"{_count(files, 'level file')}, {_count(size, 'byte')}"
+    detail = f"{quantity(files, 'level file')}, {quantity(size, 'byte')}"
     if free is not None:
-        detail += f", then {_count(free.size, 'free byte')}"
+        detail += f", then {quantity(free.size, 'free byte')}"
     return Segment(LEVEL_DATA, run.files[0][0], run.start, size, detail)
 
 
@@ -337,10 +351,6 @@ def _by_bank(
                 raise ValueError(f"{before.name} overlaps {after.name}")
         made.append(Bank(bank, tuple(segments)))
     return tuple(made)
-
-
-def _count(number: int, noun: str) -> str:
-    return f"{number:,} {noun}" if number == 1 else f"{number:,} {noun}s"
 
 
 def _total(segments: Iterable[Segment], kind: str) -> int:

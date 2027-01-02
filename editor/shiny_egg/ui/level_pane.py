@@ -1,4 +1,4 @@
-"""The window's centre: the open project's levels, one tab each, and how they
+"""The window's center: the open project's levels, one tab each, and how they
 are opened.
 
 Each tab is a :class:`~shiny_egg.ui.level_tab.LevelTab`: one level's notice,
@@ -19,8 +19,10 @@ draw, the level's files when it opens the level and the document's when it
 redraws one, and the part a picture depends on of the project's patch set: what
 is edited since the build, which a
 :class:`~shiny_egg.ui.preview_set.PreviewSet` gathers. A change to that part
-outdates every picture. Once a picture lands the loader is asked what the game
-draws for each sprite record, and an edit of the sprites alone asks only that.
+outdates every picture. A change to the BG scroll rates is in no load: it
+moves Camera Preview and asks again only the art of the sprites BG2 places.
+Once a picture lands the loader is asked what the game draws for each sprite
+record, and an edit of the sprites alone asks only that.
 An edited level is staged in the :class:`~shiny_egg.workspace.Workspace` as its
 object file and its sprite file, each taken back out when an undo makes it the
 saved file again (``docs/editor/editing.md``). A tab with unsaved edits closes
@@ -33,7 +35,7 @@ with its build dialog. The window tells it a build runs
 (:meth:`LevelPane.build_started`), which holds the loader so nothing is
 asked of the ROM being replaced, and how it ended:
 :meth:`LevelPane.rom_built` when the project's ROM is current,
-:meth:`LevelPane.build_failed` when it failed or was cancelled. A load that
+:meth:`LevelPane.build_failed` when it failed or was canceled. A load that
 finds the ROM stale while a build runs is covered by it. The workspace tells
 the pane when what the ROM is built from has changed.
 
@@ -60,7 +62,7 @@ from contextlib import suppress
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import QLabel, QTabWidget, QWidget
 
@@ -85,7 +87,7 @@ from shiny_egg.autoscroll_run import CameraRun
 from shiny_egg.build import levels_since_build
 from shiny_egg.catalog_preview import CatalogBasis, property_starts
 from shiny_egg.edit import Item, Level
-from shiny_egg.header import fields
+from shiny_egg.header import SCROLL_RATE, fields
 from shiny_egg.history import History, walked, walks_first
 from shiny_egg.landmarks import (
     SOURCES,
@@ -116,22 +118,30 @@ from shiny_egg.objects import ScreenExit
 from shiny_egg.parallax import Snap
 from shiny_egg.play_request import HeldLevel
 from shiny_egg.play_start import Start, from_text, to_text
-from shiny_egg.preview import STAGE_TABLES, Gather, PreviewError, SourceTable
+from shiny_egg.preview import (
+    SCROLL_RATES,
+    STAGE_TABLES,
+    Gather,
+    PreviewError,
+    SourceTable,
+)
 from shiny_egg.project import STRINGS_TABLE, Project
 from shiny_egg.project_history import (
     Change,
     FilesChange,
     LandingChange,
+    ScrollNicknameChange,
     TypingMarker,
     apply_files,
     edit_files,
 )
 from shiny_egg.project_levels import ProjectLevels
 from shiny_egg.record_wording import counted, page_text
-from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
+from shiny_egg.scroll_settings import edited_bg2_rates
+from shiny_egg.sprite_art import BUILT_RATES, NO_CHANGES, InEffect, SpriteArt
 from shiny_egg.sprite_catalog import SPECIAL
 from shiny_egg.sprite_pictures import FactsMeasure
-from shiny_egg.sprite_spawns import pictured
+from shiny_egg.sprite_spawns import all_pictured
 from shiny_egg.stages import StageMap, read_stage_map
 from shiny_egg.status_log import Kind
 from shiny_egg.ui.autoscroll_play import STOPPED
@@ -405,20 +415,17 @@ class LevelPane(QTabWidget):
         #: Why each kind's table could not be read, by what the kind is
         #: called.
         self._changers_unread: dict[str, str] = {}
+        #: Whether the project has Expandable levels on, which reads the
+        #: tail: read when a project opens and when its features change,
+        #: since asking the project reads its file.
+        self._expandable = False
         #: The autoscroll tracks as Save would leave them, which every tab
         #: draws; ``None`` while they cannot be read. The bytes they were
         #: read from, or why they could not be; and a read after the moment's
         #: staging, which may stage one file of an edit before another.
         self.autoscroll: Autoscroll | None = None
-        #: Whether the project has Expandable levels on, which reads the
-        #: tail: read when a project opens and when its features change,
-        #: since asking the project reads its file.
-        self._expandable = False
         self._autoscroll_read: tuple[object, ...] | str | None = None
-        self._autoscroll_later = QTimer(self)
-        self._autoscroll_later.setSingleShot(True)
-        self._autoscroll_later.setInterval(0)
-        self._autoscroll_later.timeout.connect(self._index_autoscroll)
+        self._autoscroll_later = WorkspaceFollower(self, self._index_autoscroll)
         #: Every use of every target in the project's levels, as Search has
         #: it: which levels place an autoscroller.
         self.use_index: UseIndex | None = None
@@ -436,6 +443,9 @@ class LevelPane(QTabWidget):
         self._previews.patches_changed.connect(self._follow_set)
         self._previews.changed.connect(self._show_again)
         self._previews.warned.connect(self.warned)
+        #: The BG scroll rates' tables as the project has them and as its
+        #: built ROM does; ``None`` with no built ROM.
+        self._rates: tuple[bytes | None, bytes | None] = (None, None)
         #: How many builds have replaced the project's ROM.
         self._builds = 0
         #: A build of the project runs: between :meth:`build_started` and
@@ -767,23 +777,23 @@ class LevelPane(QTabWidget):
         level: int,
         objects: Iterable[int],
         sprites: Iterable[int],
-        actual: bool = False,
+        close: bool = False,
         exits: Iterable[int] = (),
         landmarks: Iterable[LandmarkKey] = (),
     ) -> None:
         """Go to ``level`` as :meth:`go_to` does, and select the records at
         ``objects``, indexes in its object stream, and ``sprites``, in its
         sprite stream, and the exits on ``exits``, screens, or the landmark
-        of ``landmarks``, its key, the first brought into view: at once when
+        of ``landmarks``, its key, the first brought into view: immediately when
         the level is loaded, else as its first picture lands. With
-        ``actual`` the view zooms to actual size with that record in the
-        middle."""
+        ``close`` that record is put in the middle at ``JUMP_ZOOM``, or at
+        the closer zoom the view has."""
         self._travel(
             level,
             lambda tab: tab.reveal(
                 tuple(objects),
                 tuple(sprites),
-                actual,
+                close,
                 tuple(exits),
                 landmarks=tuple(landmarks),
             ),
@@ -793,18 +803,15 @@ class LevelPane(QTabWidget):
         self,
         level: int,
         point: tuple[float, float] | None = None,
-        zoom: float | None = None,
     ) -> None:
         """Go to ``level``, opening it as :meth:`open_level` does, with
-        picture pixel ``point`` in the middle of its view, at ``zoom`` or the
-        zoom it has: at once when it is
-        loaded, else as its first picture lands. The one way the person goes
-        to a level, and a step on the trail: the level picker, the Levels
-        window, a search's reveal and a followed warp all come through
-        here."""
-        self._travel(
-            level, lambda tab: point is not None and tab.centre_on(point, zoom)
-        )
+        picture pixel ``point`` in the middle of its view at ``JUMP_ZOOM``,
+        or at the closer zoom it has: immediately when it is loaded, else as its
+        first picture lands. Without ``point`` the view stays. The one way
+        the person goes to a level, and a step on the trail: the level picker,
+        the Levels window, a search's reveal and a followed warp all come
+        through here."""
+        self._travel(level, lambda tab: point is not None and tab.centre_on(point))
 
     def _travel(self, level: int, arrive: Callable[[LevelTab], object]) -> None:
         """Leave the current place, open ``level``, ``arrive`` in its tab and
@@ -864,7 +871,7 @@ class LevelPane(QTabWidget):
         self.trail_changed.emit()
 
     def step_level(self, by: int) -> None:
-        """Make the tab ``by`` places along current, round the ends."""
+        """Make the tab ``by`` places along current, around the ends."""
         self.setCurrentIndex((self.currentIndex() + by) % self.count())
 
     def close_level(self, level: int) -> None:
@@ -933,8 +940,7 @@ class LevelPane(QTabWidget):
                 self._loader.forget(level)
                 self._drop(self._tabs[level])
                 self._add(level, index)
-            if current is not None:
-                self.setCurrentWidget(self._tabs[current])
+            self.setCurrentWidget(self._tabs[current])
         finally:
             self._arranging = False
         self._followed()
@@ -971,6 +977,9 @@ class LevelPane(QTabWidget):
         editor.editing_asked.connect(self.set_editing)
         editor.follow_asked.connect(self.go_to)
         editor.source_asked.connect(self._go_to_source)
+        editor.sprite_asked.connect(
+            lambda index: self.reveal(level, (), (index,), close=True)
+        )
         editor.warp_asked.connect(self._edit_warp)
         editor.landmark_asked.connect(self._edit_landmark)
         editor.autoscroll_asked.connect(self._edit_autoscroll)
@@ -984,6 +993,7 @@ class LevelPane(QTabWidget):
         tab.player = self._player
         tab.set_start(self.test_start(level))
         editor.withhold(self._unbuilt_sprites)
+        tab.set_rates(self._rates[0])
         self._tabs[level] = tab
         if index is None:
             self.addTab(tab, "")
@@ -1053,7 +1063,7 @@ class LevelPane(QTabWidget):
         """Record ``text`` as ``level``'s nickname in the project, blank
         removing it, re-title the tabs, whose exits may lead to it, and say
         so (:attr:`nicknames_changed`); the nickname kept. Not an edit:
-        written at once, and no undo step. :attr:`nicknames` is replaced,
+        written immediately, and no undo step. :attr:`nicknames` is replaced,
         the one held before left as it was."""
         name = self._workspace.project.set_nickname(level, text)
         nicknames = dict(self.nicknames)
@@ -1272,6 +1282,7 @@ class LevelPane(QTabWidget):
         art: bool = False,
         wanted: tuple[int, ...] = (),
         changed: Mapping[int, InEffect] = NO_CHANGES,
+        bg2_rates: bytes = BUILT_RATES,
     ) -> Request:
         """A request for ``level`` of the project, with its seed and its
         world, and for a picture the changers of ``document``, else of
@@ -1296,6 +1307,7 @@ class LevelPane(QTabWidget):
             art=art,
             wanted=wanted,
             changed=changed,
+            bg2_rates=bg2_rates,
             patches=self.picture_patches,
             collision=self.shown(Group.COLLISION),
             changers=changers,
@@ -1305,6 +1317,15 @@ class LevelPane(QTabWidget):
         """What ``tab``'s sprite art is drawn of: the stream its picture is
         of, and its seed."""
         return tab.drawn_stream, self.seed(tab.level)
+
+    def _bg2_rates(self, tab: LevelTab) -> bytes:
+        """BG2's rates in the setting of ``tab``'s header, where the project's
+        are not the built ROM's: what the art of the sprites they place is
+        asked for under."""
+        now, built = self._rates
+        if now == built:
+            return BUILT_RATES
+        return edited_bg2_rates(now, built, tab.editor.document.field(SCROLL_RATE))
 
     def _pump(self, tab: LevelTab) -> None:
         """Ask for the next part of ``tab``'s sprite art, the records nearest
@@ -1322,9 +1343,9 @@ class LevelPane(QTabWidget):
             return
         document = tab.editor.document
         centre = None if tab.look is None else tab.view.centre
-        changed = self.past_changers(tab)
+        changed, bg2_rates = self.past_changers(tab), self._bg2_rates(tab)
         wanted = tab.editor.art_plan.part(
-            document.sprites, self._basis(tab), centre, changed
+            document.sprites, self._basis(tab), centre, changed, bg2_rates
         )
         if not wanted:
             self._loader.forget_art(tab.level)
@@ -1345,6 +1366,7 @@ class LevelPane(QTabWidget):
                     for index, placed in enumerate(document.sprites)
                     if placed.uid in changed
                 },
+                bg2_rates=bg2_rates,
             )
         )
 
@@ -1530,7 +1552,7 @@ class LevelPane(QTabWidget):
         self._index_warps()
         self._index_landmarks()
         self._index_changers()
-        self._autoscroll_later.start()
+        self._autoscroll_later.later()
         self._previews.sources_changed()
         self.sprite_portraits.follow()
 
@@ -1539,7 +1561,7 @@ class LevelPane(QTabWidget):
         hand each tab those into its level when they changed: a level whose
         files changed is parsed again, and an edit that left every exit as
         it was leaves :attr:`warps` the same object."""
-        warps = WarpIndex() if self._files is None else index_warps(self._files)
+        warps = index_warps(self._files)
         if warps == self.warps:
             return
         self.warps = warps
@@ -1570,28 +1592,25 @@ class LevelPane(QTabWidget):
         then the pages are left out, each middle ring's own checkpoint
         standing in, which each tab draws from its document."""
         workspace = self._workspace
+        read = workspace.read_file
         found: tuple[Landmark, ...] = ()
-        if workspace is not None:
-            read = workspace.read_file
-            try:
-                arrivals = level_settings.map_arrivals(workspace, self._arrivals_on)
-                held: tuple[object, ...] | str = (
-                    *(read(path) for path in SOURCES),
-                    arrivals,
-                    self._arrivals_on,
-                )
-                if held == self._landmarks_read:
-                    return
-                found = landmarks(
-                    world_map.read(read), arrivals, pages=not self._arrivals_on
-                )
-            except (OSError, ValueError) as error:
-                held = failure_text(error, ValueError)
-                if held != self._landmarks_read:
-                    self.warned.emit(
-                        f"The world map's entrances cannot be read: {held}"
-                    )
-            self._landmarks_read = held
+        try:
+            arrivals = level_settings.map_arrivals(workspace, self._arrivals_on)
+            held: tuple[object, ...] | str = (
+                *(read(path) for path in SOURCES),
+                arrivals,
+                self._arrivals_on,
+            )
+            if held == self._landmarks_read:
+                return
+            found = landmarks(
+                world_map.read(read), arrivals, pages=not self._arrivals_on
+            )
+        except (OSError, ValueError) as error:
+            held = failure_text(error, ValueError)
+            if held != self._landmarks_read:
+                self.warned.emit(f"The world map's entrances cannot be read: {held}")
+        self._landmarks_read = held
         if found == self.landmarks:
             return
         self.landmarks = found
@@ -1732,7 +1751,7 @@ class LevelPane(QTabWidget):
         """Read the autoscroll tracks again where their files read
         otherwise, and hand them to each tab. Tables that cannot be read are
         said, once, and no track is drawn."""
-        self._autoscroll_later.stop()
+        self._autoscroll_later.cancel()
         workspace = self._workspace
         found: Autoscroll | None = None
         if workspace is None:
@@ -1921,6 +1940,9 @@ class LevelPane(QTabWidget):
                 short_name(self.stage_map, self.nicknames, level) for level in changed
             )
             return f"level{'s' if len(changed) > 1 else ''} {names} changed since then"
+        if isinstance(change, ScrollNicknameChange):
+            applies = change.applies(workspace.project)
+            return "" if applies else "the nickname changed since then"
         editor = self._documented(change.level)
         if editor is not None:
             applies = editor.lands(change.before)
@@ -1938,6 +1960,9 @@ class LevelPane(QTabWidget):
         if isinstance(change, FilesChange):
             apply_files(self._workspace, change)
             self.follow_files(change.levels)
+            return
+        if isinstance(change, ScrollNicknameChange):
+            change.apply(self._workspace.project)
             return
         editor = self._documented(change.level)
         if editor is not None:
@@ -1980,7 +2005,7 @@ class LevelPane(QTabWidget):
         self.reread([level for level in levels if level not in gone])
 
     def _go_to_source(self, level: int, screen: int) -> None:
-        """Go to the exit on ``screen`` of ``level``, centred on its screen,
+        """Go to the exit on ``screen`` of ``level``, centered on its screen,
         and select it."""
         self.go_to(level, middle(screen_box(screen)))
         self._tabs[level].reveal((), (), exits=(screen,))
@@ -2031,7 +2056,7 @@ class LevelPane(QTabWidget):
         self._loader.release()
 
     def build_failed(self) -> None:
-        """The build failed or was cancelled, and its dialog has said so:
+        """The build failed or was canceled, and its dialog has said so:
         what waits to ask whether the ROM is current is dropped, since it
         would only ask for the build again, and the current tab, if it has
         no picture to show, says it needs the build. Nothing builds again
@@ -2084,6 +2109,7 @@ class LevelPane(QTabWidget):
         # Against the new ROM: empty, or the edits not saved before it. The
         # stages are read under it, never under the set of the ROM before.
         shown = self._previews.built(rebuilt)
+        self._follow_rates()
         self.budget.built()
         rereading = (
             rebuilt
@@ -2165,10 +2191,32 @@ class LevelPane(QTabWidget):
 
     def _follow_set(self) -> None:
         """The project's patch set changed: the stages are read again when
-        it moved the tables they are read by (:meth:`_set_moved`), and
-        not for a change anywhere else."""
+        it moved the tables they are read by (:meth:`_set_moved`), and the
+        BG scroll rates followed; not for a change anywhere else."""
         if self._set_moved():
             self._reread_stages()
+        self._follow_rates()
+
+    def _follow_rates(self) -> None:
+        """Where the BG scroll rates moved, Camera Preview scrolls by them on
+        every tab, and the current tab asks the art of the sprites they
+        place again (:data:`~shiny_egg.sprite_art.SCROLLED_BY_BG2`), if its
+        level's own changed; another tab asks when it is shown."""
+        previews = self._previews
+        rates = tuple(
+            None if shown is None else shown[0]
+            for shown in (
+                previews.tables_shown((SCROLL_RATES,), patches)
+                for patches in (previews.patches, {})
+            )
+        )
+        if rates == self._rates:
+            return
+        self._rates = rates
+        for tab in self._tabs.values():
+            tab.set_rates(rates[0])
+        if self.tab is not None:
+            self._pump(self.tab)
 
     def _stages_read(self, stage_map: StageMap) -> None:
         """Use ``stage_map`` from now on, when it differs from the map in
@@ -2319,7 +2367,7 @@ class LevelPane(QTabWidget):
             and self.tab is None
             and not self._building
         ):
-            # A failed or cancelled build is not tried again: rom_built,
+            # A failed or canceled build is not tried again: rom_built,
             # which prepares anew, is called only on success.
             self._build()
 
@@ -2339,7 +2387,7 @@ class LevelPane(QTabWidget):
             self._current = True
         if request.document is not None and request.document is tab.editor.document:
             if snapshot.off_grid is not None and tab.editor.pull_in(snapshot.off_grid):
-                # Shifted back towards the grid, and asked for again.
+                # Shifted back toward the grid, and asked for again.
                 return
             if self._refused(tab, snapshot):
                 # Taken back, and the level before it asked for again.
@@ -2384,6 +2432,7 @@ class LevelPane(QTabWidget):
             art,
             (request.stream, request.seed),
             request.changed,
+            request.bg2_rates,
         )
         # The properties panel says whether a selected sprite is hidden until
         # woken; a part without one leaves the panel be.
@@ -2402,7 +2451,10 @@ class LevelPane(QTabWidget):
         tab.art_started = None
         if tab.drawn_stream is not None:
             tab.editor.art_plan.give_up(
-                tab.editor.document.sprites, self._basis(tab), self.past_changers(tab)
+                tab.editor.document.sprites,
+                self._basis(tab),
+                self.past_changers(tab),
+                self._bg2_rates(tab),
             )
         self.warned.emit(
             f"Level {label(request.level)}: some sprites could not be drawn and"
@@ -2462,7 +2514,7 @@ class LevelPane(QTabWidget):
         self._set_all_modes()
 
     def set_camera_preview(self, on: bool) -> None:
-        """Show on every tab the game's screen at the camera centred on the
+        """Show on every tab the game's screen at the camera centered on the
         middle of the view, the zoom pinned and no gesture editing the
         level, or not. Turning it off stops Play Autoscroll."""
         if not on:
@@ -2580,7 +2632,7 @@ class LevelPane(QTabWidget):
         if editor is None or editor.document is None:
             return
         self.catalog_previews.want(
-            {pictured(placed.sprite.id) for placed in editor.document.sprites} - {None}
+            all_pictured(placed.sprite.id for placed in editor.document.sprites)
         )
         self._hand_pictures()
 

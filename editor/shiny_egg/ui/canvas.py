@@ -6,7 +6,7 @@ groups of it shown, the grid's lattices and the outlines and marks drawn
 over it all arrive as plain values. It says
 what the pointer did, as a click or a drag in picture pixels, and not what
 that means. It is as big as its picture and a margin of
-padding round it; :class:`CanvasView` is the scroll area round it, and owns
+padding around it; :class:`CanvasView` is the scroll area around it, and owns
 everything about navigating: the margins, the scroll bars, the zoom steps
 and the wheel's zoom.
 
@@ -64,11 +64,13 @@ ZOOM_STEPS = (1 / 8, 1 / 4, 1 / 2, 1, 2, 3, 4, 5, 6, 7, 8)
 MIN_ZOOM = ZOOM_STEPS[0]
 MAX_ZOOM = ZOOM_STEPS[-1]
 DEFAULT_ZOOM = 2
+#: The least zoom a jump to a place in a level leaves the view at.
+JUMP_ZOOM = 2
 
 #: How wide :func:`column_brush` widens a backdrop's column.
 _COLUMN_WIDTH = 64
 
-#: The padding round a picture: what is outside it.
+#: The padding around a picture: what is outside it.
 SURROUND = QColor(0x2B, 0x2B, 0x2B)
 #: A lattice fades as its cells get small on screen, and is dropped once they
 #: are too small to see between: at full strength from cells of
@@ -113,12 +115,12 @@ def dashed_pen(color: QColor, scale: Magnification) -> QPen:
 CASING = 1
 
 #: Every record's outline while its kind is outlined: opaque, solid, the
-#: same grey for objects and sprites. Furniture rather than a marker, round
+#: same gray for objects and sprites. Furniture rather than a marker, around
 #: everything at once, so it stays quiet and leaves the ants the one mark
 #: that means something.
 OUTLINE = QColor(0xA0, 0xA0, 0xA0)
 #: The outline of the record a click would take, under the pointer while its
-#: kind is outlined: the one bright outline among the grey.
+#: kind is outlined: the one bright outline among the gray.
 HOVERED = QColor(0xFF, 0xE0, 0x40)
 #: An outlined record's label, its ID or name: dark and translucent, a
 #: readout that stays quieter than the exits' orange.
@@ -172,6 +174,25 @@ LABEL_PADDING = 2
 LABEL_INSET = 1
 #: What a label cut short ends in.
 ELLIPSIS = "\u2026"
+
+
+class LabelMeter:
+    """What labels are written in where the widget's font is ``base``, and
+    the sizes of their texts, each measured once."""
+
+    def __init__(self, base: QFont) -> None:
+        self.base = QFont(base)
+        self.font = QFont(base)
+        self.font.setPointSize(LABEL_POINT_SIZE)
+        self.metrics = QFontMetrics(self.font)
+        self.height = self.metrics.height()
+        self._widths: dict[str, int] = {}
+
+    def width(self, text: str) -> int:
+        width = self._widths.get(text)
+        if width is None:
+            width = self._widths[text] = self.metrics.horizontalAdvance(text)
+        return width
 
 
 @dataclass(frozen=True)
@@ -338,7 +359,7 @@ WARNING = QColor(0xFF, 0x7A, 0x75)
 #: (``shiny_egg.glyphs.GLYPHS``), lighter, so it stands off a dark ground.
 GENERATOR_BLUE = QColor(0x2E, 0x6C, 0xE6)
 
-#: Each badge role's two colours (``shiny_egg.badges``): a pill's or an
+#: Each badge role's two colors (``shiny_egg.badges``): a pill's or an
 #: emblem's fill and its ink, a marker's symbol and its halo. A fault in
 #: :data:`WARNING`, a cap in amber, each with dark ink, which reads on a
 #: light fill; a variant in the labels' orange with white ink; a generator
@@ -421,6 +442,7 @@ class Canvas(QWidget):
         self._grid: tuple[tuple[int, QColor], ...] = ()
         self._outlines: tuple[Mark, ...] = ()
         self._labels: tuple[Label, ...] = ()
+        self._meter: LabelMeter | None = None
         #: The outlined records' labels, never hit-tested.
         self._tags: tuple[Label, ...] = ()
         self._marks: tuple[Mark, ...] = ()
@@ -444,7 +466,7 @@ class Canvas(QWidget):
         self._framed: QImage | None = None
         #: The gesture in flight: its button, where it was pressed in this
         #: widget, the picture pixel there, the modifiers, and whether it
-        #: has travelled.
+        #: has traveled.
         self._button: Qt.MouseButton | None = None
         self._press = QPointF()
         self._press_pixel = QPoint()
@@ -602,9 +624,13 @@ class Canvas(QWidget):
     def label_font(self) -> QFont:
         """The widget's font at :data:`LABEL_POINT_SIZE`: what every label is
         written and measured in."""
-        font = QFont(self.font())
-        font.setPointSize(LABEL_POINT_SIZE)
-        return font
+        return self._label_meter().font
+
+    def _label_meter(self) -> LabelMeter:
+        """The meter of the widget's font, made again when that changes."""
+        if self._meter is None or self._meter.base != self.font():
+            self._meter = LabelMeter(self.font())
+        return self._meter
 
     def label_rect(self, label: Label) -> QRect:
         """Where ``label``'s box is painted, in physical pixels of this
@@ -613,12 +639,12 @@ class Canvas(QWidget):
         scale = self.magnification
         ratio = scale.ratio
         left, top = self._physical_origin()
-        metrics = QFontMetrics(self.label_font())
+        meter = self._label_meter()
         inset = max(1, round(LABEL_INSET * ratio))
         x, y = label.corner
 
         def boxed(text: str) -> int:
-            return round((metrics.horizontalAdvance(text) + 2 * LABEL_PADDING) * ratio)
+            return round((meter.width(text) + 2 * LABEL_PADDING) * ratio)
 
         start = scale.start(x) + inset
         shifted = start
@@ -632,7 +658,7 @@ class Canvas(QWidget):
             if width > room and label.short is not None:
                 width = boxed(label.short)
             width = min(width, max(room, boxed(ELLIPSIS)))
-        height = round(metrics.height() * ratio)
+        height = round(meter.height * ratio)
         return QRect(
             left + shifted,
             top + scale.start(y) + inset + label.row * height,
@@ -644,14 +670,14 @@ class Canvas(QWidget):
         """``label``'s text as it is written in its box: whole, else its
         short text, else that cut short with an ellipsis to fit."""
         width = self.label_rect(label).width() / self.magnification.ratio
-        metrics = QFontMetrics(self.label_font())
+        meter = self._label_meter()
         room = ceil(width - 2 * LABEL_PADDING)
         elide = Qt.TextElideMode.ElideRight
         for text in (label.text, label.short):
             # Measured as the box is: elidedText wants a pixel or so more.
-            if text is not None and metrics.horizontalAdvance(text) <= room:
+            if text is not None and meter.width(text) <= room:
                 return text
-        return metrics.elidedText(label.short or label.text, elide, room)
+        return meter.metrics.elidedText(label.short or label.text, elide, room)
 
     def label_at(self, pos: QPointF) -> Label | None:
         """The label whose box holds ``pos``, a position in this widget as
@@ -841,7 +867,7 @@ class Canvas(QWidget):
         return QPointF(x / ratio, y / ratio)
 
     def _fit(self) -> None:
-        """Be as big as the picture is drawn, and the margins round it."""
+        """Be as big as the picture is drawn, and the margins around it."""
         if self.image is None:
             self.setFixedSize(0, 0)
             return
@@ -1157,8 +1183,8 @@ class Canvas(QWidget):
         """Paint each badge whose rectangle ``exposed``, logical pixels of
         this widget, touches: a pill as a rounded box of its role's fill
         edged in :data:`BADGE_EDGE` with its content in its ink, an emblem
-        the same on a disc, a marker as its symbol in its role's colour
-        round a halo, antialiased."""
+        the same on a disc, a marker as its symbol in its role's color
+        around a halo, antialiased."""
         laid = self.laid_badges()
         if not laid:
             return
@@ -1436,7 +1462,7 @@ class Canvas(QWidget):
         for segment in mark.segments:
             start = self._end(scale, segment.start)
             end = self._end(scale, segment.end)
-            # Culled by the box it spans, a pixel round for the pen and its
+            # Culled by the box it spans, a pixel around for the pen and its
             # casing.
             pad = 1 + CASING
             if (
@@ -1494,7 +1520,7 @@ class Canvas(QWidget):
 
 
 class CanvasView(PictureArea):
-    """A scroll area round a :class:`Canvas`, which it pads so that a corner
+    """A scroll area around a :class:`Canvas`, which it pads so that a corner
     of the picture can be scrolled to the middle of the view. Every zoom is
     anchored: on the pointer for the wheel, else on the middle of the view;
     a drag with the middle button, or with the left one while Space is held,
@@ -1801,30 +1827,6 @@ class CanvasView(PictureArea):
 
     def actual_size(self) -> None:
         self.set_zoom(1)
-
-    # -- the pan ---------------------------------------------------------------
-
-    @property
-    def panning(self) -> bool:
-        return self.panner.panning
-
-    def hold_space(self, held: bool) -> None:
-        """Space went down or came up: while it is held the pointer is a
-        hand, and a left drag pans in place of the canvas's own gestures."""
-        self.panner.hold_space(held)
-
-    def pan_from(self, at: QPointF) -> None:
-        """A button that pans went down at viewport point ``at``: the picture
-        is held there until :meth:`pan_end`."""
-        self.panner.pan_from(at)
-
-    def pan_to(self, at: QPointF) -> None:
-        """The pointer is at ``at``: with a pan under way, the picture goes
-        with it as far as the scroll bars allow."""
-        self.panner.pan_to(at)
-
-    def pan_end(self) -> None:
-        self.panner.pan_end()
 
     def _set_passive(self, passive: bool) -> None:
         self.canvas.passive = passive

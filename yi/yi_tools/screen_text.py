@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from yi_tools import asm_lex
-from yi_tools.asm_text import TextError, quoted
+from yi_tools.asm_text import TextError, close_run
 from yi_tools.scene_text import Glyph
 
 #: The bank files, within the game folder.
@@ -144,21 +144,16 @@ def menu_text_rows(items: Sequence[MenuItem], names: Mapping[int, str]) -> list[
     rows: list[str] = []
     run = bytearray()
 
-    def close() -> None:
-        if run:
-            rows.append("\tdb " + ",".join(quoted(bytes(run), names)))
-            run.clear()
-
     for item in items:
         if isinstance(item, Glyph):
             run.append(item.code)
             continue
-        close()
+        close_run(rows, run, names)
         if isinstance(item, PromptStart):
             rows.append(f"\tdb ${ESCAPE:02X},${TO_PROMPT:02X}")
             continue
         rows.append(f"\tdb ${ESCAPE:02X},${item.x:02X},${item.y:02X}")
-    close()
+    close_run(rows, run, names)
     rows.append(f"\tdb ${ESCAPE:02X},${ESCAPE:02X}")
     return rows
 

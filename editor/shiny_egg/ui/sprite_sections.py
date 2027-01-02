@@ -46,7 +46,7 @@ from shiny_egg.sprite_properties import (
 )
 from shiny_egg.ui.messages import Fold, note, raw_bytes
 from shiny_egg.ui.render import enlarged, raster_to_image
-from shiny_egg.ui.searchable_combo import StillComboBox, StillSpinBox
+from shiny_egg.ui.searchable_combo import StillComboBox, StillSpinBox, fill_offered
 from shiny_egg.ui.sprite_preview_widgets import HitboxView, Swatches
 from shiny_egg.ui.tile_sheet import (
     DEFAULT_ZOOM,
@@ -86,7 +86,7 @@ COMMON_SAID = "Draws from the common sprite page, no graphics file of its own."
 #: The Edit button beside a graphics file dropdown: its tooltip, and why it
 #: is disabled.
 EDIT = "Edit"
-EDIT_TIP = "Edit {name}'s pixels in the Pixel Editor, in the sprite's palette row"
+EDIT_TIP = "Edit {name}'s pixels in the Pixel Editor, in the sprite's palette row."
 EDIT_NONE = "There is no graphics file to edit."
 PALETTE_TIP = (
     "Shown in the colors of a level with default settings. Rows 5 to 7 "
@@ -120,21 +120,17 @@ def fill_files(
     under :data:`FITS` each of ``files``; and where ``number`` is none of those,
     it under :data:`KEPT`, called ``name(number)``. ``number``'s entry is
     made current."""
-    box.blockSignals(True)
-    box.clear()
-    for text, data in first:
-        box.addItem(text, data)
-    box.add_category(FITS)
-    for file in files:
-        box.addItem(
-            f"{file.name}  {file.purpose}", custom_sprite_choices.number_of(file)
-        )
-        box.setItemData(box.count() - 1, file.purpose, Qt.ItemDataRole.ToolTipRole)
-    if box.findData(number) < 0:
-        box.add_category(KEPT)
-        box.addItem(name(number), number)
-    box.setCurrentIndex(box.findData(number))
-    box.blockSignals(False)
+    fill_offered(
+        box,
+        first,
+        FITS,
+        {
+            custom_sprite_choices.number_of(file): (file.name, file.purpose)
+            for file in files
+        },
+        number,
+        lambda: (KEPT, name(number)),
+    )
 
 
 class PropertySection:

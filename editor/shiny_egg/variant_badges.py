@@ -1,6 +1,6 @@
 """The badges outlined sprites wear for their variant: an arrow, number or
 letter at the bottom-right corner of the outline, so a sprite whose
-behaviour follows its cell's parity says which it is
+behavior follows its cell's parity says which it is
 (:mod:`shiny_egg.sprite_variants`); and, in the same words, the prize a
 winged cloud pops (:mod:`shiny_egg.sprite_spawns`). ``docs/editor/sprites.md``
 "Variants" and "Stand-ins".

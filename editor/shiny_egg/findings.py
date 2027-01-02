@@ -38,6 +38,7 @@ from shiny_egg.levels import label
 from shiny_egg.sprite_catalog import info as sprite_info
 from shiny_egg.sprite_neighbors import STOPS
 from shiny_egg.stages import ROTATING_DOORS
+from shiny_egg.wording import and_list, quantity
 
 
 class Severity(IntEnum):
@@ -131,11 +132,6 @@ def _doors_findings(stats: LevelStats, subject: str) -> list[Finding]:
     ]
 
 
-def listed(parts: list[str]) -> str:
-    """``parts`` as prose: ``A``, ``A and B``, ``A, B and C``."""
-    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-
-
 #: The subject of every finding of items on one item-memory bit.
 SHARED = "Objects/sprites share item memory"
 #: What every such finding says, a sentence of its own after the subject's.
@@ -154,7 +150,7 @@ def entries(
             what, cell = item.name, (item.x, item.y)
             place = records_place(level, (item,))
         else:
-            what = f"{item.count} coin{'' if item.count == 1 else 's'}"
+            what = quantity(item.count, "coin")
             cell, place = item.cell, Place(level, cell=item.cell)
         said.append(Entry(f"{what} in {level_name}, cell {cell[0]}, {cell[1]}", place))
     return tuple(said)
@@ -262,7 +258,7 @@ def level_findings(
             Finding(
                 Severity.NOTE,
                 subject,
-                f"{listed([item.name for item in off_level])}: on a screen outside"
+                f"{and_list([item.name for item in off_level])}: on a screen outside"
                 f" the level's area: it still appears there, but the player may"
                 f" not reach it",
                 (records_place(level, off_level),),
@@ -305,7 +301,7 @@ def _cap_findings(stats: LevelStats, subject: str) -> list[Finding]:
         ids = sorted({stats.placed[index].id for index in indexes})
         count = counts[ids[0]]
         if count.exceeded:
-            names = listed([sprite_info(id).name for id in ids])
+            names = and_list([sprite_info(id).name for id in ids])
             said.append(
                 Finding(
                     Severity.WARNING,

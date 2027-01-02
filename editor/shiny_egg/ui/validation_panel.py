@@ -21,11 +21,10 @@ from shiny_egg.ui.findings_view import (
     SeverityFilters,
     add_finding,
     add_findings,
-    clear,
     text_label,
 )
 from shiny_egg.ui.level_pane import LevelPane
-from shiny_egg.ui.messages import scrolled
+from shiny_egg.ui.messages import clear_layout, scrolled
 from shiny_egg.ui.report_source import ReportSource
 from shiny_egg.ui.theme import follow_theme
 
@@ -89,7 +88,7 @@ class ValidationPanel(QWidget):
 
     def _render(self) -> None:
         """Show the source's findings as they stand."""
-        clear(self._sections)
+        clear_layout(self._sections)
         self.findings = []
         source = self._source
         self.status.setText(source.status)

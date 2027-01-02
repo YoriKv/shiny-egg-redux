@@ -88,9 +88,9 @@ WORD_NAMES = (*SLOT_NAMES, PALETTE_NAME)
 #: Said of every changer: which part it loads, and that both are its ID's, not
 #: a record's.
 SHARED = (
-    "Placed in an even column, it loads the files. Placed in an odd column, it "
-    "loads the palette. Every level that places it, the original game's included, "
-    "loads the same."
+    "Every level that places it loads the same, the original game's included.\n"
+    "• Even X: loads the files\n"
+    "• Odd X: loads the palette"
 )
 #: The step of the project's history a changer is edited by.
 EDITED = "Edit {id}'s Layer 1 Graphics"

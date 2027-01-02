@@ -111,11 +111,10 @@ PAST = 0x1FE
 #: The ripple (``CODE_00E152``): its sine
 #: (:data:`~shiny_egg.title_behaviors.SINE`), a word an angle, and the
 #: amplitude's growth, twice the band's line plus :data:`RIPPLE_START`, held
-#: at :data:`RIPPLE_LINES`, for an offset of up to :data:`RIPPLE` pixels.
+#: at :data:`RIPPLE_LINES`, for an offset of up to 4 pixels.
 SINE_ANGLES = 256
 RIPPLE_START = 8
 RIPPLE_LINES = 0x20
-RIPPLE = 4
 
 #: The gradient: its label in the palette blob's document and its colors.
 GRADIENT = "DATA_5FCC2E"
@@ -394,7 +393,7 @@ def ripple(
     :data:`BAND_LINES` lines at tick ``tick``, as ``CODE_00E152`` builds
     them: off the band's phases none; on them the sine of the line's phase
     times an amplitude growing down the band's first lines, up to
-    :data:`RIPPLE` pixels, the vertical one held inside the band."""
+    4 pixels, the vertical one held inside the band."""
     found = []
     for line, at in enumerate(_phases(tick, band)):
         if at >= PAST:

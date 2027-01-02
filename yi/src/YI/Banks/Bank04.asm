@@ -31,7 +31,7 @@
 ;#   $04:CFD2..$04D200 -- Milde ($108)
 ;#   $04:D1C3..$04D5E0 -- Mace Guy ($09B) + Mace ($09C)
 ;#   $04:D5E1..$04DAE7 -- 4 Red Toadies ($091) + Boo Guys' moving mace ($103)
-;#   $04:DAFF..$04DCC2 -- Bowser-fight cloud ($083) -- transformation/cutscene chrome
+;#   $04:DAFF..$04DCC2 -- Bowser-fight background cloud ($083)
 ;#   $04:DCC3..$04FF05 -- shared/leaf helpers (Yoshi transform support, sprite cleanup)
 ;#
 ;# Cross-references:
@@ -48,8 +48,8 @@ macro YIBank04Macros(StartBank, EndBank)
 %BANK_START(<StartBank>)
 
 ;-------------------------------------------------------------------------
-; Shy-guy state-05 stub. The shy-guy state-pointer table dispatches here
-; for a no-op transition; TYX/RTS just keeps Y aligned with X and returns.
+; Shy-guy state $05, the bandit trap waiting: does nothing. Contact with Yoshi
+; (CODE_048BB4) springs the trap. Other state tables use it as their idle stub.
 ; Raidenthequick: (unlabeled) "shy guy state 05".
 ;-------------------------------------------------------------------------
 CODE_048000:
@@ -100,10 +100,12 @@ init_melon:                                       ; Raidenthequick: init_melon
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Main for the three thrown watermelons. Walks the standard
-; "respond to collisions / apply per-flavor extra effect / settle" loop.
-;   - If the icy variant ($005), apply per-frame freezing helper at $048131.
-;   - Bounce/spawn variant flavor is selected by sprite ID at $0480FC..$04812F.
+; Main for the three watermelons; the icy one alone also gives off cold puffs
+; (CODE_melon_icy_freeze_tick).
+;   - Hanging ($7542 zero): a thrown sprite that hits it dies and knocks it loose.
+;   - Loose (CODE_048066): brakes and bounces on the ground. Goes loose again when
+;     the sprite holding it ($18,x) dies or is too far away.
+;   - $76,x nonzero: hurts Yoshi on contact; that or landing drops it off the screen.
 ; Raidenthequick: main_melon.
 ;-------------------------------------------------------------------------
 YI_NorSpr005_IcyWatermelon_Main:
@@ -229,8 +231,7 @@ CODE_048124:
 CODE_048130:
 	RTL
 
-; Icy-melon per-frame freeze helper. Decrements its own debounce at $7A96
-; then jumps into the shared "spawn freeze fragment" routine in bank $03.
+; Icy melon: gives off an ambient sprite (CODE_03B5C3) every $0C frames.
 CODE_048131:
 CODE_melon_icy_freeze_tick:                            ; Raidenthequick: (helper of main_melon)
 	LDA.w $7A96,x
@@ -242,9 +243,9 @@ CODE_melon_icy_freeze_tick:                            ; Raidenthequick: (helper
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Init for the submarine torpedo ($015). Wraps the shared sprite-Init
-; prologue ($03AD24) and seeds bounce/timer state when the spawn check
-; succeeds.
+; Init for the submarine torpedo ($015). Takes a dynamic tile slot
+; (CODE_03AD24), or despawns where none is free, and keeps liquid from slowing
+; it.
 ; Raidenthequick: init_torpedo.
 ;-------------------------------------------------------------------------
 YI_NorSpr015_SubmarineTorpedo_Init:
@@ -273,10 +274,10 @@ DATA_048167:
 	dw $0800,$F800
 
 ;-------------------------------------------------------------------------
-; Main for the submarine torpedo. Runs the shared motion + collision passes,
-; then walks an on-collision arming state machine and finally chooses one of
-; eight cardinal-direction velocity vectors from DATA_048153 based on
-; player-relative position. Plays a hit-head SFX on impact.
+; Main for the submarine torpedo. Homes on the nearest sprite a thrown one could
+; hit (FXCODE_098D5E), within $FF pixels: $18,x is its angle, $76,x its turning
+; speed. It turns downward out of the water, and explodes on terrain or on the
+; sprite it hits, which it defeats (CODE_03B507). Every way out clears $61C4.
 ; Raidenthequick: main_torpedo.
 ;-------------------------------------------------------------------------
 YI_NorSpr015_SubmarineTorpedo_Main:
@@ -529,10 +530,14 @@ DATA_048335:
 	dw $0008,$0008,$FFF8,$FFF8
 
 ;-------------------------------------------------------------------------
-; Main for the small flame trail spawned by a fire-watermelon impact.
-; Indexes the parent sprite-slot table at $700000 to inherit position,
-; jitters the per-frame x/y by the corner table DATA_04832D/DATA_048335,
-; then asks SuperFX bank $54 to draw the flame puff using FXCODE_08867E.
+; Main for the flame puff.
+;   - Reads the terrain probe's record in $70:0000 that GenericTable701902 points
+;     at. An ice block there (page $89) melts: CODE_00E01F replaces its 2x2 cells,
+;     and an ambient $213 appears at its center (DATA_04832D, DATA_048335).
+;   - Lists the sprites it overlaps (FXCODE_099011, next one FXCODE_09906B) and
+;     sets the first burnable one ($7040 bit $0010) on fire, status $12.
+;   - With $7A38 set it burns Yoshi instead of sprites.
+; Goes away after 4 animation frames.
 ; Raidenthequick: main_melon_flame.
 ;-------------------------------------------------------------------------
 YI_NorSpr018_WatermelonFlame_Main:
@@ -652,10 +657,10 @@ init_chill:                                       ; Raidenthequick: init_chill
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Main for the freeze chill effect -- ticks $7A96 (per-sprite frame timer)
-; and $7402 (lifespan), passes its X to SuperFX FXCODE_099011 each frame
-; to render the icy crystals, terminates via $03A31E (despawn) when timer
-; underflows.
+; Main for the freeze puff. $7402 counts down one each 6 frames, and past 0
+; the sprite goes away. Until then it lists the sprites it overlaps
+; (FXCODE_099011, next one FXCODE_09906B) and freezes the first live one that
+; can be frozen ($7040 bit $0040).
 ; Raidenthequick: main_chill.
 ;-------------------------------------------------------------------------
 YI_NorSpr006_WatermelonFreeze_Main:
@@ -1224,9 +1229,9 @@ CODE_0488BB:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Vertical lava-log ($01B) Init. The log defaults to an 8-pixel-radius
-; collision; if the active BG1 tileset is the lava tileset (id $03) it
-; widens further. Sets the slot's LiquidMotionScale to $FF:
+; Vertical lava-log ($01B) Init. Picks how deep the log floats: its terrain
+; collision offset $7720 (copy in $16) is $0008, or $FFF6 in BG1 tilesets
+; $03 and $0D. Sets the slot's LiquidMotionScale to $FF:
 ; full speed in lava (CODE_09884C).
 ; Raidenthequick: init_lava_log.
 ;-------------------------------------------------------------------------
@@ -1253,8 +1258,11 @@ CODE_0488D6:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Lava-log Main -- bounces vertically with a fixed FF80 cap on upward speed,
-; clears the player's "standing on this sprite" sentinel when descending.
+; Lava-log Main -- bobs at the lava's surface, never sideways. Buoyancy takes 8
+; a frame off the Y speed in lava and adds 8 out of it, held to +-$0080; a speed
+; still leaving the surface is damped ($18). With Yoshi on it the collision
+; offset is 8 less, so it floats lower, and half his landing speed passes to it;
+; $78 is its tilt, twice his distance from the middle. When he leaves it kicks up.
 ; Raidenthequick: main_lava_log.
 ;-------------------------------------------------------------------------
 YI_NorSpr01B_VerticalLavaLog_Main:
@@ -1378,9 +1386,8 @@ CODE_0489B2:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Shy-guy bandit-trap ($12A) Init -- preloads $76 = 5, which jumps the
-; shared shy-guy state pointer into the "in-trap, dispense at touch"
-; branch (see CODE_shy_guy_state_05_stub above and the dispatch in $03).
+; Shy-guy bandit-trap ($12A) Init -- state $05, in which it only waits. When
+; Yoshi touches it with Baby Mario on his back, CODE_048D13 springs the trap.
 ; Raidenthequick: (init_shy_guy variant); shares Main with shyguy/ghost.
 ;-------------------------------------------------------------------------
 YI_NorSpr12A_ShyGuyBanditTrap_Init:
@@ -1482,29 +1489,20 @@ CODE_048A3C:
 ; See docs/yi/sprites/shyguys.md for the full Shy Guy family breakdown (~30 sprites sharing variants of this machine).
 DATA_048A46:
 DATA_shy_guy_state_ptr:                                ; 9-entry $76,x sub-state dispatch table
-	dw CODE_shy_guy_state_00_walk                                ;  0: walk on ground
-	dw CODE_shy_guy_state_01_turn                                ;  1: turn / wall-bump
-	dw CODE_shy_guy_state_02_stunned                                ;  2: stunned (post hit)
-	dw CODE_shy_guy_state_03_airborne                                ;  3: airborne / falling
-	dw CODE_shy_guy_state_04_in_mouth                                ;  4: in Yoshi's mouth
-	dw CODE_shy_guy_state_05_stub                                ;  5: trap-trigger stub
-	dw CODE_shy_guy_state_06_emerge                                ;  6: emerge from trap or pipe (child rises out)
-	dw CODE_shy_guy_state_07_pop_out                                ;  7: pop-out animation
-	dw CODE_shy_guy_state_08_pipe_generator                                ;  8: pipe enemy generator (set when spawned on a pipe; proximity-gated emit)
+	dw CODE_shy_guy_state_00_stand                                ;  0: stands and turns about, then picks a target X
+	dw CODE_shy_guy_state_01_walk                                ;  1: walks to the target X
+	dw CODE_shy_guy_state_02_stunned                                ;  2: hit and tumbling
+	dw CODE_shy_guy_state_03_airborne                                ;  3: carried under a Goonie; $00 on touching terrain
+	dw CODE_shy_guy_state_04_ride_platform                                ;  4: rides a $15E rotating platform, hopping now and then
+	dw CODE_shy_guy_state_05_stub                                ;  5: bandit trap waiting (does nothing)
+	dw CODE_shy_guy_state_06_emerge                                ;  6: rises out of a pipe; set only by the $08 generator
+	dw CODE_shy_guy_state_07_pop_out                                ;  7: jumped out of the pipe; $00 on landing
+	dw CODE_shy_guy_state_08_pipe_generator                                ;  8: pipe generator (its Init stood on a pipe tile)
 
 ;-------------------------------------------------------------------------
 ; Shared Main for shy-guy ($01E), shy-guy bandit trap ($12A), lantern ghost
-; ($133). Reads the per-slot sub-state from $76,x and dispatches through
-; the 9-entry pointer table DATA_shy_guy_state_ptr:
-;   $00 -> CODE_shy_guy_state_00_walk (walking on ground)
-;   $01 -> CODE_shy_guy_state_01_turn (turning)
-;   $02 -> CODE_shy_guy_state_02_stunned (stunned)
-;   $03 -> CODE_shy_guy_state_03_airborne (falling/airborne)
-;   $04 -> CODE_shy_guy_state_04_in_mouth (eaten/in mouth)
-;   $05 -> CODE_shy_guy_state_05_stub (the TYX/RTS stub for trap-trigger)
-;   $06 -> CODE_shy_guy_state_06_emerge (child rises out of a bandit trap or a pipe)
-;   $07 -> CODE_shy_guy_state_07_pop_out (pop-out animation)
-;   $08 -> CODE_shy_guy_state_08_pipe_generator (pipe enemy generator -- skips pre-dispatch physics via CPY #$08, but IS dispatched)
+; ($133). Dispatches on $76,x through DATA_shy_guy_state_ptr.
+; State $08 runs only CODE_03AF23 and its handler: no drawing, no contact tests.
 ; Raidenthequick: main_shy_guy.
 ;-------------------------------------------------------------------------
 YI_NorSpr01E_Shyguy_Main:
@@ -1866,6 +1864,9 @@ CODE_048D00:
 	BEQ.b CODE_048CFD
 	JMP.w CODE_048C54
 
+; Bandit trap touched by Yoshi. With Baby Mario on him and no other rider ($7E48)
+; it throws the baby off (CODE_06BEBA) into the hands of a new $020 Bandit
+; (CODE_048D5F) and rides Yoshi itself: status $0A, its slot in $7E48.
 CODE_048D13:
 	LDA.w $61B2
 	BPL.b CODE_048D5C
@@ -1932,7 +1933,7 @@ DATA_048D9C:
 	dw $FFA7,$0059
 
 CODE_048DA0:
-CODE_shy_guy_state_00_walk:                            ; shared with stretch (table at $0491BB)
+CODE_shy_guy_state_00_stand:                            ; stands, turning every $18 frames, $16 times. Shared with Stretch
 	TYX
 	LDA.w $7860,x
 	LSR
@@ -1989,7 +1990,7 @@ DATA_048E0D:
 	db $00,$03,$00,$02,$04,$01,$02
 
 CODE_048E14:
-CODE_shy_guy_state_01_turn:                            ; shared with stretch
+CODE_shy_guy_state_01_walk:                            ; walks to the X in $7A38; the target, a wall or a ledge ends it. Shared with Stretch
 	TYX
 	LDA.w $7860,x
 	BIT.w #$000C
@@ -2071,7 +2072,7 @@ DATA_048EB1:
 	dw FXDATA_540000+$6020,FXDATA_540000+$2040
 
 CODE_048EB5:
-CODE_shy_guy_state_02_stunned:                         ; shared with stretch (post-hit recoil)
+CODE_shy_guy_state_02_stunned:                         ; hit and tumbling: draws the sprite rotated. Shared with Spike
 	TYX
 	LDA.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_048F0E
@@ -2114,7 +2115,7 @@ CODE_048F0E:
 	RTS
 
 CODE_048F0F:
-CODE_shy_guy_state_03_airborne:                        ; shared with stretch (in-air/fall)
+CODE_shy_guy_state_03_airborne:                        ; carried under a Goonie ($153); falls and stands on touching terrain
 	TYX
 	LDA.w $7860,x
 	AND.w #$001F
@@ -2126,7 +2127,7 @@ CODE_048F21:
 	RTS
 
 CODE_048F22:
-CODE_shy_guy_state_04_in_mouth:                        ; held inside Yoshi's mouth, awaiting spit/swallow
+CODE_shy_guy_state_04_ride_platform:                        ; rides a $15E rotating platform (CODE_04C833 moves it along), hopping now and then
 	TYX
 	PLA
 	STA.b $00
@@ -2156,7 +2157,7 @@ CODE_048F56:
 	RTS
 
 CODE_048F57:
-CODE_shy_guy_state_06_emerge:            ; child rises out of a bandit trap ($12A) or a pipe (seeded by the $08 pipe generator); spits upward then -> $07 pop-out
+CODE_shy_guy_state_06_emerge:            ; rises out of a pipe to the Y in $18, waits $20 frames, jumps -> $07. Only the pipe generator (state $08) sets this state
 	TYX
 	LDA.w $7A98,x
 	BNE.b CODE_048F8B
@@ -2186,7 +2187,7 @@ DATA_048F8C:
 	dw $FF00,$0100
 
 CODE_048F90:
-CODE_shy_guy_state_07_pop_out:                         ; bandit-trap pop-out animation post-dispense
+CODE_shy_guy_state_07_pop_out:                         ; in the air above the pipe: once clear of it, collides with terrain again and takes its X speed; $00 on landing
 	TYX
 	LDY.w $7223,x
 	BMI.b CODE_048FA2
@@ -2219,7 +2220,7 @@ CODE_048FCF:
 	RTS
 
 CODE_048FD0:
-CODE_shy_guy_state_08_pipe_generator:                  ; pipe enemy generator: init_shy_guy sets $76=$08 when spawned on a pipe tile; when Yoshi nears (and <7 live) spawns a child that emerges from the pipe
+CODE_shy_guy_state_08_pipe_generator:                  ; pipe generator, set by init_shy_guy on a pipe tile. With Yoshi away from the pipe and fewer than 7 counted (FXCODE_099204), spawns a copy of itself in state $06 every $C0 frames
 	TYX
 	LDA.w $7A96,x
 	ORA.w !EXRAM_YI_Level_FreezeYoshiFlagLo|!EXRAMBankMirror
@@ -2303,9 +2304,9 @@ CODE_049086:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Stomp-from-above handler for shy-guy and lantern ghost. Invokes the
-; "head-bonk lantern ghost" sub then arms a 1-frame despawn timer and
-; jumps to the shared "explode into stars" routine $039F9F.
+; Stomp-from-above handler for shy-guy and lantern ghost. Sets the palette of
+; the first OAM pieces (CODE_048B20) and frame 1, then goes to
+; CODE_head_bop_common.
 ; Raidenthequick: head_bonk_lantern_ghost / stomp dispatch.
 ;-------------------------------------------------------------------------
 YI_NorSpr01E_Shyguy_StompRt:
@@ -2320,10 +2321,9 @@ stomp_shy_guy:                                    ; Raidenthequick: head_bonk_la
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; "Yoshi gets caught / bandit grabs Yoshi" handler for the bandit trap.
-; Compares $61D6 (current sprite triggering interaction) to the bandit's
-; pickup ID ($87); if matched, flags the level for a forced-exit cinema
-; via $7E48 = $FFFF. Otherwise sets the "rideable" flag block.
+; The bandit trap riding Yoshi's back. It jumps off as an ordinary shy-guy $01E
+; (CODE_0490B4) when Yoshi has just been hurt (his invincibility timer $61D6 is
+; at $87; $7E48 = $FFFF frees the rider's place) or has Baby Mario back.
 ; Raidenthequick: ride_bandit_shyguy.
 ;-------------------------------------------------------------------------
 YI_NorSpr12A_ShyGuyBanditTrap_RideYoshiRt:
@@ -2376,10 +2376,9 @@ CODE_0490F0:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Stretch ($124) Init -- the goofy elastic enemy from World 5 caves.
-; Allocates a SuperFX dynamic-tile slot via $03AD74, primes the negated-X
-; mirror at $7A36 (used by the bend animation), enters sub-state $06
-; (extending) at $76, and pre-builds the first OAM frame via CODE_04942A.
+; Stretch ($124) Init. $7A36 is its height, $01FF when it stands normally. One
+; spat out while flat has its height negated in GenericTable701900: that one
+; takes a dynamic tile slot and springs back up in state $06.
 ; Raidenthequick: init_stretch.
 ;-------------------------------------------------------------------------
 YI_NorSpr124_Stretch_Init:
@@ -2419,19 +2418,19 @@ CODE_049132:
 
 DATA_049139:
 DATA_stretch_state_ptr:                                ; 7-entry $76,x sub-state dispatch
-	dw CODE_shy_guy_state_00_walk                                ;  0: walk on ground (shared with shy_guy)
-	dw CODE_shy_guy_state_01_turn                                ;  1: turn / wall-bump (shared with shy_guy)
-	dw CODE_stretch_state_02_swing_toward_yoshi                                ;  2: stretched-out, swing toward Yoshi
-	dw CODE_stretch_state_03_pull_yoshi                                ;  3: tug Yoshi back into stretch's body
-	dw CODE_stretch_state_04_retract                                ;  4: retract / contract
-	dw CODE_stretch_state_05_fly_out_defeated                                ;  5: fly-out post-defeat
-	dw CODE_stretch_state_06_despawn                                ;  6: despawn / cleanup
+	dw CODE_shy_guy_state_00_stand                                ;  0: stands and turns about (shared with shy_guy)
+	dw CODE_shy_guy_state_01_walk                                ;  1: walks (shared with shy_guy)
+	dw CODE_stretch_state_02_pressed_flat                                ;  2: Yoshi on it: pressed flat, spits seeds
+	dw CODE_stretch_state_03_spring_up                                ;  3: Yoshi off it: springs up
+	dw CODE_stretch_state_04_return_to_normal                                ;  4: returns to its normal height and state $00
+	dw CODE_stretch_state_05_launch_yoshi                                ;  5: launches Yoshi
+	dw CODE_stretch_state_06_spring_up_slowly                                ;  6: spat out while flat: springs back slowly
 
 ;-------------------------------------------------------------------------
 ; Stretch Main -- dispatches to one of seven sub-state handlers via the
-; pointer block immediately above ($7 entries). Off-screen cull,
-; player-distance check, then per-state behaviour (idle / pulling / fully
-; extended / retracting / fly-out / despawn).
+; pointer block immediately above. Yoshi landing on a standing one
+; (CODE_049351) starts state $02, if a dynamic tile slot is free. One that leaves
+; Main's control while flat keeps its height, negated, for Init.
 ; Raidenthequick: main_stretch.
 ;-------------------------------------------------------------------------
 YI_NorSpr124_Stretch_Main:
@@ -2481,7 +2480,7 @@ DATA_04919C:
 	dw $FFF8,$0008
 
 CODE_0491A0:
-CODE_stretch_state_02_swing_toward_yoshi:              ; arm extends, may spit projectile sub-spawn
+CODE_stretch_state_02_pressed_flat:              ; Yoshi on it: flattens to height $20, spitting seeds ($107); a jump -> $05, Yoshi gone -> $03
 	TYX
 	PLA
 	LDA.w $7A36,x
@@ -2553,14 +2552,14 @@ CODE_049242:
 	RTL
 
 CODE_049243:
-CODE_stretch_state_06_despawn:                         ; degenerate "pull short" -- routes to retract
+CODE_stretch_state_06_spring_up_slowly:                         ; as $03, but growing by $20 a frame, for one spat out while flat
 	TYX
 	PLA
 	LDA.w #$0020
 	BRA.b CODE_04924F
 
 CODE_04924A:
-CODE_stretch_state_03_pull_yoshi:                      ; tug Yoshi into the stretch body
+CODE_stretch_state_03_spring_up:                      ; Yoshi off it: grows by $80 a frame, hops at full height -> $04
 	TYX
 	PLA
 	LDA.w #$0080
@@ -2587,7 +2586,7 @@ CODE_049275:
 	RTL
 
 CODE_049276:
-CODE_stretch_state_04_retract:                         ; shorten arm back to body, restore idle GFX
+CODE_stretch_state_04_return_to_normal:                         ; back to its normal height, plain graphics and state $00
 	TYX
 	PLA
 	LDA.w $7A36,x
@@ -2625,7 +2624,7 @@ CODE_0492C3:
 	RTL
 
 CODE_0492C4:
-CODE_stretch_state_05_fly_out_defeated:                ; star-explosion + impulse after lock-down
+CODE_stretch_state_05_launch_yoshi:                ; grows by $60 a frame with Yoshi on top, then throws him up with the X speed he had -> $04
 	TYX
 	PLA
 	LDA.w $7A36,x
@@ -2848,10 +2847,10 @@ CODE_049439:
 
 ;-------------------------------------------------------------------------
 ; Petal Guy ($192) Init -- the flower-disguise shy guy. CODE_048A18 picks
-; the shy-guy colour from the cell's column and row parity into
+; the shy-guy color from the cell's column and row parity into
 ; GenericTable701902 (docs/yi/sprite-variants.md); $7042 is then set to
 ; $0020 alone, so only the OAM piece CODE_0494EB patches, and the shy guy
-; it becomes, carry that colour.
+; it becomes, carry that color.
 ; Raidenthequick: init_mufti_guy.
 ;-------------------------------------------------------------------------
 YI_NorSpr192_PetalGuy_Init:
@@ -2870,9 +2869,9 @@ DATA_mufti_guy_state_ptr:                              ; 2-entry $76,x sub-state
 	dw CODE_mufti_guy_state_01_reveal_animate                                ;  1: petals knocked off, animate revealed shy-guy
 
 ;-------------------------------------------------------------------------
-; Petal Guy Main -- when state = $0008 (player attacks the flower), spawn
-; a real shy-guy ($01E) at our slot (via $03A366 sprite-replace) and run
-; the petal-burst helper at $0496A6. Otherwise stays in disguise.
+; Petal Guy Main -- on Yoshi's tongue (status $0008) it scatters the petals
+; (CODE_0496A6) and becomes a real Shy Guy ($01E) in the same slot, as it does
+; when stomped or hit by a thrown sprite. Otherwise it stands and walks by turns.
 ; Raidenthequick: main_mufti_guy.
 ;-------------------------------------------------------------------------
 YI_NorSpr192_PetalGuy_Main:
@@ -4143,8 +4142,8 @@ CODE_049DFC:
 
 ;-------------------------------------------------------------------------
 ; Grim Leecher ($037) Init -- the ghostly enemy that detaches and rides
-; Yoshi. Seeds $701900 = 8 (active-phase counter) and $7A38 = $0100
-; (drop-off cooldown frames).
+; Yoshi. Starts its wave: $7A38 swings between +-$0100 by GenericTable701900
+; a frame (CODE_04A085).
 ; Raidenthequick: init_grim_leecher.
 ;-------------------------------------------------------------------------
 YI_NorSpr037_GrimLeecher_Init:
@@ -4160,19 +4159,17 @@ init_grim_leecher:                                ; Raidenthequick: init_grim_le
 
 DATA_049E22:
 DATA_grim_leecher_state_ptr:                           ; 7-entry $76,x sub-state dispatch
-	dw CODE_grim_leecher_state_00_idle_seek                                ;  0: idle, wait for Yoshi nearby
-	dw CODE_grim_leecher_state_01_hop_at_yoshi                                ;  1: hop toward Yoshi
-	dw CODE_grim_leecher_state_02_drain                                ;  2: mounted on Yoshi, drain timer
-	dw CODE_grim_leecher_state_03_dismount                                ;  3: dismount
-	dw CODE_grim_leecher_state_04_fly_away                                ;  4: fly away after dismount
-	dw CODE_grim_leecher_state_05_settle                                ;  5: settle / land
-	dw CODE_grim_leecher_state_06_cleanup                                ;  6: cleanup / despawn
+	dw CODE_grim_leecher_state_00_idle_seek                                ;  0: drifts until Yoshi is near
+	dw CODE_grim_leecher_state_01_fly_at_yoshi                                ;  1: flies at Yoshi in waves; a touch gets it on
+	dw CODE_grim_leecher_state_02_shaken_off                                ;  2: after being shaken off: flies to and fro
+	dw CODE_grim_leecher_state_03_yoshi_flash                                ;  3: after letting go: Yoshi's palette flashes
+	dw CODE_grim_leecher_state_04_fly_away                                ;  4: rises in waves until $7AF6 runs out, then $00
+	dw CODE_grim_leecher_state_05_start_wave_flight                                ;  5: starts a wave flight, $80 frames (no handler enters it)
+	dw CODE_grim_leecher_state_06_wave_flight                                ;  6: flies in waves until the time is up, then $01
 
 ;-------------------------------------------------------------------------
-; Grim Leecher Main -- 7-state machine dispatched through DATA_grim_leecher_state_ptr:
-;   0 idle    1 hop-onto-Yoshi    2 mounted/draining    3 dismounting
-;   4 fly-away    5 settle    6 cleanup
-; While sub-state = 2 (mounted), the player slot is being drained.
+; Grim Leecher Main -- dispatched through DATA_grim_leecher_state_ptr. While it
+; rides Yoshi, ride_grim_leecher runs in its place.
 ; Raidenthequick: main_grim_leecher.
 ;-------------------------------------------------------------------------
 YI_NorSpr037_GrimLeecher_Main:
@@ -4240,7 +4237,7 @@ CODE_049EAE:
 	RTS
 
 CODE_049EAF:
-CODE_grim_leecher_state_01_hop_at_yoshi:
+CODE_grim_leecher_state_01_fly_at_yoshi:
 	TYX
 	JSR.w CODE_04A085
 	LDA.b $10
@@ -4321,7 +4318,7 @@ CODE_049F6D:
 	RTS
 
 CODE_049F6E:
-CODE_grim_leecher_state_02_drain:                      ; mounted; drains Yoshi while screen flashes
+CODE_grim_leecher_state_02_shaken_off:                      ; shaken off: flies to and fro; while $7A96 runs, Yoshi's palette flashes
 	TYX
 	JSR.w CODE_04A085
 	LDA.w $7A38,x
@@ -4346,7 +4343,8 @@ CODE_049F95:
 	RTS
 
 CODE_049F9B:
-CODE_grim_leecher_state_03_dismount:
+; Has let go: Yoshi's palette flashes until $7A96 runs out. Also the first state of the ride.
+CODE_grim_leecher_state_03_yoshi_flash:
 	TYX
 	LDA.w $7A96,x
 	BEQ.b CODE_049FBA
@@ -4402,7 +4400,8 @@ CODE_049FF4:
 	RTS
 
 CODE_049FF9:
-CODE_grim_leecher_state_05_settle:
+; Starts the wave flight of state $06.
+CODE_grim_leecher_state_05_start_wave_flight:
 	TYX
 	LDA.w #$0004
 	STA.w $7540,x
@@ -4434,7 +4433,8 @@ CODE_04A015:
 	RTS
 
 CODE_04A03C:
-CODE_grim_leecher_state_06_cleanup:
+; Flies in waves for $80 frames, then state $01.
+CODE_grim_leecher_state_06_wave_flight:
 	TYX
 	JSR.w CODE_04A085
 	LDA.w $7A38,x
@@ -4498,14 +4498,14 @@ CODE_04A09C:
 
 DATA_04A0A5:
 DATA_ride_grim_leecher_state_ptr:                      ; 3-entry $76,x sub-state dispatch (ride hook)
-	dw CODE_grim_leecher_state_03_dismount                                ;  0: re-uses CODE_grim_leecher_state_03_dismount
-	dw CODE_ride_grim_leecher_state_01_just_mounted                                ;  1: just-mounted (attach + drain begin)
-	dw CODE_ride_grim_leecher_state_02_struggle_off                                ;  2: struggling-off (boss-flash cooldown)
+	dw CODE_grim_leecher_state_03_yoshi_flash                                ;  0: just got on: Yoshi's palette flashes
+	dw CODE_ride_grim_leecher_state_01_riding                                ;  1: riding: waits to be let off
+	dw CODE_ride_grim_leecher_state_02_struggle_off                                ;  2: shaken off: its own palette flashes, then it lets go
 
 ;-------------------------------------------------------------------------
-; Hook invoked when player rides the Grim Leecher off-Yoshi -- dispatches
-; via DATA_ride_grim_leecher_state_ptr (2 sub-states) to either CODE_ride_grim_leecher_state_01_just_mounted (just-mounted) or
-; CODE_ride_grim_leecher_state_02_struggle_off (struggling-off).
+; Runs while the Grim Leecher rides Yoshi, through
+; DATA_ride_grim_leecher_state_ptr. It lets go when its time $7AF6 is up or Baby
+; Mario is back on Yoshi.
 ; Raidenthequick: ride_grim_leecher.
 ;-------------------------------------------------------------------------
 YI_NorSpr037_GrimLeecher_RideYoshiRt:
@@ -4522,7 +4522,7 @@ DATA_04A0B4:
 	dw $0040,$FFC0
 
 CODE_04A0B8:
-CODE_ride_grim_leecher_state_01_just_mounted:
+CODE_ride_grim_leecher_state_01_riding:
 	TYX
 	LDY.w $61B3
 	BMI.b CODE_04A0C3
@@ -4622,8 +4622,8 @@ CODE_04A196:
 
 ;-------------------------------------------------------------------------
 ; Grey rotating wooden board ($050) Init -- the BG3-aligned plank that
-; spins on a pivot. Calls $02813E (BG3-platform spawn helper), nudges
-; pivot X by -8 (visual centring), seeds $7A36 = $0140 (rotation period).
+; spins on a pivot. Claims BG3 (CODE_02813E), moves the pivot 8 pixels left and
+; sets the angular speed $7A36; the angle is $78.
 ; Raidenthequick: init_board_bg3.
 ;-------------------------------------------------------------------------
 YI_NorSpr050_GreyRotatingWoodenBoard_Init:
@@ -4845,8 +4845,7 @@ CODE_04A31E:
 ;-------------------------------------------------------------------------
 ; Large wheel ($051) Init -- the big BG3 cart-wheel platform. Preserves
 ; $0073 across the BG3 spawn call so the parent's working register isn't
-; clobbered, captures the main-screen layer mask into the local mirror
-; for the per-spin redraw.
+; clobbered, and keeps the main-screen layers to restore when the wheel leaves.
 ; Raidenthequick: (init_large_log_bg3 family).
 ;-------------------------------------------------------------------------
 YI_NorSpr051_LargeWheel_Init:
@@ -4871,8 +4870,10 @@ DATA_04A33E:
 	dw $FFA0,$0060
 
 ;-------------------------------------------------------------------------
-; Large wheel Main -- horizontal drift via DATA_04A33E (-60/+60),
-; continuously requeues the BG3 stripe redraw for the wheel art.
+; Large wheel Main. The wheel never moves sideways; $7A36 is its angular speed.
+; Empty it rocks, between the speed limits of DATA_04A33E. Yoshi on it speeds it
+; up and is carried around until he is an eighth of a turn past level, where it
+; drops him.
 ; Raidenthequick: main_large_log_bg3 (related).
 ;-------------------------------------------------------------------------
 YI_NorSpr051_LargeWheel_Main:
@@ -5380,9 +5381,9 @@ CODE_04A722:
 	JMP.w CODE_04A77C
 
 ;-------------------------------------------------------------------------
-; Vertical pink-platform ($08A) Init. Same shape as the horizontal red
-; version but on Y: bit 4 of pixel-X picks the initial speed sign, then
-; arms the bob timer at $7542.
+; Vertical pink-platform ($08A) Init.  Same shape as the horizontal red
+; version but on Y: bit 4 of pixel-X picks which way it starts, down in an
+; even column and up in an odd one. $7542 is its acceleration.
 ; Raidenthequick: CODE_init_pink_platform.
 ;-------------------------------------------------------------------------
 YI_NorSpr08A_VerticalMovingPinkPlatform_Init:
@@ -5554,11 +5555,11 @@ CODE_04A85B:
 ;---------------------------------------------------------------------------
 
 ; See docs/yi/sprites/platforms.md for the full movable-platform family
-; breakdown (~30 sprites across 7 sub-families). The 10-label line-guided
-; cluster $185-$18E shares a single Main body at Bank04 -- the
-; variant encoding splits SpriteID-bit 1 (color-pair) and bit 0
-; (direction-flip), with $701900 doing triple duty (moving flag / rail-id
-; / per-state modifier).
+; breakdown (~30 sprites across 7 sub-families). The line-guided platforms
+; $185-$18E share one Main. SpriteID - $185 tells them apart: bit 0 is the
+; direction, and bits 1-2 (counted from $189 for $189-$18E) pick the speed in
+; DATA_04A866. GenericTable701900 is negative while the platform is on no line
+; guide and falls.
 
 DATA_04A866:
 	dw $AA00,$0000,$5400,$0001,$0000,$0004
@@ -5789,7 +5790,7 @@ CODE_04A9FD:
 ;---------------------------------------------------------------------------
 
 YI_NorSpr18F_SpiralPlatform_Init:
-init_spiral_platform:                             ; standing platform that spirals around pivot
+init_spiral_platform:                             ; disc that rolls along a line guide
 ;$04AA24
 	JSL.l CODE_03AE60
 	LDA.w #$0080
@@ -5800,7 +5801,7 @@ init_spiral_platform:                             ; standing platform that spira
 ;---------------------------------------------------------------------------
 
 YI_NorSpr18F_SpiralPlatform_Main:
-main_spiral_platform:                             ; tracks pivot delta + applies to platform pos
+main_spiral_platform:                             ; driven by Yoshi's place on it and the guide's slope; falls off a guide
 ;$04AA32
 	JSL.l CODE_03AA52
 	JSL.l CODE_03AF23
@@ -6969,10 +6970,11 @@ DATA_bigger_boo_init_ptr:                              ; 2-entry sub-state dispa
 	dw CODE_04B467
 
 ;-------------------------------------------------------------------------
-; Bigger Boo (sprite $016) -- World 1-4 castle boss.  Kamek-enlarges a
-; small Boo into the giant rotating Boo who chases Yoshi.  Init dispatches
-; through DATA_bigger_boo_init_ptr keyed by $76,x to pick "fresh-spawn" vs "growing
-; cinematic" entry, then sets CurrentStatus = $02 (active).
+; Bigger Boo (sprite $016) -- the boss of the 2-4 fort: a small Boo that Kamek
+; enlarges, and that Yoshi's eggs swell until it bursts. $76,x picks Init's step
+; (DATA_bigger_boo_init_ptr): the first sets up and, in the boss room, waits for
+; Yoshi, spawns Kamek $048 and starts Main in state $04; the second follows
+; where there is no boss scene, and starts Main in state $00.
 ; see also: ys_enmy*.asm (boss-class sprite handlers).
 ; Raidenthequick: init_bigger_boo.
 ;-------------------------------------------------------------------------
@@ -7161,21 +7163,20 @@ CODE_04B4B8:
 
 DATA_04B4DA:
 DATA_bigger_boo_state_ptr:                             ; 8-entry $76,x sub-state dispatch
-	dw CODE_bigger_boo_state_00_spawn_appear                                ;  0: spawn / first-appear
-	dw CODE_bigger_boo_state_01_growth_pulse                                ;  1: growth pulse
-	dw CODE_bigger_boo_state_02_chase_yoshi                                ;  2: chase Yoshi (active)
-	dw CODE_bigger_boo_state_03_facing_away_invincible                                ;  3: facing-away invincible
-	dw CODE_bigger_boo_state_04_hit_recoil                                ;  4: hit recoil / shrinking flash
-	dw CODE_bigger_boo_state_05_defeat_prep                                ;  5: defeat-animation prep
-	dw CODE_bigger_boo_state_06_defeat_fall                                ;  6: defeat-fall
-	dw CODE_bigger_boo_state_07_post_defeat                                ;  7: post-defeat / clear
+	dw CODE_bigger_boo_state_00_float_at_yoshi                                ;  0: float at Yoshi, hiding its face from his look
+	dw CODE_bigger_boo_state_01_turn_around                                ;  1: turn around
+	dw CODE_bigger_boo_state_02_swell_and_burst                                ;  2: hit: swell to the new size, or burst
+	dw CODE_bigger_boo_state_03_after_burst                                ;  3: after the burst: despawn
+	dw CODE_bigger_boo_state_04_fly_in                                ;  4: before the fight: fly in, move the camera
+	dw CODE_bigger_boo_state_05_wait_for_kamek                                ;  5: before the fight: wait for Kamek
+	dw CODE_bigger_boo_state_06_become_boss                                ;  6: before the fight: become the boss
+	dw CODE_bigger_boo_state_07_grow_by_kamek                                ;  7: before the fight: grow, then release Yoshi
 
 ;-------------------------------------------------------------------------
-; Bigger Boo Main: per-frame state machine for the boss.  $76,x indexes the
-; pointer table above (sub-states: spawn, growing, chasing, vulnerable,
-; defeat-animation, fall, etc.); state $03 is the "facing-away invincible"
-; check which skips the regular sprite update.  See the dispatch table just
-; above for sub-state handler addresses.
+; Bigger Boo Main: $76,x indexes the pointer table above. States $00 and $01,
+; the fight itself, are followed by the face, hit and drawing routines
+; (CODE_04B905 to CODE_04B8E4); a hit starts state $02. $16,x is the size it is
+; growing to and $7A36,x its size now.
 ; see also: ys_enmy*.asm (boss-class sprite handlers).
 ; Raidenthequick: main_bigger_boo.
 ;-------------------------------------------------------------------------
@@ -7865,7 +7866,7 @@ DATA_04BA69:
 	dw $FF80,$0080
 
 CODE_04BA6D:
-CODE_bigger_boo_state_00_spawn_appear:
+CODE_bigger_boo_state_00_float_at_yoshi:
 	TYX
 	LDY.b $18,x
 	CPY.b #$03
@@ -7890,7 +7891,7 @@ CODE_04BAA1:
 	RTS
 
 CODE_04BAA2:
-CODE_bigger_boo_state_01_growth_pulse:
+CODE_bigger_boo_state_01_turn_around:
 	TYX
 	LDA.w $105C
 	SEC
@@ -7914,7 +7915,7 @@ CODE_04BAC3:
 	RTS
 
 CODE_04BAC4:
-CODE_bigger_boo_state_02_chase_yoshi:
+CODE_bigger_boo_state_02_swell_and_burst:
 	TYX
 	LDA.w $7A96,x
 	BNE.b CODE_04BAF4
@@ -7991,7 +7992,7 @@ CODE_04BB50:
 	RTS
 
 CODE_04BB6B:
-CODE_bigger_boo_state_03_facing_away_invincible:
+CODE_bigger_boo_state_03_after_burst:
 	TYX
 	LDA.w $7A96,x
 	BNE.b CODE_04BB4D
@@ -8012,7 +8013,7 @@ DATA_04BB8B:
 	dw $FF80,$0080
 
 CODE_04BB8F:
-CODE_bigger_boo_state_04_hit_recoil:
+CODE_bigger_boo_state_04_fly_in:
 	TYX
 	STZ.w $60C4
 	LDA.w $7A98,x
@@ -8073,7 +8074,7 @@ CODE_04BC07:
 	RTS
 
 CODE_04BC08:
-CODE_bigger_boo_state_05_defeat_prep:                  ; halt motion, queue defeat-fall
+CODE_bigger_boo_state_05_wait_for_kamek:                  ; stop in the air; $1015 is Kamek's progress
 	TYX
 	LDA.w !EXRAM_YI_Level_NorSpr_XSpeedLo|!EXRAMBankMirror,x
 	BPL.b CODE_04BC14
@@ -8104,7 +8105,7 @@ CODE_04BC42:
 	RTS
 
 CODE_04BC43:
-CODE_bigger_boo_state_06_defeat_fall:                  ; flash + fade-down + cinema queue
+CODE_bigger_boo_state_06_become_boss:                  ; fade out, set up the big Boo's picture and palettes
 	TYX
 	LDA.w $7A96,x
 	BNE.b CODE_04BC42
@@ -8209,7 +8210,7 @@ CODE_04BCA0:
 	RTS
 
 CODE_04BD41:
-CODE_bigger_boo_state_07_post_defeat:                  ; clear, spawn key/heart
+CODE_bigger_boo_state_07_grow_by_kamek:                  ; grow by $10 at a time to $80, then start the fight and spawn $1DE
 	TYX
 	LDA.w $7A96,x
 	BNE.b CODE_04BD82
@@ -9535,7 +9536,7 @@ DATA_04CB72:
 
 YI_NorSpr117_DonutLift_Main:
 YI_NorSpr118_LargeDonutLift_Main:
-main_donut_lift:                                  ; wobble + fall once stood on; respawn cooldown
+main_donut_lift:                                  ; stood on it shakes, then falls; if Yoshi steps off first it puts its Map16 tiles back. $7A96 is the time until then
 ;$04CB7C
 	STZ.w $7400,x
 	JSL.l CODE_03AF23
@@ -9625,8 +9626,8 @@ CODE_04CBFA:
 
 ;---------------------------------------------------------------------------
 
-YI_NorSpr121_NumberPlatformExplosion_Init:
-init_number_platform_explosion:                   ; numbered floor-tile shatter FX (no-op spawn)
+YI_NorSpr121_NumberPlatformCountdown_Init:
+init_number_platform_countdown:                   ; runs the number platform Yoshi stands on
 ;$04CC24
 	RTL
 
@@ -9636,8 +9637,8 @@ DATA_04CC25:
 	dw $0000,$0000,$0000,$0000,$7600,$7601,$7775,$7776
 	dw $7602,$7603,$7777,$7778,$7604,$7605,$7779,$777A
 
-YI_NorSpr121_NumberPlatformExplosion_Main:
-main_number_platform_explosion:                   ; rewrites 4 Map16 tiles + spawns puff, then despawns
+YI_NorSpr121_NumberPlatformCountdown_Main:
+main_number_platform_countdown:                   ; Yoshi off it: writes the next lower number's 4 tiles (a puff after 1), then despawns
 ;$04CC45
 	JSL.l CODE_03AF23
 	LDY.b $76,x
@@ -9721,13 +9722,13 @@ CODE_04CCC0:
 
 DATA_04CCCB:
 DATA_spike_state_ptr:                                  ; 4-entry $76,x sub-state dispatch
-	dw CODE_spike_state_00_walk_and_spit                                ;  0: walking, watching for spit trigger
-	dw CODE_spike_state_01_post_spit_wait                                ;  1: ball-spit aftermath / wait
-	dw CODE_spike_state_02_rolling_ball_subspawn                                ;  2: rolled spike-ball child (see also CODE_shy_guy_state_02_stunned)
-	dw CODE_shy_guy_state_02_stunned                                ;  3: stunned (shared with shy_guy)
+	dw CODE_spike_state_00_walk_and_make_ball                                ;  0: walks; makes a ball when Yoshi is near in front
+	dw CODE_spike_state_01_throw_ball                                ;  1: throws the ball, jumping back
+	dw CODE_spike_state_02_land_and_wait                                ;  2: lands, and walks again
+	dw CODE_shy_guy_state_02_stunned                                ;  3: hit and tumbling (shared with shy_guy)
 
 YI_NorSpr074_Spike_Main:
-main_spike:                                       ; walks, periodically spits spike-ball ($075)
+main_spike:                                       ; walks, and throws a spike-ball ($075) at Yoshi
 ;$04CCD3
 	LDY.w !EXRAM_YI_Level_NorSpr_DynTileIdxLo|!EXRAMBankMirror,x
 	BMI.b CODE_04CCDC
@@ -9775,7 +9776,7 @@ DATA_04CD23:
 	db $0C,$20,$18
 
 CODE_04CD26:
-CODE_spike_state_00_walk_and_spit:
+CODE_spike_state_00_walk_and_make_ball:
 	TYX
 	STZ.w $7540,x
 	LDY.w $7402,x
@@ -9904,7 +9905,8 @@ DATA_04CE21:
 	dw $0059,$FFA7
 
 CODE_04CE25:
-CODE_spike_state_01_post_spit_wait:
+; Jumps up and backward as the ball is thrown.
+CODE_spike_state_01_throw_ball:
 	TYX
 	LDA.w $7A96,x
 	BNE.b CODE_04CE45
@@ -9921,7 +9923,8 @@ CODE_04CE45:
 	RTS
 
 CODE_04CE46:
-CODE_spike_state_02_rolling_ball_subspawn:
+; Lands, and waits $60 frames before the next ball.
+CODE_spike_state_02_land_and_wait:
 	TYX
 	LDA.w $7860,x
 	AND.w #$0001
@@ -9937,7 +9940,7 @@ CODE_04CE5D:
 ;---------------------------------------------------------------------------
 
 YI_NorSpr075_SpikeBall_Init:
-init_spike_ball:                                  ; spit-out projectile from a spike ($074)
+init_spike_ball:                                  ; the ball a Spike ($074) makes and throws
 ;$04CE5E
 	JSR.w CODE_04CF1A
 	RTL
@@ -9949,14 +9952,14 @@ DATA_04CE62:
 
 DATA_04CE66:
 DATA_spike_ball_state_ptr:                             ; 5-entry $76,x sub-state dispatch
-	dw CODE_spike_ball_state_00_launch_arc                                ;  0: launch / arc
-	dw CODE_spike_ball_state_01_roll_along                                ;  1: roll along ground
-	dw CODE_spike_ball_state_02_bounce                                ;  2: bounce / collision
-	dw CODE_spike_ball_state_03_post_collide_cleanup                                ;  3: post-collide cleanup
-	dw CODE_shy_guy_state_05_stub                                ;  4: idle stub (TYX/RTS)
+	dw CODE_spike_ball_state_00_grow                                ;  0: grows in the Spike's hands
+	dw CODE_spike_ball_state_01_swing_back                                ;  1: swings back
+	dw CODE_spike_ball_state_02_swing_and_throw                                ;  2: swings forward and is thrown
+	dw CODE_spike_ball_state_03_spin_in_flight                                ;  3: thrown: spins in flight
+	dw CODE_shy_guy_state_05_stub                                ;  4: dropped: falls (does nothing)
 
 YI_NorSpr075_SpikeBall_Main:
-main_spike_ball:                                  ; rolling spike-ball projectile
+main_spike_ball:                                  ; held by the Spike in $18 until thrown; dropped if the Spike goes
 ;$04CE70
 	LDY.w $74A2,x
 	BMI.b CODE_04CE79
@@ -10073,7 +10076,8 @@ CODE_04CF1A:
 	RTS
 
 CODE_04CF72:
-CODE_spike_ball_state_00_launch_arc:
+; Grows in the Spike's hands.
+CODE_spike_ball_state_00_grow:
 	TYX
 	LDA.w $7A36,x
 	CLC
@@ -10087,7 +10091,8 @@ CODE_04CF84:
 	RTS
 
 CODE_04CF88:
-CODE_spike_ball_state_01_roll_along:
+; Swings back.
+CODE_spike_ball_state_01_swing_back:
 	TYX
 	LDA.w $7A38,x
 	SEC
@@ -10104,7 +10109,8 @@ DATA_04CF9E:
 	dw $FDE7,$0219
 
 CODE_04CFA2:
-CODE_spike_ball_state_02_bounce:
+; Swings forward and is thrown.
+CODE_spike_ball_state_02_swing_and_throw:
 	TYX
 	LDA.w $7A38,x
 	CLC
@@ -10127,7 +10133,8 @@ CODE_04CFC6:
 	RTS
 
 CODE_04CFCA:
-CODE_spike_ball_state_03_post_collide_cleanup:
+; Thrown, spins in flight.
+CODE_spike_ball_state_03_spin_in_flight:
 	TYX
 	LDA.w $7A38,x
 	CLC
@@ -10161,11 +10168,11 @@ DATA_04CFF1:
 
 DATA_04CFF5:
 DATA_milde_state_ptr:                                  ; 2-entry $76,x sub-state dispatch
-	dw CODE_milde_state_00_walk_bounce                                ;  0: walking / animate-bounce
-	dw CODE_milde_state_01_eat_yoshi                                ;  1: eating Yoshi (cutscene state)
+	dw CODE_milde_state_00_walk_bounce                                ;  0: walking
+	dw CODE_milde_state_01_squashed                                ;  1: squashed under Yoshi, then pops
 
 YI_NorSpr108_Milde_Main:
-main_milde:                                       ; spew/eat-Yoshi handler; calls split-trace helper
+main_milde:                                       ; side hurts; landed on, state 1
 ;$04CFF9
 	LDY.b #$00
 	LDA.w $7D38,x
@@ -10297,7 +10304,7 @@ DATA_04D100:
 	dw $0018,$0014
 
 CODE_04D104:
-CODE_milde_state_01_eat_yoshi:                         ; cutscene: gulp + pop Yoshi back out
+CODE_milde_state_01_squashed:                         ; squashes frame by frame with Yoshi on it, then pops
 	TYX
 	LDA.w $7A98,x
 	BNE.b CODE_04D17E
@@ -10515,8 +10522,8 @@ init_mace:                                        ; mace child of a mace-guy ($0
 
 DATA_04D2A9:
 DATA_mace_state_ptr:                                   ; 2-entry $76,x sub-state dispatch
-	dw CODE_mace_state_00_orbit_parent                                ;  0: orbiting mace-guy parent
-	dw CODE_mace_state_01_detached_fly                                ;  1: detached / flying free
+	dw CODE_mace_state_00_orbit_parent                                ;  0: circles the mace-guy, gathering speed
+	dw CODE_mace_state_01_wide_turn                                ;  1: one wider, slower turn, still held
 
 DATA_04D2AD:
 	dw $0006,$0001
@@ -10861,7 +10868,8 @@ CODE_04D57D:
 	RTS
 
 CODE_04D57E:
-CODE_mace_state_01_detached_fly:
+; Still held: one wider, slower turn, then back to state $00. Main lets go of it.
+CODE_mace_state_01_wide_turn:
 	TYX
 	LDA.w $7A38,x
 	CMP.w #$0100
@@ -10922,12 +10930,12 @@ init_four_red_toadies:                            ; no-op; spawn handled in main
 ;---------------------------------------------------------------------------
 
 DATA_04D5EA:
-DATA_red_toadies_state_ptr:                            ; 5-entry $76 sub-state dispatch (4-toady ambush)
-	dw CODE_red_toadies_state_00_idle_watch                                ;  0: idle, watch for star-timer trigger
-	dw CODE_red_toadies_state_01_descend                                ;  1: descend on Yoshi
-	dw CODE_red_toadies_state_02_lift_yoshi                                ;  2: lifting Yoshi
-	dw CODE_red_toadies_state_03_carry_off                                ;  3: carry Yoshi away
-	dw CODE_red_toadies_state_04_drop_disperse                                ;  4: drop / disperse
+DATA_red_toadies_state_ptr:                            ; 5-entry sub-state dispatch, one state per Toady
+	dw CODE_red_toadies_state_00_seek_baby_mario                                ;  0: homes in on Baby Mario; within reach takes hold
+	dw CODE_red_toadies_state_01_take_corner                                ;  1: settles into its corner around him
+	dw CODE_red_toadies_state_02_wait_for_others                                ;  2: waits for all four to hold him
+	dw CODE_red_toadies_state_03_carry_off                                ;  3: carries him off; above the screen the level is lost
+	dw CODE_red_toadies_state_04_fly_out                                ;  4: flies up and out; back to $00 if Baby Mario is loose
 
 DATA_04D5F4:
 	dw $FFC0,$0040,$FF00,$0100
@@ -11239,7 +11247,8 @@ DATA_04D868:
 	dw $0300,$FD00
 
 CODE_04D86C:
-CODE_red_toadies_state_00_idle_watch:
+; Homes in on Baby Mario (sprite slot 0) and takes hold of him.
+CODE_red_toadies_state_00_seek_baby_mario:
 	TYX
 	LDA.w #$0002
 	STA.w $0E99,x
@@ -11376,7 +11385,7 @@ DATA_04D976:
 	dw $0008,$0009,$0010,$000F
 
 CODE_04D97E:
-CODE_red_toadies_state_01_descend:
+CODE_red_toadies_state_01_take_corner:
 	TYX
 	LDY.b #$02
 	STY.b $00
@@ -11430,7 +11439,8 @@ CODE_04D9DB:
 	RTS
 
 CODE_04D9DC:
-CODE_red_toadies_state_02_lift_yoshi:
+; Holding Baby Mario, waits for the other Toadies.
+CODE_red_toadies_state_02_wait_for_others:
 	TYX
 	LDY.w $61CC
 	CPY.b #$08
@@ -11512,7 +11522,7 @@ CODE_04DA7B:
 	RTS
 
 CODE_04DA7C:
-CODE_red_toadies_state_04_drop_disperse:
+CODE_red_toadies_state_04_fly_out:
 	TYX
 	LDY.w $0E6C,x
 	BPL.b CODE_04DA88
@@ -11567,7 +11577,7 @@ CODE_04DAE8:
 ;---------------------------------------------------------------------------
 
 YI_NorSpr103_BooGuysMovingMace_Init:
-init_boo_guys_moving_mace:                        ; mace tossed between boo-guys; X-pos bit picks owner
+init_boo_guys_moving_mace:                        ; scenery; the column's parity picks the facing
 ;$04DAE9
 	LDA.w $70E2,x
 	AND.w #$0010
@@ -11580,7 +11590,7 @@ init_boo_guys_moving_mace:                        ; mace tossed between boo-guys
 ;---------------------------------------------------------------------------
 
 YI_NorSpr103_BooGuysMovingMace_Main:
-main_boo_guys_moving_mace:                        ; 5-frame swap animation between owners
+main_boo_guys_moving_mace:                        ; 5-frame animation, no contact
 ;$04DAF6
 	JSL.l CODE_03AF23
 	LDA.w $7A98,x
@@ -11603,7 +11613,7 @@ DATA_04DB15:
 	dw $0020,$0040
 
 YI_NorSpr083_BowserFightCloud_Init:
-init_bowser_fight_cloud:                          ; final-fight cloud platform under Yoshi
+init_bowser_fight_cloud:                          ; cloud in the background of the final fight
 ;$04DB19
 	SEP.b #$20
 	LDA.b #$02
@@ -11617,7 +11627,7 @@ DATA_04DB23:
 	dw $0030,$0040,$0050,$0060
 
 YI_NorSpr083_BowserFightCloud_Main:
-main_bowser_fight_cloud:                          ; horizontal drift across boss arena
+main_bowser_fight_cloud:                          ; one that has left the right edge comes back in from the left
 ;$04DB2B
 	JSL.l CODE_03AF23
 	LDA.w $7680,x
@@ -14862,41 +14872,11 @@ CODE_04FB58:
 
 ;---------------------------------------------------------------------------
 
-DATA_04FB6E:
-	dw $0040,$0080,$0100,$0080,$0080,$0080,$0080,$0080
-	dw $0040,$00C0,$0080,$00C0,$0000,$0080,$0000,$0000
-	dw $0080,$0080,$0080,$0080,$0040,$0100,$0100,$0100
-	dw $0100,$0100,$0100,$0100,$0100,$0100,$0100,$0100
+; The BG scroll settings' rates, six tables from DATA_bg2_x_scroll_rates.
+	incsrc "Tables/BGScrollRates.asm"
 
-DATA_04FBAE:
-	dw $0040,$FFFF,$FFFF,$0040,$0040,$0040,$0040,$0040
-	dw $FFFF,$0060,$0040,$FFFF,$0000,$FFFF,$0000,$0000
-	dw $0100,$0040,$0040,$0040,$0040,$0100,$0100,$0100
-	dw $0100,$0100,$0100,$0100,$0100,$0100,$0100,$0100
-
-DATA_04FBEE:
-	dw $0020,$0040,$0100,$0100,$0000,$0040,$0133,$0080
-	dw $0040,$0040,$0020,$0000,$0040,$0000,$0040,$0000
-	dw $0040,$0040,$0080,$00C0,$0000,$0100,$0100,$0100
-	dw $0100,$0100,$0100,$0100,$0100,$0100,$0100,$0100
-
-DATA_04FC2E:
-	dw $0020,$FFFF,$FFFF,$FFFF,$0000,$0040,$0133,$0040
-	dw $FFFF,$0020,$0020,$0000,$0020,$0000,$0040,$0000
-	dw $0100,$0020,$0040,$0060,$0000,$0100,$0100,$0100
-	dw $0100,$0100,$0100,$0100,$0100,$0100,$0100,$0100
-
-DATA_04FC6E:
-	dw $0100,$0100,$0100,$0100,$0100,$0100,$0166,$0000
-	dw $0100,$0100,$0100,$0000,$0000,$0100,$0000,$0000
-	dw $0020,$0060,$0100,$0100,$0000,$0100,$0100,$0100
-	dw $0100,$0100,$0100,$0100,$0100,$0100,$0100,$0100
-
-DATA_04FCAE:
-	dw $0100,$0100,$0100,$0100,$0100,$0100,$0000,$0000
-	dw $0100,$0100,$0100,$0000,$0000,$0100,$0000,$0000
-	dw $0100,$0020,$0100,$0100,$0000,$0100,$0100,$0100
-	dw $0100,$0100,$0100,$0100,$0100,$0100,$0100,$0100
+; 29 words no label or instruction names.
+DATA_04FCEE:
 	dw $0023,$0600,$0406,$0206,$0106,$0606,$0102,$0104
 	dw $0001,$0000,$0000,$0000,$0100,$0000,$FF00,$0100
 	dw $00FF,$0000,$0000,$0000,$0100,$0000,$0100,$FF00
@@ -15041,18 +15021,18 @@ CODE_04FE43:
 	LDA.w !RAM_YI_Level_LevelHeaderBGScrollSettingLo
 	ASL
 	TAX
-	LDA.w DATA_04FB6E,x
+	LDA.w DATA_bg2_x_scroll_rates,x
 	STA.w !REGISTER_SuperFX_R8_MERGEYPosLo
-	LDA.w DATA_04FBAE,x
+	LDA.w DATA_bg2_y_scroll_rates,x
 	STA.w !REGISTER_SuperFX_R9_GeneralPurpose3Lo
-	LDA.w DATA_04FBEE,x
+	LDA.w DATA_bg3_x_scroll_rates,x
 	LDY.w !RAM_YI_Level_LevelHeaderBG1TilesetLo
 	CPY.b #$03
 	BNE.b CODE_04FE61
 	LDA.w #$0000
 CODE_04FE61:
 	STA.w !REGISTER_SuperFX_R10_GeneralPurpose4Lo
-	LDA.w DATA_04FC2E,x
+	LDA.w DATA_bg3_y_scroll_rates,x
 	LDY.w !RAM_YI_Level_LevelHeaderBG3TilesetLo
 	CPY.b #$1C
 	BNE.b CODE_04FE74
@@ -15060,9 +15040,9 @@ CODE_04FE61:
 	LDA.w #$0000
 CODE_04FE74:
 	STA.w !REGISTER_SuperFX_R11_LINKDestinationLo
-	LDA.w DATA_04FC6E,x
+	LDA.w DATA_bg4_x_scroll_rates,x
 	STA.w !REGISTER_SuperFX_R12_LOOPCounterLo
-	LDA.w DATA_04FCAE,x
+	LDA.w DATA_bg4_y_scroll_rates,x
 	STA.w !REGISTER_SuperFX_R13_LOOPAddressLo
 	LDX.b #FXCODE_0993B3>>16
 	LDA.w #FXCODE_0993B3

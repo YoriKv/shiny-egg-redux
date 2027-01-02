@@ -59,7 +59,7 @@ def create_app(argv: Sequence[str]) -> QApplication:
     # The Linux desktop file's id (packaging/linux/), so a desktop that
     # installed it matches the window to its entry and icon.
     app.setDesktopFileName("io.github.yorikv.shiny_egg_redux")
-    # Before any window is built. View > Theme switches it live afterwards.
+    # Before any window is built. View > Theme switches it live afterward.
     apply_theme(saved_theme())
     wrap_tooltips(app)
     # A window closed while it read left its thread running.

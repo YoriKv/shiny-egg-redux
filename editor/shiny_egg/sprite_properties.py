@@ -11,8 +11,8 @@ legends above each table in the source; ``docs/yi/sprite-state-engine.md``
 §4.2 is their summary.
 
 :func:`read` is every table's words as a :class:`~shiny_egg.workspace.Reads`
-gives the files, :func:`stock` the shipped files'; :func:`set_word` and
-:func:`set_words` are each one step of the project's history.
+gives the files, :func:`stock` the shipped files'; :func:`set_words` is one
+step of the project's history.
 
 **A custom sprite's rows may be derived** (:func:`derived`, or
 :func:`derived_of` for a custom sprite given): the build writes a clone's
@@ -117,8 +117,8 @@ GFX_FILE = Table(
 SPIT_GRAPHIC = Table(
     "spit-graphic",
     "Spit-out graphic",
-    "The spinning picture shown as Yoshi spits it out: a 16×16 or 32×32 piece "
-    "of the spit-out picture sheet, graphics files DATA_540000 and DATA_548000.",
+    "The spinning picture shown as Yoshi spits it out: a 16×16 or 32×32 piece of the "
+    "spit-out picture sheet.",
     SPRITE_SPIT_GRAPHIC,
 )
 #: The seven tables, in the source's order.
@@ -303,8 +303,7 @@ FIELDS: tuple[Field, ...] = (
         "freed-on-death",
         "Disappears when Yoshi dies",
         8,
-        "Removed when Yoshi dies. The game uses it for ghosts and bosses drawn "
-        "on a background layer.",
+        "Removed when Yoshi dies. For ghosts and bosses drawn on a background layer.",
     ),
     _flag(
         COLLISION,
@@ -365,8 +364,7 @@ FIELDS: tuple[Field, ...] = (
         "keep-y-speed",
         "Keep vertical speed on landing",
         5,
-        "It keeps its vertical speed when it lands or catches a ledge, rather "
-        "than being held to the ground.",
+        "Landing or catching a ledge does not change its vertical speed.",
     ),
     _flag(TERRAIN, "wall-turn", "Turn at walls", 6, "A wall turns it around."),
     _flag(
@@ -402,8 +400,11 @@ FIELDS: tuple[Field, ...] = (
         "knockable",
         "Knocked out by sprites",
         11,
-        "Other sprites' attacks knock it out: Muddy Buddy, blasts, Georgette "
-        "Jelly, Chomp Rock.",
+        "Attacks by other sprites knock it out:\n"
+        "• Muddy Buddy\n"
+        "• Blasts\n"
+        "• Georgette Jelly\n"
+        "• Chomp Rock",
     ),
     _flag(
         TERRAIN,
@@ -502,7 +503,7 @@ FIELDS: tuple[Field, ...] = (
         9,
         2,
         Kind.NUMBER,
-        "A reward for defeating it: 3 is a 1-up, as Cactus Jack has.",
+        "What defeating it gives: 3 is a 1-up, as Cactus Jack has.",
         advanced=True,
         unverified=True,
     ),
@@ -524,8 +525,10 @@ FIELDS: tuple[Field, ...] = (
         0,
         8,
         Kind.NUMBER,
-        "Its place among the sprites: 0 is drawn in front, 1 to 7 further "
-        "back in turn. $FF is never drawn.",
+        "Its place among the sprites.\n"
+        "• 0: in front\n"
+        "• 1 to 7: further back in turn\n"
+        "• $FF: never drawn",
         advanced=True,
     ),
     _flag(
@@ -533,8 +536,8 @@ FIELDS: tuple[Field, ...] = (
         "tile-high",
         "Second tile page",
         8,
-        "The OAM name-table bit (N): draws from sprite tiles 256 to 511. "
-        "Never set in the original game.",
+        "Draws from the second half of the sprite tiles, 256 to 511. Never set in the "
+        "original game.",
         advanced=True,
     ),
     Field(
@@ -578,8 +581,8 @@ FIELDS: tuple[Field, ...] = (
         0,
         8,
         Kind.NUMBER,
-        "How quickly its vertical speed changes toward the target speed. 0 "
-        "leaves the speed to the sprite's own code.",
+        "How quickly its vertical speed changes toward the target speed. At 0 the "
+        "sprite's own code sets the speed.",
         signed=True,
     ),
     Field(
@@ -589,7 +592,11 @@ FIELDS: tuple[Field, ...] = (
         8,
         8,
         Kind.NUMBER,
-        "Positive falls, negative rises. The game multiplies it by 16.",
+        (
+            "The vertical speed it works up to, in steps of 16.\n"
+            "• Positive: falls\n"
+            "• Negative: rises"
+        ),
         signed=True,
     ),
     # -- DATA_sprite_gfx_file_table --
@@ -600,9 +607,8 @@ FIELDS: tuple[Field, ...] = (
         0,
         8,
         Kind.GRAPHICS,
-        "The graphics file it draws from, when the level's spriteset loads "
-        "it. 0, or a file the spriteset lacks, draws from the common sprite "
-        "page.",
+        "The graphics file it draws from, when the level's spriteset loads it.\n"
+        "0, or a file the spriteset lacks, draws from the common sprite page.",
         advanced=True,
     ),
     Field(
@@ -643,8 +649,7 @@ FIELDS: tuple[Field, ...] = (
         "spit-high",
         "Second picture",
         9,
-        "The sheet stores two pictures in each place, one in each half of "
-        "every byte: this draws the one in the high four bits.",
+        "The sheet holds two pictures in each place: this draws the second.",
     ),
     Field(
         SPIT_GRAPHIC,
@@ -829,11 +834,6 @@ class Shape:
         return f"${index:02X}  {self.width}×{self.height} px"
 
 
-def hitbox_shapes(reads: Reads) -> tuple[Shape, ...]:
-    """``DATA_sprite_hitbox_shapes`` as ``reads`` gives :data:`SHAPES_FILE`."""
-    return shapes(reads.read_file(SHAPES_FILE).decode("utf-8"))
-
-
 def shapes(text: str) -> tuple[Shape, ...]:
     """``DATA_sprite_hitbox_shapes`` in ``text``, :data:`SHAPES_FILE`'s; a run
     that cannot be read as its shapes is a :class:`SpritePropertiesError`."""
@@ -913,14 +913,6 @@ def _edit(
     for path, after in changed.items():
         workspace.put(path, after)
     record_files(workspace, {path: before[path] for path in changed}, label)
-
-
-def set_word(
-    workspace: Workspace, table: Table, sprite: int, value: int, label: str
-) -> None:
-    """Make ``sprite``'s word of ``table`` ``value``, as one step called
-    ``label`` (:func:`change_step`)."""
-    set_words(workspace, {table: {sprite: value}}, label)
 
 
 def set_words(

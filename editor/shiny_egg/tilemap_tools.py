@@ -62,6 +62,7 @@ from shiny_egg.tilemap_stamps import (
     with_palette,
 )
 from shiny_egg.tiles import H_FLIP, TILE_NUMBER, V_FLIP
+from shiny_egg.wording import quantity
 
 PAINT = "Paint Tiles"
 FILL = "Fill Tiles"
@@ -127,10 +128,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "4",
     ),
 )
-
-
-def _cells(count: int) -> str:
-    return f"{count} cell{'' if count == 1 else 's'}"
 
 
 @dataclass(frozen=True)
@@ -393,7 +390,8 @@ class Tools:
                 words[at] = word
         if words and not self.surface.commit(words, FILL if joined else REPLACE):
             return
-        self._say(f"{'Filled' if joined else 'Replaced'} {_cells(len(words))}.")
+        done = "Filled" if joined else "Replaced"
+        self._say(f"{done} {quantity(len(words), 'cell')}.")
 
     def _joined(self, start: Cell, target: int) -> set[Cell]:
         """The cells holding ``target`` reached from ``start`` across
@@ -561,7 +559,7 @@ class Tools:
             self.surface.restore()
 
     def flag_changed(self, flag: int, on: bool) -> None:
-        """A flag control was ticked or cleared. In hand, a flip mirrors the
+        """A flag control was checked or unchecked. In hand, a flip mirrors the
         stamp as a picture and the priority is set on every word; over a
         selection, the flag is set on each word."""
         if self._bare():
@@ -608,7 +606,7 @@ class Tools:
         if box is not None:
             self._say(
                 f"Selected {box.width}×{box.height} cells from {box.left}, "
-                f"{box.top} ({_cells(box.count)})."
+                f"{box.top} ({quantity(box.count, 'cell')})."
             )
 
     def _commit_selection(self, words: Mapping[Cell, int], label: str) -> bool:
@@ -642,14 +640,14 @@ class Tools:
         )
         if self._system is not None:
             self._system.copied(box)
-        self._say(f"Copied {_cells(box.count)}.")
+        self._say(f"Copied {quantity(box.count, 'cell')}.")
 
     def cut(self) -> None:
         if self._inert() or self.selection is None:
             return
         self.copy()
         if self._blank(CUT):
-            self._say(f"Cut {_cells(self.selection.count)}.")
+            self._say(f"Cut {quantity(self.selection.count, 'cell')}.")
 
     def delete(self) -> None:
         """Blank the selection to the surface's blank word."""
@@ -665,7 +663,7 @@ class Tools:
 
     def paste(self, middle: Cell) -> None:
         """Land the clipboard at the selection's corner, else under the
-        pointer, else centred on ``middle`` and kept inside the layer, as
+        pointer, else centered on ``middle`` and kept inside the layer, as
         one step; select what landed and say what fell off the edge. Each
         corner is a cell of the layer, so something always lands. Nothing
         lands, said, where the system clipboard holds another copy since."""
@@ -698,8 +696,8 @@ class Tools:
         short = held.count - len(words)
         if short:
             self._say(
-                f"Pasted {len(words)} of {_cells(held.count)}: {short} fell off "
-                f"the edge."
+                f"Pasted {len(words):,} of {quantity(held.count, 'cell')}: "
+                f"{short:,} fell off the edge."
             )
         else:
-            self._say(f"Pasted {_cells(held.count)}.")
+            self._say(f"Pasted {quantity(held.count, 'cell')}.")

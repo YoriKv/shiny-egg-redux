@@ -39,7 +39,7 @@ passed (past a table's end, an offset no multiple of three) is kept apart in
 an offset past ``DATA_06F95E``'s end is an LZ16 file.
 
 Text only: it reads the source as written, needs no build, and is what both
-the ``yi loaders`` command and the editor's catalogues read. Standard
+the ``yi loaders`` command and the editor's catalogs read. Standard
 library only.
 """
 
@@ -54,8 +54,9 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from yi_tools import asm_lex
+from yi_tools.opcodes import CALLS, CPU, CPU_BRANCHES, JUMPS, LOADS
 from yi_tools.packed import POINTER_TABLES
-from yi_tools.paths import GAME_FOLDER, SRC_DIR
+from yi_tools.paths import GAME_FOLDER, SRC_DIR, add_source_argument
 
 #: The folders of the game folder whose ``.asm`` files hold 65816 code.
 CODE_FOLDERS = ("Banks", "Routines", "Features")
@@ -76,17 +77,6 @@ DECOMPRESSORS: dict[str, tuple[str, str | None]] = {
 IMMEDIATE = "immediate"
 UNRESOLVED = "unresolved"
 
-#: The 65816's mnemonics.
-OPCODES = frozenset(
-    "ADC AND ASL BCC BCS BEQ BIT BMI BNE BPL BRA BRK BRL BVC BVS CLC CLD CLI CLV "
-    "CMP COP CPX CPY DEC DEX DEY EOR INC INX INY JML JMP JSL JSR LDA LDX LDY LSR "
-    "MVN MVP NOP ORA PEA PEI PER PHA PHB PHD PHK PHP PHX PHY PLA PLB PLD PLP PLX "
-    "PLY REP ROL ROR RTI RTL RTS SBC SEC SED SEI SEP STA STP STX STY STZ TAX TAY "
-    "TCD TCS TDC TRB TSB TSC TSX TXA TXS TXY TYA TYX WAI WDM XBA XCE".split()
-)
-BRANCHES = frozenset("BCC BCS BEQ BMI BNE BPL BRA BRL BVC BVS".split())
-JUMPS = frozenset("JMP JML".split())
-CALLS = frozenset("JSR JSL".split())
 #: After these, control does not reach the next statement.
 ENDS_FLOW = frozenset("BRA BRL JMP JML RTS RTL RTI STP".split())
 #: Statements that end a run of code: what follows is not reached from them.
@@ -96,8 +86,7 @@ NOT_CODE = frozenset(
 )
 CONDITIONALS = frozenset("if elseif else endif".split())
 
-#: What each register's load, and each transfer into it, is called.
-LOADS = {"LDA": "A", "LDX": "X", "LDY": "Y"}
+#: What each transfer into a register is called.
 TRANSFERS = {
     "TAX": ("X", "A"),
     "TAY": ("Y", "A"),
@@ -283,7 +272,7 @@ def _statements(file: PurePosixPath, text: str) -> Iterable[Statement]:
             else:
                 op, _, size = word.partition(".")
                 upper = op.upper()
-                op = upper if upper in OPCODES else op.lower()
+                op = upper if upper in CPU else op.lower()
             yield Statement(
                 file, number, tuple(pending), op, size.lower(), operand.strip()
             )
@@ -322,7 +311,11 @@ def program(texts: Mapping[PurePosixPath, str]) -> Program:
             found.labels[label].append(at)
     anonymous = _anonymous(found)
     for at, statement in enumerate(found.statements):
-        if statement.op in BRANCHES or statement.op in JUMPS or statement.op in CALLS:
+        if (
+            statement.op in CPU_BRANCHES
+            or statement.op in JUMPS
+            or statement.op in CALLS
+        ):
             target = anonymous.get(at) or _target(statement.operand)
             if target:
                 found.reached_by[target].append(at)
@@ -346,7 +339,7 @@ def _anonymous(found: Program) -> dict[int, str]:
     statements = found.statements
     for at, statement in enumerate(statements):
         written = statement.operand.strip()
-        if statement.op not in BRANCHES or not re.fullmatch(r"[+-]+", written):
+        if statement.op not in CPU_BRANCHES or not re.fullmatch(r"[+-]+", written):
             continue
         step = 1 if written[0] == "+" else -1
         reach = at + step if step > 0 else at
@@ -376,15 +369,14 @@ def _flow(found: Program, start: int) -> None:
                 continue
             if not frames:
                 raise LoadersError(f"{statement.where}: {statement.op} outside an if")
-            else:
-                entry, ends, closed = frames.pop()
-                ends |= live
-                if statement.op == "endif":
-                    live = ends if closed else ends | entry
-                    found.falls_from.append(())
-                    continue
-                frames.append((entry, ends, closed or statement.op == "else"))
-                live = set(entry)
+            entry, ends, closed = frames.pop()
+            ends |= live
+            if statement.op == "endif":
+                live = ends if closed else ends | entry
+                found.falls_from.append(())
+                continue
+            frames.append((entry, ends, closed or statement.op == "else"))
+            live = set(entry)
             found.falls_from.append(())
             continue
         found.falls_from.append(tuple(live) if len(live) < 2 else tuple(sorted(live)))
@@ -397,7 +389,7 @@ def _routines(found: Program) -> None:
     the routine above."""
     entered = set(found.pointed_by)
     for label, by in found.reached_by.items():
-        if any(found.statements[one].op not in BRANCHES for one in by):
+        if any(found.statements[one].op not in CPU_BRANCHES for one in by):
             entered.add(label)
     current = 0
     targets: set[str] = set()
@@ -408,7 +400,7 @@ def _routines(found: Program) -> None:
             if labels & entered or not continued:
                 current, targets = at, set()
         found.routine_of.append(current)
-        if statement.op in BRANCHES:
+        if statement.op in CPU_BRANCHES:
             targets.add(statement.operand.strip())
 
 
@@ -574,7 +566,7 @@ def _entered(found: Program, at: int) -> str:
         return f"passed in to {found.name(at)}, entered through {', '.join(tables)}"
     if labels:
         return f"passed in to {found.name(at)}, which nothing reaches"
-    return "passed in to unlabelled code nothing reaches"
+    return "passed in to unlabeled code nothing reaches"
 
 
 # -- the sites -----------------------------------------------------------------
@@ -582,7 +574,7 @@ def _entered(found: Program, at: int) -> str:
 
 def _table_run(found: Program, label: str) -> list[tuple[str, str]]:
     """The directive and operand of each value of the data run at
-    ``label``: its statements up to the next that is labelled or not
+    ``label``: its statements up to the next that is labeled or not
     data."""
     at = found.labels[label][0]
     values: list[tuple[str, str]] = []
@@ -647,7 +639,7 @@ def _table_values(found: Program, origin: _Origin) -> tuple[list[int], str]:
     if (read, width) == (1, 2) and not origin.state.masked:
         return [], f"reads the low bytes of {label} with A 8-bit"
     mask = 0xFF if read == 1 else 0xFFFF
-    return [number & mask for number in numbers if number is not None], ""
+    return [number & mask for number in numbers], ""
 
 
 @dataclass(frozen=True)
@@ -855,10 +847,5 @@ def add_loaders_command(commands) -> None:
         help="every caller of the graphics and tilemap decompressors, "
         "with the file numbers it passes",
     )
-    found.add_argument(
-        "--src",
-        type=Path,
-        default=SRC_DIR,
-        help="source root holding YI/ and Global/ (default yi/src)",
-    )
+    add_source_argument(found)
     found.set_defaults(run=run_loaders)

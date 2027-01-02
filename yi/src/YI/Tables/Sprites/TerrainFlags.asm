@@ -18,7 +18,7 @@ DATA_sprite_terrain_flags_table:                     ; descriptive alias (main-s
 	dw $2000	; $00D GoalRing
 	dw $2000	; $00E GOALLetters
 	dw $2000	; $00F BonusChallengeSign
-	dw $2000	; $010 RoundedCagedGhost
+	dw $2000	; $010 RoundGhost
 	dw $2000	; $011 ItemCard
 	dw $4008	; $012 BossDoor
 	dw $2000	; $013 BossExplosion
@@ -43,7 +43,7 @@ DATA_sprite_terrain_flags_table:                     ; descriptive alias (main-s
 	dw $205C	; $026 BowserFightGiantEgg
 	dw $6041	; $027 Key
 	dw $2081	; $028 HuffinPuffin
-	dw $205A	; $029 GiantEgg
+	dw $205A	; $029 YoshiAsEgg
 	dw $205C	; $02A RedGiantEgg
 	dw $205C	; $02B GreenGiantEgg
 	dw $0040	; $02C LungeFish
@@ -137,11 +137,11 @@ DATA_sprite_terrain_flags_table:                     ; descriptive alias (main-s
 	dw $2000	; $084 TeleportSprite
 	dw $0941	; $085 HarryHedgehog
 	dw $2040	; $086 GlitchedSprite
-	dw $2041	; $087 MockUpLaidEgg
+	dw $2041	; $087 Red1upEgg
 	dw $2041	; $088 SuperStar
 	dw $4040	; $089 HorizontalMovingRedPlatform
 	dw $4040	; $08A VerticalMovingPinkPlatform
-	dw $0061	; $08B MockUp
+	dw $0061	; $08B InflatingBalloon
 	dw $2016	; $08C YoshiAtGoal
 	dw $0000	; $08D Flyguy
 	dw $2019	; $08E BowserRoomKamek
@@ -223,7 +223,7 @@ DATA_sprite_terrain_flags_table:                     ; descriptive alias (main-s
 	dw $2001	; $0DA FlowerPot
 	dw $4000	; $0DB SoftBlock
 	dw $4011	; $0DC Snowball
-	dw $4000	; $0DD CloseWallInNavalPiranhaRoom
+	dw $4000	; $0DD BossArenaSetup
 	dw $4000	; $0DE FallingRockPlatform
 	dw $84A1	; $0DF PiscatoryPete
 	dw $8000	; $0E0 PreyingMantas
@@ -291,14 +291,14 @@ DATA_sprite_terrain_flags_table:                     ; descriptive alias (main-s
 	dw $5003	; $11E BrownArrowWheel
 	dw $5003	; $11F BlueArrowWheel
 	dw $5003	; $120 DoubledSidedArrowLift
-	dw $4000	; $121 NumberPlatformExplosion
+	dw $4000	; $121 NumberPlatformCountdown
 	dw $2003	; $122 BucketWithBandit
 	dw $2003	; $123 BucketWithCoins
 	dw $0E96	; $124 Stretch
 	dw $2000	; $125 AttackingAndEndingKamek
 	dw $401C	; $126 SpikedLogOnPulley
 	dw $2000	; $127 PulleyOfSpikedLog
-	dw $2000	; $128 GroundRippleInBabyBowerRoom
+	dw $2000	; $128 GroundRippleInBabyBowserRoom
 	dw $0000	; $129 Fuzzy
 	dw $0C81	; $12A ShyGuyBanditTrap
 	dw $0957	; $12B FatGuy
@@ -346,7 +346,7 @@ DATA_sprite_terrain_flags_table:                     ; descriptive alias (main-s
 	dw $0003	; $155 FatGoonie
 	dw $0000	; $156 CactusJack
 	dw $0800	; $157 WallLakitu
-	dw $0003	; $158 BowlingGoonie
+	dw $0003	; $158 RollingFatGoonie
 	dw $0941	; $159 WalkingGrunt
 	dw $0941	; $15A RunningGrunt
 	dw $0941	; $15B DancingSpearGuy
@@ -405,7 +405,7 @@ DATA_sprite_terrain_flags_table:                     ; descriptive alias (main-s
 	dw $2026	; $190 FallingIcicle
 	dw $2142	; $191 Bird
 	dw $0E81	; $192 PetalGuy
-	dw $4000	; $193 SnakeCagedGhost
+	dw $4000	; $193 LongGhost
 	dw $0000	; $194 Blargg
 	dw $4000	; $195 SmallUnstableSnowPlatform
 	dw $4000	; $196 UnstableSnowPlatform
@@ -426,7 +426,7 @@ DATA_sprite_terrain_flags_table:                     ; descriptive alias (main-s
 	dw $0C98	; $1A5 RunAwayMonkey
 	dw $0C98	; $1A6 MonkeyWithWatermelon
 	dw $0C98	; $1A7 HangingMonkeyThrowingBombsOrNeedlenoses
-	dw $0C98	; $1A8 TheifMonkey
+	dw $0C98	; $1A8 ThiefMonkey
 	dw $0C98	; $1A9 HangingMonkeySpittingSeeds
 	dw $0000	; $1AA HotLips
 	dw $0000	; $1AB BooBalloon
@@ -434,7 +434,7 @@ DATA_sprite_terrain_flags_table:                     ; descriptive alias (main-s
 	dw $2499	; $1AD MagicShootingKamek
 	dw $201E	; $1AE MagicShot
 	dw $2000	; $1AF FloatingCoin
-	dw $2000	; $1B0 DeflatingBalloon
+	dw $2000	; $1B0 RideableBalloon
 	dw $0000	; $1B1 CoinCannon
 	dw $E061	; $1B2 MinigameCoin
 	dw $0441	; $1B3 GatherCoinsBandit

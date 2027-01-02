@@ -250,7 +250,7 @@ class Testing(QObject):
     def edit_options(self, over: QWidget | None = None) -> None:
         """Test > Test Options, over ``over`` or the editor; stored options
         change the run prepared, and an open window takes up what its run
-        does when it loses focus at once."""
+        does when it loses focus immediately."""
         if TestOptionsDialog(self._window if over is None else over).exec():
             if self.play is not None:
                 self.play.reload_options()

@@ -46,6 +46,7 @@ from shiny_egg import custom_sprites, sprite_catalog, sprite_template
 from shiny_egg.levels import level_ids
 from shiny_egg.nicknames import Nicknames, id_label
 from shiny_egg.project import TARGET, Project
+from shiny_egg.wording import ids
 from yi_tools.build_outputs import symbol_files
 from yi_tools.custom_sprites import (
     CHANGER_ENTRIES,
@@ -153,7 +154,7 @@ _CONTRACT = f"""\
 """
 
 #: What each kind of patch opens as, by its header key; ``""`` for a plain
-#: patch. A typed patch's entry points each return at once.
+#: patch. A typed patch's entry points each return immediately.
 TEMPLATES: dict[str, str] = {
     "": TEMPLATE,
     LEVEL: f"""\
@@ -505,7 +506,7 @@ def targets_text(header: PatchHeader, nicknames: Nicknames) -> str:
         one = targets[0]
         named = id_label(nicknames, one) if kind == LEVEL else f"${one:02X}"
         return f"{what} {named}"
-    shown = ", ".join(f"${one:02X}" for one in targets[:SHOWN_TARGETS])
+    shown = ids(targets[:SHOWN_TARGETS])
     rest = len(targets) - SHOWN_TARGETS
     return f"{what}s {shown}" + (f" and {rest} more" if rest > 0 else "")
 

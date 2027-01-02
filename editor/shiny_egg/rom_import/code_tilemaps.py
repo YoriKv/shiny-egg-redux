@@ -43,7 +43,7 @@ from shiny_egg.code_tilemaps import (
     Readers,
     by_label,
 )
-from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
+from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading, overwritten
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.foreign import CannotLocate, Range, Rom
 from yi_tools.sites import Site
@@ -258,14 +258,12 @@ class CodeTilemapsKind:
                 writes[declared.title] = changes
             # The project's own words the import overwrites.
             if view.holds(declared.document) and any(
-                mine not in (held, final)
-                for entry in declared.entries
-                for mine, held, final in zip(
+                overwritten(
                     have[entry.label].words,
                     shipped[entry.label].words,
                     target[entry.label],
-                    strict=True,
                 )
+                for entry in declared.entries
             ):
                 replaces.append(declared.document)
         return KindPlan(

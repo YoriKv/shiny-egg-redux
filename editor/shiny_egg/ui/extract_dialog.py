@@ -53,12 +53,13 @@ class ExtractDialog(JobDialog):
         self._cart: Path | None = None
 
         explanation = QLabel(
-            f"{APP_NAME} does not come with the game's graphics, levels and "
-            f"music. It copies them from your own Yoshi's Island cartridge "
-            f"image (ROM file).\n\n"
-            f"Choose an unmodified image of the {TARGET.label} release, with "
-            f"or without a copier header. It is only read, never changed, and "
-            f"is needed just this once."
+            f"{APP_NAME} does not come with the game's graphics, levels and music. "
+            "It copies them from your own Yoshi's Island cartridge image (ROM "
+            "file).\n\n"
+            f"Choose an unmodified image of the {TARGET.label} release:\n"
+            "• With or without a copier header\n"
+            "• Only read, never changed\n"
+            "• Needed just this once"
         )
         explanation.setWordWrap(True)
 
@@ -94,7 +95,7 @@ class ExtractDialog(JobDialog):
         self.set_cart(chosen)
 
     def _pick(self, folder: Path) -> Path | None:
-        """The image to use, or ``None`` if the chooser was cancelled. A
+        """The image to use, or ``None`` if the chooser was canceled. A
         method so the tests can replace it."""
         chosen, _ = QFileDialog.getOpenFileName(
             self, f"{APP_NAME} - Cartridge Image", str(folder), ROM_FILTER
@@ -102,7 +103,7 @@ class ExtractDialog(JobDialog):
         return Path(chosen) if chosen else None
 
     def set_cart(self, cart: Path) -> None:
-        """Take ``cart`` as the choice, saying at once whether it will do."""
+        """Take ``cart`` as the choice, saying immediately whether it will do."""
         self._path.setText(str(cart))
         try:
             setup.check_cart(cart)

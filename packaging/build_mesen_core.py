@@ -29,7 +29,7 @@ SDL is linked but never called: the binding passes a software renderer and
 ``noInput`` and never starts audio output, so nothing needs a display or a
 sound device at runtime.
 
-**Licence.** MesenCE is GPL-3.0-or-later, which this GPL-3.0-only repository may
+**License.** MesenCE is GPL-3.0-or-later, which this GPL-3.0-only repository may
 build against and distribute under GPL-3.0. Distributing a built core obliges
 offering its corresponding source: the pin file names the upstream commit, the
 patches are the prominent notice of what was changed, and the

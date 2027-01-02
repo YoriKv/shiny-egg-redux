@@ -28,9 +28,10 @@ leave both registers as they found them.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+
+from yi_tools.opcodes import CALLS, MEMORY_WRITES, STACK_RELATIVE
 
 #: A value as the routine's entry left it: the data bank or direct page the
 #: entry was given.
@@ -45,7 +46,6 @@ Value = int | str | None
 Byte = int | tuple | None
 
 RETURNS = frozenset("RTS RTL RTI".split())
-CALLS = frozenset("JSR JSL".split())
 JUMPS = frozenset("JMP JML BRA BRL".split())
 CONDITIONAL = frozenset("BCC BCS BEQ BNE BMI BPL BVC BVS".split())
 #: What makes a register unknown, by register.
@@ -54,9 +54,6 @@ _WRITES_X = frozenset("LDX PLX TAX TYX TSX INX DEX MVN MVP".split())
 _WRITES_Y = frozenset("LDY PLY TAY TXY INY DEY MVN MVP".split())
 #: Shifts and steps of A when written without an operand or with ``A``.
 _ACCUMULATOR_OPS = frozenset("INC DEC ASL LSR ROL ROR".split())
-#: What writes memory: through a stack-relative operand, the stack.
-_STORES = frozenset("STA STZ STX STY INC DEC ASL LSR ROL ROR TSB TRB".split())
-_STACK_RELATIVE = re.compile(r",\s*[sS]\s*\)?(?:\s*,\s*[yY])?\s*$")
 
 
 @dataclass(frozen=True)
@@ -380,7 +377,7 @@ class _Walker:
             s.dp = high << 8 | low if low is not None and high is not None else None
         elif mnem in ("TCS", "TXS"):
             s.stack = None
-        elif mnem in _STORES and _STACK_RELATIVE.search(operand):
+        elif mnem in MEMORY_WRITES and STACK_RELATIVE.search(operand):
             s.stack = None
         elif mnem == "XCE":
             s.m = s.xw = None

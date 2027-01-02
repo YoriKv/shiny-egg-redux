@@ -29,15 +29,13 @@
 ;# A small block of SuperFX program code (CODE_4Cxxxx) lives near the end of the bank.
 ;#
 ;# Contents at a glance:
-;#   $4C:0000 DATA_extended_object_mode_table  -- 512+ bytes of mostly $06 values, looks
-;#                                            like an animation-timing or pose-table
-;#                                            for extended objects (one entry per
-;#                                            enemy state). Consumed by the engine's
-;#                                            extended-object mode loaders.
-;#   $4C:060C bg_unit_data_addr_table     -- (earlier pointer table; semantics TBD,
-;#                                            distinct from the $4C:32A4 Map16 offset table)
-;#   $4C:32A4 map16_page_offset_table     -- 167 dw entries, offsets into the data block.
-;#   $4C:33F2 map16_page_data             -- Map16 page-table DATA (see Notable above).
+;#   $4C:0000 DATA_yoshi_pose_piece_counts  -- a byte per Yoshi pose: how many pieces it
+;#                                            draws. CODE_04FAE9 (Bank04) passes it to
+;#                                            CODE_09835F.
+;#   $4C:0204 DATA_yoshi_pose_offset_table  -- a word per pose: its record's offset in the next.
+;#   $4C:060C DATA_yoshi_pose_payloads    -- the pieces of each Yoshi pose.
+;#   $4C:32A4 DATA_map16_page_offsets     -- 167 dw entries, offsets into the data block.
+;#   $4C:33F2 DATA_map16_block_data       -- Map16 page-table DATA (see Notable above).
 ;#   $4C:D61A DATA_4CD61A                 -- in the main pass, the per-tileset template table
 ;#                                            (Tables/PerTilesetTemplateTable.asm), or with
 ;#                                            Custom tiles on the custom region in its bytes.
@@ -55,7 +53,7 @@
 %SuperFXBankStart(!FXBank4C)
 
 DATA_4C0000:
-DATA_extended_object_mode_table:         ; extended-object mode/pose table head
+DATA_yoshi_pose_piece_counts:         ; pieces per Yoshi pose
 	db $06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06
 	db $06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06
 	db $06,$06,$06,$05,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06,$06

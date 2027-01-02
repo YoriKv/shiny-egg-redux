@@ -243,7 +243,7 @@ def yoshis_picture(
     """World ``world``'s map band (:func:`shiny_egg.world_map.map_picture`)
     with each of its stages' Yoshis drawn as ``shown`` says, from the
     tables of ``found`` and the graphics and colors as ``reads`` and
-    ``blob`` have them; the path Yoshi palettes the palette catalogue's, of
+    ``blob`` have them; the path Yoshi palettes the palette catalog's, of
     ``blob``."""
     layers = map_layers(reads, known, world, blob)
     families = palettes.catalogue(known.tables)

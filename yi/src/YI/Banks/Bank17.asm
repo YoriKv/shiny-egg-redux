@@ -23,9 +23,9 @@
 ;#   $17B3CD  CODE_gm22_overworld  -- CODE_gm22_overworld (game-mode $22: the main overworld loop)
 ;#   $17B4BD  DATA_17B4BD  -- map_bonus_icons (per-world bonus tile IDs)
 ;#   $17C6D8  DATA_map_active_yoshi_color_ptr  -- DATA_map_active_yoshi_color_ptr (per-color overworld Yoshi palette)
-;#   $17E03E  CODE_level_select  -- CODE_level_select (debug level-select menu logic)
-;#   $17F3C9  DATA_bonus_game_id_lut  -- tile-overlay LUT for level-progression (`db $00,$04,$0C,...`)
-;#   $17F3D0  CODE_arm_bonus_game_loader  -- setup for game-mode 2D ("entering level"), seeds !RAM_YI_Level_BanditMinigameLo/!CurrentGameMode
+;#   $17E03E  CODE_level_select  -- entering the level under the map's cursor, or moving the cursor
+;#   $17F3C9  DATA_mini_battle_menu_ids  -- the mini-battle menu's seven battles (`db $00,$04,$0C,...`)
+;#   $17F3D0  CODE_start_menu_mini_battle  -- starts the picked mini-battle: !RAM_YI_Level_BanditMinigameLo, game mode $2D
 ;#   $17F3E7  DATA_level_entrance_indexes  -- DATA_level_entrance_indexes -- 138-byte word index, world-tile -> entrance
 ;#                            (NOTE: emitted by %DATATABLE_YI_LevelDataPtrsAndEntranceData in V1.0)
 ;#   $17F471  DATA_map_level_entrances  -- 4-byte records: +0 level-data ID (x6 -> Ptrs:), +1 X, +2 Y,
@@ -6447,10 +6447,10 @@ DATA_17B3C5:
 ;     `$7E:1118` dispatched via `JSR (DATA_world_map_state_ptr-2,x)` -- transitions include
 ;     world-fold-down/up, score panels, score-button growth.
 ;   On level select (CODE_level_select): writes !RAM_YI_Level_CurrentLevelFromMapLo
-;     (`$7E:021A`) and advances !RAM_YI_Global_CurrentGameMode (`$7E:0118`)
-;     to $1E (start+select fade) or $1F (fade out to level).
-;   With !Define_YI_Global_EnableDebugFeatures==TRUE: the level-select-bypass
-;     `NOP #3` path is taken instead, jumping straight to CODE_level_select.
+;     (`$7E:021A`); once the entry's animation sets $098E, this fades out and
+;     sets !RAM_YI_Global_CurrentGameMode to $0C (the level) or $2A (a bonus game).
+;   With !Define_YI_Global_EnableDebugFeatures==TRUE: `NOP #3` replaces the
+;     jump over the debug controls at ADDR_17B3D8.
 ; MODIFIES: A, X, Y, DBR, DP $00..$10.
 ; CALLERS:
 ;   Bank00 `DATA_game_mode_pointers[$22]` -- per-frame tick (every overworld frame).
@@ -8538,7 +8538,7 @@ DATA_17C88D:
 	dw CODE_17F28A
 	dw CODE_17F2DF
 	dw CODE_17F3BB
-	dw CODE_arm_bonus_game_loader
+	dw CODE_start_menu_mini_battle
 
 CODE_17C8B3:
 	REP.b #$20
@@ -10964,7 +10964,7 @@ CODE_gm22_input_gate_level_select:                   ; overworld input gate; two
 	LDA.w $093D
 	AND.b #$20
 	BEQ.b CODE_17E019
-	JMP.w CODE_gm22_no_press_idle_tick
+	JMP.w CODE_gm22_check_mini_battle_code
 
 CODE_17E019:
 	LDA.b $37
@@ -10992,23 +10992,21 @@ CODE_17E032:
 ;
 ; Decides what to do when the player presses a button while the overworld
 ; cursor is on a tile:
-;   - A/B press over a tile that has a non-zero, non-$FF level ID in $030F,y:
+;   - A, B, X, Y or Start over a tile that has a non-zero, non-$FF byte in $030F,y:
 ;     write the level ID to !RAM_YI_Level_CurrentLevelFromMapLo ($7E:021A),
-;     play SoundID5D (SelectLevel), set $1113=2 (level-load arming), and fall
-;     through to CODE_level_select_arm_load which advances gamemode to $1E (start+select fade)
-;     -- this is the entry into the level-loading pipeline.
-;   - No button: tick the cursor-movement state at $111C (acceleration timer)
-;     and update cursor x/y via DATA_17E183/DATA_map_world_tile_base_b deltas.
-;   - Start: bypass to debug level-select pathway (gated by build config).
+;     play SoundID5D (SelectLevel), set $1113=2 and leave $0979 nonzero, by
+;     which CODE_gm22_inner_dispatcher plays the level's entry.
+;   - None of them: tick the cursor-movement state at $111C (acceleration timer)
+;     and move the cursor by DATA_17E183/DATA_17E185.
 ;
 ; INPUTS:
 ;   M=8 X=8 (caller is gm22 dispatcher).
-;   $7E:0037/0038 = controller press / hold mirrors.
+;   $7E:0037/0038 = low / high byte of the newly pressed buttons.
 ;   $7E:0218 = current world; $7E:1112 = current tile cursor index.
 ;   $7E:030F+(world*12+cursor) = tile-availability byte (0=blocked, FF=unused, $80|N=level slot N+1).
 ; OUTPUTS:
 ;   On select: !RAM_YI_Level_CurrentLevelFromMapLo := tile's level ID,
-;     $1113 := 2 (level-load arming flag), gamemode advances to $1E.
+;     $1113 := 2 (the entry's first step), $0979 := the buttons pressed.
 ;   On movement: $1112 := next cursor tile, scroll OAM updated.
 ; MODIFIES: A, X, Y, DP $00..$0F.
 ; CALLERS:
@@ -11044,10 +11042,10 @@ CODE_level_select:						; Raiden alias
 	STZ.w $1114
 	LDA.b #!Define_YI_SoundID5D_SelectLevel
 	JSL.l CODE_push_sound_queue
-	BRA.b CODE_level_select_arm_load
+	BRA.b CODE_level_select_restart_code
 
 CODE_17E07B:
-CODE_level_select_no_press:                          ; CODE_level_select branch: no A/B press; clear $0979 and check start/select
+CODE_level_select_no_press:                          ; CODE_level_select branch: nothing entered; clear $0979, and leave the cursor still on L or R
 	STZ.w $0979
 	LDA.b $93
 	BNE.b CODE_17E088
@@ -11055,7 +11053,7 @@ CODE_level_select_no_press:                          ; CODE_level_select branch:
 	AND.b #$30
 	BEQ.b CODE_17E08B
 CODE_17E088:
-	JMP.w CODE_gm22_no_press_idle_tick
+	JMP.w CODE_gm22_check_mini_battle_code
 
 CODE_17E08B:
 	LDA.w $111C
@@ -11101,19 +11099,19 @@ CODE_17E0D1:
 	LDA.w $111C
 	INC
 	AND.b #$1F
-	BEQ.b CODE_level_select_arm_load
+	BEQ.b CODE_level_select_restart_code
 	LDA.b $36
 	AND.b #$03
 	STA.w $111B
 	STA.w $111C
 CODE_17E0E3:
-CODE_level_select_arm_load:                          ; level-load arming: jumps to CODE_17E17F which sets gamemode to $1E
+CODE_level_select_restart_code:                          ; only leaves, by CODE_17E17F, which restarts the mini-battle code
 	JMP.w CODE_17E17F
 
 CODE_17E0E6:
 	LDA.b $38
 	AND.b #$0C
-	BEQ.b CODE_gm22_no_press_idle_tick
+	BEQ.b CODE_gm22_check_mini_battle_code
 	LSR
 	LSR
 	TAX
@@ -11166,7 +11164,7 @@ CODE_17E13B:
 	BRA.b CODE_17E17F
 
 CODE_17E14A:
-CODE_gm22_no_press_idle_tick:                        ; CODE_level_select fall-through: no button pressed; tick cursor animation
+CODE_gm22_check_mini_battle_code:                        ; with Select held, checks DATA_mini_battle_unlock_sequence; the whole code opens the mini-battle menu ($114E)
 	LDA.w $093D
 	AND.b #$20
 	BEQ.b CODE_17E17F
@@ -13351,39 +13349,36 @@ CODE_17F3BB:
 CODE_17F3C8:
 	RTS
 
-; LUT for CODE_arm_bonus_game_loader (bonus-game index -> !RAM_YI_Level_BanditMinigameLo).
-; Indexed by $1150 (the picked bonus-game class). Values are bonus-challenge IDs:
-;   $00 Coin Roundup    $04 Slot Machine      $0C Match Cards
-;   $12 Roulette        $08 Drawing Lots      $16 Slot Reels    $14 Flip Cards
+; The mini-battle menu's battles, for CODE_start_menu_mini_battle, by $1150 (the
+; picked line): !RAM_YI_Level_BanditMinigameLo of each.
+;   $00 Throwing Balloons 1     $04 Throwing Balloons 3     $0C Popping Balloons, platforms moving
+;   $12 Seed Spitting           $08 Gather Coins
+;   $16 Throwing Balloons, 2 players                        $14 Seed Spitting, 2 players
 DATA_17F3C9:
-DATA_bonus_game_id_lut:					; cosmetic alias for bonus-game-id LUT
+DATA_mini_battle_menu_ids:					; descriptive alias
 	db $00,$04,$0C,$12,$08,$16,$14
 
 ;-------------------------------------------------------------------------
-; CODE_arm_bonus_game_loader -- gm2D entry trampoline: arms the level loader for a
-; bonus-game pipe / pull-into-bonus transition.
-; Sets game-mode to $2D (== !Define_YI_GameMode2D) and stages the chosen
-; bonus-game ID in !RAM_YI_Level_BanditMinigameLo. Then returns; the gamemode dispatcher in Bank00
-; runs gm$2D next frame, which itself queues a level reload at the bonus
-; room ID (typically $DA/$DB seed-contest, or $DE-$E9 bandit minigames).
+; CODE_start_menu_mini_battle -- starts the mini-battle picked in the world map's menu.
+; Puts the battle in !RAM_YI_Level_BanditMinigameLo and sets game-mode $2D, the
+; fade before CODE_gm2e_main_bandit_minigame.
 ;
 ; INPUTS:
-;   M=8 X=8. $7E:1150 = bonus-game index (0..6, from the score-flip cutscene).
+;   M=8 X=8. $7E:1150 = the menu's line (0..6).
 ; OUTPUTS:
-;   $7E:114E := 0 (clear secondary tick).
-;   !RAM_YI_Level_BanditMinigameLo := bonus-game ID (from DATA_bonus_game_id_lut LUT).
+;   $7E:114E := 0 (the menu is closed).
+;   !RAM_YI_Level_BanditMinigameLo := the battle (from DATA_mini_battle_menu_ids).
 ;   $7E:0118 (!RAM_YI_Global_CurrentGameMode) := $2D.
-;   $7E:0374 := $FF (no return level set yet -- gm2D will fill).
+;   $7E:0374 := $FF (no level to return to: the battle ends at the map).
 ; MODIFIES: A, X.
 ; CALLERS:
-;   CODE_gm28_world_score_flip_cutscene tail (after the score-button cinematic
-;     decides the player gets to play a bonus game).
+;   The last state of DATA_17C88D, the menu's, run by CODE_gm22_inner_dispatcher.
 ;-------------------------------------------------------------------------
 CODE_17F3D0:
-CODE_arm_bonus_game_loader:					; descriptive alias
+CODE_start_menu_mini_battle:					; descriptive alias
 	STZ.w $114E
 	LDX.w $1150
-	LDA.w DATA_bonus_game_id_lut,x
+	LDA.w DATA_mini_battle_menu_ids,x
 	STA.w !RAM_YI_Level_BanditMinigameLo
 	LDA.b #!Define_YI_GameMode2D
 	STA.w !RAM_YI_Global_CurrentGameMode

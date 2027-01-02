@@ -17,6 +17,7 @@ import argparse
 import os
 import shutil
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
@@ -58,18 +59,23 @@ ENGINE_SYMBOLS_SUFFIX = "-spc700"
 PARTIAL_SUFFIX = ".partial"
 
 
-def add_tree_arguments(
-    parser: argparse.ArgumentParser, assets: str, output: str | None = None
-) -> None:
-    """``--src``, ``--assets`` and, given ``output``, ``--output-dir`` on a
-    command's parser, defaulting to the checkout's. ``assets`` and ``output``
-    say what the command does with each."""
+def add_source_argument(parser: argparse.ArgumentParser) -> None:
+    """``--src`` on a command's parser, defaulting to the checkout's."""
     parser.add_argument(
         "--src",
         type=Path,
         default=SRC_DIR,
         help="source root holding YI/ and Global/ (default yi/src)",
     )
+
+
+def add_tree_arguments(
+    parser: argparse.ArgumentParser, assets: str, output: str | None = None
+) -> None:
+    """``--src``, ``--assets`` and, given ``output``, ``--output-dir`` on a
+    command's parser, defaulting to the checkout's. ``assets`` and ``output``
+    say what the command does with each."""
+    add_source_argument(parser)
     parser.add_argument(
         "--assets", type=Path, default=ASSETS_DIR, help=f"{assets} (default yi/assets)"
     )
@@ -132,6 +138,32 @@ def replace_file(destination: Path, write: Callable[[Path], None]) -> None:
     except BaseException:
         beside.unlink(missing_ok=True)
         raise
+
+
+def publish(path: Path, data: bytes) -> None:
+    """Make ``path`` hold ``data``, where other processes may write or read it
+    at the same time: written beside it under a name of its own and moved into
+    place, so a reader never sees part of it. Windows refuses to replace a
+    file another process has open: that one stays, and only a ``path`` that is
+    not there raises."""
+    handle, beside = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".part"
+    )
+    with os.fdopen(handle, "wb") as file:
+        file.write(data)
+    try:
+        os.replace(beside, path)
+    except PermissionError:
+        os.unlink(beside)
+        if not path.exists():
+            raise
+
+
+def emptied(folder: Path) -> Path:
+    """``folder``, made and empty: what an earlier build left there goes."""
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    return folder
 
 
 def is_partial(path: Path | PurePosixPath) -> bool:

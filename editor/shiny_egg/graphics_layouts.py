@@ -83,7 +83,7 @@ class Layout:
     label: str
     #: How many color indices a pixel may take.
     colors: int
-    #: The cell a changed-tiles mark is drawn round: a character or a glyph.
+    #: The cell a changed-tiles mark is drawn around: a character or a glyph.
     cell: tuple[int, int]
 
     def shape(self, length: int) -> tuple[int, int]:
@@ -333,7 +333,7 @@ LAYOUTS: dict[str, Layout] = {
 
 
 def grey_ramp(layout: Layout) -> tuple[Color, ...]:
-    """``layout``'s colors as greys, black to white: a palette any picture of
+    """``layout``'s colors as grays, black to white: a palette any picture of
     it can always be drawn under."""
     last = layout.colors - 1
     return tuple(

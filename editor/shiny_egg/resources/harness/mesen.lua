@@ -27,7 +27,7 @@ end
 
 -- ── Transport ────────────────────────────────────────────────────────────────
 
--- Seconds a read waits. The editor answers an RDY at once, so this only
+-- Seconds a read waits. The editor answers an RDY immediately, so this only
 -- bounds a stall.
 local RECV_TIMEOUT = 2.0
 

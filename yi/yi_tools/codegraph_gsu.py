@@ -14,11 +14,8 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from yi_tools.opcodes import BRANCHES, DATA_DIRECTIVES
 from yi_tools.symbols_memory import ExpressionError, evaluate
-
-#: Branches of both CPUs: the 65816's and the SuperFX's ``BLT``/``BGE``.
-BRANCH_OPS = frozenset("BRA BRL BCC BCS BEQ BNE BMI BPL BVC BVS BLT BGE".split())
-DATA_DIRECTIVES = frozenset("DB DW DL DD".split())
 
 _GSU_REG = re.compile(r"^R(\d{1,2})$", re.IGNORECASE)
 #: A ``$``-prefixed hex literal, and the ``X : Y`` of a SuperFX dual issue;
@@ -130,7 +127,7 @@ def track_gsu_indirect(
             elif mnem == "LOOP":
                 if r13 is not None and r13 <= i:
                     loops.append((r13, i))
-            elif mnem in BRANCH_OPS:
+            elif mnem in BRANCHES:
                 m = re.match(r"^([A-Za-z_]\w*)", args[0])
                 target = label_index.get(m.group(1)) if m else None
                 if target is not None and target <= i:
@@ -299,7 +296,7 @@ def track_gsu_indirect(
             elif mnem == "LMULT":
                 forget(dreg, i)
                 forget(4, i)
-            elif mnem in BRANCH_OPS or mnem in _GSU_NO_REGISTER_EFFECT:
+            elif mnem in BRANCHES or mnem in _GSU_NO_REGISTER_EFFECT:
                 pass
             elif mnem in DATA_DIRECTIVES or mnem in (
                 "INCBIN",

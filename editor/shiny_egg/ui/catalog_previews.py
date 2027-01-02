@@ -43,7 +43,7 @@ pictures".
 answered across bases from :attr:`CatalogPreviews.shared`: before it is
 asked, by the fill, a hover or :meth:`CatalogPreviews.want`, it is looked up
 against its basis's level facts, asked for first (a :class:`CatalogAsk`
-with a measure); a hit is answered at once, and a miss's answer is stored.
+with a measure); a hit is answered immediately, and a miss's answer is stored.
 The shared pictures follow the current basis's facts, and are written to
 their file beside the ROM :data:`SAVE_AFTER_MS` after the last one stored,
 and at :meth:`CatalogPreviews.close`. ``docs/editor/editing.md`` "Shared
@@ -324,7 +324,7 @@ class CatalogPreviews(QObject):
         sprite the canvas wants, else the fill's next row. A special sprite
         is answered by its glyph on the way, and a shared one the level
         provides by its shared picture, once the level's facts are asked
-        for; the canvas hears of those at once."""
+        for; the canvas hears of those immediately."""
         now = self._now
         if self._closed or now is None or self._loader.catalog_asks:
             return

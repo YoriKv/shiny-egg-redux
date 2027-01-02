@@ -1140,6 +1140,7 @@ SPAWNED_BY: dict[int, tuple[tuple[str, str], ...]] = {
         ("CODE_03EFE6", "spawns without Init (literal)"),
         ("CODE_03F038", "spawns without Init (traced)"),
         ("CODE_05AE37", "spawns (literal)"),
+        ("CODE_0CC858", "spawns (DATA_0CC83C)"),
         ("CODE_0CCA89", "spawns without Init (literal)"),
         ("CODE_0CD857", "spawns without Init (literal)"),
         ("CODE_0CD8C9", "spawns without Init (literal)"),

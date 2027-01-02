@@ -5,10 +5,10 @@ Layer 2's tilemap and Layer 3's decompress, in a level's tilemaps setting
 - **The layers** (:data:`LAYERS`) are the setting's two files in its order,
   each filled from one tileset table's row: BG2's through
   ``DATA_bg2_tilemap_indices`` and ``DATA_bg2_tilemap_gfx_entries``, BG3's
-  from ``DATA_bg3_tilemap_table``, as the tilemap catalogue reads them
+  from ``DATA_bg3_tilemap_table``, as the tilemap catalog reads them
   (:class:`~shiny_egg.tilemap_catalog.LevelTables`).
 - **What fits a layer** (:func:`tilemap_fit`, :func:`offered`) is read from
-  the catalogue, never written down here: a compressed tilemap of a kind and
+  the catalog, never written down here: a compressed tilemap of a kind and
   decompressed length some file the layer's tileset table names has, since
   the loader DMAs the file whole and an oversized one overruns the next
   tilemap in VRAM. File 0 is not offered for Layer 3, where it loads
@@ -136,7 +136,7 @@ def tilemap_fit(
 
 def offered(files: Sequence[TilemapFile], fit: TilemapFit) -> tuple[TilemapFile, ...]:
     """Every file of ``files`` that fits (:meth:`TilemapFit.holds`), in
-    catalogue order."""
+    catalog order."""
     return tuple(one for one in files if fit.holds(one))
 
 
@@ -147,7 +147,7 @@ def tilemap_file(files: Sequence[TilemapFile], number: int) -> TilemapFile | Non
 
 
 def tilemap_file_name(files: Sequence[TilemapFile], number: int) -> str:
-    """Tilemap ``number`` as the catalogue names it, else by its table:
+    """Tilemap ``number`` as the catalog names it, else by its table:
     ``LZ2 $E5``."""
     held = tilemap_file(files, number)
     return tilemap_name(number) if held is None else held.name
@@ -176,7 +176,7 @@ def tileset_file(
 
 @dataclass(frozen=True)
 class TilemapsReading:
-    """One reading of a level's two tilemaps: the catalogue, each layer's
+    """One reading of a level's two tilemaps: the catalog, each layer's
     fit and the files it offers, the file the tileset gives each (``None``
     for none) and the file a load of the level decompresses for each under
     its setting (``None`` for none, :func:`level_tilemap_files`)."""

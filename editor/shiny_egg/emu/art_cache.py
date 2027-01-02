@@ -79,7 +79,7 @@ def without_level_data(
     """``image`` with the bytes zeroed that hold or only locate level streams,
     which no art depends on: a capture places its own streams
     (``docs/editor/emulator-worker.md``). They are the runs of level files and
-    of free bytes the build labelled, the first ``rows`` rows of the level
+    of free bytes the build labeled, the first ``rows`` rows of the level
     pointer table, and the header checksum."""
     table = rom_map.rom_offset(dict(main.labels)[LEVEL_POINTERS])
     spans = [

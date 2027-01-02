@@ -66,39 +66,46 @@ ITEMS_KEY = "test/items"
 _UNREAD = -1
 
 EGGS_TIP = (
-    f"Green eggs Yoshi starts a level with. Eggs and keys together: "
-    f"{INVENTORY_SLOTS} at most."
+    "Green eggs Yoshi starts a level with.\n"
+    f"At most {INVENTORY_SLOTS} eggs and keys together."
 )
 KEYS_TIP = (
-    f"Keys Yoshi starts a level with. Eggs and keys together: "
-    f"{INVENTORY_SLOTS} at most."
+    "Keys Yoshi starts a level with.\n"
+    f"At most {INVENTORY_SLOTS} eggs and keys together."
 )
 ITEMS_TIP = (
-    f"Items on the pause screen when a level or the world map starts, "
-    f"{PAUSE_ITEM_SLOTS} at most in all."
+    "Items on the pause screen when a level or the world map starts.\n"
+    f"At most {PAUSE_ITEM_SLOTS} in all."
 )
 NO_TUTORIALS_TIP = (
-    "Skip the messages the game shows the first time Baby Mario is lost, a "
-    "flower is collected or a middle ring is passed. Hint blocks still show "
-    "theirs."
+    "Skip the messages the game shows the first time:\n"
+    "• Baby Mario is lost\n"
+    "• A flower is collected\n"
+    "• A middle ring is passed\n"
+    "Hint blocks still show theirs."
 )
 EGG_THROW_TIP = (
-    "Patient: press A to aim, press again to throw. Hasty: hold A to aim, "
-    "let go to throw. Test ROM uses the save file's setting."
+    "How Yoshi throws eggs:\n"
+    "• Patient: press A to aim, press again to throw\n"
+    "• Hasty: hold A to aim, let go to throw\n"
+    "Test ROM uses the save file's setting."
 )
 WORLDS_TIP = "The worlds Test World Map unlocks, with every stage, Extra and bonus."
 DEBUGGING_TIP = (
-    "Stop the game when it crashes or runs code it should not, and show where "
-    "and why. Helps find mistakes in patches. Up to 10% slower."
+    "Stop the game when it crashes or runs code it should not, and show where and "
+    "why.\n"
+    "• Helps find mistakes in patches\n"
+    "• Up to 10% slower"
 )
 SUPERFX_TRACE_TIP = (
-    "Show the SuperFX chip's last instructions in each crash report. 10 to 20% slower."
+    "Show the SuperFX chip's last instructions in each crash report.\n10 to 20% slower."
 )
 FREE_MOVEMENT_TIP = (
-    "Turn on the game's debug mode. In a level, hold L or R and press Up to "
-    "fly through anything with the D-pad, faster with A held; do it again to "
-    "land. In a world's fourth or eighth stage, hold only A, X, L and R to "
-    "warp to its boss."
+    "Turn on the game's debug mode.\n"
+    "• Fly through anything: hold L or R and press Up, then use the D-pad, faster "
+    "with A held; do it again to land\n"
+    "• Warp to the boss, in a world's fourth or eighth stage: hold only A, X, L and "
+    "R"
 )
 UNFOCUSED_TIP = "What the game does while another window is in front."
 #: The largest count a spin box is made wide enough for: two digits.

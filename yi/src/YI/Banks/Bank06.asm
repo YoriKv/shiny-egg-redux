@@ -20,8 +20,8 @@
 ;#   $06BCC8..$06D1A0 -- Baby Mario ($061) Init + Main + ride-Yoshi routine
 ;#                       (cry timer, off-Yoshi behavior, Kamek-bubble pickup)
 ;#   $06D1A1..$06D9BF -- Dangling Ghost ($090) Init + Main (Boo Guys hanging from sewer ceiling)
-;#   $06D9C0..$06E02A -- Caged Ghost (Snake Block variant, $193) Init + Main
-;#   $06E02B..$06E516 -- Rounded Caged Ghost ($010) Init + Main
+;#   $06D9C0..$06E02A -- Long Ghost ($193) Init + Main
+;#   $06E02B..$06E516 -- Round Ghost ($010) Init + Main
 ;#   $06E517..$06E943 -- Fort Ghost With Platform ($0D6) Init + Main (fort/castle BG variant)
 ;#   $06E944..$06F08E -- Soft Block ($0DB) Init + Main (deformable terrain block)
 ;#   $06F08F..$06FEA9 -- Sewer Ghost With Platform ($057) Init + Main (sewer BG variant)
@@ -5115,11 +5115,11 @@ DATA_06AA25:
 
 ;-------------------------------------------------------------------------
 ; Marching Milde ($0D2) -- boss Init handler.
-; Milde is the World 4-4 rolling-pink boss. Init does:
-;   - spawn the sub-sprite via CODE_03A366 (Define_YI_NorSpr0D2 + slot 4)
-;   - mirror position into the sub-slot (Y) so the head/body align
-;   - sprite-shared setup + boss-palette load (palette idx $2A)
-;   - hand off to CODE_despawn_sprite_free_slot which finishes initial bookkeeping
+; The big pink boss of the 4-4 fort. Init does:
+;   - spawn itself again through CODE_03A366, which looks for a slot from 4 down
+;   - give the new one this one's position
+;   - shared sprite setup + boss-palette load (palette idx $2A)
+;   - free the original slot (CODE_despawn_sprite_free_slot)
 ; Caller invariants: M=8, X=16. DBR is set to bank $06.
 ; Raidenthequick: init_marching_milde. See docs/yi/boss-engine.md.
 ;-------------------------------------------------------------------------
@@ -5152,26 +5152,23 @@ DATA_06AA5B:
 
 ;-------------------------------------------------------------------------
 ; Marching Milde ($0D2) -- boss Main state-pointer table.
-; 8 phase entries. Indexed by the world-shared boss-phase word $105C
-; (Yoshi-engine boss-mode state). The phases run: roll-march, jump,
-; split, mini-Mildes, defeat sequence, etc.
+; 8 phase entries, indexed by the boss-phase word $105C.
 ;-------------------------------------------------------------------------
 DATA_06AA7B:
 DATA_marching_milde_main_state_ptr:
-	dw CODE_06AA91
-	dw CODE_06AABB
-	dw CODE_06AB08
-	dw CODE_06AB1A
-	dw CODE_06AB67
-	dw CODE_06AC4C
-	dw CODE_06AD12
-	dw CODE_06AB2B
+	dw CODE_06AA91                                             ; $0: starts walking in from the right
+	dw CODE_06AABB                                             ; $2: walks in to X $C0, then lets Kamek come ($1015)
+	dw CODE_06AB08                                             ; $4: waits for Kamek to finish
+	dw CODE_06AB1A                                             ; $6: waits out its timer
+	dw CODE_06AB67                                             ; $8: sets up the growth
+	dw CODE_06AC4C                                             ; $A: grows to full size, in pulses
+	dw CODE_06AD12                                             ; $C: the fight (DATA_marching_milde_walk_state_ptr)
+	dw CODE_06AB2B                                             ; $E: once no enemy is left, ends the fight
 
 ;-------------------------------------------------------------------------
 ; Marching Milde ($0D2) -- boss Main handler.
 ; Branches through DATA_marching_milde_main_state_ptr using the boss-phase word $105C as the
-; index. The dispatch is a plain JMP (not JSR), so the called phase RTSs
-; back to whoever invoked Main.
+; index. The dispatch is a plain JMP: each phase ends Main itself, with an RTL.
 ; Raidenthequick: main_marching_milde.
 ;-------------------------------------------------------------------------
 YI_NorSpr0D2_MarchingMilde_Main:
@@ -8413,7 +8410,7 @@ CODE_06CA22:
 ;---------------------------------------------------------------------------
 
 DATA_06CA23:
-DATA_baby_mario_levelmode9_state_ptr:           ; 5-entry state table for Baby Mario in level-mode $09 (intro cutscene path)
+DATA_baby_mario_levelmode9_state_ptr:           ; 5-entry state table for Baby Mario in level mode $09 (Raphael's moon)
 	dw CODE_06CDAB
 	dw CODE_06CDEF
 	dw CODE_06CE2F
@@ -9294,9 +9291,9 @@ DATA_06D19D:
 ; Raidenthequick: init_dangling_ghost.
 ;
 ; See docs/yi/sprites/boos.md for the full Boo / ghost family breakdown.
-; Bank06 carries 5 of the 10 Boo family sprites ($010 RoundedCagedGhost,
+; Bank06 carries 5 of the 10 Boo family sprites ($010 RoundGhost,
 ; $057 SewerGhostWithPlatform, $090 DanglingGhost, $0D6 FortGhostWithPlatform,
-; $193 SnakeCagedGhost); each has its own Init/Main, no shared init body.
+; $193 LongGhost); each has its own Init/Main, no shared init body.
 ; $090 is the only family member that kidnaps baby Mario (SoundID3D).
 ;-------------------------------------------------------------------------
 YI_NorSpr090_DanglingGhost_Init:
@@ -10315,12 +10312,10 @@ CODE_06D9BD:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Snake-block Caged Ghost ($193) -- Init handler.
-; A Boo trapped inside the cage attached to a snake-block train. Init
-; is small (sub-sprite already exists when this fires).
+; Long Ghost ($193) -- Init handler.
 ;-------------------------------------------------------------------------
-YI_NorSpr193_SnakeCagedGhost_Init:
-init_caged_ghost_snake:
+YI_NorSpr193_LongGhost_Init:
+init_long_ghost:
 ;$06D9C0
 	LDA.w #$0000
 	STA.w $6040
@@ -10331,12 +10326,11 @@ init_caged_ghost_snake:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Snake-block Caged Ghost ($193) -- Main handler.
-; Tracks the snake-block parent's position and feeds the Boo's idle
-; bobbing while caged. Free-on-egg-hit elsewhere in the engine.
+; Long Ghost ($193) -- Main handler. Creeps out to the left ($18,x is how far
+; back it is), spits Woozy Guys, and is pushed back by hits; nothing defeats it.
 ;-------------------------------------------------------------------------
-YI_NorSpr193_SnakeCagedGhost_Main:
-main_caged_ghost_snake:
+YI_NorSpr193_LongGhost_Main:
+main_long_ghost:
 ;$06D9CD
 	JSR.w CODE_06DA01
 	JSR.w CODE_06DBA5
@@ -10983,12 +10977,11 @@ DATA_06E017:
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Rounded Caged Ghost ($010) -- Init handler.
-; The round-cage Boo variant (visually distinct from the snake-cage
-; one above). Raidenthequick: init_caged_ghost_round.
+; Round Ghost ($010) -- Init handler.
+; Raidenthequick: init_caged_ghost_round.
 ;-------------------------------------------------------------------------
-YI_NorSpr010_RoundedCagedGhost_Init:
-init_caged_ghost_round:                    ; Raidenthequick: init_caged_ghost_round
+YI_NorSpr010_RoundGhost_Init:
+init_round_ghost:                    ; Raidenthequick: init_caged_ghost_round
 ;$06E02B
 	LDA.w #$0020
 	STA.b $18,x
@@ -11005,11 +10998,12 @@ init_caged_ghost_round:                    ; Raidenthequick: init_caged_ghost_ro
 ;---------------------------------------------------------------------------
 
 ;-------------------------------------------------------------------------
-; Rounded Caged Ghost ($010) -- Main handler.
+; Round Ghost ($010) -- Main handler. Grows, spits Shy Guys, and shrinks when
+; hit; nothing defeats it.
 ; Raidenthequick: main_caged_ghost_round.
 ;-------------------------------------------------------------------------
-YI_NorSpr010_RoundedCagedGhost_Main:
-main_caged_ghost_round:                    ; Raidenthequick: main_caged_ghost_round
+YI_NorSpr010_RoundGhost_Main:
+main_round_ghost:                    ; Raidenthequick: main_caged_ghost_round
 ;$06E047
 	LDA.w !EXRAM_YI_Level_NorSpr_GenericTable701902|!EXRAMBankMirror,x
 	STA.b $0E
@@ -11127,7 +11121,7 @@ CODE_06E123:
 	AND.w #$000F
 	ASL
 	TAY
-	LDA.w DATA_caged_ghost_round_state_ptr,y
+	LDA.w DATA_round_ghost_state_ptr,y
 	STA.b $00
 	PER.w CODE_06E138-$01
 	JMP.w ($0000+$7960)
@@ -11136,7 +11130,7 @@ CODE_06E138:
 	RTS
 
 DATA_06E13B:
-DATA_caged_ghost_round_state_ptr:               ; 5-entry state pointer table for round caged ghost
+DATA_round_ghost_state_ptr:               ; 5-entry state pointer table for the Round Ghost
 	dw CODE_06E195
 	dw CODE_06E225
 	dw CODE_06E258
@@ -12087,8 +12081,8 @@ DATA_06E940:
 
 ;-------------------------------------------------------------------------
 ; Soft Block ($0DB) -- Init handler.
-; A deformable squishy floor/ceiling block. Yoshi sinks into it on
-; contact; release time controlled by Main's spring physics.
+; A jelly block Yoshi can stand on, push and squash. Init sets its size; the
+; column's parity indexes tables whose two entries are the same.
 ; Raidenthequick: init_soft_thing.
 ;-------------------------------------------------------------------------
 YI_NorSpr0DB_SoftBlock_Init:
@@ -12112,8 +12106,9 @@ CODE_06E950:
 
 ;-------------------------------------------------------------------------
 ; Soft Block ($0DB) -- Main handler.
-; Per-frame spring physics: tracks Yoshi-contact depth, runs damped
-; oscillation back to rest. Raidenthequick: main_soft_thing.
+; A ground pound flattens and widens it, and a push against a wall makes it
+; narrower and taller, its area constant at $0C00. It does not spring back.
+; Raidenthequick: main_soft_thing.
 ;-------------------------------------------------------------------------
 YI_NorSpr0DB_SoftBlock_Main:
 main_soft_block:                           ; Raidenthequick: main_soft_thing

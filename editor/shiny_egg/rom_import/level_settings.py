@@ -15,8 +15,8 @@ does not bring.
 list, and its content is no settings; one that holds part of it is
 :class:`~yi_tools.foreign.CannotLocate`. The list is at the place the
 identification gives. An image built without Advanced level Yoshi
-settings has no Yoshi modes: such an entry in its list is one its code never
-reads, and is skipped.
+settings has the default mode alone: a Yoshi mode entry in its list is one
+its code never reads, and is skipped.
 
 **The list is read** entry by entry to its ``$FF`` within its bank, which
 its readers do not leave; the room the build gives it ends at a label the
@@ -113,7 +113,7 @@ from yi_tools.features import (
 )
 from yi_tools.foreign import CannotLocate, Rom
 from yi_tools.level_data import ADDED_LEVELS, ANY_LEVEL
-from yi_tools.yoshi_modes import BUILT, YoshiModesError
+from yi_tools.yoshi_modes import BUILT, VALUES, YoshiModesError
 
 #: An entry's head: its level, its tag, its payload's length.
 HEAD = 3
@@ -143,8 +143,19 @@ class Settings:
     #: Whether the image holds the feature, whose code reads checkpoints: one
     #: that does not restarts every ring as the stock game does.
     carried: bool = True
-    #: The image's Yoshi modes; ``None`` for one built without them.
+    #: The image's Yoshi modes; ``None`` for one built without them, whose
+    #: default is :attr:`default`.
     modes: Modes | None = None
+    #: The default mode's numbers as the image's code loads them, in one built
+    #: without the modes.
+    default: yoshi_modes.Numbers = ()
+
+    @property
+    def mode_numbers(self) -> tuple[yoshi_modes.Numbers, ...]:
+        """The numbers of each of the image's modes, the default first."""
+        if self.modes is None:
+            return (self.default,)
+        return tuple(mode.values for mode in self.modes.all)
 
 
 def _tilemaps(payload: bytes) -> tuple[int | None, ...] | None:
@@ -364,8 +375,6 @@ def _detail(have: LevelSettings | None, want: LevelSettings | None) -> str:
         elif part == CHECKPOINTS:
             rings = quantity(len(after[part]), "middle ring")  # type: ignore[arg-type]
             said.append(f"{CHECKPOINTS} of {rings}")
-        elif part == MUSIC:
-            said.append(f"{MUSIC} ID {spelled(after[part])}")  # type: ignore[arg-type]
         elif part == PAUSE_ITEMS:
             said.append(f"{PAUSE_ITEMS} {'locked' if after[part] else 'unlocked'}")
         elif part == DOOR_EXITS:
@@ -399,24 +408,28 @@ class LevelSettingsKind:
 
     def read(self, rom: Rom) -> Reading:
         if not held(rom, ADVANCED_LEVEL_SETTINGS):
-            return Reading(Settings({}, carried=False))
+            default, claims = yoshi_modes.read_operands(rom, VALUES)
+            return Reading(Settings({}, carried=False, default=default), claims)
         address = identity(rom, ADVANCED_LEVEL_SETTINGS).place(LIST)
         at, data = rom.stream(address, carries=False)
-        modes, claims = None, ()
+        modes, default = None, ()
         if held(rom, ADVANCED_LEVEL_YOSHI_SETTINGS):
             table = identity(rom, ADVANCED_LEVEL_YOSHI_SETTINGS).place(BUILT)
             modes, claims = yoshi_modes.read(rom, table)
+        else:
+            default, claims = yoshi_modes.read_operands(rom, VALUES)
         try:
             settings, length = parse(data, None if modes is None else len(modes.added))
         except ValueError as error:
             raise CannotLocate(
                 f"{LIST} at ${address:06X} does not parse: {error}"
             ) from None
-        settings = replace(settings, modes=modes)
+        settings = replace(settings, modes=modes, default=default)
         return Reading(settings, ((at, at + length), *claims))
 
     def plan(self, theirs: Reading, stock: Reading, view: WorkspaceView) -> KindPlan:
         mine: Settings = theirs.content  # type: ignore[assignment]
+        cartridge: Settings = stock.content  # type: ignore[assignment]
         try:
             have = read_settings(view)
             declared = declared_in(view)
@@ -451,8 +464,14 @@ class LevelSettingsKind:
             for level in sorted(have.keys() | target.keys())
             if have.get(level) != target.get(level)
         ]
-        modes = yoshi_modes.wanted(mine.modes, have_modes)
-        lands += yoshi_modes.lands(have_modes, modes)
+        held_modes = mine.modes
+        if held_modes is None:
+            held_modes, refused = yoshi_modes.default_alone(
+                mine.default, cartridge.default
+            )
+            skipped += refused
+        modes = yoshi_modes.wanted(held_modes, have_modes)
+        lands += yoshi_modes.lands(have_modes, modes, cartridge.default)
         written = mode_files(view, modes)
         changed = bool(lands)
         replaces = tuple(
@@ -500,10 +519,7 @@ class LevelSettingsKind:
             for level in sorted(target.keys() | found.keys())
             if target.get(level) != found.get(level)
         )
-        if built.modes is None:  # type: ignore[attr-defined]
-            # A build without the feature holds no modes to read.
-            return said
-        return said + yoshi_modes.differences(payload.modes, built.modes)  # type: ignore[attr-defined]
+        return said + yoshi_modes.differences(payload.modes, built.mode_numbers)  # type: ignore[attr-defined]
 
 
 def _without_checkpoints(

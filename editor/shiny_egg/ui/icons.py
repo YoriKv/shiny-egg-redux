@@ -66,7 +66,7 @@ class Icon(Enum):
     UP_RIGHT = "\uf1e1"  # north_east
     DOWN_LEFT = "\uf1e5"  # south_west
     DOWN_RIGHT = "\uf1e4"  # south_east
-    CLOCKWISE = "\ue5d5"  # refresh - drawn mirrored for anticlockwise
+    CLOCKWISE = "\ue5d5"  # refresh - drawn mirrored for counterclockwise
 
 
 class PadIcon(Enum):

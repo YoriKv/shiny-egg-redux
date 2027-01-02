@@ -122,7 +122,7 @@ local function tick()
   end
 end
 
--- Milliseconds a read waits. The editor answers an RDY at once, so this only
+-- Milliseconds a read waits. The editor answers an RDY immediately, so this only
 -- bounds a stall.
 comm.socketServerSetTimeout(2000)
 

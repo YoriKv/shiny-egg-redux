@@ -133,7 +133,7 @@ CODE_Layer1Changer_Init:
 ; none, it ends itself.
 ;
 ; The sprites keep their dynamic tiles, which the stock Init takes. A tick that
-; sends drops the request for their flush, $0CF9 (CODE_bg3_tilemap_flush), and
+; sends drops the request for their flush, $0CF9 (CODE_dynamic_tile_buffer_flush), and
 ; the tick that ends the sprite makes one: in one blank with a file's $800
 ; bytes and a new tile column, the transfers run past the blank and the next
 ; frame is black. The special sprites run after the others, so the tick's

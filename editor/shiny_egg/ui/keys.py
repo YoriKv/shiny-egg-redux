@@ -2,16 +2,17 @@
 canvas's bare keys the View menu names, the keys the menus and the windows
 both register, and the arrows' steps; :func:`canvas_modifiers` and
 :func:`canvas_keys`, Shift and Ctrl for selecting and moving on the level
-canvas as Editor Settings has them; and :func:`window_keys`, a window's own
-shortcuts: what the menus, the toolbars and the windows beside them share
-without importing the menu bar."""
+canvas as Editor Settings has them; :func:`window_keys`, a window's own
+shortcuts; and :func:`asks_undo`, a field asked for Undo's or Redo's: what the
+menus, the toolbars and the windows beside them share without importing the
+menu bar."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Sequence
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QAction, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QWidget
 
@@ -99,6 +100,19 @@ def window_keys(
         for sequence in action.shortcuts():
             actions[sequence.toString()] = action
     return actions
+
+
+def asks_undo(event: QEvent) -> bool:
+    """Whether ``event`` asks a field if it keeps Undo's or Redo's key for its
+    own text: left ignored, the key is the window's shortcut."""
+    return (
+        event.type() == QEvent.Type.ShortcutOverride
+        and isinstance(event, QKeyEvent)
+        and any(
+            event.matches(key)
+            for key in (QKeySequence.StandardKey.Undo, QKeySequence.StandardKey.Redo)
+        )
+    )
 
 
 def key_text(action: QAction) -> str:

@@ -210,18 +210,15 @@ from yi_tools.patch_hooks import write_hooks
 from yi_tools.patches import HOOK_DEFINE, Patch, write_patch_dir
 from yi_tools.patches import check_built as check_built_patches
 from yi_tools.patches import checked as checked_patches
-
-# At home in yi_tools.paths; named here too for the callers that read them
-# from this module.
-from yi_tools.paths import ASSETS_DIR as ASSETS_DIR
-from yi_tools.paths import BUILD_DIR as BUILD_DIR
-from yi_tools.paths import DEFAULTS as DEFAULTS
 from yi_tools.paths import (
+    ASSETS_DIR,
+    BUILD_DIR,
+    DEFAULTS,
     GAME_FOLDER,
     GLOBAL_FOLDER,
+    SRC_DIR,
     relative_or_absolute,
 )
-from yi_tools.paths import SRC_DIR as SRC_DIR
 from yi_tools.progress import Meter, Say, share_of
 from yi_tools.rom_map import rom_offset
 from yi_tools.rom_versions import RomVersion
@@ -943,7 +940,7 @@ def build_rom(
             files = check_files(tracks)
             if root is None:
                 compiled = compile_assets(
-                    src_dir, assets_dir, output_dir, meter.within("compile"), held
+                    src_dir, assets_dir, output_dir, held, meter.within("compile")
                 )
                 result, layout, text = _lay_out_and_assemble(
                     job,
@@ -1293,7 +1290,7 @@ def _plan_audio(
     workers: int,
     sets: Sequence[PreparedSet],
     levels: Plan | None,
-    in_file: bool = False,
+    in_file: bool,
 ) -> tuple[AudioPlan, list[Path], _SetsPlaced | None]:
     """Custom-audio's layout (:mod:`yi_tools.audio_plan`): the build assembled
     once in the stand-in layout of ``Features/Defaults``, whose streams the
@@ -1485,7 +1482,7 @@ def _staged_build(
 
     def unstaged(error: AsarError) -> AsarError:
         log = None
-        if error.log_path is not None and error.log_path.is_file():
+        if error.log_path is not None:
             log = output_dir / error.log_path.name
             log.write_text(
                 real(error.log_path.read_text(encoding="utf-8")),
@@ -1496,7 +1493,7 @@ def _staged_build(
 
     try:
         compiled = compile_assets(
-            src, assets, out, meter.within("compile"), job.features
+            src, assets, out, job.features, meter.within("compile")
         )
     except AsarError as error:
         raise unstaged(error) from None

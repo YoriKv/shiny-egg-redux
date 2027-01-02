@@ -950,7 +950,7 @@ NO_SONG = "No song"
 #: The name of a music ID of the project's own with nothing on it.
 NEEDS_SET = f"{NO_SONG} (needs a song set)"
 STARTS_NO_SONG = (
-    "Starts no song: the level is silent until the game's code asks for one."
+    "Starts no song: the level stays silent until the game itself starts one."
 )
 #: Why a setting cannot be played before the project is built.
 UNBUILT = "Build the project to hear its music."
@@ -1155,8 +1155,8 @@ def _set_play(
     ``group``, to hear, or why it cannot be heard."""
     if not custom_audio(project):
         return (
-            f"{group.name} is built only with {CUSTOM_AUDIO.name} on: switch "
-            "it on and build the project to hear it."
+            f"Turn on {CUSTOM_AUDIO.name} in Project > Features and build the "
+            f"project to hear {group.name}."
         )
     start = built_start(built_sets(project).get(group.id), setting)
     if music is None or start is None:

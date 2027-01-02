@@ -29,13 +29,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QResizeEvent
 from PySide6.QtWidgets import (
     QDialog,
-    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMenu,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -53,7 +51,7 @@ from shiny_egg.ui.keys import (
     key_text,
     label_text,
 )
-from shiny_egg.ui.messages import SectionHeader, close_box, filter_line
+from shiny_egg.ui.messages import SectionHeader, close_box, filter_line, scrolled
 from shiny_egg.ui.play_window import MENUS as TEST_WINDOW_MENUS
 
 #: One titled section of the guide: ``(title, [(what, keys), ...])``.
@@ -566,9 +564,7 @@ class ShortcutGuide(QDialog):
         self._filter = filter_line("Filter")
         self._filter.textChanged.connect(self._apply_filter)
 
-        self._scroll = QScrollArea()
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll = scrolled(frame=False)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = self._build_body(2)
 
@@ -645,7 +641,7 @@ class ShortcutGuide(QDialog):
 
 class AboutDialog(QDialog):
     """Help > About: what this is, its version, who wrote it, what it is
-    built on, and the licence."""
+    built on, and the license."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)

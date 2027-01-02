@@ -119,7 +119,7 @@ DATA_map_panel_castle_bottom:
 ;
 ; Two early-exits before falling into CODE_level_select:
 ;   - $093D & $20 = SELECT held ($093D is Controller1 Data2, byetUDLR): jump to
-;     CODE_gm22_no_press_idle_tick, where the Select-held X,X,Y,B,A unlock sequence
+;     CODE_gm22_check_mini_battle_code, where the Select-held X,X,Y,B,A unlock sequence
 ;     (DATA_mini_battle_unlock_sequence) is matched. So holding Select suppresses
 ;     the normal cursor/level-select poll.
 ;   - A/B held over the two signpost tiles ($1112 == $0A/$0B; CODE_gm20_prepare_overworld

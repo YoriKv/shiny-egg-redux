@@ -82,8 +82,8 @@ PLOT_SIZE = (3 * SCREEN_CELLS, 4 * SCREEN_CELLS)
 #: :data:`CELL` is, with a screen of room left of it and two above.
 PLOT_RECORD = (SCREEN_CELLS, 2 * SCREEN_CELLS)
 #: The cells a footprint keeps from its plot's edge, so that no two plots'
-#: footprints are neighbours: a stamp reads the cells beside its own
-#: (``docs/yi/level-data-engine.md`` "Behavioural patterns").
+#: footprints are neighbors: a stamp reads the cells beside its own
+#: (``docs/yi/level-data-engine.md`` "Behavioral patterns").
 PLOT_MARGIN = 2
 #: Every plot of a level, in rows; a load of several objects holds one in
 #: each at most.
@@ -114,7 +114,7 @@ class Companion:
 #: What a sprite's picture needs stamped beside it, by sprite ID; nothing
 #: for one not named. The Boo Guys carrying a bomb scan their row for a
 #: marker tile and hang without one (``docs/yi/sprite-capture.md``): extended
-#: object $0F's markers, where level $7A puts them round its records at
+#: object $0F's markers, where level $7A puts them around its records at
 #: cells $2B and $31. The scan reads the one nine cells away; the two
 #: behind it are inside the art key's window
 #: (``shiny_egg.emu.art_session.ART_WINDOW``), so the art is not kept under the
@@ -316,7 +316,7 @@ def object_picture(snapshot: LevelSnapshot) -> Raster | None:
 
 
 def cropped(raster: Raster, cells: Collection[int]) -> Raster:
-    """The part of ``raster``, a level's picture, in the box round
+    """The part of ``raster``, a level's picture, in the box around
     ``cells``, :func:`~shiny_egg.level_snapshot.cell_index` numbers."""
     xs, ys = zip(*map(cell_of, cells), strict=True)
     left, top = min(xs) * CELL_SIDE, min(ys) * CELL_SIDE

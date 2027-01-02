@@ -4,7 +4,7 @@
 ;# Companion to NormalSpriteIDs.asm but for the level-data engine's EXTENDED-object dispatch.
 ;# When the level-data parser at Bank10 CODE_108BAF reads a leading $00 byte from the object stream,
 ;# it consumes a 4-byte record:
-;#       $00, XXXXYYYY, xxxxyyyy, IIIIIIII
+;#       $00, YYYYXXXX, yyyyxxxx, IIIIIIII
 ;# and dispatches via the 255-entry table DATA_128000 (in Bank12) using the trailing ext-ID byte.
 ;# Each table entry is `dw CODE_xxx-$01`, with the standard 65816 PHA/RTL "pulled-pointer + 1"
 ;# convention. The selected Bank12 init handler sets up walker parameters ($2A column extent,
@@ -14,12 +14,12 @@
 ;#
 ;# Range coverage:
 ;#   $00-$09   default common-orientation single tile (CODE_extobj_handler_default_00_09; per-extent table DATA_default_handler_extents). Per-ID objects are jungle-course leaves (left/right/small/2-leaf; widths vary per ID).
-;#   $0A-$0B   single-tile stamp variant 2 (CODE_extobj_handler_single_tile_variant_2)
-;#   $0C       single-tile stamp variant 3 (4-row column; CODE_extobj_handler_single_tile_variant_3)
+;#   $0A-$0B   2x2 stamp (CODE_extobj_handler_2x2_stamp)
+;#   $0C       2x4 stamp (CODE_extobj_handler_2x4_stamp)
 ;#   $0D-$0E   8x16 block (CODE_extobj_handler_8x16_block)
 ;#   $0F       single-cell direct dispatch (CODE_extobj_handler_single_cell_dispatch)
 ;#   $10       16x32 block (CODE_extobj_handler_16x32_block)
-;#   $11       1x1 block (CODE_extobj_handler_1x1_block)
+;#   $11       2x1 block (CODE_extobj_handler_2x1_block)
 ;#   $12-$13   pair-of-tiles dispatch via DATA_128920 (CODE_extobj_handler_pair_dispatch)
 ;#   $14-$15   slope-pair dispatch via DATA_12893F + DATA_128943 (CODE_extobj_handler_slope_pair)
 ;#   $16-$1F   individual stampers (CODE_extobj_handler_stake_single..CODE_extobj_handler_double_teleport_door, 10 unique bodies)
@@ -67,7 +67,7 @@
 ;#   $FB       CODE_extobj_FB_share_screen_page action: the screen the cell byte names shows the record's screen's page ($6CAA,$1C -> $6CAA,$1B)
 ;#   $FC       CODE_extobj_FC_vestigial_noop action: pure RTL no-op
 ;#   $FD       CODE_extobj_FD_clear_map16_cell action: stamp single empty/clear tile ($0000) at object position via CODE_extobj_stamp_clear_cell
-;#   $FE       CODE_extobj_FE_set_babymario_float_limit action: set bit 7 on $6CAA,$1C (Baby Mario float-limit flag; stops the lost-Baby bubble drifting into the marked screen)
+;#   $FE       CODE_extobj_FE_set_scroll_stop action: make the record's screen a scroll stop (bit 7 of its $6CAA,x byte)
 ;#   $FF       CODE_extobj_FF_free_screen_page, through slot 0 of DATA_standard_object_init_ptrs, which follows the
 ;#             table's 255 entries: takes the record's screen's page away and zeroes it
 ;#
@@ -109,19 +109,19 @@
 !Define_YI_ExtObj09_JungleLeaf9 = $09	; Init CODE_extobj_handler_default_00_09; per-cell CODE_extobj_default_percell+$28 | Jungle-leaf decoration variant 9 (width 2, height 3).
 
 ;-----------------------------------------------------------------------------------------------
-; $0A-$0B: Triple-leaf / jungle bush variant 2 (CODE_extobj_handler_single_tile_variant_2)
-; INC $2A / INC $2E (extents += 1), $15 masked to bit 0 then shifted (orientation selects variant).
+; $0A-$0B: Triple-leaf / jungle bush variant 2 (CODE_extobj_handler_2x2_stamp)
+; 2x2 (INC $2A / INC $2E, from 1), $15 masked to bit 0 then shifted (orientation selects variant).
 ; Per-cell stamper CODE_12A4C9 indexes a 16-bit pointer table for orientation-specific shapes.
 ;-----------------------------------------------------------------------------------------------
-!Define_YI_ExtObj0A_TripleLeafBushA = $0A	; Init CODE_extobj_handler_single_tile_variant_2; per-cell CODE_12A4C9 | Triple-leaf jungle bush, orientation A.
-!Define_YI_ExtObj0B_TripleLeafBushB = $0B	; Init CODE_extobj_handler_single_tile_variant_2; per-cell CODE_12A4C9 | Triple-leaf jungle bush, orientation B.
+!Define_YI_ExtObj0A_TripleLeafBushA = $0A	; Init CODE_extobj_handler_2x2_stamp; per-cell CODE_12A4C9 | Triple-leaf jungle bush, orientation A.
+!Define_YI_ExtObj0B_TripleLeafBushB = $0B	; Init CODE_extobj_handler_2x2_stamp; per-cell CODE_12A4C9 | Triple-leaf jungle bush, orientation B.
 
 ;-----------------------------------------------------------------------------------------------
-; $0C: Vine column (CODE_extobj_handler_single_tile_variant_3)
-; 4-row vertical stamp ($2A++, $2E=4). Per-cell CODE_12A4EC picks one of 4 tile-IDs from
-; DATA_12A4E4 ($920F,$9066,$9076,$9086) keyed by row position $2C, with a $9216 -> $9213 remap.
+; $0C: Vine column (CODE_extobj_handler_2x4_stamp)
+; 2 columns x 4 rows ($2A++, $2E=4). Per-cell CODE_12A4EC takes the row's tile-ID from
+; DATA_12A4E4 ($920F,$9066,$9076,$9086), or $9213 over a $9216 cell, and adds the column $28.
 ;-----------------------------------------------------------------------------------------------
-!Define_YI_ExtObj0C_JungleVine = $0C	; Init CODE_extobj_handler_single_tile_variant_3; per-cell CODE_12A4EC | Hanging jungle vine (4-row column, top/middle/end caps).
+!Define_YI_ExtObj0C_JungleVine = $0C	; Init CODE_extobj_handler_2x4_stamp; per-cell CODE_12A4EC | Hanging jungle vine (2 columns x 4 rows, top/middle/end caps).
 
 ;-----------------------------------------------------------------------------------------------
 ; $0D-$0E: 8x16 large terrain block (CODE_extobj_handler_8x16_block)
@@ -147,11 +147,11 @@
 !Define_YI_ExtObj10_PrinceFroggyThroat = $10	; Init CODE_extobj_handler_16x32_block; per-cell CODE_12A665 | Prince Froggy's throat (large 16x32 shaft -- the I-shaped centre passage).
 
 ;-----------------------------------------------------------------------------------------------
-; $11: 1x1 minimal block (CODE_extobj_handler_1x1_block)
+; $11: 2x1 block (CODE_extobj_handler_2x1_block)
 ; $2A=2, $2E=1. Per-cell CODE_12A68B writes ($28 + $7797), so the tile-ID column-varies by base $7797.
 ; Used as the small "guru-guru" / rotating centre marker.
 ;-----------------------------------------------------------------------------------------------
-!Define_YI_ExtObj11_SeesawRotatingCenter = $11	; Init CODE_extobj_handler_1x1_block; per-cell CODE_12A68B | Seesaw holder / rotating centre; tile = $7797 + column index.
+!Define_YI_ExtObj11_SeesawRotatingCenter = $11	; Init CODE_extobj_handler_2x1_block; per-cell CODE_12A68B | Seesaw holder / rotating centre; tile = $7797 + column index.
 
 ;-----------------------------------------------------------------------------------------------
 ; $12-$13: Pair-tile suspension/bridge dispatch (CODE_extobj_handler_pair_dispatch)
@@ -617,6 +617,6 @@
 !Define_YI_ExtObjFB_SharePageAction = $FB	; Init CODE_extobj_FB_share_screen_page | ACTION: copy $6CAA,$1C -> $6CAA,$1B: the screen the cell byte names shows the record's screen's page.
 !Define_YI_ExtObjFC_NoOpAction = $FC	; Init CODE_extobj_FC_vestigial_noop | ACTION: pure RTL no-op (placeholder / vestigial action slot).
 !Define_YI_ExtObjFD_ClearTileAction = $FD	; Init CODE_extobj_FD_clear_map16_cell; single-cell via Bank12:CODE_extobj_stamp_clear_cell | ACTION: stamp tile $0000 (clear / empty tile) at the placed cell.
-!Define_YI_ExtObjFE_BabyMarioFloatLimitAction = $FE	; Init CODE_extobj_FE_set_babymario_float_limit | ACTION: set bit 7 ($80) on $6CAA,$1C, the per-screen page-cache byte. Bit 7 is independent of the page number (masked off via AND #$3F) and flags "treat this screen as not-loaded". Read ONLY by the Baby Mario float limiter (CODE_06C281, main_baby_mario) -- which zeroes the lost-Baby bubble's speed there to cap its float -- plus a minor SuperFX render gate (CODE_0EFE7F). Scroll / item-memory / screen-exit all ignore bit 7.
+!Define_YI_ExtObjFE_ScrollStopAction = $FE	; Init CODE_extobj_FE_set_scroll_stop | ACTION: make the record's screen a scroll stop: set bit 7 of its byte in !EXRAM_YI_Level_ScreenIDTable, the page (bits 0-5) kept. The camera stops at it (FXCODE_0994D7), not just the lost-Baby bubble (CODE_06C281); Fishin' Lakitu does not come in over it (CODE_0EFE7F).
 
 !Define_YI_ExtObjFF_FreePageAction = $FF	; Init CODE_extobj_FF_free_screen_page, slot 0 of DATA_standard_object_init_ptrs | ACTION: take the record's screen's page away and zero it; the next screen given a page can get it.

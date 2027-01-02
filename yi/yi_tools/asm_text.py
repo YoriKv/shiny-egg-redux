@@ -87,7 +87,7 @@ def font(table: str) -> dict[str, int]:
 
 
 def characters(table: Mapping[str, int]) -> dict[int, str]:
-    """``table`` (:func:`font`) the other way round: each byte's character."""
+    """``table`` (:func:`font`) the other way around: each byte's character."""
     return {code: character for character, code in table.items()}
 
 
@@ -352,6 +352,14 @@ def quoted(data: bytes, names: Mapping[int, str]) -> list[str]:
             values.append(f"${byte:02X}")
     close()
     return values
+
+
+def close_run(rows: list[str], run: bytearray, names: Mapping[int, str]) -> None:
+    """Add the glyphs of ``run``, if any, to ``rows`` as a ``db`` row
+    (:func:`quoted`), and empty it."""
+    if run:
+        rows.append("\tdb " + ",".join(quoted(bytes(run), names)))
+        run.clear()
 
 
 def bodies(

@@ -1932,7 +1932,8 @@ DATA_109085:
 ; CODE_init_new_column -- InitNewColumn (raid: CODE_init_new_column).
 ; Computes destination VRAM column address in the two-screen-relative
 ; tile buffer, then invokes LoadPartialColumn twice (upper half, then
-; lower half) to copy 16 vertical Map16 indices from level data.
+; lower half) to copy 16 vertical Map16 indices from level data, and has
+; FXCODE_09F9E8 turn those cells into the BG1 tile words for the DMA.
 ;-------------------------------------------------------------------------
 CODE_init_new_column:
 CODE_109089:
@@ -2074,8 +2075,9 @@ DATA_10915F:
 ; CODE_init_new_row -- InitNewRow (raid: CODE_init_new_row). Mirror of InitNewColumn.
 ; Computes destination VRAM row address in the two-screen tile buffer,
 ; then invokes LoadPartialRow twice (left half, then right half) to copy
-; 16 horizontal Map16 indices from level data when the camera crosses a
-; 16-pixel row boundary.
+; the row's Map16 indices from level data when the camera crosses a
+; 16-pixel row boundary, and has FXCODE_09FA68 turn those cells into the BG1
+; tile words for the DMA.
 ;-------------------------------------------------------------------------
 CODE_init_new_row:
 CODE_109163:
@@ -2220,7 +2222,7 @@ CODE_109247:
 
 ;-------------------------------------------------------------------------
 ; CODE_init_per_tileset_template_slots -- populate the sparse WRAM region
-; $00:19DA-$00:1DFC with per-tileset Map16-ID anchors used by Bank13
+; $00:19DA-$00:1DFF with per-tileset Map16-ID anchors used by Bank13
 ; cell-stamp handlers for shape detection (flat-floor centers, slope
 ; segments, pipe tops, etc.). Driven by DATA_per_tileset_template_table
 ; (Tables/PerTilesetTemplateTable.asm): walks 77 records, looks up each family's anchor

@@ -174,7 +174,7 @@ def held_graphics(view: WorkspaceView) -> Held:
     """The pending changes to graphics files, pictures and raw forms, in
     ``view``: what a tilemap's drawing reads of the workspace beyond the disk
     and its tilemaps. A change under the tilemaps' folder is a graphics
-    file's where the catalogue says so (a Mode 7 character set's)."""
+    file's where the catalog says so (a Mode 7 character set's)."""
     held = held_assets(view.changes)
     if any(relative.is_relative_to(TILEMAPS_FOLDER) for relative, _ in held):
         known = by_relative_in(view)

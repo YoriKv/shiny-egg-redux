@@ -318,7 +318,7 @@ def ending_picture(items: Sequence[EndingItem], font: Font) -> Raster:
 #: What a space between two letters adds to the first's advance: the gap
 #: the stock pages put between words.
 CREDITS_SPACE = 8
-#: The x a line without ``[at x y]`` is centred on, and how far below the
+#: The x a line without ``[at x y]`` is centered on, and how far below the
 #: line before it goes.
 CREDITS_CENTRE = 128
 CREDITS_LINE_STEP = 16
@@ -377,7 +377,7 @@ def _gap(extras: list[int], extra: int, number: int) -> None:
 def parse_credits(text: str, font: Font) -> tuple[CreditsLine, ...]:
     """The page ``text`` spells. Each letter advances by its width, a space
     after it adding :data:`CREDITS_SPACE` and ``[gap n]`` ``n``; a line with no
-    ``[at x y]`` is centred on :data:`CREDITS_CENTRE`,
+    ``[at x y]`` is centered on :data:`CREDITS_CENTRE`,
     :data:`CREDITS_LINE_STEP` below the line before."""
     lines: list[CreditsLine] = []
     for number, line in enumerate(text.split("\n"), 1):

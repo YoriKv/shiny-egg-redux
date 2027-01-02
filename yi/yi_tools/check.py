@@ -17,7 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from yi_tools.build import ASSETS_DIR, BUILD_DIR, SRC_DIR, build_rom
+from yi_tools.build import build_rom
+from yi_tools.paths import ASSETS_DIR, BUILD_DIR, SRC_DIR
 from yi_tools.rom_versions import version as rom_version
 from yi_tools.symbol_build import stale_symbols
 

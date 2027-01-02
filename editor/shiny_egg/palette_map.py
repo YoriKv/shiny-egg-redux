@@ -16,7 +16,7 @@ followed.
 
 **Nothing is offered that the capture does not confirm**
 (:func:`provenance`): an entry whose captured color is not the blob's word
-at the modelled offset has no source. An animated row, a fade, a palette
+at the modeled offset has no source. An animated row, a fade, a palette
 changer, a boss's own palette each come back unsourced rather than as a
 wrong edit. A match confirms the model was not contradicted; two offsets may
 hold one color.
@@ -28,8 +28,8 @@ design. Qt-free.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from shiny_egg.background import RAMP_LINES, fixed_colors
@@ -105,7 +105,7 @@ BANK17 = Path("YI/Banks/Bank17.asm")
 #: ``!Define_YI_BonusID_*``: each bonus game's ``CurrentBonusGame``.
 BONUS_IDS = Path("YI/Constants/BonusIDs.asm")
 _BONUS_ID = "Define_YI_BonusID_"
-#: The files the palette catalogue is read from: the tables, then the blob.
+#: The files the palette catalog is read from: the tables, then the blob.
 SOURCES = (
     BANK00,
     BANK01,
@@ -358,20 +358,26 @@ class PaletteTables:
     copies: Mapping[str, tuple[Copy, ...]]
     #: Each bonus game's pointers, by ``CurrentBonusGame``
     #: (:data:`BONUS_SLOTS`).
-    bonus: tuple[tuple[int, ...], ...] = ()
+    bonus: tuple[tuple[int, ...], ...]
     #: Each bonus game's name, by ``CurrentBonusGame`` halved, from its
     #: ``!Define_YI_BonusID_`` define: ``FlipCards`` is "Flip Cards".
-    bonus_names: tuple[str, ...] = ()
+    bonus_names: tuple[str, ...]
     #: Each of :data:`SCREEN_LOADS`' programs (:func:`screen_load`).
-    screens: Mapping[str, ScreenLoad] = field(default_factory=dict)
+    screens: Mapping[str, ScreenLoad]
     #: The CGRAM entries :data:`RUN_OVER`'s routines write over, by screen.
-    run_over: Mapping[str, frozenset[int]] = field(default_factory=dict)
+    run_over: Mapping[str, frozenset[int]]
     #: Each animation palette's copies, by its header value
     #: (:func:`animations`).
-    animations: tuple[tuple[Animated, ...], ...] = ()
+    animations: tuple[tuple[Animated, ...], ...]
     #: Where each run of a boss's palette starts, by the palette's title
     #: (:data:`~shiny_egg.boss_palettes.BOSSES`).
-    bosses: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    bosses: Mapping[str, tuple[int, ...]]
+
+
+def header_bits(read: Callable[[Path], bytes]) -> bytes:
+    """:attr:`PaletteTables.header_bits` alone."""
+    path, start, end = _TABLES["header_bits"]
+    return asm_data.run(read(path).decode("utf-8"), start, end, path.as_posix()).data
 
 
 def read_tables(read: Callable[[Path], bytes]) -> PaletteTables:
@@ -445,6 +451,16 @@ _LOOP_END = re.compile(r"\s*B(?:CC|PL)\.b\s+\w+\s*", re.IGNORECASE)
 _END = re.compile(r"\s*(?:RTS|RTL)\b.*")
 
 
+def _routine_code(text: str, routine: str) -> Iterator[str]:
+    """Each line of ``text`` after the label ``routine``, its code alone;
+    raises unless ``text`` has the routine."""
+    found = asm_lex.label_lines(text, routine)
+    if not found:
+        raise ValueError(f"the source has no routine {routine}")
+    for line in text[found[0] :].splitlines()[1:]:
+        yield asm_lex.code(line)
+
+
 def copy_loop(text: str, routine: str, blob: asm_data.Run) -> tuple[Copy, ...]:
     """The colors ``routine`` of ``text`` copies from the blob to the palette
     mirror in its first loop over X that does: each ``LDA.l`` of a blob label
@@ -452,14 +468,10 @@ def copy_loop(text: str, routine: str, blob: asm_data.Run) -> tuple[Copy, ...]:
     address, a copy of a row from CGRAM entry ``n``, as many colors as the
     loop runs -- up to a ``CPX #``, or down from an ``LDX #`` to 0. The
     loop ends at its branch back."""
-    found = asm_lex.label_lines(text, routine)
-    if not found:
-        raise ValueError(f"the source has no routine {routine}")
     sources: list[tuple[int, int]] = []
     label = None
     count = None
-    for line in text[found[0] :].splitlines()[1:]:
-        code = asm_lex.code(line)
+    for code in _routine_code(text, routine):
         if _END.fullmatch(code) or (sources and _LOOP_END.fullmatch(code)):
             break
         if load := _LOAD_X.fullmatch(code):
@@ -505,14 +517,10 @@ def screen_load(text: str, routine: str) -> ScreenLoad:
     CODE_load_palettes`` or ``JSL.l CODE_00BB05``), and the ``LDX.b #``
     before the first ``JSL.l CODE_init_scene_regs`` after, up to its
     return."""
-    found = asm_lex.label_lines(text, routine)
-    if not found:
-        raise ValueError(f"the source has no routine {routine}")
     start = None
     loaded = None
     row = None
-    for line in text[found[0] :].splitlines()[1:]:
-        code = asm_lex.code(line)
+    for code in _routine_code(text, routine):
         if loaded is None:
             if given := _LOAD_START.fullmatch(code):
                 start = int(given[1], 16)
@@ -544,12 +552,8 @@ def run_over(text: str, routine: str, counts: Sequence[int]) -> frozenset[int]:
     stores to ``YI_Global_PaletteMirror[$n]`` up to its return, ``n`` on,
     as many as ``counts`` says for the store; raises unless it has as many
     stores as ``counts``."""
-    found = asm_lex.label_lines(text, routine)
-    if not found:
-        raise ValueError(f"the source has no routine {routine}")
     firsts = []
-    for line in text[found[0] :].splitlines()[1:]:
-        code = asm_lex.code(line)
+    for code in _routine_code(text, routine):
         if _END.fullmatch(code):
             break
         if store := _MIRROR_STORE.fullmatch(code):
@@ -575,13 +579,19 @@ def moves_scene_backdrop(scene: int | None, tables: PaletteTables) -> bool:
     return tables.scene_registers[row + _MOVES_BACKDROP] != 0
 
 
+def _backdrop_moved(found: Sequence[Write]) -> tuple[Write, Write]:
+    """The writes that move ``found``'s backdrop color to entry :data:`ROW`
+    and make entry 0 black."""
+    backdrop = last_writes(found)[0]
+    return Write(ROW, backdrop.slot, backdrop.offset), Write(0, None, None)
+
+
 def screen_writes(load: ScreenLoad, tables: PaletteTables) -> tuple[Write, ...]:
     """Every color a screen's load writes, in order: its program, then the
     backdrop's move where its scene makes one."""
     found = writes(program(tables.layout, load.start))
     if moves_scene_backdrop(load.scene, tables):
-        backdrop = last_writes(found).get(0, Write(0, None, None))
-        found += (Write(ROW, backdrop.slot, backdrop.offset), Write(0, None, None))
+        found += _backdrop_moved(found)
     return found
 
 
@@ -992,8 +1002,7 @@ def moves_backdrop(fields: Sequence[int], tables: PaletteTables) -> bool:
     mode = fields[MODE_FIELD]
     if mode == LEVEL_MODE_0A:
         return False
-    row = tables.scene_layouts[tables.levelmode_index[mode] // WORD]
-    return tables.scene_registers[row + _MOVES_BACKDROP] != 0
+    return moves_scene_backdrop(tables.levelmode_index[mode], tables)
 
 
 @dataclass(frozen=True)
@@ -1045,8 +1054,7 @@ def level_writes(fields: Sequence[int], tables: PaletteTables) -> tuple[Write, .
     then the backdrop's move (:func:`moves_backdrop`)."""
     found = writes(program(tables.layout, level_program(fields)))
     if moves_backdrop(fields, tables):
-        backdrop = last_writes(found)[0]
-        found += (Write(ROW, backdrop.slot, backdrop.offset), Write(0, None, None))
+        found += _backdrop_moved(found)
     return found
 
 

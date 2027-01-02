@@ -1,22 +1,23 @@
 ;#############################################################################################################
 ;# yi/src/YI/SuperFX/Banks/Bank0B.asm -- SuperFX/GSU-2 program bank $0B ($0B:8000-$0B:FFFF, ROM 64 KB).
 ;#
-;# This bank is mostly DATA for the SuperFX player + rasterisers PLUS the long tail of
-;# per-rasteriser routines. The opening 256-byte tables at $0B:8000 / $0B:8100 are
-;# 16-bit pseudo-sin/cos tables (256 entries each, stored as little-endian byte pairs).
+;# This bank holds the player's physics, a program per form, after two sine tables and
+;# the math and small jobs the sprites call. The player's tables are in bank $0A.
 ;#
-;# Bank0B is the largest bank by file size (~15,400 lines) but most of that is data --
-;# ~1,200 anonymous CODE_/DATA_ labels, of which most are short helpers.
-;#
-;# Contents at a glance:
-;#   $0B:8000 DATA_wcos_table             -- 256-byte 16-bit cosine quadrant (1/4 turn)
-;#   $0B:8100 DATA_wsin_table             -- 1024-byte 16-bit sine (4 quadrants, full table)
-;#   $0B:8500 CODE_polar_proj_check       -- polar (angle, length) -> (x, y) projection + bound test
-;#   $0B:855B CODE_polar_to_xy_simple     -- short polar -> XY for simple effect velocity calcs
-;#   $0B:8500..$0B:FFFF              -- Code: per-rasteriser tail of the 32-px family,
-;#                                      pipe enter/exit variants, coin / kill / spike
-;#                                      surface-cross implementations, plus boss-specific
-;#                                      effect helpers (e.g. Hookbill OAM tail).
+;# Contents, in order:
+;#   DATA_wcos_table                 -- 16-bit cosine, 128 entries: 1/4 turn of 512 steps
+;#   DATA_wsin_table                 -- 16-bit negated sine, 512 entries: a full turn
+;#   CODE_polar_proj_check           -- polar (angle, length) -> (x, y) projection + bound test
+;#   CODE_polar_to_xy_simple         -- short polar -> XY for simple effect velocity calcs
+;#   CODE_0B8578 to CODE_0B96EA      -- multiplies (CODE_mult16_rounded) and jobs of single
+;#                                      sprites
+;#   CODE_0B9800 to CODE_0BBD06      -- the other forms: helicopter, submarine, Super Baby
+;#                                      Mario, train, Mole, skiing, plane, car
+;#   CODE_0BC71B                     -- the player's frame: runs the form's routine from
+;#                                      DATA_0BC794, Yoshi's being CODE_0BC7BC
+;#   CODE_0BCCBF to CODE_0BE463      -- Yoshi's steps: gravity, movement, level probes,
+;#                                      buttons, tongue and egg throw
+;#   CODE_gsu_spawn_sprite onward    -- sprite spawns
 ;#
 ;# See also:
 ;#   chip/ys_mplay.asm   -- main player physics calculation
@@ -63,7 +64,7 @@ endmacro
 ; little-endian signed 16-bit entries. DATA_wcos_table spans $0B:8000..$0B:80FF
 ; (256 bytes = 128 entries, one 1/4-turn quadrant). DATA_wsin_table spans
 ; $0B:8100..$0B:84FF (1024 bytes = 512 entries, four quadrants worth) so the
-; consumers can index by raw angle without wrapping. SIN[a] == COS[a - 64].
+; consumers can index by raw angle without wrapping. SIN[a] == COS[a + 128].
 
 DATA_0B8000:
 DATA_wcos_table:                         ; 16-bit cosine quadrant (128 entries, low/high byte)
@@ -85,7 +86,7 @@ DATA_wcos_table:                         ; 16-bit cosine quadrant (128 entries, 
 	db $19,$00,$16,$00,$13,$00,$10,$00,$0D,$00,$09,$00,$06,$00,$03,$00
 
 DATA_0B8100:
-DATA_wsin_table:                         ; 16-bit sine (512 entries, 4-quadrant, low/high byte)
+DATA_wsin_table:                         ; 16-bit negated sine (512 entries, 4-quadrant, low/high byte)
 	db $00,$00,$FD,$FF,$FA,$FF,$F7,$FF,$F3,$FF,$F0,$FF,$ED,$FF,$EA,$FF
 	db $E7,$FF,$E4,$FF,$E1,$FF,$DE,$FF,$DA,$FF,$D7,$FF,$D4,$FF,$D1,$FF
 	db $CE,$FF,$CB,$FF,$C8,$FF,$C5,$FF,$C2,$FF,$BF,$FF,$BC,$FF,$B9,$FF
@@ -11562,7 +11563,7 @@ CODE_0BD974:
 	LMS R11, ($62)
 	JMP R11 : NOP
 
-; --- Tag 18, stood on: spawns NorSpr121 NumberPlatformExplosion (sound
+; --- Tag 18, stood on: spawns NorSpr121 NumberPlatformCountdown (sound
 ; StepOnNumberPlatform) and stops with $0E to change the tile.
 CODE_0BD979:
 	FROM R2

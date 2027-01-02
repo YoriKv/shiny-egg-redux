@@ -59,7 +59,7 @@ class Stack:
     caption: str = ""
     #: The levels that show the value best, by ID, at most :data:`EXAMPLES`.
     examples: tuple[int, ...] = ()
-    #: The SNES background mode the value sets, 0-7; the catalogue reads it
+    #: The SNES background mode the value sets, 0-7; the catalog reads it
     #: for every value of a field with a reference.
     mode: int = 1
 

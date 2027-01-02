@@ -19,13 +19,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
-    QScrollArea,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -35,7 +33,7 @@ from shiny_egg.raster import Raster
 from shiny_egg.strings_font import Font, Token, glyph_picture
 from shiny_egg.strings_kinds import GROUPS, Edit, Entry, Kind, Reading
 from shiny_egg.text_search import holds_words
-from shiny_egg.ui.messages import filter_line, heading
+from shiny_egg.ui.messages import filter_line, heading, scrolled
 from shiny_egg.ui.render import raster_to_image
 from shiny_egg.ui.searchable_combo import StillComboBox
 
@@ -55,17 +53,6 @@ SIDE_WIDTH = 240
 def pixmap(raster: Raster, scale: int = PREVIEW_SCALE) -> QPixmap:
     image = raster_to_image(raster)
     return QPixmap.fromImage(image.scaled(raster.width * scale, raster.height * scale))
-
-
-def scrolled(widget: QWidget) -> QScrollArea:
-    """``widget`` in a frameless scroll area that resizes it: it scrolls
-    rather than holding the window open."""
-    area = QScrollArea()
-    area.setWidget(widget)
-    area.setWidgetResizable(True)
-    area.setFrameShape(QFrame.Shape.NoFrame)
-    area.setMinimumWidth(SIDE_WIDTH)
-    return area
 
 
 class TokenStrip(QWidget):
@@ -93,7 +80,7 @@ class TokenStrip(QWidget):
             combo = StillComboBox(name)
             combo.label = name
             combo.setObjectName(f"group_{name}")
-            combo.setToolTip(f"Insert a token from {name} at the cursor")
+            combo.setToolTip(f"Insert a token from {name} at the cursor.")
             combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             for token, written, icon in tokens:
                 combo.addItem(icon, f"[{token.name}]  {token.label}", written)
@@ -191,7 +178,8 @@ class TextTab(QSplitter):
             (self.preview, 0),
         ):
             column.addWidget(widget, stretch)
-        self.side = scrolled(right)
+        self.side = scrolled(right, frame=False)
+        self.side.setMinimumWidth(SIDE_WIDTH)
         self.addWidget(self.side)
         self.setStretchFactor(1, 1)
         self.setChildrenCollapsible(False)

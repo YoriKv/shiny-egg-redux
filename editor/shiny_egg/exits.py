@@ -31,7 +31,7 @@ ARRIVALS = {
 
 #: Each of :data:`~shiny_egg.objects.MINI_BATTLES` by name, from the
 #: routines ``DATA_bandit_minigame_init_ptrs`` names and the title cards the
-#: game shows for it. The empty ones' routines return at once.
+#: game shows for it. The empty ones' routines return immediately.
 BATTLE_NAMES = dict(
     zip(
         MINI_BATTLES,

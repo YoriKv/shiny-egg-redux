@@ -78,7 +78,7 @@ from shiny_egg.pixel_tools import (
 from shiny_egg.ui import pixel_clipboard
 from shiny_egg.ui.color_change import ColorChange
 from shiny_egg.ui.keys import Keys
-from shiny_egg.ui.messages import Choice
+from shiny_egg.ui.messages import Choice, top_label
 from shiny_egg.ui.pixel_canvas import PixelSheet
 from shiny_egg.ui.render import indexed_to_image
 from shiny_egg.ui.settings import load_enum_setting, save_enum_setting
@@ -95,14 +95,14 @@ if TYPE_CHECKING:
 type Usage = Callable[[GraphicsFile, int], Mapping[int, int]]
 
 HINT = (
-    "Paint with the tools on the left (keys 1 to 9, and 0); right-click "
-    "picks the color under the pointer. The pens are the palette row's colors, which "
-    "are not saved with the file; double-click one to change that color in "
-    "the game, which the project's Undo can take back. Edits stay in this "
-    "window until Save (Ctrl+S) writes them to the project, and Undo here "
-    "covers only this window. In a layer, painting a tile paints it "
-    "everywhere the layer shows it, always in that tile's own palette, and "
-    "hatched tiles are in no graphics file and cannot be painted."
+    "• Right-click: pick the color under the pointer\n"
+    "• Pens: the palette row's colors, which are not saved with the file; "
+    "double-click one to change that color in the game (the project's Undo takes it "
+    "back)\n"
+    "• In a layer: a painted tile changes everywhere the layer shows it, always in "
+    "its own palette; hatched tiles are in no graphics file and cannot be painted\n"
+    "• Save (Ctrl+S): write your edits to the project; Undo here covers only this "
+    "window"
 )
 #: Said for paint on a tile drawn in another palette than the pen's.
 OTHER_ROW = (
@@ -219,12 +219,7 @@ class PixelsPane(QWidget):
         # An editing view, unlike the sheets that list tiles.
         self.area.wheel_follows_setting = True
         self.pages.addWidget(self.area)
-        self.message = QLabel()
-        self.message.setWordWrap(True)
-        self.message.setAlignment(
-            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
-        )
-        self.message.setMargin(8)
+        self.message = top_label(margin=8)
         self.pages.addWidget(self.message)
         working.addWidget(self.pages, 1)
         side = QVBoxLayout()
@@ -371,11 +366,11 @@ class PixelsPane(QWidget):
         self._inert = ""
         self.pages.setCurrentWidget(self.area)
 
-    def show_still(self, image: QImage, cell: tuple[int, int], why: str) -> None:
+    def show_still(self, image: QImage, why: str) -> None:
         """``image`` on the canvas, as Tiles shows it there, taking no
         paint: ``why`` is said for a press or a key."""
         self._inert = why
-        self.sheet.set_sheet(image, None, cell)
+        self.sheet.set_sheet(image, None, (8, 8))
         self.sheet.set_locked(())
         self.sheet.set_marquee(None)
         self.sheet.set_preview(None)
@@ -497,7 +492,7 @@ class PixelsPane(QWidget):
         return self.grid.currentData()
 
     def cycle_grid(self) -> None:
-        """G: none, tiles, pixels, and round again."""
+        """G: none, tiles, pixels, and around again."""
         self.grid.setCurrentIndex(list(GridMode).index(self.grid_mode.next()))
 
     def _grid_picked(self) -> None:

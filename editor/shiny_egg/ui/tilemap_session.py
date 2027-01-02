@@ -616,7 +616,7 @@ class TilemapSession:
             if isinstance(raster, str):
                 pixels.show_message(raster)
             else:
-                pixels.show_still(raster_to_image(raster), (8, 8), NO_PAINT_TOGETHER)
+                pixels.show_still(raster_to_image(raster), NO_PAINT_TOGETHER)
             return
         picture = self.pictures.get(self.view)
         if picture is None:
@@ -703,17 +703,15 @@ class TilemapSession:
             number, picture.slot.shown.mode7, None if found is None else found.name
         )
 
-    def import_target(
-        self, others: Mapping[layer_area.TileKey, tuple[str, ...]]
-    ) -> image_import_tilemap.Target:
+    def import_target(self) -> image_import_tilemap.Target:
         """The layer on view as an import reads it
         (:func:`~shiny_egg.image_import_tilemap.target`), its characters'
-        files read as :meth:`read_area` reads them; ``others`` the
-        characters other tilemaps draw (:meth:`others_reading`)."""
+        files read as :meth:`read_area` reads them. It does not say which
+        characters other tilemaps draw, which :meth:`others_reading` finds."""
         picture = self.pictures[self.view]
         vram, file_bytes = self._layer_files(picture)
         return image_import_tilemap.target(
-            picture, vram, file_bytes, self.choice.offsets, others
+            picture, vram, file_bytes, self.choice.offsets, {}
         )
 
     def others_reading(

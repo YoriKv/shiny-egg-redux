@@ -28,10 +28,8 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPalette
 from PySide6.QtWidgets import (
     QDialog,
-    QFrame,
     QHBoxLayout,
     QLabel,
-    QScrollArea,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -52,7 +50,13 @@ from shiny_egg.memory_map import (
     read,
 )
 from shiny_egg.project import Project
-from shiny_egg.ui.messages import close_box, failure_text
+from shiny_egg.ui.messages import (
+    clear_layout,
+    close_box,
+    failure_text,
+    scrolled,
+    top_label,
+)
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.scale_bar import ScaleBar, ground
 from shiny_egg.ui.theme import follow_theme
@@ -63,8 +67,8 @@ from yi_tools.symbols import format_address
 TITLE = "Memory Map"
 
 HINT = (
-    "Every bank of the project's last build, drawn to scale. Hover over a "
-    "bank to see what is there, and click to keep it shown."
+    "Every bank of the project's last build, to scale. Hover over a bank to see "
+    "what is in it; click to keep it shown."
 )
 READING = "Reading the last build..."
 NO_BUILD = (
@@ -263,10 +267,7 @@ class MemoryMapDialog(QDialog):
         self._bank_layout = QVBoxLayout(self._banks)
         self._bank_layout.setContentsMargins(0, 0, 0, 0)
         self._bank_layout.setSpacing(8)
-        scroll = QScrollArea()
-        scroll.setWidget(self._banks)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll = scrolled(self._banks, frame=False)
 
         split = QSplitter(Qt.Orientation.Vertical, self)
         split.setChildrenCollapsible(False)
@@ -275,19 +276,11 @@ class MemoryMapDialog(QDialog):
         foot_layout = QVBoxLayout(foot)
         foot_layout.setContentsMargins(0, 6, 0, 0)
         foot_layout.addWidget(_legend())
-        self._readout = QLabel()
-        self._readout.setWordWrap(True)
-        self._readout.setAlignment(
-            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
-        )
+        self._readout = top_label()
         self._readout.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        held = QScrollArea(foot)
-        held.setWidget(self._readout)
-        held.setWidgetResizable(True)
-        held.setFrameShape(QFrame.Shape.NoFrame)
-        foot_layout.addWidget(held, 1)
+        foot_layout.addWidget(scrolled(self._readout, frame=False), 1)
         split.addWidget(foot)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 0)
@@ -316,10 +309,7 @@ class MemoryMapDialog(QDialog):
         """Draw ``reading``, replacing whatever was shown."""
         self._map = reading.map
         self._pinned = None
-        while self._bank_layout.count():
-            taken = self._bank_layout.takeAt(0)
-            if (widget := taken.widget()) is not None:
-                widget.deleteLater()
+        clear_layout(self._bank_layout)
         self._bars = []
         self._data_bar = None
         if reading.map is None:

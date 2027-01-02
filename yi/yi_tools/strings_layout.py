@@ -37,7 +37,6 @@ Standard library only.
 from __future__ import annotations
 
 import re
-import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -54,7 +53,7 @@ from yi_tools.level_layout import (
     leaving,
     tail_name,
 )
-from yi_tools.paths import GAME_FOLDER
+from yi_tools.paths import GAME_FOLDER, emptied
 
 
 @dataclass(frozen=True)
@@ -368,9 +367,7 @@ def write(found: Placement, output_dir: Path) -> Path:
     left; that directory is returned for the include path."""
     assert found.expandable
     root = output_dir / GENERATED_DIR
-    folder = root / GENERATED_FOLDER
-    shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir(parents=True)
+    folder = emptied(root / GENERATED_FOLDER)
     written = (
         f"Written by yi_tools/strings_layout.py for a build with "
         f"{EXPANDABLE_STRINGS.name} on"

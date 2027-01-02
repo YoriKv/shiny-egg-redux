@@ -5,11 +5,11 @@ line-guided platform rides a line guide, a generator's stop ends a generator
 of its kind. :func:`needs` answers it for one record over the level's Layer 1
 cells (the snapshot of the picture shown) and its other sprite records.
 
-Every rule is a routine of the cartridge that looks at the neighbour, ported
+Every rule is a routine of the cartridge that looks at the neighbor, ported
 from its probe: which cells relative to the record, which tile, collision tag
 or sprite ID, and what the sprite does without it. A need is **required**
 when the sprite fails without it, and **optional** when placing it so only
-adds a behaviour. ``docs/editor/sprite-neighbors.md`` is the design.
+adds a behavior. ``docs/editor/sprite-neighbors.md`` is the design.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ class Need:
     #: What is wrong without it, to follow the sprite's name in the status
     #: bar.
     missing: str
-    #: The sprite fails without it; else placing it so only adds a behaviour.
+    #: The sprite fails without it; else placing it so only adds a behavior.
     required: bool
     met: bool
     #: Met: the cells that meet it. Unmet: the cells that were looked at.
@@ -180,7 +180,7 @@ def _rules() -> tuple[_Rule, ...]:
     rules = [
         _Rule(
             LINE_GUIDED,
-            "A line guide at or below it in its column, to fall onto and ride",
+            "A line guide at or below it in its column",
             "no line guide at or below it, so it falls",
             True,
             _line_guide,
@@ -188,7 +188,7 @@ def _rules() -> tuple[_Rule, ...]:
         ),
         _Rule(
             PIPE_GENERATORS,
-            "A pipe mouth on its cell, to come out of again and again",
+            "A pipe mouth on its cell, to keep coming out of",
             "not on a pipe mouth, so only one comes out",
             False,
             _pipe_mouth,

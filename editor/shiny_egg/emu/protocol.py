@@ -15,7 +15,7 @@ import struct
 from collections.abc import Mapping
 from dataclasses import asdict, astuple, dataclass
 from types import MappingProxyType
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, ClassVar
 
 from shiny_egg.crash import CrashReport, SuperFX
 from shiny_egg.level_intro import Miss, Missed
@@ -31,6 +31,7 @@ from shiny_egg.play_request import (
 )
 from shiny_egg.raster import Raster
 from shiny_egg.sprite_art import (
+    BUILT_RATES,
     InEffect,
     SpriteArt,
     color_mask,
@@ -64,7 +65,6 @@ _FIELDS = (
     "bg_types",
     "slope_panels",
     "pipe_entries",
-    "scroll_rates",
     "registers",
     "gradient",
 )
@@ -74,9 +74,6 @@ class ProtocolError(RuntimeError):
     """The stream ended or carried something that is not a frame."""
 
 
-#: The op of :class:`HoldButtons`: the worker's reading thread applies it the
-#: moment it is read, and nothing is written back.
-BUTTONS_OP = "buttons"
 #: What a child is opened for: drawing levels, or playing one
 #: (``docs/editor/test-level.md``).
 MODE_RENDER = "render"
@@ -102,6 +99,7 @@ class Open:
     """Load a built ROM, with its two symbol files beside it, and boot it,
     in a core for ``mode``; a play core with sound unless ``audio`` is off."""
 
+    op: ClassVar[str] = "open"
     rom: str
     mode: str = MODE_RENDER
     audio: bool = True
@@ -112,12 +110,15 @@ class Audition:
     """Audition: play the ``.spc`` at ``spc`` from its start until told
     otherwise, in place of what was playing."""
 
+    op: ClassVar[str] = "audition"
     spc: str
 
 
 @dataclass(frozen=True)
 class Silence:
     """Audition: stop what is playing; nothing playing is no error."""
+
+    op: ClassVar[str] = "silence"
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,7 @@ class LoadLevel:
     palettes ``palettes``, and the BG1 tilesets ``tilesets`` for the tile
     animation (:attr:`LevelSnapshot.layer1_files`)."""
 
+    op: ClassVar[str] = "load"
     level: int
     world: int
     seed: int
@@ -147,8 +149,11 @@ class DrawSprites:
     stamps it, entered in ``world``, decorations drawn from ``seed``.
     ``changed`` has what is in effect at each record of the stream, wanted or
     not, where a Sprite Graphics Changer makes it other than the level's own,
-    by index in order."""
+    by index in order. ``bg2_rates`` has BG2's rates of the level's scroll
+    setting where they are not the ROM's, for the records of
+    :data:`~shiny_egg.sprite_art.SCROLLED_BY_BG2`."""
 
+    op: ClassVar[str] = "sprites"
     level: int
     world: int
     seed: int
@@ -156,6 +161,7 @@ class DrawSprites:
     sprites: bytes
     wanted: tuple[int, ...]
     changed: tuple[tuple[int, InEffect], ...] = ()
+    bg2_rates: bytes = BUILT_RATES
 
 
 @dataclass(frozen=True)
@@ -164,12 +170,15 @@ class DrawPlayer:
     would draw him, or a part of drawing him: answered ``None`` until a part
     finishes him (``Session.draw_player``)."""
 
+    op: ClassVar[str] = "player"
+
 
 @dataclass(frozen=True)
 class CheckIntro:
     """Whether Yoshi lands at the entrance of 1-1 entered from the map on
     ``numbers`` for :data:`shiny_egg.level_intro.NUMBERS`."""
 
+    op: ClassVar[str] = "intro"
     numbers: tuple[int, ...]
 
 
@@ -181,6 +190,7 @@ class ShowPatches:
     Sent only when the set changes, and to every new child before its first
     request that carries one."""
 
+    op: ClassVar[str] = "patches"
     patches: PatchItems
 
 
@@ -191,6 +201,7 @@ class KeepLevels:
     on a file is written only for one of them. Sent only when the set
     changes, and to every new child before its first request."""
 
+    op: ClassVar[str] = "keep"
     levels: tuple[int, ...]
 
 
@@ -202,6 +213,7 @@ class EnterLevel:
     without the entry's short cuts when ``clean``; starting with
     ``loadout``; played in world-map slot ``slot``."""
 
+    op: ClassVar[str] = "enter"
     world: int
     slot: int
     seed: int
@@ -217,6 +229,8 @@ class PrepareLevel(EnterLevel):
     run starts from; then the machine is left halted, the pad released and
     the sound down, so the same run entered after is a restore."""
 
+    op: ClassVar[str] = "prepare"
+
 
 @dataclass(frozen=True)
 class EnterMap:
@@ -225,6 +239,7 @@ class EnterMap:
     every one of ``levels`` placed for the run, left running (Test > Test
     World Map)."""
 
+    op: ClassVar[str] = "map"
     world: int
     worlds: int
     levels: tuple[HeldLevel, ...]
@@ -239,6 +254,7 @@ class EnterTitle:
     flagged with ``final_cleared``; every one of ``levels`` placed for the
     run, left running (Test Title Screen)."""
 
+    op: ClassVar[str] = "title"
     world: int
     cleared: bool = False
     stars: int = 0
@@ -252,6 +268,7 @@ class PowerOn:
     of ``levels`` placed for the run, nothing entered, left running (Test >
     Test ROM)."""
 
+    op: ClassVar[str] = "power_on"
     levels: tuple[HeldLevel, ...] = ()
 
 
@@ -260,6 +277,7 @@ class Pump:
     """Play: the pause state in when given, then the next picture newer
     than ``seen`` or a heartbeat."""
 
+    op: ClassVar[str] = "pump"
     seen: int = 0
     paused: bool | None = None
     #: Memory read with a new picture (:class:`~shiny_egg.play_request.Pumped`).
@@ -270,8 +288,10 @@ class Pump:
 
 @dataclass(frozen=True)
 class HoldButtons:
-    """Play: hold exactly ``buttons``. The one request with no reply."""
+    """Play: hold exactly ``buttons``. The one request with no reply: the
+    worker's reading thread applies it the moment it is read."""
 
+    op: ClassVar[str] = "buttons"
     buttons: int
 
 
@@ -280,6 +300,7 @@ class Peek:
     """Play: ``length`` bytes of ``memory`` (a ``yi_tools.emu.core`` name)
     from ``offset``, read while the run goes: for tests and probes."""
 
+    op: ClassVar[str] = "peek"
     memory: str
     offset: int
     length: int
@@ -289,11 +310,15 @@ class Peek:
 class Idle:
     """Play: pause, releasing the buttons; the session and its states stay."""
 
+    op: ClassVar[str] = "idle"
+
 
 @dataclass(frozen=True)
 class Advance:
     """Play: pause when running, then run one frame with what the pad
     holds."""
+
+    op: ClassVar[str] = "advance"
 
 
 @dataclass(frozen=True)
@@ -301,6 +326,7 @@ class Give:
     """Play: one more ``item`` on Yoshi's trail where he stands. Answered
     with why not, or ``None``."""
 
+    op: ClassVar[str] = "give"
     item: Item
 
 
@@ -309,20 +335,24 @@ class FillStars:
     """Play: the star counter at thirty. Answered with why not, or
     ``None``."""
 
+    op: ClassVar[str] = "stars"
+
 
 @dataclass(frozen=True)
 class SetInvincible:
     """Play: Yoshi unhurt by sprites while ``on``, in every level from now
     on, until the run is idled."""
 
+    op: ClassVar[str] = "invincible"
     on: bool
 
 
 @dataclass(frozen=True)
 class SetMuted:
-    """Play: the run silent while ``on``, at once and in every run from now
+    """Play: the run silent while ``on``, immediately and in every run from now
     on, until the run is idled."""
 
+    op: ClassVar[str] = "muted"
     on: bool
 
 
@@ -331,6 +361,8 @@ class PassBreak:
     """Play: the run stands stopped before a ``BRK``, ``COP``, ``WDM`` or
     ``STP``: execute it and run on (``docs/editor/test-debugging.md``)."""
 
+    op: ClassVar[str] = "pass_break"
+
 
 @dataclass(frozen=True)
 class SetDebugging:
@@ -338,6 +370,7 @@ class SetDebugging:
     ``WDM`` and ``STP`` and at the guards while ``on``, at the debugger
     flag's and the breakpoints' cost."""
 
+    op: ClassVar[str] = "debugging"
     on: bool
 
 
@@ -346,6 +379,7 @@ class SetSuperFXTrace:
     """Play: from the next entry on, keep the SuperFX's last instructions
     for a report while ``on``, at the trace logger's cost."""
 
+    op: ClassVar[str] = "superfx_trace"
     on: bool
 
 
@@ -358,6 +392,7 @@ Request = (
     | ShowPatches
     | KeepLevels
     | EnterLevel
+    | PrepareLevel
     | EnterMap
     | EnterTitle
     | PowerOn
@@ -376,6 +411,29 @@ Request = (
     | Audition
     | Silence
 )
+
+#: The kinds with no field but plain scalars, by op: each travels as its
+#: fields by name. Every other kind has a branch in :func:`encode_request` and
+#: :func:`decode_request`.
+_PLAIN = {
+    kind.op: kind
+    for kind in (
+        Open,
+        Audition,
+        Silence,
+        DrawPlayer,
+        HoldButtons,
+        Peek,
+        Idle,
+        Advance,
+        FillStars,
+        SetInvincible,
+        SetMuted,
+        PassBreak,
+        SetDebugging,
+        SetSuperFXTrace,
+    )
+}
 
 
 def write_message(stream: BinaryIO, header: dict[str, Any], blobs=()) -> None:
@@ -421,17 +479,11 @@ def _read(stream: BinaryIO, count: int) -> bytes:
 
 
 def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
-    if isinstance(request, Open):
-        header = {
-            "op": "open",
-            "rom": request.rom,
-            "mode": request.mode,
-            "audio": request.audio,
-        }
-        return header, []
+    if type(request) in _PLAIN.values():
+        return {"op": request.op, **vars(request)}, []
     if isinstance(request, EnterLevel):
         header = {
-            "op": "prepare" if isinstance(request, PrepareLevel) else "enter",
+            "op": request.op,
             "world": request.world,
             "seed": request.seed,
             "levels": [held.level for held in request.levels],
@@ -443,7 +495,7 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         return header, _held_blobs(request.levels)
     if isinstance(request, EnterMap):
         header = {
-            "op": "map",
+            "op": request.op,
             "world": request.world,
             "worlds": request.worlds,
             "levels": [held.level for held in request.levels],
@@ -453,7 +505,7 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         return header, _held_blobs(request.levels)
     if isinstance(request, EnterTitle):
         header = {
-            "op": "title",
+            "op": request.op,
             "world": request.world,
             "cleared": request.cleared,
             "stars": request.stars,
@@ -463,63 +515,32 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
         return header, _held_blobs(request.levels)
     if isinstance(request, PowerOn):
         header = {
-            "op": "power_on",
+            "op": request.op,
             "levels": [held.level for held in request.levels],
         }
         return header, _held_blobs(request.levels)
     if isinstance(request, Pump):
         return {
-            "op": "pump",
+            "op": request.op,
             "seen": request.seen,
             "paused": request.paused,
             "reads": [list(read) for read in request.reads],
             "superfx": request.superfx,
         }, []
-    if isinstance(request, HoldButtons):
-        return {"op": BUTTONS_OP, "buttons": request.buttons}, []
-    if isinstance(request, Peek):
-        return {
-            "op": "peek",
-            "memory": request.memory,
-            "offset": request.offset,
-            "length": request.length,
-        }, []
-    if isinstance(request, Idle):
-        return {"op": "idle"}, []
-    if isinstance(request, Advance):
-        return {"op": "advance"}, []
     if isinstance(request, Give):
-        return {"op": "give", "item": str(request.item)}, []
-    if isinstance(request, FillStars):
-        return {"op": "stars"}, []
-    if isinstance(request, SetInvincible):
-        return {"op": "invincible", "on": request.on}, []
-    if isinstance(request, SetMuted):
-        return {"op": "muted", "on": request.on}, []
-    if isinstance(request, PassBreak):
-        return {"op": "pass_break"}, []
-    if isinstance(request, SetDebugging):
-        return {"op": "debugging", "on": request.on}, []
-    if isinstance(request, SetSuperFXTrace):
-        return {"op": "superfx_trace", "on": request.on}, []
-    if isinstance(request, DrawPlayer):
-        return {"op": "player"}, []
+        return {"op": request.op, "item": str(request.item)}, []
     if isinstance(request, CheckIntro):
-        return {"op": "intro", "numbers": list(request.numbers)}, []
-    if isinstance(request, Audition):
-        return {"op": "audition", "spc": request.spc}, []
-    if isinstance(request, Silence):
-        return {"op": "silence"}, []
+        return {"op": request.op, "numbers": list(request.numbers)}, []
     if isinstance(request, ShowPatches):
         offsets = [offset for offset, _ in request.patches]
-        return {"op": "patches", "offsets": offsets}, [
+        return {"op": request.op, "offsets": offsets}, [
             data for _, data in request.patches
         ]
     if isinstance(request, KeepLevels):
-        return {"op": "keep", "levels": list(request.levels)}, []
+        return {"op": request.op, "levels": list(request.levels)}, []
     if isinstance(request, DrawSprites):
         header = {
-            "op": "sprites",
+            "op": request.op,
             "level": request.level,
             "world": request.world,
             "seed": request.seed,
@@ -527,26 +548,31 @@ def encode_request(request: Request) -> tuple[dict[str, Any], list[bytes]]:
             "changed": [
                 [at, one.files.hex(), one.palette] for at, one in request.changed
             ],
+            "bg2_rates": request.bg2_rates.hex(),
         }
         return header, [request.stream, request.sprites]
-    header = {
-        "op": "load",
-        "level": request.level,
-        "world": request.world,
-        "seed": request.seed,
-        "files": list(request.files),
-        "palettes": list(request.palettes),
-        "tilesets": list(request.tilesets),
-    }
-    return header, [request.stream]
+    if isinstance(request, LoadLevel):
+        header = {
+            "op": request.op,
+            "level": request.level,
+            "world": request.world,
+            "seed": request.seed,
+            "files": list(request.files),
+            "palettes": list(request.palettes),
+            "tilesets": list(request.tilesets),
+        }
+        return header, [request.stream]
+    raise TypeError(f"{type(request).__name__} has no codec")
 
 
 def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
-    if header["op"] == "open":
-        return Open(header["rom"], header["mode"], header["audio"])
-    if header["op"] in ("enter", "prepare"):
+    op = header["op"]
+    if op in _PLAIN:
+        fields = {k: v for k, v in header.items() if k not in ("op", "blobs")}
+        return _PLAIN[op](**fields)
+    if op in (EnterLevel.op, PrepareLevel.op):
         start = header["start"]
-        kind = PrepareLevel if header["op"] == "prepare" else EnterLevel
+        kind = PrepareLevel if op == PrepareLevel.op else EnterLevel
         return kind(
             header["world"],
             header["slot"],
@@ -556,7 +582,7 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             header["clean"],
             _loadout(header["loadout"]),
         )
-    if header["op"] == "map":
+    if op == EnterMap.op:
         return EnterMap(
             header["world"],
             header["worlds"],
@@ -564,7 +590,7 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             header["hasty"],
             tuple(header["items"]),
         )
-    if header["op"] == "title":
+    if op == EnterTitle.op:
         return EnterTitle(
             header["world"],
             header["cleared"],
@@ -572,50 +598,24 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             header["final_cleared"],
             _held(header["levels"], blobs),
         )
-    if header["op"] == "power_on":
+    if op == PowerOn.op:
         return PowerOn(_held(header["levels"], blobs))
-    if header["op"] == "pump":
+    if op == Pump.op:
         return Pump(
             header["seen"],
             header["paused"],
             tuple(tuple(read) for read in header["reads"]),
             header["superfx"],
         )
-    if header["op"] == BUTTONS_OP:
-        return HoldButtons(header["buttons"])
-    if header["op"] == "peek":
-        return Peek(header["memory"], header["offset"], header["length"])
-    if header["op"] == "idle":
-        return Idle()
-    if header["op"] == "advance":
-        return Advance()
-    if header["op"] == "give":
+    if op == Give.op:
         return Give(Item(header["item"]))
-    if header["op"] == "stars":
-        return FillStars()
-    if header["op"] == "invincible":
-        return SetInvincible(header["on"])
-    if header["op"] == "muted":
-        return SetMuted(header["on"])
-    if header["op"] == "pass_break":
-        return PassBreak()
-    if header["op"] == "debugging":
-        return SetDebugging(header["on"])
-    if header["op"] == "superfx_trace":
-        return SetSuperFXTrace(header["on"])
-    if header["op"] == "player":
-        return DrawPlayer()
-    if header["op"] == "intro":
+    if op == CheckIntro.op:
         return CheckIntro(tuple(header["numbers"]))
-    if header["op"] == "audition":
-        return Audition(header["spc"])
-    if header["op"] == "silence":
-        return Silence()
-    if header["op"] == "patches":
+    if op == ShowPatches.op:
         return ShowPatches(tuple(zip(header["offsets"], blobs, strict=True)))
-    if header["op"] == "keep":
+    if op == KeepLevels.op:
         return KeepLevels(tuple(header["levels"]))
-    if header["op"] == "load":
+    if op == LoadLevel.op:
         (stream,) = blobs
         return LoadLevel(
             header["level"],
@@ -626,7 +626,7 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
             tuple(header["palettes"]),
             tuple(header["tilesets"]),
         )
-    if header["op"] == "sprites":
+    if op == DrawSprites.op:
         stream, sprites = blobs
         return DrawSprites(
             header["level"],
@@ -639,8 +639,9 @@ def decode_request(header: dict[str, Any], blobs: list[bytes]) -> Request:
                 (at, InEffect(bytes.fromhex(files), palette))
                 for at, files, palette in header["changed"]
             ),
+            bytes.fromhex(header["bg2_rates"]),
         )
-    raise ProtocolError(f"no request is called {header['op']!r}")
+    raise ProtocolError(f"no request is called {op!r}")
 
 
 def _held_blobs(levels: tuple[HeldLevel, ...]) -> list[bytes]:
@@ -671,8 +672,24 @@ def _items(counts: tuple[int, ...]) -> str:
     return f", pause items {said}" if said else ""
 
 
+#: The kinds :func:`describe` says the same of whatever they carry.
+_PHRASES: dict[type, str] = {
+    PowerOn: "powering the ROM on",
+    Pump: "pumping the run",
+    Idle: "idling the run",
+    Advance: "advancing the run a frame",
+    FillStars: "filling the star counter",
+    PassBreak: "running the test on past where it stopped",
+    DrawPlayer: "drawing the player under the patch set",
+    CheckIntro: "checking the level intro",
+    Silence: "stopping the audition",
+}
+
+
 def describe(request: Request) -> str:
     """A request in a phrase, for the line that reports a failure."""
+    if type(request) in _PHRASES:
+        return _PHRASES[type(request)]
     if isinstance(request, Open):
         return f"opening {request.rom}"
     if isinstance(request, EnterLevel):
@@ -703,38 +720,20 @@ def describe(request: Request) -> str:
             f"{f', {request.stars} stars' if request.stars else ''}"
             f"{', 6-8 cleared' if request.final_cleared else ''})"
         )
-    if isinstance(request, PowerOn):
-        return "powering the ROM on"
-    if isinstance(request, Pump):
-        return "pumping the run"
     if isinstance(request, Peek):
         return f"reading {request.length} bytes of {request.memory}"
-    if isinstance(request, Idle):
-        return "idling the run"
-    if isinstance(request, Advance):
-        return "advancing the run a frame"
     if isinstance(request, Give):
         return f"giving Yoshi one more {request.item}"
-    if isinstance(request, FillStars):
-        return "filling the star counter"
     if isinstance(request, SetInvincible):
         return f"turning invincibility {'on' if request.on else 'off'}"
     if isinstance(request, SetMuted):
         return f"{'muting' if request.on else 'unmuting'} the run"
-    if isinstance(request, PassBreak):
-        return "running the test on past where it stopped"
     if isinstance(request, SetDebugging):
         return f"turning debugging {'on' if request.on else 'off'}"
     if isinstance(request, SetSuperFXTrace):
         return f"turning the SuperFX trace {'on' if request.on else 'off'}"
-    if isinstance(request, DrawPlayer):
-        return "drawing the player under the patch set"
-    if isinstance(request, CheckIntro):
-        return "checking the level intro"
     if isinstance(request, Audition):
         return f"playing {request.spc}"
-    if isinstance(request, Silence):
-        return "stopping the audition"
     if isinstance(request, ShowPatches):
         size = sum(len(data) for _, data in request.patches)
         return f"showing {len(request.patches)} patches ({size} bytes) over the ROM"
@@ -746,12 +745,14 @@ def describe(request: Request) -> str:
             f"drawing {len(request.wanted)} of the {count} sprites of level "
             f"${request.level:02X} (world {request.world}, seed {request.seed})"
         )
-    variants = len(request.files) + len(request.palettes)
-    return (
-        f"loading level ${request.level:02X} (world {request.world}, "
-        f"seed {request.seed}, {len(request.stream)}-byte stream"
-        f"{f', {variants} BG1 variants' if variants else ''})"
-    )
+    if isinstance(request, LoadLevel):
+        variants = len(request.files) + len(request.palettes)
+        return (
+            f"loading level ${request.level:02X} (world {request.world}, "
+            f"seed {request.seed}, {len(request.stream)}-byte stream"
+            f"{f', {variants} BG1 variants' if variants else ''})"
+        )
+    raise TypeError(f"{type(request).__name__} has no phrase")
 
 
 def encode_snapshot(snapshot: LevelSnapshot) -> tuple[dict[str, Any], list[bytes]]:

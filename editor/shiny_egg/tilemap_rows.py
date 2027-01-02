@@ -5,8 +5,8 @@ file's standing in the project, and the words the list shows.
 A :class:`PaletteChoice` is a whole CGRAM, 256 colors as 512 bytes, as the
 drawing reads them. The choices are Automatic's pick
 (:func:`automatic_choice`), then the current level's CGRAM, then the palette
-catalogue's BG2 or BG3 entries placed where the level loader places them,
-then the screen's own colors where its palette program is read, then a grey
+catalog's BG2 or BG3 entries placed where the level loader places them,
+then the screen's own colors where its palette program is read, then a gray
 ramp.
 
 **A file is deleted by making it blank**, every byte 0 (:func:`make_blank`),
@@ -63,16 +63,17 @@ from shiny_egg.tilemaps import (
     placement,
     scenes,
 )
+from shiny_egg.wording import quantity
 from shiny_egg.workspace import Reads, Workspace
 
 LEVEL_CURRENT = "Current level"
-#: The catalogue family a layer's entries come from, and the header field
+#: The catalog family a layer's entries come from, and the header field
 #: that picks one.
 FAMILIES = {
     2: (palettes.BG2_FAMILY, BG2_PALETTE),
     3: (palettes.BG3_FAMILY, BG3_PALETTE),
 }
-#: The Yoshi color a level's colors are modelled with.
+#: The Yoshi color a level's colors are modeled with.
 YOSHI = 0
 #: The brightest five-bit channel.
 WHITE = 31
@@ -116,7 +117,7 @@ def level_offsets(
 
 
 def grey(shown: Shown) -> bytes:
-    """Every palette of ``shown``'s layer as greys, black to white by color
+    """Every palette of ``shown``'s layer as grays, black to white by color
     index; a Mode 7 map's in rows of sixteen, as its character sets hold
     them."""
     count = ROW if shown.mode7 else shown.palette_colors
@@ -130,7 +131,7 @@ def grey(shown: Shown) -> bytes:
 
 
 def entry_names(known: Sources, layer: int) -> tuple[str, ...]:
-    """The palette catalogue's titles of ``layer``'s entries, by header
+    """The palette catalog's titles of ``layer``'s entries, by header
     value."""
     title, _ = FAMILIES[layer]
     family = palettes.family(palettes.catalogue(known.tables), title)
@@ -172,9 +173,9 @@ def catalogue_choices(shown: Shown, known: Sources, blob: bytes) -> list[Palette
 
 
 def scene_colors(scene: Scene, known: Sources, blob: bytes) -> PaletteChoice | None:
-    """The colors ``scene``'s palette program writes, where the catalogue
+    """The colors ``scene``'s palette program writes, where the catalog
     reads one and every slot it reads (:attr:`Scene.palette_slots`); else
-    its palette catalogue entry's (:attr:`Scene.screen_colors`), where it
+    its palette catalog entry's (:attr:`Scene.screen_colors`), where it
     names one, or its own copies' (:attr:`Scene.color_copies`); ``None``
     otherwise."""
     if scene.screen_colors:
@@ -199,7 +200,7 @@ def scene_colors(scene: Scene, known: Sources, blob: bytes) -> PaletteChoice | N
 
 def mode7_colors(scene: Scene, known: Sources, blob: bytes) -> PaletteChoice:
     """The colors a Mode 7 map on ``scene`` is drawn under: its palette
-    catalogue entry's (:attr:`Scene.colors`), each row at its CGRAM place,
+    catalog entry's (:attr:`Scene.colors`), each row at its CGRAM place,
     named as :func:`scene_colors` names a screen's."""
     return _entry_colors(scene, known, blob, scene.colors)
 
@@ -207,7 +208,7 @@ def mode7_colors(scene: Scene, known: Sources, blob: bytes) -> PaletteChoice:
 def _entry_colors(
     scene: Scene, known: Sources, blob: bytes, title: str
 ) -> PaletteChoice:
-    """The palette catalogue's entry ``title`` as ``scene``'s colors, each
+    """The palette catalog's entry ``title`` as ``scene``'s colors, each
     row at its CGRAM place."""
     (entry,) = [
         one
@@ -229,7 +230,7 @@ def palette_choices(
     """Every set of colors ``shown`` can be drawn under, Automatic's first
     (:func:`automatic_choice`), as the picker lists them: ``level``, the
     current level's CGRAM and its colors' blob offsets, where there is one;
-    the catalogue's entries; the scene's own colors; the grey ramp."""
+    the catalog's entries; the scene's own colors; the gray ramp."""
     found = []
     if level is not None:
         words, offsets = level
@@ -251,7 +252,7 @@ def automatic_choice(
     """The name of the choice of ``choices`` Automatic draws ``shown`` under:
     the current level's colors where ``shown`` is that level's scene
     (``is_current``); on another level's scene, the entry its header selects;
-    the screen's own colors where they are read; else the grey ramp."""
+    the screen's own colors where they are read; else the gray ramp."""
     names = [choice.name for choice in choices]
     scene = shown.scene
     if is_current:
@@ -454,7 +455,7 @@ def _length(file: TilemapFile, size: int) -> str:
 def status_text(status: Status) -> str:
     """A tilemap's :class:`Status` as the list says it: cells, not tiles."""
     if status.state is State.EDITED:
-        return f"edited ({status.changed} cell{'s' if status.changed != 1 else ''})"
+        return f"edited ({quantity(status.changed, 'cell')})"
     return str(status)
 
 

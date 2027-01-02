@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.0 - 2027-01-01
+
+- Added Project > BG Scroll Settings to edit scroll settings including new custom settings
+- Sprites: more sprites show their variants correctly
+- Sprites: updated sprite descriptions
+- Tooltips and hints wording cleaned up
+- Better performance while rendering sprites
+- Lots of small fixes
+
 ## v0.3.1 - 2026-12-31
 
 - Added Help > Check for Updates and an automatic new update check on startup

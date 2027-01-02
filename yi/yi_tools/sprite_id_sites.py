@@ -51,6 +51,7 @@ from yi_tools.closure import closure
 from yi_tools.codegraph import NO_FALLTHROUGH, CodeGraph
 from yi_tools.codegraph_gsu import SPLIT_DUAL, split_op
 from yi_tools.custom_sprites import NORMAL_IDS, POINTER_TABLES, read_tables
+from yi_tools.opcodes import LOADS
 from yi_tools.sprite_scan import (
     BRANCH_EQ,
     BRANCH_ORDER,
@@ -76,7 +77,6 @@ HARMLESS = frozenset({"table", "dispatch", "spawn"})
 #: How far past its family's first ID an index whose table cannot be sized
 #: is taken to reach.
 FAMILY_REACH = 0x20
-_LOADS = {"LDA": "A", "LDX": "X", "LDY": "Y"}
 _COMPARES = {"A": "CMP", "X": "CPX", "Y": "CPY"}
 
 
@@ -213,7 +213,7 @@ def _classify_65816(
         if op in ("JSL", "JSR"):
             found.use = "spawn" if ctx.addr(arg) in ctx.spawns else statement
             break
-        if op in NO_FALLTHROUGH or _LOADS.get(op) == reg:
+        if op in NO_FALLTHROUGH or LOADS.get(op) == reg:
             break
         if op.startswith("LD") or op in ("INC", "DEC") and reg == "A":
             continue
@@ -293,14 +293,14 @@ def _sites_65816(ctx: Context, file: str, spans) -> Iterator[tuple]:
     seen: set[int] = set()
     for index, (number, statement) in enumerate(statements):
         parsed = parse_op(statement)
-        if parsed is None or parsed[0] not in _LOADS or number in seen:
+        if parsed is None or parsed[0] not in LOADS or number in seen:
             continue
         if not any(first <= number <= last for first, last in spans):
             continue
         if not reads_id(ctx, parsed[1]):
             continue
         seen.add(number)
-        yield number, _classify_65816(ctx, statements, index + 1, _LOADS[parsed[0]])
+        yield number, _classify_65816(ctx, statements, index + 1, LOADS[parsed[0]])
 
 
 # ---------------------------------------------------------------------------

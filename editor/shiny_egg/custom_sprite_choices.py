@@ -256,7 +256,7 @@ SPRITE_SLOTS = "Sprites"
 def graphics(reads: Reads) -> tuple[GraphicsFile, ...]:
     """The graphics files a custom sprite may name: each a spriteset slot of
     a level graphics setting takes (:func:`shiny_egg.level_graphics.slot_fit`),
-    the project's added files among them, in catalogue order."""
+    the project's added files among them, in catalog order."""
     project = reads.project
     files, read = catalogue(project), loading(project)
     fits = [
@@ -271,7 +271,7 @@ def graphics_file(project: Project, number: int) -> GraphicsFile | None:
     """The spriteset's graphics file ``number`` names: the LZ16 table's,
     stock or added; ``None`` for the common page
     (:data:`~shiny_egg.list_filters.COMMON_PAGE`), which is no file, and for
-    a number no file of the catalogue has."""
+    a number no file of the catalog has."""
     if number == COMMON_PAGE:
         return None
     return by_slot(catalogue(project)).get((table_of(True), number))
@@ -283,7 +283,7 @@ COMMON_FILE = 0x72
 
 def common_file(project: Project) -> GraphicsFile | None:
     """The file the common page's tiles come from (:data:`COMMON_FILE`),
-    ``None`` where the catalogue has none."""
+    ``None`` where the catalog has none."""
     return by_slot(catalogue(project)).get((table_of(True), COMMON_FILE))
 
 
@@ -291,7 +291,7 @@ def picture(reads: Reads, number: int) -> tuple[GraphicsFile, bytes]:
     """The spriteset's graphics file ``number`` names and its picture as
     ``reads`` has it (:func:`shiny_egg.graphics.picture`).
     :class:`~shiny_egg.graphics_png.GraphicsError` saying why there is none
-    to show: the common page, a number no file of the catalogue has, a file
+    to show: the common page, a number no file of the catalog has, a file
     that cannot be read."""
     if number == COMMON_PAGE:
         raise GraphicsError("the common page, which is no file")

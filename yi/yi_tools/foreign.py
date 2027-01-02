@@ -167,12 +167,6 @@ class Rom:
             )
         return int.from_bytes(self.image[at + 1 : at + 1 + step.width], "little")
 
-    def step_span(self, start: int, step: Step) -> Range:
-        """The image range of the operand of ``step`` in the routine at bus
-        ``start``."""
-        at = self.offset(start + step.offset) + 1
-        return at, at + step.width
-
     def hook(self, site: Site, opcode: int) -> int:
         """The operand of the instruction a build of this editor puts at the
         stock ``site`` in place of stock's, whose opcode is ``opcode``;
@@ -207,13 +201,7 @@ class Rom:
         found = listed(
             (self.offset(self.target(site) - byte), str(site)) for site, byte in readers
         )
-        if len(found) > 1:
-            said = "; ".join(
-                f"{', '.join(sites)} at image offset ${at:X}"
-                for at, sites in found.items()
-            )
-            raise CannotLocate(f"the readers of {name} disagree: {said}")
-        return next(iter(found))
+        return agreed(found, name, "image offset ${:X}".format)
 
     def offset(self, address: int) -> int:
         """Where bus ``address`` is in this image; :class:`CannotLocate` for

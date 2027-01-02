@@ -38,9 +38,9 @@ from collections.abc import Mapping
 from shiny_egg import world_map
 from shiny_egg.levels import added_features
 from shiny_egg.project_history import edit_files
-from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading
+from shiny_egg.rom_import.kind import PUT_BACK, Item, KindPlan, Reading, overwritten
 from shiny_egg.stages import ENTRANCE_LENGTH, entrance_offset, slot_label
-from shiny_egg.wording import plural
+from shiny_egg.wording import plural, quantity
 from shiny_egg.workspace import Workspace, WorkspaceView
 from yi_tools.foreign import CannotLocate, Range, Rom, Site
 from yi_tools.level_data import SLOTS_PER_WORLD
@@ -275,7 +275,7 @@ class WorldMapKind:
                 skipped.append(
                     Item(
                         TITLES[field],
-                        f"{len(changed)} {plural(len(changed), 'value')} the "
+                        f"{quantity(len(changed), 'value')} the "
                         f"World map cannot hold: {said}",
                     )
                 )
@@ -312,14 +312,8 @@ class WorldMapKind:
         own = {
             world_map.TABLES[field].path
             for field in world_map.TABLES
-            if any(
-                mine not in (held, final)
-                for mine, held, final in zip(
-                    getattr(have, field),
-                    getattr(cartridge, field),
-                    target[field],
-                    strict=True,
-                )
+            if overwritten(
+                getattr(have, field), getattr(cartridge, field), target[field]
             )
         }
         replaces = tuple(

@@ -14,12 +14,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel
 
 from shiny_egg.edit import Level
 from shiny_egg.header import MUSIC, position
 from shiny_egg.level_settings import feature_on
-from shiny_egg.ui.header_fields import COMBO_SAMPLE
+from shiny_egg.ui.header_fields import COMBO_SAMPLE, detail_cell
 from shiny_egg.ui.messages import note
 from shiny_egg.ui.panel_rows import settings_locked
 from shiny_egg.ui.searchable_combo import StillComboBox
@@ -48,9 +48,9 @@ INHERIT_TIP = "A music ID set to Inherit leaves the items unlocked as a level lo
 UNREAD = "Could not read the music IDs' pause menu items: {reason}"
 #: The disabled combo's tooltip with the feature off.
 OFF_TIP = (
-    f"Turn on {ADVANCED_LEVEL_SETTINGS.name} in Project > Features to set this "
-    "per level. Until then, it is set per music ID, on the Music IDs tab of "
-    "Project > Audio."
+    f"Turn on {ADVANCED_LEVEL_SETTINGS.name} in Project > Features to set this per "
+    "level.\n"
+    "Until then, it is set per music ID, on the Music IDs tab of Project > Audio."
 )
 
 
@@ -74,12 +74,7 @@ class PauseItemsRow:
         self.combo.setItemData(0, INHERIT_TIP, Qt.ItemDataRole.ToolTipRole)
         self.combo.activated.connect(self._chosen)
         self.detail = note()
-        self.cell = QWidget()
-        column = QVBoxLayout(self.cell)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(2)
-        column.addWidget(self.combo)
-        column.addWidget(self.detail)
+        self.cell = detail_cell(self.combo, self.detail)
 
     def set_workspace(self, workspace: Workspace | None) -> None:
         self._workspace = workspace

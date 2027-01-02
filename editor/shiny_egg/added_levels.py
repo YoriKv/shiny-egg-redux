@@ -14,15 +14,15 @@ Qt-free.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 from shiny_egg import level_settings, world_map
 from shiny_egg import patches as project_patches
 from shiny_egg.levels import level_ids, object_file, read_objects
 from shiny_egg.project import Project
 from shiny_egg.stages import exits_in, rom_properties
+from shiny_egg.wording import ids
 from shiny_egg.workspace import WorkspaceView
 from yi_tools.advanced_level_settings import levels_named
 from yi_tools.features import ADDITIONAL_LEVEL_IDS
@@ -42,7 +42,7 @@ def leads(project: Project, pending: Pending) -> tuple[str, ...]:
     entrances, and the level settings, a middle ring's checkpoint and a
     Rotating Door's exit among them. A level settings file that cannot be
     read is said so."""
-    reads = WorkspaceView(project, MappingProxyType(dict(pending)))
+    reads = WorkspaceView.of(project, pending)
     found = []
     has = f"which only a build with {ADDITIONAL_LEVEL_IDS.name} has"
     held = [
@@ -61,8 +61,8 @@ def leads(project: Project, pending: Pending) -> tuple[str, ...]:
                     sources.setdefault(level, set()).add(led)
         if sources:
             found.append(
-                f"Levels {_ids(sources)} have exits to levels "
-                f"{_ids(set().union(*sources.values()))}, {has}."
+                f"Levels {ids(sorted(sources))} have exits to levels "
+                f"{ids(sorted(set().union(*sources.values())))}, {has}."
             )
     named = {
         patch.name: added
@@ -73,13 +73,13 @@ def leads(project: Project, pending: Pending) -> tuple[str, ...]:
     if named:
         found.append(
             f"Level patches {', '.join(sorted(named))} are for levels "
-            f"{_ids(set().union(*named.values()))}, {has}."
+            f"{ids(sorted(set().union(*named.values())))}, {has}."
         )
     # The cartridge's map plays none: an overlay without the tables reads nothing.
     if any(reads.holds(path) for path in world_map.DOCUMENTS):
         played = world_map.added_played(world_map.read(reads.read_file))
         if played:
-            found.append(f"The world map plays levels {_ids(played)}, {has}.")
+            found.append(f"The world map plays levels {ids(sorted(played))}, {has}.")
     try:
         settings = level_settings.read_settings(reads)
     except level_settings.LevelSettingsError as error:
@@ -91,12 +91,7 @@ def leads(project: Project, pending: Pending) -> tuple[str, ...]:
     }
     if settling:
         found.append(
-            f"The settings of levels {_ids(settling)} name levels "
-            f"{_ids(set().union(*settling.values()))}, {has}."
+            f"The settings of levels {ids(sorted(settling))} name levels "
+            f"{ids(sorted(set().union(*settling.values())))}, {has}."
         )
     return tuple(found)
-
-
-def _ids(levels: Iterable[int]) -> str:
-    """``levels`` ascending, as a sentence names them."""
-    return ", ".join(f"${level:02X}" for level in sorted(levels))

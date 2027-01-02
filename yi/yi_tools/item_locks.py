@@ -22,16 +22,16 @@ import json
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
+from yi_tools import asm_lex
 from yi_tools.custom_songs import (
     ITEM_LOCKS_FILE,
     SETTINGS,
     STOCK_ITEM_DENIAL,
     CustomSongError,
-    json_object,
-    read_text,
     spelled,
 )
 from yi_tools.paths import DEFAULTS, GAME_FOLDER, write_overlay
+from yi_tools.project_file import json_object, read_text
 
 UNLOCKED, LOCKED, INHERIT = "unlocked", "locked", "inherit"
 #: Each choice's value in the table.
@@ -60,7 +60,7 @@ def parse_locks(path: Path, text: str) -> dict[int, str]:
     """The choices ``text`` holds, ``path`` its file, by music ID, ascending:
     refused by name for a file that is not a JSON object, a key that is not a
     music ID and a value that is not a choice."""
-    held = json_object(path, text)
+    held = json_object(path, text, CustomSongError)
     by_name = {spelled(setting): setting for setting in SETTINGS}
     for key, value in held.items():
         if key not in by_name:
@@ -81,7 +81,9 @@ def read_locks(folder: Path) -> dict[int, str]:
     """The choices of the music folder ``folder`` (:func:`parse_locks`), none
     without the file."""
     path = folder / ITEM_LOCKS_FILE
-    return parse_locks(path, read_text(path)) if path.is_file() else {}
+    if not path.is_file():
+        return {}
+    return parse_locks(path, read_text(path, CustomSongError))
 
 
 def write_locks(folder: Path, locks: Mapping[int, str]) -> Path:
@@ -105,15 +107,13 @@ def write_locks(folder: Path, locks: Mapping[int, str]) -> Path:
 
 # --- The build --------------------------------------------------------------------
 
-_RULE = ";" + "#" * 109
-
 
 def defines(locks: Mapping[int, str]) -> str:
     """``MusicIDs/ItemDenial.asm`` for ``locks``: a define for each music
     ID."""
     return "\n".join(
         [
-            _RULE,
+            asm_lex.RULE,
             ";# MusicIDs/ItemDenial.asm -- each music ID's entry in "
             "DATA_item_denial_table: $00 the pause menu's items are",
             ";# unlocked, $01 locked, $FF left as they are when the music loads.",
@@ -125,7 +125,7 @@ def defines(locks: Mapping[int, str]) -> str:
             ";# (Banks/Bank00.asm) reads $00-$0F's; the added music IDs', $14-$3F, "
             "are read by a custom-audio build's copy",
             ";# (CustomAudio/Songs.asm).",
-            _RULE,
+            asm_lex.RULE,
             "",
             *(
                 f"!ItemDenial{setting:02X} = ${FLAGS[lock_of(locks, setting)]:02X}"

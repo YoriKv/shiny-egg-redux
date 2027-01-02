@@ -22,7 +22,7 @@ from shiny_egg.crash import CrashReport, named_from
 from shiny_egg.emu import protocol
 from shiny_egg.level_intro import Missed
 from shiny_egg.level_snapshot import LevelSnapshot, LevelTables
-from shiny_egg.sprite_art import NO_CHANGES, InEffect, SpriteArt
+from shiny_egg.sprite_art import BUILT_RATES, NO_CHANGES, InEffect, SpriteArt
 
 _log = logging.getLogger(__name__)
 
@@ -301,6 +301,7 @@ class EmulatorSupervisor(Supervisor):
         wanted: Sequence[int],
         patches: Mapping[int, bytes] = protocol.NO_PATCHES,
         changed: Mapping[int, InEffect] = NO_CHANGES,
+        bg2_rates: bytes = BUILT_RATES,
     ) -> tuple[SpriteArt | None, ...]:
         """What the game draws for records of the sprite stream ``sprites``
         that ``wanted`` names by index, in its order, each spawned alone in
@@ -308,9 +309,11 @@ class EmulatorSupervisor(Supervisor):
         built ROM with ``patches`` shown; ``None`` for a record that draws
         nothing and for a special sprite. ``changed`` has what is in effect
         at each record, by index, where a Sprite Graphics Changer makes it
-        other than the level's own. Ask a few at a time: a part costs
-        its own records, and answers only the first of ``wanted`` it reached
-        within its time bound, one at least."""
+        other than the level's own. ``bg2_rates`` has BG2's rates of the level's
+        scroll setting where they are not the ROM's, for the records they
+        place (:data:`~shiny_egg.sprite_art.SCROLLED_BY_BG2`). Ask a few at a
+        time: a part costs its own records, and answers only the first of
+        ``wanted`` it reached within its time bound, one at least."""
         request = protocol.DrawSprites(
             level,
             world,
@@ -319,6 +322,7 @@ class EmulatorSupervisor(Supervisor):
             sprites,
             tuple(wanted),
             tuple(sorted(changed.items())),
+            bg2_rates,
         )
         with self._lock:
             return protocol.decode_arts(

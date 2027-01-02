@@ -87,8 +87,7 @@ def place(
     at = rom_offset(names[operand.label]) + operand.at
     if image[at] != operand.opcode:
         return {}
-    held = (number + operand.over) % (1 << 8 * operand.length)
-    return {at + 1: held.to_bytes(operand.length, "little")}
+    return {at + 1: operand.encoded(number)}
 
 
 def yoshi_patches(

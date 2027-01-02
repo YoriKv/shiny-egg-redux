@@ -119,15 +119,15 @@ def _item(entry: Entry, link: Callable[[Place], str]) -> str:
 
 
 def go(pane: LevelPane, place: Place) -> None:
-    """Open ``place``'s level and select what it names there, at actual size
+    """Open ``place``'s level and select what it names there, zoomed in
     with it in the middle as a search's jump is, or so the cell it names,
     else go to nothing more than the level."""
     if place.exit is not None:
-        pane.reveal(place.level, (), (), actual=True, exits=(place.exit,))
+        pane.reveal(place.level, (), (), close=True, exits=(place.exit,))
     elif place.objects or place.sprites:
-        pane.reveal(place.level, place.objects, place.sprites, actual=True)
+        pane.reveal(place.level, place.objects, place.sprites, close=True)
     elif place.cell is not None:
-        pane.go_to(place.level, middle(cell_box(place.cell)), zoom=1)
+        pane.go_to(place.level, middle(cell_box(place.cell)))
     else:
         pane.go_to(place.level)
 
@@ -139,14 +139,6 @@ def text_label(text: str, layout: QVBoxLayout) -> QLabel:
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     layout.addWidget(label)
     return label
-
-
-def clear(layout: QVBoxLayout) -> None:
-    """Take every item out of ``layout``, its widgets deleted."""
-    while layout.count():
-        item = layout.takeAt(0)
-        if item.widget() is not None:
-            item.widget().deleteLater()
 
 
 def add_findings(

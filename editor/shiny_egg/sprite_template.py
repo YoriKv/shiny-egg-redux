@@ -4,7 +4,7 @@ The contract of a sprite routine, said briefly
 (``docs/yi/custom-sprites.md``, "A sprite routine's contract"), with a note
 under ``init:`` where code spawns the ID and runs the stock Init on it
 (:func:`contract`), then code that does something as made, so a new sprite
-is seen at once:
+is seen immediately:
 
 - **for a sprite with no base**, the self-drawn one-tile sprite the build's
   emulator test runs (``yi/tests/test_custom_sprites_build.py``): one OAM
@@ -147,7 +147,7 @@ main:
 #: A sprite with no base: it draws itself, one 16x16 tile.
 SELF_DRAWN = """\
 ;
-; This sprite draws itself: init: sets draw method 2 in its behaviour flags,
+; This sprite draws itself: init: sets draw method 2 in its behavior flags,
 ; and main: writes its one OAM record, eight bytes from $6000 plus the
 ; offset the OAM pass gives the slot: X and Y on screen, the tile and its
 ; attributes (vhoopppN), and a word whose bit 1 is a 16x16 tile.

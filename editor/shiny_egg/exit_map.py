@@ -54,7 +54,7 @@ STUB_HEIGHT = 18
 #: nodes of one layer.
 LAYER_GAP = 60
 NODE_GAP = 26
-#: Round the whole map.
+#: Around the whole map.
 MARGIN = 8
 #: How far an edge's handles reach from its ends at least.
 BEND = 24

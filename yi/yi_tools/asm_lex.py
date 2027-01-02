@@ -24,7 +24,7 @@ its own rules for a run and its own errors. Standard library only.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 #: What a label is called: ``DATA_00B409``, ``CODE_x.loop``.
@@ -230,9 +230,21 @@ def table(text: str, name: str, mnemonic: str) -> list[str] | None:
     return entries
 
 
-def db_rows(data: bytes, width: int = 16) -> list[str]:
-    """``data`` as tab-indented ``db $XX,...`` lines of ``width`` bytes."""
+#: The line above and below a file's head comment, as the source draws it.
+RULE = ";" + "#" * 109
+
+
+def db_rows(data: Sequence[int], width: int = 16) -> list[str]:
+    """``data``, bytes, as tab-indented ``db $XX,...`` lines of ``width``."""
     return [
         "\tdb " + ",".join(f"${byte:02X}" for byte in data[at : at + width])
         for at in range(0, len(data), width)
+    ]
+
+
+def dw_rows(words: Sequence[int], width: int = 16) -> list[str]:
+    """``words`` as tab-indented ``dw $XXXX,...`` lines of ``width``."""
+    return [
+        "\tdw " + ",".join(f"${word:04X}" for word in words[at : at + width])
+        for at in range(0, len(words), width)
     ]

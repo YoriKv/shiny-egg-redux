@@ -190,7 +190,7 @@ def homes(tables: Tables, stand_in: Mapping[str, int]) -> dict[tuple[int, int], 
             ]
             if len(named) == 1:
                 found[block, index] = Home(named[0], 0)
-            elif block == engine and tables.kind(stream, chunk) in _CODE:
+            elif block == engine and tables.kind(stream, chunk) in audio.CODE_KINDS:
                 found[block, index] = Home(None, 0)
             else:
                 raise PlanError(
@@ -198,10 +198,6 @@ def homes(tables: Tables, stand_in: Mapping[str, int]) -> dict[tuple[int, int], 
                     "address the audio layout names"
                 )
     return found
-
-
-#: The kinds of the engine's chunks that stay.
-_CODE = ("engine code", "SFX data and code")
 
 
 def _spans(tables: Tables, stand_in: Mapping[str, int]) -> dict[str, tuple[int, int]]:
@@ -956,7 +952,7 @@ def _pinned(tables: Tables) -> set[tuple[int, int]]:
     return {
         (engine.block, index)
         for index, chunk in enumerate(engine.chunks)
-        if tables.kind(engine, chunk) in (*_CODE, "SFX chain table")
+        if tables.kind(engine, chunk) in (*audio.CODE_KINDS, "SFX chain table")
     }
 
 

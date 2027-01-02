@@ -13,10 +13,10 @@ leaves them out, so a patch's bytes are shown as built. :class:`Gather`
 keeps one project's set between gathers. :func:`layer` merges two sets. The
 tables are the palette blob, the world map's Yoshi colors, map positions,
 walk points, level icon palettes, and entrance and midway tables, the
-sprites' property tables, Yoshi's ground tables, the tilemaps in code, the
-autoscroll tracks, the tail's only in a ROM built with Expandable levels, and
-the Sprite Graphics Changers, only in one built with theirs
-(:func:`tables`). A change only to tables no picture depends on
+sprites' property tables, Yoshi's ground tables, the BG scroll rates, the
+tilemaps in code, the autoscroll tracks, the tail's only in a ROM built with
+Expandable levels, and the Sprite Graphics Changers, only in one built with
+theirs (:func:`tables`). A change only to tables no picture is loaded for
 (:data:`UNDRAWN`) loads no picture again.
 ``docs/editor/preview.md`` is the design.
 
@@ -26,7 +26,7 @@ Qt-free.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +36,9 @@ from yi_tools.layer1_changer import TABLE as LAYER1_LABEL
 from yi_tools.layer1_changer import TABLE_END as LAYER1_END
 from yi_tools.layer1_changer import TABLE_FILE as LAYER1_FILE
 from yi_tools.rom_map import labels_beside, rom_offset
+from yi_tools.scroll_settings import END as SCROLL_RATES_END
+from yi_tools.scroll_settings import FILE as SCROLL_RATES_FILE
+from yi_tools.scroll_settings import TABLES as SCROLL_RATE_TABLES
 from yi_tools.sprite_graphics_changer import TABLE as CHANGERS_LABEL
 from yi_tools.sprite_graphics_changer import TABLE_END as CHANGERS_END
 from yi_tools.sprite_graphics_changer import TABLE_FILE as CHANGERS_FILE
@@ -317,6 +320,13 @@ CONTROLS_TABS = _world_map(
 MINI_BATTLE_MENU = _world_map(
     "MiniBattleMenu", _BANK17, "DATA_mini_battle_menu_tab", "DATA_17EF28"
 )
+# The BG scroll settings' rates (``docs/editor/scroll-settings.md``).
+SCROLL_RATES = SourceTable(
+    Path(SCROLL_RATES_FILE),
+    SCROLL_RATE_TABLES[0].label,
+    SCROLL_RATES_END,
+    bank=_BANKS / "Bank04.asm",
+)
 _BANK10 = _BANKS / "Bank10.asm"
 SCRATCH_CARDS = _table_file(
     "BonusGames/ScratchAndMatchCards.asm",
@@ -344,8 +354,8 @@ CODE_TILEMAPS = (
     SCRATCH_CARDS,
     SCRATCH_SCORES,
 )
-#: The tables no level's, object's or sprite's picture depends on: a set that
-#: moves only their bytes is carried by a test run and loads no picture again.
+#: The tables no picture is loaded again for: a set that moves only their
+#: bytes is carried by a test run alone.
 UNDRAWN: frozenset[SourceTable] = frozenset(
     (
         AUTOSCROLL_STARTS,
@@ -370,6 +380,10 @@ UNDRAWN: frozenset[SourceTable] = frozenset(
         LEVEL_ICON_PALETTES,
         # Read as Yoshi is played.
         *YOSHI_GROUND,
+        # Read as the camera moves: Camera Preview takes them from the project,
+        # and the sprites BG2 places (``sprite_art.SCROLLED_BY_BG2``) are
+        # asked for again under them.
+        SCROLL_RATES,
     )
 )
 
@@ -391,6 +405,7 @@ TABLES: tuple[SourceTable, ...] = (
     MIDWAYS,
     *SPRITE_TABLES,
     *YOSHI_GROUND,
+    SCROLL_RATES,
     AUTOSCROLL_STARTS,
     AUTOSCROLL_CHECKPOINTS,
     *CODE_TILEMAPS,
@@ -547,6 +562,19 @@ def read_held(rom: Path) -> frozenset[int]:
     return frozenset(at + index for at, length in runs for index in range(length))
 
 
+def _runs(length: int, wanted: Callable[[int], bool]) -> Iterator[tuple[int, int]]:
+    """Each longest run of the indexes below ``length`` that are ``wanted``:
+    its first, and the one past its last."""
+    first = None
+    for index in range(length + 1):
+        inside = index < length and wanted(index)
+        if inside and first is None:
+            first = index
+        elif not inside and first is not None:
+            yield first, index
+            first = None
+
+
 def without(patches: Mapping[int, bytes], held: frozenset[int]) -> dict[int, bytes]:
     """``patches`` less every byte at an offset in ``held``, a run split
     where it crosses them."""
@@ -554,14 +582,8 @@ def without(patches: Mapping[int, bytes], held: frozenset[int]) -> dict[int, byt
         return dict(patches)
     out: dict[int, bytes] = {}
     for at, run in patches.items():
-        first = None
-        for index in range(len(run) + 1):
-            kept = index < len(run) and at + index not in held
-            if kept and first is None:
-                first = index
-            elif not kept and first is not None:
-                out[at + first] = run[first:index]
-                first = None
+        for first, end in _runs(len(run), lambda n, at=at: at + n not in held):
+            out[at + first] = run[first:end]
     return out
 
 
@@ -571,16 +593,10 @@ def differing(rom: bytes, at: int, data: bytes) -> dict[int, bytes]:
     built = rom[at : at + len(data)]
     if built == data:
         return {}
-    patches: dict[int, bytes] = {}
-    first = None
-    for index in range(len(data) + 1):
-        differs = index < len(data) and data[index] != built[index]
-        if differs and first is None:
-            first = index
-        elif not differs and first is not None:
-            patches[at + first] = data[first:index]
-            first = None
-    return patches
+    return {
+        at + first: data[first:end]
+        for first, end in _runs(len(data), lambda n: data[n] != built[n])
+    }
 
 
 #: The bit of a set's key that makes it an offset into the MSU-1 data file

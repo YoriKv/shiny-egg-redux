@@ -5,8 +5,8 @@ and what the check of the build found.
 **The plan** (:class:`PlanDialog`) lists the kinds in registry order, each a
 checkable row with its counts, its lines on demand; then the changes no kind
 imports, inside the stock size and past it. A kind that cannot be imported
-is unticked and cannot be ticked, its reason in its row; one the person
-unticks is left out entirely, the project keeping its own content of that
+is unchecked and cannot be checked, its reason in its row; one the person
+unchecks is left out entirely, the project keeping its own content of that
 kind, and the plan is made again for the kinds left on, off the UI thread,
 Import waiting for it. The lines are
 :mod:`shiny_egg.rom_import.report`'s sections, filled into the tree only as a
@@ -77,18 +77,18 @@ READ_SECONDS = {"open": 0.5, "kinds": 10.0, "plan": 8.0}
 
 #: Under the plan: the import is one step that Undo does not take back.
 NOT_UNDONE = (
-    "Import writes these changes into the project, saves and builds it, then "
-    "checks the result against the ROM. An import cannot be undone: the "
-    "project reopens with an empty undo history."
+    "Import writes these changes, saves and builds the project, then checks the "
+    "result against the ROM.\n"
+    "It cannot be undone: the project reopens with an empty undo history."
 )
-#: Under the tree: what importing a kind does, and what unticking it does.
+#: Under the tree: what importing a kind does, and what unchecking it does.
 KIND_OFF = (
-    "A checked kind replaces the project's content of that kind with the "
-    "ROM's, or with the original game's where something is not imported. An "
-    "unchecked kind is left out, and the project keeps its own. Changes no "
-    "kind covers, such as a hack's own code, are listed but not imported."
+    "• Checked: replaces the project's content of that kind with the ROM's, or with "
+    "the original game's where something is not imported\n"
+    "• Unchecked: the project keeps its own\n"
+    "• Changes no kind covers, such as a hack's own code: listed but not imported"
 )
-#: While the plan is made again for the kinds ticked.
+#: While the plan is made again for the kinds checked.
 REPLANNING = "Updating the plan for the checked kinds..."
 #: When that failed: the reason follows.
 UNPLANNED = "The plan could not be updated for the checked kinds: {reason}"
@@ -166,9 +166,9 @@ class PlanDialog(QDialog):
         self._plan = plan
         self._replan = replan
         self._reader = Reader(self)
-        #: The kinds, by id, the person unticked.
+        #: The kinds, by id, the person unchecked.
         self._off: frozenset[str] = plan.off
-        #: The tree is being filled: its rows' ticks are not the person's.
+        #: The tree is being filled: its rows' checks are not the person's.
         self._filling = False
         #: Each kind's row, in registry order.
         self._kinds: list[tuple[QTreeWidgetItem, KindResult]] = []
@@ -215,7 +215,7 @@ class PlanDialog(QDialog):
 
     @property
     def replanning(self) -> bool:
-        """The plan for the kinds ticked has not arrived yet."""
+        """The plan for the kinds checked has not arrived yet."""
         return self._reader.reading
 
     def _show(self, plan: ImportPlan) -> None:
@@ -313,12 +313,12 @@ class PlanDialog(QDialog):
                 )
 
     def chosen(self) -> ImportPlan:
-        """The plan with the kinds as ticked."""
+        """The plan with the kinds as checked."""
         return replace(self._plan, off=self._off)
 
     def _ticked(self, item: QTreeWidgetItem) -> None:
-        """A kind ticked or unticked: the plan made again for the kinds
-        ticked, off the UI thread."""
+        """A kind checked or unchecked: the plan made again for the kinds
+        checked, off the UI thread."""
         if self._filling or item.parent() is not None:
             return
         off = frozenset(

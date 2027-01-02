@@ -2,7 +2,7 @@
 ;# WRAM_GameMode_Header.asm -- Game-mode dispatcher index + 15 level-header mirror fields ($000118-$000153).
 ;#############################################################################################################
 
-; $000101-$00010F: NMI/IRQ jump-table (15 bytes, copy of $008140-$00814E); NMI jumps to $7E0108, IRQ to $7E010C.
+; $000101-$000110: NMI/IRQ stubs (16 bytes, copied by CODE_yi_reset's CPU loop from YI_ROMHeaderVectorRAMCodeBlock+1); NMI jumps to $7E0108, IRQ to $7E010C.
 ; $000111-$000117: 7 bytes, never initialized/cleared.
 
 ; With a game-mode patch's end: entry point (Features/PatchHooks.asm), the game mode CODE_run_current_gamemode

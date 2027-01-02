@@ -40,7 +40,7 @@ BONUS_PLACE = 9
 BONUS = "Bonus game"
 #: The band's width: the map's two screens.
 BAND_WIDTH = 512
-#: How far round a walk point's marker a press takes it, in band pixels.
+#: How far around a walk point's marker a press takes it, in band pixels.
 POINT_REACH = 3
 #: Where a point's marker is drawn from the point: the middle of the
 #: Yoshi's body, so a walk point's marker is where the body's middle passes
@@ -266,7 +266,7 @@ def yoshi_palettes(
     families: Iterable[Family], blob: bytes
 ) -> tuple[tuple[int, ...], ...]:
     """Each Yoshi color's palette as words of ``blob``, by color, from the
-    palette catalogue's Yoshi family."""
+    palette catalog's Yoshi family."""
     return _palette_words(families, palettes.YOSHI_FAMILY, blob)
 
 
@@ -274,7 +274,7 @@ def path_yoshi_palettes(
     families: Iterable[Family], blob: bytes
 ) -> tuple[tuple[int, ...], ...]:
     """Each path Yoshi palette as words of ``blob``, by its number, from the
-    palette catalogue's world map Yoshi family."""
+    palette catalog's world map Yoshi family."""
     return _palette_words(families, palettes.MAP_YOSHI_FAMILY, blob)
 
 
@@ -288,7 +288,7 @@ def standing_yoshi_palettes(
 ) -> dict[int, tuple[tuple[int, ...], ...]]:
     """Each standing Yoshi look's two colors as words of ``blob``, by world,
     then look: its OBJ row's in the world's map colors of the palette
-    catalogue's World maps family."""
+    catalog's World maps family."""
     found = {}
     entries = palettes.family(families, palettes.WORLD_MAP_FAMILY).entries
     for world, entry in enumerate(entries, 1):
@@ -313,7 +313,7 @@ def icon_palette_colors(
     families: Iterable[Family], blob: bytes
 ) -> dict[int, tuple[tuple[int, ...], ...]]:
     """Each BG palette row's sixteen colors as words of ``blob``, by world,
-    then row: the world's map screen colors of the palette catalogue's World
+    then row: the world's map screen colors of the palette catalog's World
     maps family, black where the screen writes none, as the Pixel Editor's
     level icon pens draw them (``tilemap_rows.scene_colors``)."""
     entries = palettes.family(families, palettes.WORLD_MAP_FAMILY).entries

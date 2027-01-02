@@ -53,10 +53,9 @@ LONG_INTERVAL_KEY = "backups/long_interval"
 LONG_COUNT_KEY = "backups/long_count"
 
 NOTE = (
-    "A short-term backup is made on a timer and includes unsaved changes. A "
-    "long-term backup is made from the saved project, when it is saved or "
-    "opened. Each is made only if the project has changed since that kind's "
-    "last backup."
+    "• Short term: made on a timer, unsaved changes included\n"
+    "• Long term: made from the saved project, when it is saved or opened\n"
+    "Each is made only if the project has changed since the last one of its kind."
 )
 
 

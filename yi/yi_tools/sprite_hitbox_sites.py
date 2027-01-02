@@ -43,6 +43,7 @@ from pathlib import Path
 
 from yi_tools.codegraph import CodeGraph
 from yi_tools.custom_sprites import NORMAL_IDS, POINTER_TABLES, read_tables
+from yi_tools.opcodes import MEMORY_WRITES
 from yi_tools.sprite_id_sites import OTHER_TEST, Scan
 from yi_tools.sprite_id_sites import scan as id_scan
 from yi_tools.sprite_scan import (
@@ -79,8 +80,6 @@ SHAPES = "DATA_sprite_hitbox_shapes"
 #: The spawn entries, which reach the seeding.
 SPAWN_NAME = re.compile(r"spawn_sprite")
 
-_STORES = frozenset({"STA", "STZ", "STX", "STY"})
-_RMW = frozenset({"INC", "DEC", "ASL", "LSR", "ROL", "ROR", "TSB", "TRB"})
 _LOADS = {"STA": "LDA", "STX": "LDX", "STY": "LDY"}
 #: A jump or call through a pointer held in memory.
 _POINTER_JUMP = re.compile(r"^(JMP|JML|JSR|JSL)(\.[bwl])?\s*[\[(]\s*\$", re.I)
@@ -188,7 +187,7 @@ def _accesses_65816(
         name, kind = _operand_field(ctx, fields, operand)
         if name:
             own = operand.replace(" ", "").lower().endswith(",x")
-            writes = mnemonic in _STORES or mnemonic in _RMW
+            writes = mnemonic in MEMORY_WRITES
             if not own:
                 found.append(Access("other", label, file, number, name))
             elif writes and kind == "hitbox":

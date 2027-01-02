@@ -56,7 +56,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QSplitter,
     QVBoxLayout,
@@ -133,15 +132,21 @@ from shiny_egg.ui.messages import (
     NO_LEVEL_LOADED,
     answered,
     button_row,
+    clear_layout,
     confirm,
     failure_text,
     note,
     push_button,
+    scrolled,
 )
 from shiny_egg.ui.picture_view import PictureArea
 from shiny_egg.ui.reader import Reader
 from shiny_egg.ui.render import raster_to_image
-from shiny_egg.ui.searchable_combo import SearchableComboBox, StillComboBox
+from shiny_egg.ui.searchable_combo import (
+    SearchableComboBox,
+    StillComboBox,
+    fill_offered,
+)
 from shiny_egg.ui.sheet_marks import MarkedSheet
 from shiny_egg.ui.tile_sheet import (
     DEFAULT_ZOOM,
@@ -158,13 +163,12 @@ from yi_tools.advanced_level_settings import LevelSettings
 TITLE = "Level Graphics"
 #: Said above the slot rows, each while it holds.
 FEATURE_OFF = (
-    "Choosing a level's own files needs Advanced level settings, which this "
-    "project does not have on: each slot loads the tileset's file."
+    "Turn on Advanced level settings in Project > Features to choose the level's "
+    "own files. Until then, each slot loads the tileset's file."
 )
 OTHER_LOADER = (
-    "Levels in level mode $09 and $0A load their graphics another way: they "
-    "have no files of their own, and the VRAM on the right is what the game "
-    "loads for them."
+    "Levels in level mode $09 and $0A load their graphics another way and have no "
+    "files of their own. The VRAM on the right shows what the game loads for them."
 )
 #: Said under the VRAM where the level's usage cannot be counted.
 UNCOUNTED = "Which palette rows the level uses for each file cannot be found: {reason}"
@@ -182,14 +186,13 @@ NO_LAYER_3 = (
 )
 #: A tilemap row's tooltip.
 TILEMAP_TIP = (
-    "{name}: the level loads this file whole into VRAM ${address:04X}. The "
-    "tileset's file is the one its {field} picks."
+    "{name}: the whole file goes to VRAM ${address:04X}.\n"
+    "The tileset's file is the one its {field} picks."
 )
 #: A slot's tooltip.
 SLOT_TIP = (
-    "{name}: the level loads this slot's file ({compression}) into VRAM "
-    "${address:04X}. The tileset's file is the {ordinal} of those its {field} "
-    "picks."
+    "{name}: the slot's file ({compression}) goes to VRAM ${address:04X}.\n"
+    "The tileset's file is the {ordinal} of those its {field} picks."
 )
 ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth")
 FIELD_NAMES = {
@@ -220,14 +223,11 @@ PALETTES = "Palettes"
 CHANGE = "Change"
 #: A slot's Edit button: its tooltip, and why it is disabled.
 EDIT = "Edit"
-EDIT_TIP = (
-    "Edit {name}'s pixels in the Pixel Editor, in the colors picked in the "
-    "Palette box above VRAM"
-)
+EDIT_TIP = "Edit {name}'s pixels in the Pixel Editor, in the colors of the Palette box."
 EDIT_UNREAD = "The level's graphics files have not been read."
 EDIT_MISSING = f"{{name}} cannot be edited: {NO_SUCH_FILE}."
 #: A tilemap row's Edit button: its tooltip, and why it is disabled.
-TILEMAP_EDIT_TIP = "Edit {name} in the Tilemap Editor, drawn on {screen}"
+TILEMAP_EDIT_TIP = "Edit {name} in the Tilemap Editor, drawn on {screen}."
 TILEMAP_UNREAD = "The tilemaps have not been read."
 TILEMAP_NONE = "No {name} is loaded: there is none to edit."
 TILEMAP_UNDRAWN = "{name} cannot be edited: {reason}."
@@ -327,9 +327,7 @@ def _row(
     label = QLabel(name)
     combo = StillComboBox(SLOT_SAMPLE)
     combo.activated.connect(chosen)
-    button = QPushButton(EDIT)
-    button.setAutoDefault(False)
-    button.clicked.connect(edit)
+    button = push_button(EDIT, edit)
     field = QHBoxLayout()
     field.addWidget(combo, 1)
     field.addWidget(button)
@@ -345,24 +343,24 @@ def _fill_choices(
     number: int | None,
     kept: Callable[[], tuple[str | None, str]],
 ) -> None:
-    """Fill a row's dropdown: ``tileset``, the tileset's file, first; then
-    under the heading ``fits`` each file ``offered`` by number, its name
-    and what it is; then, where the setting's ``number`` is none of those,
-    the file under :data:`KEPT` with the reason and name ``kept`` gives.
-    The setting's entry is made current, the tileset's for ``None``."""
-    combo.blockSignals(True)
-    combo.clear()
-    combo.addItem(tileset, HEADER_FILE)
-    combo.add_category(fits)
-    for one, (name, purpose) in offered.items():
-        combo.addItem(f"{name}  {purpose}", one)
-        combo.setItemData(combo.count() - 1, purpose, Qt.ItemDataRole.ToolTipRole)
-    if number is not None and number not in offered:
+    """Fill a row's dropdown (:func:`~shiny_egg.ui.searchable_combo.fill_offered`):
+    ``tileset``, the tileset's file, first, then under ``fits`` those
+    ``offered``; a setting's ``number`` that is none of those under
+    :data:`KEPT`, with the reason and name ``kept`` gives. The setting's
+    entry is made current, the tileset's for ``None``."""
+
+    def keeping() -> tuple[str, str]:
         reason, name = kept()
-        combo.add_category(KEPT.format(reason=reason))
-        combo.addItem(name, number)
-    combo.setCurrentIndex(combo.findData(HEADER_FILE if number is None else number))
-    combo.blockSignals(False)
+        return KEPT.format(reason=reason), name
+
+    fill_offered(
+        combo,
+        ((tileset, HEADER_FILE),),
+        fits,
+        offered,
+        HEADER_FILE if number is None else number,
+        keeping,
+    )
 
 
 class LevelGraphicsWindow(LevelWindow):
@@ -495,10 +493,7 @@ class LevelGraphicsWindow(LevelWindow):
             raise ValueError("a tilemap layer has no group of its own")
         self._sync_edits(False)
         column.addStretch()
-        left_scroll = QScrollArea()
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        left_scroll.setWidget(left)
+        left_scroll = scrolled(left, frame=False)
 
         # -- right: VRAM
         right = QWidget()
@@ -1058,7 +1053,7 @@ class LevelGraphicsWindow(LevelWindow):
     def _rows_of(self, file: GraphicsFile) -> list[PaletteRow]:
         """Every row ``file`` can be drawn under. The rows are its layout's,
         so they are built once for the bands of a layout and kept while the
-        palette catalogue and the level on show are the same."""
+        palette catalog and the level shown are the same."""
         colors = self._follower.colors
         source = (colors.blob, colors.families, self._level_current)
         held = self._rows_source
@@ -1101,10 +1096,7 @@ class LevelGraphicsWindow(LevelWindow):
     def _draw(self) -> None:
         """Lay out the column again from the last reading, each band under
         its row."""
-        while self._column.count():
-            item = self._column.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._column)
         self.sheets = []
         self.captions = []
         self.animated_notes = []

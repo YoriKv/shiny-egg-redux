@@ -105,9 +105,6 @@ class LevelSnapshot:
     #: ``DATA_0AEBBC``: a pipe mouth's entry bits, a byte per tile of page
     #: ``$7D``.
     pipe_entries: bytes
-    #: ``DATA_04FB6E`` to ``DATA_04FC6E``: the BG2 X, BG2 Y, BG3 X and BG3 Y
-    #: scroll rates of each BG scroll setting (:func:`shiny_egg.parallax.rates`).
-    scroll_rates: bytes
     #: The PPU's registers for the level's picture, as the frame's last
     #: line left them, in :class:`shiny_egg.ppu.Registers`' block.
     registers: bytes

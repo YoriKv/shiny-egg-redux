@@ -30,6 +30,7 @@ from yi_tools.codegraph_commands import add_analysis_commands
 from yi_tools.custom_songs import CustomSongError, spelled_list
 from yi_tools.custom_sprites import CustomSpriteError, read_folder
 from yi_tools.custom_tiles import CustomTilesError
+from yi_tools.docs_check import add_docs_command
 from yi_tools.emu.commands import add_emu_commands
 from yi_tools.extract import ExtractError, extract, read_cart
 from yi_tools.features import (
@@ -44,7 +45,7 @@ from yi_tools.loaders import add_loaders_command
 from yi_tools.mml import MmlError
 from yi_tools.msu import MsuError
 from yi_tools.patches import PatchError
-from yi_tools.paths import SRC_DIR, add_tree_arguments, relative_or_absolute
+from yi_tools.paths import add_source_argument, add_tree_arguments, relative_or_absolute
 from yi_tools.rom_versions import DEFAULT_VERSION, ROM_VERSIONS
 from yi_tools.spc import SpcError
 from yi_tools.spc_import import SpcImportError
@@ -190,7 +191,7 @@ def tree_lines(graph: Graph) -> list[str]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="yi",
-        description="Build, verify and analyse the Yoshi's Island disassembly.",
+        description="Build, verify and analyze the Yoshi's Island disassembly.",
     )
     commands = parser.add_subparsers(dest="command", metavar="<command>")
 
@@ -267,12 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     graph = commands.add_parser(
         "includes", help="list the source files each build step includes, as trees"
     )
-    graph.add_argument(
-        "--src",
-        type=Path,
-        default=SRC_DIR,
-        help="source root holding YI/ and Global/ (default yi/src)",
-    )
+    add_source_argument(graph)
     graph.add_argument(
         "--step",
         choices=[step.id for step in STEPS],
@@ -284,6 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_analysis_commands(commands)
     add_bases_command(commands)
     add_loaders_command(commands)
+    add_docs_command(commands)
     add_emu_commands(commands)
     add_audio_commands(commands)
     return parser

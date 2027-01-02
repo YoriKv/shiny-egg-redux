@@ -6,7 +6,7 @@ File > Close Project is the one exception: it leaves the window empty, as it
 starts, under the modal project chooser, which ends with a project open or the
 window closed. The project is open as a
 :class:`~shiny_egg.workspace.Workspace`, which holds the changes not yet saved;
-the window keeps the flows round it. Save writes them, and anything that would
+the window keeps the flows around it. Save writes them, and anything that would
 replace or close the project or close the window asks Save / Discard / Cancel
 first. Closing one level's tab asks the same of that level's changes alone.
 
@@ -23,7 +23,7 @@ again so every window reads it, builds it and checks the build. Opening a
 project does not build it; it reads the project's stages off the UI thread,
 the window taking no input until they land.
 
-The centre is a :class:`~shiny_egg.ui.level_pane.LevelPane`, a tab per open
+The center is a :class:`~shiny_egg.ui.level_pane.LevelPane`, a tab per open
 level, which owns the emulator: the window gives it the workspace and the
 build, tells it when the ROM is built, and closes its emulator as the window
 closes. The Edit rows, the toolbar
@@ -33,14 +33,14 @@ Level > Custom Tiles and Level > Exits Map follow the current tab; the
 Search dock follows the workspace. Panels > Reset Layout puts the docks back
 as the window first lays them out.
 
-Project > Memory Map, Project > Files, Project > Levels, Project > Palettes,
-Project > Graphics, Project > Tilemaps, Project > World Map, Project > Title
-Screen, Project > Strings, Project > Sprites, Level > Level Header, Level >
-Level Graphics, Level > Custom Tiles and Level > Exits Map are modeless
-windows the window keeps, each closed with the project, and so is the
-editor window opened from them (Tilemap Editor in Tiles, Pixel Editor in
-Pixels), whose edits are staged
-as every other window's and whose undo is its own. All but the Level Header,
+Project > Memory Map, Project > Files, Project > Levels, Project > BG Scroll
+Settings, Project > Palettes, Project > Graphics, Project > Tilemaps,
+Project > World Map, Project > Title Screen, Project > Strings,
+Project > Sprites, Level > Level Header, Level > Level Graphics, Level >
+Custom Tiles and Level > Exits Map are modeless windows the window keeps,
+each closed with the project, and so is the editor window opened from them
+(Tilemap Editor in Tiles, Pixel Editor in Pixels), whose edits are staged as
+every other window's and whose undo is its own. All but the Level Header,
 Level Graphics and Custom Tiles, made with the window, are made as first
 asked for and kept in :attr:`project_windows`.
 Panels > Status Log, also the status bar's button, is kept for the session:
@@ -166,6 +166,7 @@ from shiny_egg.ui.rom_import_dialog import (
     read_plan,
     write_plan,
 )
+from shiny_egg.ui.scroll_window import ScrollWindow
 from shiny_egg.ui.search_panel import SearchPanel
 from shiny_egg.ui.settings import (
     load_bytes_setting,
@@ -216,7 +217,7 @@ LAYOUT_VERSION = 4
 #: lost.
 REPLACING = "Discarded changes are lost."
 #: Said when an area pick is let go and Project > Graphics cannot read it:
-#: the window closed, or reading its catalogue again.
+#: the window closed, or reading its catalog again.
 AREA_UNREAD = (
     "The level area was not opened: Project > Graphics no longer shows this "
     "level. Pick the area again."
@@ -379,6 +380,7 @@ class MainWindow(QMainWindow):
         self.audition = AuditionPlayer(self)
         # Level > Level Header, kept for the window's life: see view_header.
         self._level_header = HeaderDialog(self.level_pane, self.audition, self)
+        self._level_header.scroll_requested.connect(self.edit_scroll_setting)
         # A header edit is an undo step.
         self._undoable(self._level_header)
         # Level > Level Graphics, kept alike: see view_level_graphics.
@@ -555,9 +557,13 @@ class MainWindow(QMainWindow):
                 f"{project.name} keeps its own copy of "
                 f"{quantity(len(updated.conflicts), 'source file')} this version "
                 "of Shiny Egg changed, and may not build.",
-                f"{lines}\n\nProject > Files > Revert puts the stock file back, "
-                "losing the project's changes to it. Making the copy's lines "
-                "match the game's also settles it.",
+                (
+                    f"{lines}\n\n"
+                    "To settle it, do one of these:\n"
+                    "• Project > Files > Revert puts the stock file back, losing the "
+                    "project's changes to it\n"
+                    "• Edit the copy so that these lines match the game's"
+                ),
             )
 
     def _populate_checkpoints(self, project: Project, stage_map: StageMap) -> bool:
@@ -1357,7 +1363,7 @@ class MainWindow(QMainWindow):
         self.view_palettes(LEVEL_TAB)
 
     def view_palette_entry(self, title: str) -> None:
-        """Open the project's colors on the palette catalogue's entry
+        """Open the project's colors on the palette catalog's entry
         ``title``."""
         self.view_palettes()
         self.project_windows.get(PaletteWindow).show_entry(title)
@@ -1473,6 +1479,24 @@ class MainWindow(QMainWindow):
             return
         self.testing.test_title(asked)
 
+    def view_scroll_settings(self) -> None:
+        """Open the BG scroll settings on the one last selected, or bring them
+        forward and read them again. One window, kept while the project is
+        open, as the World Map is."""
+        bring_forward(
+            self.project_windows.show(ScrollWindow, self._make_scroll_settings)
+        )
+
+    def _make_scroll_settings(self) -> ScrollWindow:
+        # Each of its edits is an undo step.
+        return self._undoable(ScrollWindow(self.level_pane, self))
+
+    def edit_scroll_setting(self, number: int) -> None:
+        """Level Header's Edit beside the scroll rate: open Project > BG
+        Scroll Settings on ``number``."""
+        self.view_scroll_settings()
+        self.project_windows.get(ScrollWindow).select(number)
+
     def view_strings(self) -> None:
         """Open the project's text, or bring it forward and read it again.
         One window, kept while the project is open, as the Palettes window
@@ -1572,7 +1596,7 @@ class MainWindow(QMainWindow):
     def edit_area(self, area: Area) -> None:
         """Open the editor window on ``area`` of Layer 1 of the current
         tab's level as its picture stands, the pick let go. Where Project >
-        Graphics no longer has the level's picture and its catalogue to read
+        Graphics no longer has the level's picture and its catalog to read
         the area by, the status bar says so."""
         self._open_area(lambda graphics: graphics.read_area(area))
 
@@ -1643,7 +1667,7 @@ class MainWindow(QMainWindow):
         self._custom_tiles.select_word(word)
 
     def _offer_custom_tiles(self) -> None:
-        """The Custom Tiles tab greyed where it has nothing to place, its
+        """The Custom Tiles tab grayed where it has nothing to place, its
         tooltip saying why."""
         on, tip = self.custom_tiles_panel.offer
         index = self.list_tabs.indexOf(self.custom_tiles_panel)
@@ -1898,7 +1922,7 @@ class MainWindow(QMainWindow):
         return offer(self, message, detail, action, decline)
 
     def _choose_target(self, source: int) -> int | None:
-        """The level to duplicate ``source`` into, or ``None`` if cancelled."""
+        """The level to duplicate ``source`` into, or ``None`` if canceled."""
         pane = self.level_pane
         return TargetPicker.run(
             self, self._workspace, pane.stage_map, pane.nicknames, source
@@ -1913,7 +1937,7 @@ class MainWindow(QMainWindow):
         return ExtractDialog.run(self, "Cancel" if self.isVisible() else "Quit")
 
     def _choose_import(self) -> Path | None:
-        """The image to import, or ``None`` if the chooser was cancelled."""
+        """The image to import, or ``None`` if the chooser was canceled."""
         chosen, _ = QFileDialog.getOpenFileName(
             self,
             f"{APP_NAME} - Import ROM",
@@ -1925,7 +1949,7 @@ class MainWindow(QMainWindow):
     def _choose_export(
         self, title: str, suggested: Path, file_filter: str
     ) -> Path | None:
-        """The file to export to, or ``None`` if the chooser was cancelled."""
+        """The file to export to, or ``None`` if the chooser was canceled."""
         chosen, _ = QFileDialog.getSaveFileName(
             self, title, str(suggested), file_filter
         )

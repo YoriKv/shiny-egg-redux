@@ -35,7 +35,13 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from shiny_egg import graphics, palette_map, palettes, tilemap_added
+from shiny_egg import (
+    graphics,
+    palette_map,
+    palettes,
+    scroll_settings,
+    tilemap_added,
+)
 from shiny_egg.added_files import declared_in
 from shiny_egg.asset_loading import loading
 from shiny_egg.graphics_added import changers_naming, naming, replacing, sprites_naming
@@ -83,13 +89,14 @@ from shiny_egg.level_settings import (
 from shiny_egg.levels import level_ids, object_file, read_objects, read_sprites
 from shiny_egg.objects import HEADER_LENGTH
 from shiny_egg.palette_map import PaletteTables, scene_layers
-from shiny_egg.parallax import rates
+from shiny_egg.parallax import Rates, under_tilesets
 from shiny_egg.project_history import content, put_content, record_files
 from shiny_egg.raster import rgb
 from shiny_egg.sprites import parse as parse_sprites
 from shiny_egg.tilemap_catalog import WAVY, LevelTables, added_tilemap, level_tables
 from shiny_egg.tilemap_rows import YOSHI, cgram
 from shiny_egg.tiles import VRAM_BYTES
+from shiny_egg.wording import ids
 from shiny_egg.workspace import Reads, Workspace
 from yi_tools.added_graphics import (
     LZ2,
@@ -107,6 +114,8 @@ from yi_tools.features import (
     EXPANDABLE_GRAPHICS,
     checked,
 )
+from yi_tools.scroll_settings import BG3_Y
+from yi_tools.scroll_settings import Settings as ScrollSettings
 
 #: The undo step an import is recorded as.
 LABEL = "Import Image"
@@ -186,7 +195,7 @@ WITH_LAYER3 = {LAYER2: LAYER2_LAYER3}
 @dataclass(frozen=True)
 class Limit:
     """One thing the import needs, passed or not, in the words the dialog
-    shows, and where a failed one is put right: the menu, ``None`` for
+    shows, and where a failed one is fixed: the menu, ``None`` for
     none."""
 
     name: str
@@ -408,7 +417,9 @@ def plan(
     made palette is written over the level's own entry
     (:func:`destination`). ``sizer`` compresses the
     import's own files to price the room. A records file that cannot be
-    read is a :class:`~shiny_egg.level_settings.LevelSettingsError`."""
+    read is a :class:`~shiny_egg.level_settings.LevelSettingsError`, and BG
+    scroll settings that cannot be a
+    :class:`~yi_tools.scroll_settings.ScrollSettingsError`."""
     home = HOMES[spec]
     tables = palette_map.read_tables(reads.read_file)
     if result is None:
@@ -441,7 +452,9 @@ def plan(
             warnings += (LAYER3_HIDDEN,)
     elif spec is LAYER3:
         limits.append(_slots_free(reads, level.level, HOMES[LAYER2_LAYER3]))
-        limit, plain = _bg3_tileset(level_tables(project), level.fields)
+        limit, plain = _bg3_tileset(
+            level_tables(project), scroll_settings.read(reads), level.fields
+        )
         limits.append(limit)
         if plain is not None:
             header[BG3_TILESET] = plain
@@ -553,7 +566,7 @@ def _slots_free(reads: Reads, level: int, other: Home) -> Limit:
 
 
 def _bg3_tileset(
-    tables: LevelTables, fields: Sequence[int]
+    tables: LevelTables, rows: ScrollSettings, fields: Sequence[int]
 ) -> tuple[Limit, int | None]:
     """The BG3 tileset a Layer 3 picture is drawn under, said with how it
     scrolls, and the header's new value: the level's own where it is plain
@@ -562,8 +575,8 @@ def _bg3_tileset(
     tileset = fields[BG3_TILESET]
     behavior = tables.bg3_behavior(tileset)
     chosen = tileset if behavior is None else tables.bg3_plainest()
-    scroll = rates(
-        tables.scroll_rates, fields[SCROLL_RATE], fields[BG1_TILESET], chosen
+    scroll = under_tilesets(
+        Rates(*rows[fields[SCROLL_RATE]][: BG3_Y + 1]), fields[BG1_TILESET], chosen
     )
     scrolls = _scrolls(scroll.bg3_x, scroll.bg3_y)
     if behavior is None:
@@ -578,28 +591,10 @@ def _bg3_tileset(
 def _scrolls(across: int, down: int) -> str:
     """How BG3 follows the camera at these scroll rates
     (:class:`~shiny_egg.parallax.Rates`), as a clause."""
-    x, y = _speed(across), _speed(down)
+    x, y = scroll_settings.across(across), scroll_settings.down(down)
     if x == y:
         return "stays still" if across == 0 else f"scrolls {x}"
     return f"scrolls across {x} and down {y}"
-
-
-#: A scroll rate's words, by its 8.8 value.
-_SPEEDS = {
-    0x0000: "not at all",
-    0x0100: "with the camera",
-    0x0080: "at half the camera's speed",
-    0x0040: "at a quarter of the camera's speed",
-    0x0020: "at an eighth of the camera's speed",
-}
-
-
-def _speed(rate: int) -> str:
-    # A Y rate with its top bit set puts the layer on the camera
-    # (FXCODE_0993B3).
-    if rate & 0x8000:
-        return _SPEEDS[0x0100]
-    return _SPEEDS.get(rate, f"at {rate / 0x100:.2g} times the camera's speed")
 
 
 #: CGADSUB's bits for BG1 to BG4 and the sprites: those of the layers color
@@ -767,7 +762,7 @@ def _readers(going: Destination) -> str:
     """Who else reads ``going``'s entry, as a clause."""
     said = []
     if going.levels:
-        names = ", ".join(f"${one:02X}" for one in going.levels[:NAMED_LEVELS])
+        names = ids(going.levels[:NAMED_LEVELS])
         more = len(going.levels) - NAMED_LEVELS
         if more > 0:
             names += f" and {more} more"
@@ -883,7 +878,7 @@ def _files(
     level: int,
     home: Home,
     released_files: Sequence[AddedFile],
-    new_files: bool = False,
+    new_files: bool,
 ) -> tuple[tuple[AddedFile, ...], tuple[AddedFile, ...], str]:
     """The added files the import writes, each sheet's then the
     tilemap's, described as the level's; those of them an earlier import
